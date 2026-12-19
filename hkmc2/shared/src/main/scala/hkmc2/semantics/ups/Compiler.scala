@@ -601,14 +601,17 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         cls.resolvedTargets = head.symbol :: Nil
         def objectMethod(name: Str) = sel(ref(ctx.builtins.Object), name)
         val prototype = app(objectMethod("getPrototypeOf"), tup(fld(input.safeRef)), "matched prototype")
-        val exact = app(State.builtinOpsMap("===").safeRef, tup(fld(prototype), fld(sel(cls, "prototype"))), "exact class")
-        val reuse = plainTest(exact, "exactClass")(Split.Else(input.safeRef))
-        val unchanged = names.lazyZip(values).foldRight(reuse):
+        val unchanged = names.lazyZip(values).foldRight[Split](Split.Else(prototype)):
           case ((name, value), next) =>
             // Signed zero compares equal under === but changes the sign of a quotient.
             val same = app(objectMethod("is"), tup(fld(originals(name).safeRef), fld(value.safeRef)), "same field")
             plainTest(same, "sameField")(next)
-        Blk(bindings, SynthIf(unchanged ~~: Split.Else(construct(values.iterator.map(_.safeRef)))))
+        // A class prototype is never null. Join the failed checks here so
+        // case-of-case cannot copy a wide constructor call into each arm.
+        val candidate = SynthIf(unchanged ~~: Split.Else(`null`))
+        val exact = app(State.builtinOpsMap("===").safeRef, tup(fld(candidate), fld(sel(cls, "prototype"))), "exact class")
+        val reuse = plainTest(exact, "exactClass")(Split.Else(input.safeRef))
+        Blk(bindings, SynthIf(reuse ~~: Split.Else(construct(values.iterator.map(_.safeRef)))))
 
   private def completePattern(
       pattern: SpPat,
