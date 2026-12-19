@@ -1,0 +1,12 @@
+{
+  "name": "import-discovery",
+  "main": "Main.mls",
+  "moduleName": "Main",
+  "vendors": [
+    {
+      "prefix": "std/",
+      "path": "../../mlscript-compile",
+      "files": ["slop/VendorImports.mls"]
+    }
+  ]
+}
