@@ -1,0 +1,114 @@
+:.
+:checkIR
+#lang(strictResolution: true)
+
+import "../../mlscript-compile/Runtime.mls"
+open annotations.{ compile }
+
+// The declared input supplies the member used in the body, including
+// when the pattern is exposed before any caller supplies an input.
+class Entry(val name: Str)
+pattern Name: Entry -> Str = entry => entry.name
+
+:expect ["A", "B", "C", "D", "E", "F"]
+[if Entry("a") is Name as name then name.toUpperCase(),
+  if Entry("b") is Name(name) then name.toUpperCase(),
+  Name.apply(Entry("c")).toUpperCase(),
+  if Entry("d") is @compile Name as name then name.toUpperCase(),
+  Name.lift(Entry("e")).toUpperCase(),
+  if Name.unapply(Entry("f")) is Runtime.MatchSuccess(name, _) then name.toUpperCase()]
+//│ = ["A", "B", "C", "D", "E", "F"]
+
+// The implementation returns a subclass. Its extra member stays private
+// to the implementation even at a call with a known input.
+class Detail(val extra: Int) extends Entry("d")
+pattern Make: Int -> Entry = n => Detail(n)
+
+// A named pattern with multiple extractions returns their tuple.
+:expect ["g", 8]
+pattern Parts(a, b): ([Entry, Int]) -> [Entry, Int] = [a, b]
+if [Entry("g"), 7] is Parts(item, n) then [item.name, n + 1]
+//│ = ["g", 8]
+
+// A pattern parameter precedes the input of the generated apply method.
+:expect ["h", "i"]
+pattern Identity = _
+pattern Through(pattern P): Entry -> Str = P >> Name
+[if Entry("h") is Through(_) as value then value.toLowerCase(),
+  Through.apply(Identity, Entry("i")).toLowerCase()]
+//│ = ["h", "i"]
+
+// The output supplies the parameter of a returned function.
+:expect "j"
+pattern Read: Int -> (Entry -> Str) = _ => (item => item.name)
+Read.apply(0)(Entry("j"))
+//│ = "j"
+
+// The input supplies the parameter type of a callback at the match site.
+:expect "k"
+pattern Run: (Entry -> Str) -> Str = f => f(Entry("k"))
+if (item => item.name) is Run as text then text
+//│ = "k"
+
+// Each compiled copy must resolve the signature in its own lexical scope.
+:expect ["l", "m"]
+pattern Local: Str -> Str = text =>
+  class LocalEntry(val label: Str)
+  pattern Label: LocalEntry -> Str = entry => entry.label
+  Label.apply(LocalEntry(text))
+[Local.apply("l"), if "m" is @compile Local as label then label]
+//│ = ["l", "m"]
+
+:ge
+private pattern NoExtra: Entry -> Int = item => item.extra
+Detail(3) is NoExtra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private pattern NoExtra: Entry -> Int = item => item.extra
+//│ ║        	                                                ^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  l.+1: 	private pattern NoExtra: Entry -> Int = item => item.extra
+//│ ╙──      	                         ^^^^^
+//│ = true
+
+:ge
+pattern Single(item): Int -> Entry = (n => Detail(n)) as item
+if 1 is Single(value) then value.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if 1 is Single(value) then value.extra
+//│ ║        	                           ^^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  l.+1: 	pattern Single(item): Int -> Entry = (n => Detail(n)) as item
+//│ ╙──      	                             ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+if 1 is Make as item then item.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 1 is Make as item then item.extra
+//│ ║        	                          ^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  l.XX: 	pattern Make: Int -> Entry = n => Detail(n)
+//│ ╙──      	                     ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+Make.apply(2).extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Make.apply(2).extra
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  l.XX: 	pattern Make: Int -> Entry = n => Detail(n)
+//│ ╙──      	                     ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:ge
+pattern MissingArrow: Str = _
+//│ ╔══[COMPILATION ERROR] Expected a pattern signature of the form 'Input -> Output'.
+//│ ║  l.+1: 	pattern MissingArrow: Str = _
+//│ ╙──      	                      ^^^
+
+:ge
+pattern TwoInputs: (Int, Str) -> Str = _ => 'value
+//│ ╔══[COMPILATION ERROR] A pattern signature must have exactly one required input.
+//│ ║  l.+1: 	pattern TwoInputs: (Int, Str) -> Str = _ => 'value
+//│ ╙──      	                   ^^^^^^^^^^

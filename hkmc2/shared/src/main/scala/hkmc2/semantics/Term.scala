@@ -1171,6 +1171,8 @@ case class PatternDef(
     /** The extraction parameters, for example, `x` in
      *  `pattern PairLike(x, y) = [x, y] | Pair(x, y)`. */
     extractionParams: Ls[Param],
+    /** The declared input and successful output, when the definition has a signature. */
+    signature: Opt[PatternDef.Signature],
     /** The elaborated pattern on the right-hand side, for example,
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
@@ -1233,6 +1235,10 @@ case class PatternDef(
       case S(_) => MismatchedExtractionArguments
 
 object PatternDef:
+  /** The interface of a whole-value match. The output includes any transformations
+    * or extraction parameters. The name of the pattern as a type remains independent. */
+  final case class Signature(input: Term, output: Term)
+
   /** How a use of a pattern definition distributes its arguments (see `PatternDef.useArguments`). */
   enum UseArguments[+A]:
     /** `patterns` holds the pattern arguments in the order of the pattern parameters. `extractions` holds
