@@ -566,3 +566,25 @@ class ChildField extends InferredField {
 }
 [new ChildField, new InferredField { override val x = 1 }]
 //│ Type: [ChildField & {x: 1}, new InferredField & {x: 1}]
+
+// A method type variable shared by input and output remains independent
+// of an enclosing factory's inferred parameter.
+class Tagged {
+  open fun tag[A](y: A): [1, A] = [1, y]
+}
+fun tagWith(x) = new Tagged { override fun tag(y) = [x, y] }
+[tagWith(1).tag(true), tagWith(1).tag('s)]
+//│ Signature of tag: ['y] -> ('y) -> ['x, 'y]
+//│ Signature of tagWith: ['x] -> ('x) -> new Tagged
+//│ Where:
+//│   'x <: 1
+//│ Type: [[1, true], [1, "s"]]
+
+:e
+tagWith(2).tag(true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	tagWith(2).tag(true)
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  2  <:  'x
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: [2, true]

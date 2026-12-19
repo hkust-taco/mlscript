@@ -235,3 +235,23 @@ nestedRead(intToken)
 //│ Where:
 //│   Int <: 'A
 //│   'A <: 'B
+
+// A local function can return its argument alongside a capture. The
+// ascription constrains only the capture, independently of the caller's A.
+fun attach(x) = {
+  fun pair(y) = [x, y]
+  pair as [A] -> A -> [1, A]
+}
+[attach(1)(true), attach(1)('s)]
+//│ Signature of pair: ['y] -> ('y) -> ['x, 'y]
+//│ Signature of attach: (1) -> [outer, 'A] -> ('A) -> [1, 'A]
+//│ Type: [[1, true], [1, "s"]]
+
+:e
+attach(2)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	attach(2)
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  2  <:  'x
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: ['A] -> ('A) -> [1, 'A]

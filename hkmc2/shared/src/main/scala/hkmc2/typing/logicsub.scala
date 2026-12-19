@@ -63,7 +63,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def tryMkMono(ty: InfType, sc: Located, expected: Type)(using InfCtx, CCtx, Scope): Type = ty match
     case w: WhenInhabited[InfType] =>
       nameResult(w.domain, tryMkMono(w.value, sc, expected), summon[CCtx].origin, "app")
-    case pt: PolyType => tryMkMono(instantiate(pt), sc, expected)
+    case pt: PolyType => tryMkMono(instantiateFor(pt, expected), sc, expected)
     case ft: PolyFunType =>
       // A later callback can supply surplus arguments without checking
       // their types. A fixed arrow must ignore every such argument.
@@ -466,6 +466,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, N)._1
 
+  /** Open a callable scheme and identify parameters free to take their
+    * least admissible type. A bound on any variable may constrain the
+    * others, including through the alternatives of a guarded bound. */
+  private def openCallable(p: PolyType)(using ctx: InfCtx, cc: CCtx): (InfType, Set[InfVar]) =
+    val (body, renaming) = openScheme(p, N)
+    val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
+      st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
+    (body, if free then renaming.valuesIterator.toSet else Set.empty)
+
   private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)], names: Ls[VarSymbol])(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
     // * Note that by this point, the state is supposed to be frozen/treated as immutable
@@ -600,6 +609,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (a :: Nil, TupleType((_, p) :: Nil)) => SubOr(a, p, N)
       case _ => SubOr(InfCtx.tupTy(as), params, N)
 
+  private def solverArrow(t: InfType)(using ctx: InfCtx): Opt[KnownArrow] = t match
+    case ClassLikeType(sym = f, refinement = Nil,
+        args = Wildcard(params, Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+        if f === ctx.prim.fnSym => S(KnownArrow(params, ret, eff))
+    case _ => N
+
   /** Expand eager literal spreads shared by tuple values and argument lists.
     * Walking the syntax keeps each operand at its source location and avoids
     * evaluating a nested tuple once for its length and again for its elements. */
@@ -733,11 +748,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         return shortCircuit(left.term, right.term, false, t)
       case _ => ()
     val (opened, fresh) = lhs.value match
-      case p: PolyType =>
-        val (body, renaming) = openScheme(p, N)
-        val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
-          st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
-        (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
+      case p: PolyType => openCallable(p)
       case ty => (ty, Set.empty[InfVar])
     // An invalid callee has no parameter types. Its diagnostic already
     // explains the failure, whatever the number of arguments.
@@ -777,10 +788,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val arrow = callee match
           case PolyFunType(params, ret, eff, _) =>
             Some(KnownArrow(InfCtx.tupTy(params.map(monoOrErr(_, t))), ret, eff))
-          case ClassLikeType(sym = f, refinement = Nil,
-              args = Wildcard(params, Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
-              if f === ctx.prim.fnSym => Some(KnownArrow(params, ret, eff))
-          case _ => None
+          case _ => solverArrow(callee)
         // A known call constructs its own postcondition from the entire row.
         // Keep the sequential guards on the operand computations themselves.
         val (args, stopped) = flow.scoped:
@@ -1221,6 +1229,32 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       S(PolyFunType(fields.values.toList, result, effect, overload.params))
     case _ => N
 
+  /** Instantiate a function at the rigid inputs of a required signature
+    * when they give the least solution for independent parameters.
+    * Keeping the same skolem in the result lets comparisons discharge
+    * reflexive obligations before extruding constraints on captures.
+    * For example, checking [x, A] against [1, A] only constrains x.
+    * A flexible alias for A could otherwise cross the binder separately
+    * from A and lose their equality. */
+  private def instantiateFor(p: PolyType, expected: InfType)(using ctx: InfCtx, cc: CCtx): InfType =
+    if p.tvs.isEmpty then return instantiate(p)
+    val inputs = arrow(expected) match
+      case S(f) if f.arity.fixed => f.args
+      case _ => return instantiate(p)
+    val rigid = inputs.iterator.zipWithIndex.collect:
+      case (v: InfVar, i) if v.isSkolem => i -> v
+    if !rigid.hasNext then return instantiate(p)
+    val (body, fresh) = openCallable(p)
+    if fresh.isEmpty then return body
+    mono(body).flatMap(solverArrow) match
+      case S(fn) =>
+        val strict = strictParameters(fn, fresh, inputs.length)
+        val names = rigid.collect:
+          case (i, v) if strict.contains(i) => strict(i).sym -> v
+        .toMap
+        if names.isEmpty then body else SchemeRenaming(names, ctx.lvl + 1, true).body(body, true)
+      case N => body
+
   /** Checks whether a value of the supplied type meets the expected type.
     * Introduce the expected binders first, so each supplied forall can
     * instantiate at the level of the rigid types it needs to match. */
@@ -1230,7 +1264,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (_, p: PolyType) =>
         withSkolems(p, Nil): (local, body) =>
           subsume(supplied, body, domain)(using local)
-      case (p: PolyType, _) => subsume(instantiate(p), expected, domain)
+      case (p: PolyType, _) => subsume(instantiateFor(p, expected), expected, domain)
       case (w: WhenInhabited[InfType], _) => subsume(w.value, expected, domain ++ w.domain)
       case (Bot, _) | (_, Top) => ()
       case _ => (mono(supplied), mono(expected)) match
