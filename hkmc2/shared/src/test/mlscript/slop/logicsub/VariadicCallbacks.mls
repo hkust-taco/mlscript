@@ -463,3 +463,28 @@ fun lazyDrop(g: (Int, drop ..Array[Int]) -> Int) = g(1)
 //│ ║  l.+1: 	fun lazyDrop(g: (Int, drop ..Array[Int]) -> Int) = g(1)
 //│ ╙──      	                      ^^^^^^^^^^^^^^^^^
 //│ Signature of lazyDrop: ((Int, ...Array[Int]) -> Int) -> Int
+
+:noCodeGen
+:e
+fun lazyArguments(xs: Array[Int]) = ints(..xs)
+//│ ╔══[COMPILATION ERROR] Lazy spreads are not supported in call arguments.
+//│ ║  l.+1: 	fun lazyArguments(xs: Array[Int]) = ints(..xs)
+//│ ╙──      	                                         ^^^^
+//│ Signature of lazyArguments: (Array[Int]) -> Array[Int]
+
+:noCodeGen
+:e
+fun lazyFixed(xs: Array[Int]) = one(..xs)
+//│ ╔══[COMPILATION ERROR] Lazy spreads are not supported in call arguments.
+//│ ║  l.+1: 	fun lazyFixed(xs: Array[Int]) = one(..xs)
+//│ ╙──      	                                    ^^^^
+//│ Signature of lazyFixed: (Array[Int]) -> ‹error›
+
+:noCodeGen
+:e
+class Entry(val n: Int)
+fun lazyNew(xs: Array[Int]) = new Entry(..xs)
+//│ ╔══[COMPILATION ERROR] Lazy spreads are not supported in call arguments.
+//│ ║  l.+2: 	fun lazyNew(xs: Array[Int]) = new Entry(..xs)
+//│ ╙──      	                                        ^^^^
+//│ Signature of lazyNew: (Array[Int]) -> ‹error›

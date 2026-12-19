@@ -635,7 +635,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def unknownSpread(args: Ls[Elem])(using InfCtx): Opt[Spd] =
     val spread = args.collectFirst { case spd: Spd => spd }
     spread.foreach: spd =>
-      error(msg"The logic-subtyping checker cannot determine the length of this spread." -> spd.toLoc :: Nil, N)
+      // An invalid spread keeps its unknown length during error recovery.
+      if !failedResolution(spd.term) then
+        error(msg"The logic-subtyping checker cannot determine the length of this spread." -> spd.toLoc :: Nil, N)
     spread
 
   /** Check a direct Boolean operation. Only the path where the left operand
