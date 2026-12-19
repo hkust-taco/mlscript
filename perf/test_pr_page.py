@@ -140,15 +140,33 @@ class CommentTests(unittest.TestCase):
         self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
 
     def test_counts_only_the_metrics_measured_again(self):
-        # perf/confirm.py measures only the COMMENT_CHANGES largest flagged changes.
+        # A sixth flag shares a step with one of the five that triggered the recheck.
         results = {"time": [bench(f"t{i}", 110 + i) for i in range(7)], "memory": []}
-        shown = [f"t{i}" for i in range(2, 7)]
-        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
-            {"name": name, "unit": "ms", "base": [100, 100], "head": [120, 120]} for name in shown]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": f"t{i}", "unit": "ms", "base": [100] * 4, "head": [120] * 4} for i in range(1, 7)]}
         text = self.comment(results, {f"t{i}": 100 for i in range(7)}, confirmation=confirmation)
         self.assertIn("7 metrics changed", text)
-        self.assertIn("The 5 largest were measured again 2 times, alternating with `hkmc2` in the same job. "
+        self.assertIn("The 5 largest were measured again 4 times, alternating with `hkmc2` in the same job. "
                       "5 of 5 reproduced the change.", text)
+        self.assertIn("| t1 |", text.split("Also confirmed")[1])
+        self.assertNotIn("| t0 |", text)
+
+    def test_lists_only_complete_confirmations_beside_the_selected_flags(self):
+        values = {"flag": 90, "time": 95.4, "noise": 97, "unchanged": 100, "RSS": 90, "short": 97, "new": 90}
+        results = {"time": [bench(k, v) for k, v in values.items()], "memory": []}
+        base = {name: 100 for name in values if name != "new"}
+        metrics = {k: {"name": k, "unit": "ms", "base": [100] * 4, "head": [94] * 4} for k in values}
+        metrics["noise"]["head"][0] = 100
+        metrics["short"].update(stopped_early=True, base=[100] * 2, head=[90] * 2)
+        report = pr_page.validate_confirmation({"base": self.base_commit["id"], "rounds": 4,
+                                                "metrics": list(metrics.values())})
+        text = self.comment(results, base, confirmation=report)
+        self.assertIn("1 of 1 reproduced", text)
+        self.assertIn("Also confirmed in the same 4 pairs", text)
+        self.assertIn("| time | 100.0 ms | 95.4 ms | -4.6% 🚀 | -6.0% (reproduced) |", text)
+        self.assertEqual(text.count("(reproduced)"), 2)
+        report["base"] = "0" * 40
+        self.assertNotIn("Also confirmed", self.comment(results, base, confirmation=report))
 
     def test_reversed_changes_are_not_reproduced(self):
         results = {"time": [bench("t", 120), bench("u", 80)], "memory": []}

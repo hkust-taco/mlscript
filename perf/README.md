@@ -183,6 +183,13 @@ both revisions, reversing their order in the next pair to reduce the effect of d
 Confirmation requires four pairs, a difference of more than 5% between the medians, and
 every head sample strictly beyond every base sample in the original direction.
 
+The same steps can confirm additional changes. For example, rechecking JVM allocation
+also measures compilation time. The PR comment lists a timing change separately if all
+four pairs confirm it, even when the initial difference was below 5% or within the recent
+range. Only the selected flags determine which steps run and how long they continue.
+The same rule applies to regression checks on `hkmc2`, which exclude speedups and
+regressions already confirmed on the PR.
+
 After two pairs (base, head, head, base), a tie or overlap between the two sets of samples
 already rules out confirmation, as does separation in the opposite direction. The worker
 stops checking that metric and reports the two-pair estimate. A small difference alone

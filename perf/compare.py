@@ -25,6 +25,8 @@ DATA_URL = DASHBOARD_URL + "data.js"
 # hkmc2 results is a measure of that variation for each metric.
 THRESHOLD = 0.05
 NOISE_WINDOW = 20
+# The worker schedules rechecks for the same flags that lead the PR comment.
+MAX_FLAGS = 5
 
 
 def informational(name):
@@ -32,6 +34,11 @@ def informational(name):
     RSS depends on garbage collection. The unsuffixed JVM time and allocation series cover
     compilations 4–11, while the same processes are warming up for the 41–50 measurements."""
     return "RSS" in name or re.search(r"(?:^| / )compile / JVM (?:warm|allocated)$", name) is not None
+
+
+def confirmable(name, change):
+    """A recheck needs a nonzero initial change to establish the direction to reproduce."""
+    return bool(change) and not informational(name)
 
 
 def parse_data(text):
