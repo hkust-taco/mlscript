@@ -85,12 +85,6 @@ private case class PostCondRes(
 ):
   def markImpure = copy(isImpure = true)
 
-// The analysis caches every suffix of a statement sequence. Inserting the smaller
-// set into the larger one lets those suffixes share structure. Rebuilding the
-// continuation's set at every assignment would take quadratic time and space.
-private def unionWrites(left: Set[ValueSymbol], right: Set[ValueSymbol]): Set[ValueSymbol] =
-  if left.size <= right.size then right ++ left else left ++ right
-
 // Combines postconditions from different branches.
 private def combinePostConds(p1: PostCondRes, p2: PostCondRes): PostCondRes =
   // Ignore an abortive path and its effects. If both abort, the join must
@@ -102,7 +96,7 @@ private def combinePostConds(p1: PostCondRes, p2: PostCondRes): PostCondRes =
     // Keep a literal only if both branches set it to that literal. One-sided or
     // conflicting writes must still kill any fact established before the join.
     val literals = p1.literals.filter((k, v) => p2.literals.get(k).contains(v))
-    PostCondRes(p1.isImpure || p2.isImpure, false, unionWrites(p1.writes, p2.writes), literals)
+    PostCondRes(p1.isImpure || p2.isImpure, false, unionBySize(p1.writes, p2.writes), literals)
 
 extension (r: PostCondRes)
   // For combining postconditions derived in different branches
@@ -119,7 +113,7 @@ extension (r: PostCondRes)
           r.literals.foldLeft(r2.literals):
             case (acc, kv @ (k, _)) => if r2.writes.contains(k) then acc else acc + kv
         else (r.literals -- r2.writes) ++ r2.literals
-      PostCondRes(r.isImpure, false, unionWrites(r.writes, r2.writes), literals)
+      PostCondRes(r.isImpure, false, unionBySize(r.writes, r2.writes), literals)
 
 /** What a label body may do before control reaches the code that follows the label:
   * whether it may evaluate an impure result, and which variables it may assign. */
@@ -158,7 +152,7 @@ private final class LabelBodyEffects extends CachedAnalysis[Block, BlockEffects]
       case Label(body = inner, rest = rest) =>
         val effects = analyze(inner)
         if effects.isImpure then isImpure = true
-        writes = unionWrites(writes, effects.writes)
+        writes = unionBySize(writes, effects.writes)
         todo.push(rest)
       case m @ Match(arms = arms, dflt = dflt, rest = rest) =>
         if !pureTests(m) then isImpure = true

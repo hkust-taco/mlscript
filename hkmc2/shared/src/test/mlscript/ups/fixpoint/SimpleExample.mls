@@ -18,40 +18,75 @@ pattern Step =
 :soir
 pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let matchPattern, matchPrefix, memoizeTransform, suspendPatternInput, lambda, suspendPatternInput1;
+//│ set matchPattern = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
+//│ set matchPrefix = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
+//│ define lambda as fun lambda¹(transform, bindings) {
+//│   let ready, value, lambda1;
+//│   set ready = false;
+//│   set value = null;
+//│   @private
+//│   define lambda1 as fun lambda⁰() {
+//│     let tmp, tmp1;
+//│     match ready
+//│       true =>
+//│         return value
+//│       else
+//│         set tmp = bindings();
+//│         set tmp1 = transform(tmp);
+//│         set value = tmp1;
+//│         set ready = true;
+//│         return value
+//│     end
+//│   };
+//│   return lambda⁰
+//│ };
+//│ set memoizeTransform = lambda¹;
+//│ @private
+//│ define suspendPatternInput1 as fun suspendPatternInput⁰(input) {
+//│   let lambda1;
+//│   @private
+//│   define lambda1 as fun lambda²() {
+//│     return input
+//│   };
+//│   return lambda²
+//│ };
+//│ set suspendPatternInput = suspendPatternInput⁰;
 //│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
-//│   method unapply⁰ = fun unapply¹(input) {
-//│     let output, inlinedVal, matcher0$, matcher1$, matcher2$, matcher3$, matcher4$, matcher__Lit$, mode, focus, stack, finalResult, lambda, lambda1, lambda2, lambda3, lambda4, lambda5;
-//│     define lambda as fun lambda⁰(input1) {
-//│       let lhs, rhs, lhs1, rhs1, result2$, result1$, bindings, bindings1, tmp, tmp1, tmp2;
+//│   method unapply$match⁰ = fun unapply$match¹(input) {
+//│     let output, inlinedVal, matcher0$, matcher1$, matcher2$, matcher3$, matcher4$, matcher__Lit$, mode, focus, stack, finalResult, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7;
+//│     define lambda1 as fun lambda⁵(input1) {
+//│       let lhs, rhs, lhs1, rhs1, bindings, bindings1, transformResult, lambda8, lambda9;
 //│       match input1
 //│         Add⁰ =>
 //│           set lhs = input1.lhs⁰;
 //│           set rhs = input1.rhs⁰;
-//│           set tmp = matcher1$(lhs);
-//│           set lhs1 = { "input": lhs, "result": tmp };
-//│           set tmp1 = matcher2$(rhs);
-//│           set rhs1 = { "input": rhs, "result": tmp1 };
-//│           set result1$ = lhs1.result﹖;
-//│           match result1$
+//│           set lhs1 = matcher1$(lhs);
+//│           set rhs1 = matcher2$(rhs);
+//│           define lambda8 as fun lambda³(args) {
+//│             let a, b, c, tmp, tmp1, tmp2, tmp3, tmp4;
+//│             set a = args.a⁰();
+//│             set b = args.b⁰();
+//│             set c = (+⁰(a, b) as! Int⁰);
+//│             set tmp = +⁰("reduce ", a);
+//│             set tmp1 = +⁰(tmp, " + ");
+//│             set tmp2 = +⁰(tmp1, b);
+//│             set tmp3 = +⁰(tmp2, " = ");
+//│             set tmp4 = +⁰(tmp3, c);
+//│             do Predef⁰.print⁰(tmp4);
+//│             return Lit⁰(c)
+//│           };
+//│           match lhs1
 //│             MatchSuccess⁰ =>
-//│               set bindings = result1$.bindings⁰;
-//│               set result2$ = rhs1.result﹖;
-//│               match result2$
+//│               set bindings = lhs1.bindings⁰;
+//│               match rhs1
 //│                 MatchSuccess⁰ =>
-//│                   let inlinedVal1, a, b, c, tmp3, tmp4, tmp5, tmp6, tmp7;
-//│                   set bindings1 = result2$.bindings⁰;
-//│                   set tmp2 = { ...bindings, ...bindings1 };
-//│                   set a = tmp2.a﹖;
-//│                   set b = tmp2.b﹖;
-//│                   set c = (+⁰(a, b) as! Int⁰);
-//│                   set tmp3 = +⁰("reduce ", a);
-//│                   set tmp4 = +⁰(tmp3, " + ");
-//│                   set tmp5 = +⁰(tmp4, b);
-//│                   set tmp6 = +⁰(tmp5, " = ");
-//│                   set tmp7 = +⁰(tmp6, c);
-//│                   do Predef⁰.print⁰(tmp7);
-//│                   set inlinedVal1 = Lit⁰(c);
-//│                   return new runtime⁰.MatchSuccess⁰(inlinedVal1, null)
+//│                   set bindings1 = rhs1.bindings⁰;
+//│                   define lambda9 as fun lambda⁴() {
+//│                     return { ...bindings, ...bindings1 }
+//│                   };
+//│                   set transformResult = memoizeTransform(lambda³, lambda⁴);
+//│                   return new runtime⁰.MatchSuccess⁰(transformResult, null)
 //│                 else
 //│                   return new runtime⁰.MatchFailure⁰("topmost")
 //│               end
@@ -62,22 +97,18 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher0$ = lambda⁰;
-//│     define lambda1 as fun lambda¹(input1) {
-//│       let value, value1, result3$, output3$, fieldBindings, bindings, tmp, tmp1;
+//│     set matcher0$ = lambda⁵;
+//│     define lambda2 as fun lambda⁶(input1) {
+//│       let value, value1, bindings, tmp;
 //│       match input1
 //│         Lit¹ =>
 //│           set value = input1.value⁰;
-//│           set tmp = matcher3$(value);
-//│           set value1 = { "input": value, "result": tmp };
-//│           set result3$ = value1.result﹖;
-//│           match result3$
+//│           set value1 = matcher3$(value);
+//│           match value1
 //│             MatchSuccess⁰ =>
-//│               set output3$ = result3$.output⁰;
-//│               set bindings = result3$.bindings⁰;
-//│               set fieldBindings = { "a": output3$ };
-//│               set tmp1 = { ...fieldBindings, ...bindings };
-//│               return new runtime⁰.MatchSuccess⁰(input1, tmp1)
+//│               set bindings = value1.bindings⁰;
+//│               set tmp = suspendPatternInput(input1);
+//│               return new runtime⁰.MatchSuccess⁰(tmp, bindings)
 //│             else
 //│               return new runtime⁰.MatchFailure⁰("topmost")
 //│           end
@@ -85,22 +116,18 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher1$ = lambda¹;
-//│     define lambda2 as fun lambda²(input1) {
-//│       let value, value1, result4$, output4$, fieldBindings, bindings, tmp, tmp1;
+//│     set matcher1$ = lambda⁶;
+//│     define lambda3 as fun lambda⁷(input1) {
+//│       let value, value1, bindings, tmp;
 //│       match input1
 //│         Lit¹ =>
 //│           set value = input1.value⁰;
-//│           set tmp = matcher4$(value);
-//│           set value1 = { "input": value, "result": tmp };
-//│           set result4$ = value1.result﹖;
-//│           match result4$
+//│           set value1 = matcher4$(value);
+//│           match value1
 //│             MatchSuccess⁰ =>
-//│               set output4$ = result4$.output⁰;
-//│               set bindings = result4$.bindings⁰;
-//│               set fieldBindings = { "b": output4$ };
-//│               set tmp1 = { ...fieldBindings, ...bindings };
-//│               return new runtime⁰.MatchSuccess⁰(input1, tmp1)
+//│               set bindings = value1.bindings⁰;
+//│               set tmp = suspendPatternInput(input1);
+//│               return new runtime⁰.MatchSuccess⁰(tmp, bindings)
 //│             else
 //│               return new runtime⁰.MatchFailure⁰("topmost")
 //│           end
@@ -108,22 +135,24 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher2$ = lambda²;
-//│     @private
-//│     define lambda4 as fun lambda³(input1) {
-//│       let tmp;
-//│       set tmp = { "a": input1 };
-//│       return new runtime⁰.MatchSuccess⁰(input1, tmp)
+//│     set matcher2$ = lambda⁷;
+//│     define lambda4 as fun lambda⁸(input1) {
+//│       let tmp, tmp1, tmp2;
+//│       set tmp = suspendPatternInput(input1);
+//│       set tmp1 = suspendPatternInput(input1);
+//│       set tmp2 = { "a": tmp1 };
+//│       return new runtime⁰.MatchSuccess⁰(tmp, tmp2)
 //│     };
-//│     set matcher3$ = lambda³;
-//│     @private
-//│     define lambda5 as fun lambda⁴(input1) {
-//│       let tmp;
-//│       set tmp = { "b": input1 };
-//│       return new runtime⁰.MatchSuccess⁰(input1, tmp)
+//│     set matcher3$ = lambda⁸;
+//│     define lambda5 as fun lambda⁹(input1) {
+//│       let tmp, tmp1, tmp2;
+//│       set tmp = suspendPatternInput(input1);
+//│       set tmp1 = suspendPatternInput(input1);
+//│       set tmp2 = { "b": tmp1 };
+//│       return new runtime⁰.MatchSuccess⁰(tmp, tmp2)
 //│     };
-//│     set matcher4$ = lambda⁴;
-//│     define lambda3 as fun lambda⁵(input1) {
+//│     set matcher4$ = lambda⁹;
+//│     define lambda6 as fun lambda¹⁰(input1) {
 //│       match input1
 //│         Lit¹ =>
 //│           return true
@@ -131,20 +160,20 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return false
 //│       end
 //│     };
-//│     set matcher__Lit$ = lambda⁵;
+//│     set matcher__Lit$ = lambda¹⁰;
 //│     set mode = 0;
 //│     set focus = input;
 //│     set stack = null;
 //│     set finalResult = null;
 //│     loop lbl:
-//│       let scrut0, scrut1, redexResult, contractum, frameChild0, frameChild1, frameInert0, frameInert1, frameNode, frameTail, frameHole, unchanged, redexResult1, contractum1, sideOk, unchanged1, redexResult2, contractum2, tmp, tmp1, tmp2, tmp3, tmp4;
+//│       let scrut0, scrut1, redexResult, rewritten, frameChild0, frameChild1, frameInert0, frameInert1, frameNode, frameTail, frameHole, unchanged, redexResult1, rewritten1, sideOk, unchanged1, redexResult2, rewritten2, tmp, tmp1, tmp2, tmp3, tmp4;
 //│       match mode
 //│         0 =>
 //│           set redexResult = matcher0$(focus);
 //│           match redexResult
 //│             MatchSuccess⁰ =>
-//│               set contractum = redexResult.output⁰;
-//│               set focus = contractum;
+//│               set rewritten = redexResult.output⁰();
+//│               set focus = rewritten;
 //│               continue lbl
 //│             else
 //│               match focus
@@ -187,9 +216,9 @@ pattern Steps = @compile (Step as Steps | _)
 //│                   set redexResult2 = matcher0$(tmp1);
 //│                   match redexResult2
 //│                     MatchSuccess⁰ =>
-//│                       set contractum2 = redexResult2.output⁰;
+//│                       set rewritten2 = redexResult2.output⁰();
 //│                       set stack = frameTail;
-//│                       set focus = contractum2;
+//│                       set focus = rewritten2;
 //│                       set mode = 0;
 //│                       continue lbl
 //│                     else
@@ -224,9 +253,9 @@ pattern Steps = @compile (Step as Steps | _)
 //│                   set redexResult1 = matcher0$(tmp3);
 //│                   match redexResult1
 //│                     MatchSuccess⁰ =>
-//│                       set contractum1 = redexResult1.output⁰;
+//│                       set rewritten1 = redexResult1.output⁰();
 //│                       set stack = frameTail;
-//│                       set focus = contractum1;
+//│                       set focus = rewritten1;
 //│                       set mode = 0;
 //│                       continue lbl
 //│                     else
@@ -248,7 +277,10 @@ pattern Steps = @compile (Step as Steps | _)
 //│         else
 //│           end
 //│       end
-//│     set inlinedVal = new runtime⁰.MatchSuccess⁰(finalResult, null);
+//│     define lambda7 as fun lambda¹¹() {
+//│       return finalResult
+//│     };
+//│     set inlinedVal = new runtime⁰.MatchSuccess⁰(lambda¹¹, null);
 //│     match inlinedVal
 //│       MatchSuccess⁰ =>
 //│         set output = inlinedVal.output⁰;
@@ -257,32 +289,65 @@ pattern Steps = @compile (Step as Steps | _)
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix²(input) {
-//│     let output, remaining, unapplyResult, output1, unapplyResult1, outputPair, tmp, tmp1, tmp2;
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     let matched, tmp;
+//│     set matched = Steps¹.this.[matchPattern](input);
+//│     match matched
+//│       MatchSuccess⁰ =>
+//│         set tmp = matched.output⁰();
+//│         return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│       else
+//│         return matched
+//│     end
+//│   }
+//│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
+//│     let remaining, output, input1, unapplyResult, output1, unapplyResult1, outputPair, tmp, lambda1, tmp1, lambda2, tmp2;
 //│     match input
 //│       Str⁰ =>
-//│         set unapplyResult1 = Step⁰.unapplyStringPrefix¹(input);
+//│         set unapplyResult1 = Step⁰.[matchPrefix](input);
 //│         match unapplyResult1
 //│           MatchSuccess⁰ =>
 //│             set outputPair = unapplyResult1.output⁰;
 //│             set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
 //│             set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
-//│             set unapplyResult = Steps¹.unapply¹(output);
+//│             set input1 = output();
+//│             set unapplyResult = Steps¹.[matchPattern](input1);
 //│             match unapplyResult
 //│               MatchSuccess⁰ =>
 //│                 set output1 = unapplyResult.output⁰;
 //│                 set tmp = [output1, remaining];
 //│                 return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│               else
-//│                 set tmp1 = [input, ""];
+//│                 define lambda1 as fun lambda¹²() {
+//│                   return input
+//│                 };
+//│                 set tmp1 = [lambda¹², ""];
 //│                 return new runtime⁰.MatchSuccess⁰(tmp1, null)
 //│             end
 //│           else
-//│             set tmp2 = [input, ""];
+//│             define lambda2 as fun lambda¹³() {
+//│               return input
+//│             };
+//│             set tmp2 = [lambda¹³, ""];
 //│             return new runtime⁰.MatchSuccess⁰(tmp2, null)
 //│         end
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     let matched, output, baseCall, tmp, tmp1, tmp2;
+//│     set matched = Steps¹.this.[matchPrefix](input);
+//│     match matched
+//│       MatchSuccess⁰ =>
+//│         set output = matched.output⁰;
+//│         set baseCall = runtime⁰.Tuple⁰.get⁰(output, 0);
+//│         set tmp = baseCall();
+//│         set tmp1 = runtime⁰.Tuple⁰.get⁰(output, 1);
+//│         set tmp2 = [tmp, tmp1];
+//│         return new runtime⁰.MatchSuccess⁰(tmp2, null)
+//│       else
+//│         return matched
 //│     end
 //│   }
 //│ };

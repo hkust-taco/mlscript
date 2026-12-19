@@ -68,7 +68,7 @@ Detail(3) is NoExtra
 //│ ╟── Value of type 'Entry' does not contain member 'extra'
 //│ ║  l.+1: 	private pattern NoExtra: Entry -> Int = item => item.extra
 //│ ╙──      	                         ^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ = true
 
 :ge
 pattern Single(item): Int -> Entry = (n => Detail(n)) as item

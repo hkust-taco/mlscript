@@ -97,7 +97,7 @@ class PatternTests(unittest.TestCase):
             for side, checkout in sides.items():
                 checkout.measure.side_effect = compile(side)
             with patch.object(bench, "closure", return_value=[]), patch.object(bench, "run_step", side_effect=run_step):
-                metrics = confirm.measure_again({workloads: 0.1, other: 0.1}, {workloads: "us", other: "ms"},
+                metrics = confirm.measure_again([workloads, other], {workloads: (0.1, "us"), other: (0.1, "ms")},
                                                 sides, 4)
         self.assertEqual(metrics, [{"name": other, "unit": "ms", "base": [1] * 4, "head": [2] * 4}])
         for checkout in sides.values():

@@ -25,6 +25,8 @@ DATA_URL = DASHBOARD_URL + "data.js"
 # hkmc2 results is a measure of that variation for each metric.
 THRESHOLD = 0.05
 NOISE_WINDOW = 20
+# The worker schedules rechecks for the same flags that lead the PR comment.
+MAX_FLAGS = 5
 
 
 def informational(name):
@@ -32,6 +34,11 @@ def informational(name):
     RSS depends on garbage collection. The unsuffixed JVM time and allocation series cover
     compilations 4–11, while the same processes are warming up for the 41–50 measurements."""
     return "RSS" in name or re.search(r"(?:^| / )compile / JVM (?:warm|allocated)$", name) is not None
+
+
+def confirmable(name, change):
+    """A recheck needs a nonzero initial change to establish the direction to reproduce."""
+    return bool(change) and not informational(name)
 
 
 def parse_data(text):
@@ -48,8 +55,29 @@ def fetch_data():
         return None
 
 
+def history_at(data, sha):
+    """Restrict both dashboard series to the PR's base. A partial publication is a cache miss."""
+    entries = {}
+    for key in ("Time", "Memory"):
+        series = (data or {}).get("entries", {}).get(key, [])
+        for i in reversed(range(len(series))):
+            if series[i]["commit"]["id"] == sha:
+                entries[key] = series[:i + 1]
+                break
+        else:
+            return None
+    return {"entries": entries}
+
+
+def measured_history(commit, results):
+    """A single comparison point for an unpublished base measured alongside the PR.
+    Unrelated hkmc2 history cannot establish a noise range for this branch."""
+    return {"entries": {key: [{"commit": {**commit, "measured": True}, "benches": results[kind]}]
+                        for key, kind in (("Time", "time"), ("Memory", "memory"))}}
+
+
 def baseline(data):
-    """Time and memory results of the latest hkmc2 commit with both publications, and that commit.
+    """Time and memory results of the latest commit with both measurements, and that commit.
 
     Returns `({}, None)` when there is no such commit."""
     if not data:
@@ -68,7 +96,7 @@ def baseline(data):
 def noise_ranges(data, commit):
     """`{name: (min, max)}` of every metric over the last NOISE_WINDOW hkmc2 commits up to `commit`."""
     ranges = {}
-    if not data or not commit:
+    if not data or not commit or commit.get("measured"):
         return ranges
     for series in data["entries"].values():
         ids = [e["commit"]["id"] for e in series]
@@ -153,19 +181,26 @@ def geomean_changes(results, base):
 
 
 EXCLUSIONS = "RSS and JVM compilations 4–11"
-RULE = (f"Changes over {THRESHOLD:.0%} that also lie outside the range of the last {NOISE_WINDOW} `hkmc2` "
-        f"commits are marked. Change flags and geometric means exclude {EXCLUSIONS}.")
+
+
+def criterion(commit):
+    """State the flagging rule for the available history."""
+    text = f"by more than {THRESHOLD:.0%}"
+    if not commit.get("measured"):
+        text += f" and beyond its range over the last {NOISE_WINDOW} `hkmc2` commits"
+    return text
 
 
 def table(results, base, commit, ranges):
     """A Markdown comparison of every bench of `results` with `base`, the results of `commit`."""
     lines = []
     if commit:
-        lines.append(f"Compared with [`{commit['id'][:8]}`]({commit['url']}), the latest `hkmc2` commit "
-                     f"with time and memory results. Lower is better. {RULE}")
+        lines.append(f"Compared with [`{commit['id'][:8]}`]({commit['url']}). Lower is better. "
+                     f"A metric is marked if it changed {criterion(commit)}. "
+                     f"Change flags and geometric means exclude {EXCLUSIONS}.")
     else:
-        lines.append("No `hkmc2` results are available to compare with.")
-    lines += ["", "| Benchmark | hkmc2 | This run | Change |", "|---|---:|---:|---:|"]
+        lines.append("No baseline results are available for comparison.")
+    lines += ["", "| Benchmark | Baseline | This run | Change |", "|---|---:|---:|---:|"]
     for bench, old, change, flagged in changes(results, base, ranges):
         name, value, unit = bench["name"], bench["value"], bench["unit"]
         if change is not None:

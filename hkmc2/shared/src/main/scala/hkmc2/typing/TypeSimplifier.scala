@@ -123,7 +123,7 @@ private[logicsub] object TypeSimplifier:
     def body(t: InfType): InfType = t match
       case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
       case t: Type => apply(true)(t)
-      case PolyFunType(args, ret, eff) => PolyFunType(args.map(body), body(ret), apply(true)(eff))
+      case f: PolyFunType => f.copy(args = f.args.map(body), ret = body(f.ret), eff = apply(true)(f.eff))
       case p: PolyType => p // Nested quantifiers have their own scope.
 
   private def visitBody(t: InfType, pol: Bool, scan: TypeTraverser): Unit = t match
@@ -131,7 +131,7 @@ private[logicsub] object TypeSimplifier:
       w.domain.types.foreach(scan(pol))
       visitBody(w.value, pol, scan)
     case t: Type => scan(pol)(t)
-    case PolyFunType(args, ret, eff) =>
+    case PolyFunType(args, ret, eff, _) =>
       args.foreach(visitBody(_, !pol, scan))
       visitBody(ret, pol, scan)
       scan(pol)(eff)
@@ -694,7 +694,7 @@ private[logicsub] object TypeSimplifier:
     def nested(t: InfType): Unit = t match
       case w: WhenInhabited[InfType] => nested(w.value)
       case p: PolyType => Protect.visitType(p)
-      case PolyFunType(args, ret, _) =>
+      case PolyFunType(args, ret, _, _) =>
         args.foreach(nested)
         nested(ret)
       case _: Type => ()

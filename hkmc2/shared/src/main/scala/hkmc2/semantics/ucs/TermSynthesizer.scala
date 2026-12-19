@@ -37,6 +37,15 @@ trait TermSynthesizer(using State):
     sel.resolvedTargets = method.term :: Nil
     sel.resolvedMembers = method.member :: Nil
     sel
+  /** Read a value field of a generated matcher record. Function-to-class
+    * conversion needs to distinguish stored functions from methods.
+    */
+  protected final def entry(record: Term, name: Str): Term.NewSel =
+    val id: Ident = Ident(name)
+    val selection = new Term.NewSel(record, id, N)(FlowSymbol.synthSel(name))
+    selection.resolvedTargets = TermSymbol(syntax.RecordField, N, id, N) :: Nil
+    selection
+
   protected final def int(i: Int) = Term.Lit(IntLit(BigInt(i)))
   protected final def str(s: Str) = Term.Lit(StrLit(s))
   protected final def `null` = Term.Lit(UnitLit(true))
@@ -75,6 +84,20 @@ trait TermSynthesizer(using State):
   
   protected final def param = Param.simple
   protected final def paramList(params: Param*) = PlainParamList(params.toList)(N)
+
+  /** A nullary function that evaluates `body` at most once per match, even
+    * when several alternatives or aliases request the same result.
+    */
+  protected final def delayed(body: Term): Term =
+    memoize(thunk(body))
+
+  protected final def memoize(computation: Term): Term =
+    app(State.patternHelpers.memoize.safeRef, tup(fld(computation)), "memoize pattern result")
+
+  /** Suspend a computation that needs no cache, such as reading a matched input. */
+  protected final def thunk(value: Term): Term = Term.erasedLambda(paramList(), value, N)
+
+  protected final def force(value: Term): Term = app(value, tup(), "delayed pattern result")
     
   private lazy val runtimeRef: Term.SimpleRef = Term.SimpleRef(State.runtimeSymbol)(N)
 
@@ -102,11 +125,11 @@ trait TermSynthesizer(using State):
     * the result of `body`. As in any term that this trait builds, the references of `body` carry their
     * targets and its binders their representations. `loc` locates the definition in diagnostics. */
   protected final def methodDefinition(owner: ClassSymbol, name: Str, params: ParamList, body: Term,
-      signature: ErasedFuncSignature, loc: Opt[Loc]): TermDefinition =
+      signature: ErasedFuncSignature, annotations: Ls[Annot], loc: Opt[Loc]): TermDefinition =
     val member = BlockMemberSymbol(name, Nil)
     val symbol = new TermSymbol(syntax.Fun, S(owner), Ident(name), S(signature))
     val definition = TermDefinition(syntax.Fun, member, symbol, params :: Nil, Nil, N, N, S(body),
-      TermDefFlags.empty.copy(isMethod = true), Modulefulness.none, Nil, N)(loc, loc, N)
+      TermDefFlags.empty.copy(isMethod = true), Modulefulness.none, annotations, N)(loc, loc, N)
     member.tsym = S(symbol)
     symbol.defn = S(definition)
     member.complete()
@@ -131,24 +154,7 @@ trait TermSynthesizer(using State):
     new Term.New(parent, Nil, S(symbol -> body))(FlowSymbol.neww(), N).withLoc(loc)
 
   /** Make a term that looks like `runtime.Pattern` with its symbol. */
-  private def patternClass = sel(runtimeRef, State.patternClsSymbol)
-
-  /** The pattern object that matches a whole value with the split `matchWhole` and a prefix of a string
-    * with the split `matchPrefix`: an instance of an anonymous subclass of the `Pattern` class of the
-    * runtime, which implements `unapply` with the former and `unapplyStringPrefix` with the latter. Each
-    * split matches the value that its parameter, `wholeInput` or `prefixInput`, is bound to, and every
-    * leaf of a split is a match result. The object inherits `apply` and `lift` from `Pattern`. `loc` is the
-    * location of the pattern, which locates the diagnostics about its object. */
-  protected final def makePatternObject(wholeInput: VarSymbol, matchWhole: Split,
-      prefixInput: VarSymbol, matchPrefix: Split, loc: Opt[Loc]): Term.New =
-    def matcher(owner: ClassSymbol, name: Str, input: VarSymbol, split: Split): TermDefinition =
-      // A pattern object takes the value to match alone (see `PatternDef.isPatternObject`).
-      val signature = ErasedFuncSignature.patternMatcher(Nil, input.erasedType)
-      methodDefinition(owner, name, PlainParamList(Param.simple(input) :: Nil)(N), Term.SynthIf(split), signature, loc)
-    newSubclass(patternClass, owner =>
-      matcher(owner, State.patternUnapplySymbol.nme, wholeInput, matchWhole) ::
-        matcher(owner, State.patternUnapplyStringPrefixSymbol.nme, prefixInput, matchPrefix) :: Nil,
-      loc)
+  protected final def patternClass = sel(runtimeRef, State.patternClsSymbol)
 
   protected lazy val tupleSlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleSliceSymbol)
   protected lazy val tupleLazySlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleLazySliceSymbol)

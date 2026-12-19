@@ -111,6 +111,36 @@ class DependencyTests(unittest.TestCase):
 
 
 class MeasureAgainTests(unittest.TestCase):
+    def test_only_the_flag_keeps_a_shared_step_running(self):
+        time = "finger-tree-stress / compile / JVM warm (40 warm-ups)"
+        allocation = "finger-tree-stress / compile / JVM allocated (40 warm-ups)"
+        old = {"commit": {"id": "base"}, "benches": [{"name": name, "value": 100} for name in (time, allocation)]}
+        data = {"entries": {"Time": [old], "Memory": [old]}}
+        results = {"time": [{"name": time, "unit": "ms", "value": 95.4}],
+                   "memory": [{"name": allocation, "unit": "MB", "value": 90}]}
+        flags, _, candidates = confirm.recheck_plan(results, data, regressions_only=False, confirmed=set())
+        self.assertEqual(flags, [allocation])
+
+        def run_step(side, results, step, app, n):
+            self.assertIs(step, bench.jvm_warm)
+            self.assertEqual(app, "finger-tree-stress")
+            results.samples[allocation] = [100 if side == "base" else allocated]
+            if run.call_count != missing:
+                results.samples[time] = [100 if side == "base" else elapsed]
+
+        for allocated, elapsed, missing, calls, expected in [
+            (90, 94, None, 8, [allocation, time]),  # A 4.6% initial speedup reaches 6%.
+            (90, 95, None, 8, [allocation]),        # Exactly 5%.
+            (90, 110, None, 8, [allocation]),       # Reversed.
+            (90, 94, 6, 8, [allocation]),           # One missing sample.
+            (100, 94, None, 4, [allocation]),       # Allocation ties after two pairs.
+        ]:
+            with self.subTest(allocated=allocated, elapsed=elapsed, missing=missing), \
+                    patch.object(bench, "run_step", side_effect=run_step) as run:
+                metrics = confirm.measure_again(flags, candidates, {"base": "base", "head": "head"}, 4)
+                self.assertEqual(run.call_count, calls)
+                self.assertEqual([m["name"] for m in metrics], expected)
+
     def test_alternates_the_checkouts_and_runs_only_the_needed_steps(self):
         calls = []
 
@@ -123,7 +153,7 @@ class MeasureAgainTests(unittest.TestCase):
 
         names = ["nofib / compile / JVM warm (40 warm-ups)", "nofib / compile / JVM allocated (40 warm-ups)"]
         with patch.object(bench, "run_step", side_effect=run_step):
-            metrics = confirm.measure_again(dict.fromkeys(names, 0.1), dict.fromkeys(names, "ms"),
+            metrics = confirm.measure_again(names, dict.fromkeys(names, (0.1, "ms")),
                                             {"base": "base", "head": "head"}, 3)
         self.assertEqual(calls, [("base", "jvm_warm", "nofib"), ("head", "jvm_warm", "nofib"),
                                  ("head", "jvm_warm", "nofib"), ("base", "jvm_warm", "nofib"),
@@ -146,16 +176,16 @@ class MeasureAgainTests(unittest.TestCase):
             if n["js_compile"] > 1:
                 results.samples[warm] = [next(warm_times)]
 
-        changes = {cold: -0.10, warm: 0.10}
+        candidates = {cold: (-0.10, "ms"), warm: (0.10, "ms")}
         with patch.object(bench, "run_step", side_effect=run_step):
-            metrics = confirm.measure_again(changes, dict.fromkeys(changes, "ms"),
+            metrics = confirm.measure_again([cold, warm], candidates,
                                             {"base": "base", "head": "head"}, 4)
         order = ["base", "head", "head", "base"]
         self.assertEqual(calls, [(side, n) for n in (4, 1) for side in order])
         by_name = {m["name"]: m for m in metrics}
         self.assertEqual(by_name[warm], {"name": warm, "unit": "ms", "base": [100, 120],
                                          "head": [110, 130], "stopped_early": True})
-        self.assertTrue(compare.remeasured(by_name[cold], changes[cold])[1])
+        self.assertTrue(compare.remeasured(by_name[cold], -0.10)[1])
 
     def test_ties_and_reversed_speedups_stop_even_when_they_share_a_step(self):
         time = "nofib / compile / JVM warm (40 warm-ups)"
@@ -166,7 +196,7 @@ class MeasureAgainTests(unittest.TestCase):
             results.samples[allocation] = [100 if side == "base" else 130]
 
         with patch.object(bench, "run_step", side_effect=run_step) as run:
-            metrics = confirm.measure_again({time: 0.1, allocation: -0.1}, {time: "ms", allocation: "MB"},
+            metrics = confirm.measure_again([time, allocation], {time: (0.1, "ms"), allocation: (-0.1, "MB")},
                                             {"base": "base", "head": "head"}, 4)
         self.assertEqual(run.call_count, 4)
         self.assertEqual(len(metrics), 2)
@@ -184,7 +214,7 @@ class MeasureAgainTests(unittest.TestCase):
                 results.samples[name] = [1 if side == "base" else 2]
 
             with self.subTest(missing=missing), patch.object(bench, "run_step", side_effect=run_step) as run:
-                self.assertEqual(confirm.measure_again({name: 1}, {name: "ms"},
+                self.assertEqual(confirm.measure_again([name], {name: (1, "ms")},
                                                        {"base": "base", "head": "head"}, 4), [])
 
 
@@ -193,6 +223,9 @@ class ConfirmationPlanTests(unittest.TestCase):
         # Exercise the default confirmation command and capture the actual build tasks
         # and processes. A JVM-only worksheet must work without a linked JS bundle.
         commands = []
+        # An eligible warm JS timing must neither trigger linking nor extend a cold-only step.
+        candidates = dict.fromkeys(names, (0.1, "ms"))
+        candidates["parsing / compile / JS warm"] = (0.02, "ms")
 
         def measure(checkout, cmd):
             side = Path(checkout.root).name
@@ -206,8 +239,7 @@ class ConfirmationPlanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("sys.argv", ["confirm", "--base-dir", "baseline", "--results", tmp]), \
                 patch.object(compare, "load_results"), patch.object(compare, "fetch_data"), \
-                patch.object(confirm, "flagged_metrics", return_value=(
-                    dict.fromkeys(names, 0.1), {"id": "a" * 40}, dict.fromkeys(names, "ms"))), \
+                patch.object(confirm, "recheck_plan", return_value=(names, {"id": "a" * 40}, candidates)), \
                 patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
                 patch.object(bench, "closure", return_value=["app.mls"]), \
                 patch.object(bench.Checkout, "java", ["java"]), \
@@ -262,8 +294,9 @@ class FlaggedTests(unittest.TestCase):
                             "Memory": [{"commit": commit, "benches": [{"name": memory, "value": 100}]}]}}
         results = {"time": [{"name": time, "unit": "ms", "value": 80}],
                    "memory": [{"name": memory, "unit": "MB", "value": 120}]}
-        changes, _, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
-        self.assertEqual(changes, {})
+        flags, _, candidates = confirm.recheck_plan(results, data, regressions_only=False, confirmed=set())
+        self.assertEqual(flags, [])
+        self.assertEqual(candidates, {})
         self.assertEqual(compare.geomean_changes(results, {time: 100, memory: 100}),
                          {"time": None, "memory": None})
 
@@ -274,22 +307,72 @@ class FlaggedTests(unittest.TestCase):
         history = [entry("a", 100, 100), entry("b", 100, 120), entry("c", 100, 100)]
         data = {"entries": {"Time": history, "Memory": history}}
         results = {"time": [{"name": "t", "unit": "ms", "value": 110}], "memory": [{"name": "m", "unit": "MB", "value": 115}]}
-        changes, commit, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
-        self.assertEqual((changes, commit["id"]), ({"t": 0.1}, "c"))
+        flags, commit, candidates = confirm.recheck_plan(results, data, regressions_only=False, confirmed=set())
+        self.assertEqual((flags, commit["id"]), (["t"], "c"))
+        self.assertEqual(candidates, {"t": (0.1, "ms"), "m": (0.15, "MB")})
 
     def test_rechecks_only_regressions_before_limiting_the_number_of_metrics(self):
-        known = {str(i) for i in range(confirm.MAX_METRICS)}
+        known = {str(i) for i in range(compare.MAX_FLAGS)}
         names = [*known, "speedup", "new"]
         old = {"commit": {"id": "base"}, "benches": [{"name": k, "value": 100} for k in names]}
         data = {"entries": {"Time": [old], "Memory": [old]}}
         results = {"time": [{"name": k, "unit": "ms", "value": {"speedup": 50, "new": 110}.get(k, 120)}
                             for k in names], "memory": []}
-        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True, confirmed=known)
-        self.assertEqual(flags, {"new": 0.1})
-        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=True, confirmed=set())
+        flags, _, candidates = confirm.recheck_plan(results, data, regressions_only=True, confirmed=known)
+        self.assertEqual(flags, ["new"])
+        self.assertEqual(candidates, {"new": (0.1, "ms")})
+        flags, _, _ = confirm.recheck_plan(results, data, regressions_only=True, confirmed=set())
         self.assertEqual(set(flags), known)
-        flags, _, _ = confirm.flagged_metrics(results, data, regressions_only=False, confirmed=set())
+        flags, _, _ = confirm.recheck_plan(results, data, regressions_only=False, confirmed=set())
         self.assertIn("speedup", flags)
+
+
+class PRBaselineTests(unittest.TestCase):
+    SHA = "a" * 40
+    TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
+    MEMORY = {"name": "nofib / compile / JS retained heap", "unit": "MB", "value": 344}
+
+    def test_unavailable_baseline_preserves_the_tested_commit_for_the_warning(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(confirm, "build_base", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                confirm.pr_baseline(None, self.SHA, "base", tmp)
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
+
+    def test_pins_published_base_even_without_flags(self):
+        results = {"time": [self.TIME], "memory": [self.MEMORY]}
+        base, latest = {"id": self.SHA}, {"id": "b" * 40}
+        data = {"entries": {"Time": [{"commit": base, "benches": results["time"]},
+                                     {"commit": latest, "benches": [dict(self.TIME, value=38)]}],
+                            "Memory": [{"commit": c, "benches": results["memory"]} for c in (base, latest)]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build:
+            confirm.main()
+            build.assert_not_called()
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
+            self.assertFalse(Path(tmp, "confirm.json").exists())
+
+    def test_partial_base_is_measured_once_and_reused_for_confirmation(self):
+        results = {"time": [dict(self.TIME, value=60)], "memory": [self.MEMORY]}
+        partial = {"commit": {"id": self.SHA}, "benches": results["time"]}
+        data = {"entries": {"Time": [partial], "Memory": []}}
+        measured = bench.Results()
+        measured.time, measured.memory = [self.TIME], [self.MEMORY]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA, "--base-dir", "base"]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build, \
+                patch.object(bench, "measure", return_value=measured) as measure, \
+                patch.object(confirm, "measure_again", return_value=[]) as recheck:
+            confirm.main()
+            build.assert_called_once_with(self.SHA, "base", scala_js=True)
+            measure.assert_called_once_with(build.return_value, bench.iterations(False))
+            self.assertEqual(recheck.call_args.args[0], [self.TIME["name"]])
+            self.assertIs(recheck.call_args.args[2]["base"], build.return_value)
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()),
+                             {"sha": self.SHA, "results": {"time": measured.time, "memory": measured.memory}})
+            self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], self.SHA)
 
 
 class PushRecheckTests(unittest.TestCase):

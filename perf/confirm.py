@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Measures flagged metrics again, alternating with the published hkmc2 baseline.
+"""Measures flagged metrics again, alternating with the comparison baseline.
 
-    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4] [--regressions-only]
+    python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
+        [--pr-base <sha> | --regressions-only]
 
-Compares the results that bench.py wrote in <results> with the latest hkmc2 results on the
-dashboard, with the rule of compare.py. If some metrics are flagged, it checks out the baseline
-commit in a Git worktree at <base-dir>, builds it, and measures those metrics again on both
-checkouts, in alternating order (base, head, then head, base, ...), with this checkout's harness.
+With --pr-base, use the exact base of the tested merge, measuring it if the dashboard lacks
+either series. Otherwise use the latest complete hkmc2 results. The worker builds the baseline
+in a Git worktree at <base-dir> if needed. It repeats the measurements flagged by compare.py
+on both checkouts in alternating order (base, head, then head, base, ...) with this harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
 With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
 and memory increases, except the metrics named by the PR_CONFIRMATIONS environment variable (a
@@ -14,15 +15,15 @@ JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's 
 confirmed. It fails if no baseline is published, and does nothing if the baseline is the
 checked-out commit itself; `perf/report_main.py --results` then reports the reproduced regressions.
 
-The baseline was measured on another day, possibly in a different state of the machine (thermal
-state, background activity, OS updates). Measuring both sides in the same job, interleaved, cancels
-most of that drift, so a change that this does not reproduce is noise.
+Interleaving both sides in the same job reduces the effects of drift in machine conditions
+between measurements, especially when the dashboard baseline comes from a different day.
 """
 
 import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess
@@ -34,8 +35,6 @@ import patterns
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
-# The PR comment lists at most this many flagged metrics, so only those are measured again.
-MAX_METRICS = 5
 # An even number of pairs balances which revision runs first.
 PAIRS = 4
 
@@ -102,15 +101,49 @@ def install_base_dependencies(directory):
     subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
-def flagged_metrics(results, data, *, regressions_only, confirmed):
-    """Select up to MAX_METRICS changes, excluding regressions already reported on the PR
-    before ranking the remaining changes. Return their signed changes, baseline and units."""
+def build_base(sha, directory, *, scala_js):
+    """Prepare the baseline checkout for measurements with the current harness."""
+    checkout_base(sha, directory)
+    install_base_dependencies(directory)
+    bench.build(directory, scala_js=scala_js)
+    return bench.Checkout(directory)
+
+
+def pr_baseline(data, sha, directory, results_dir):
+    """Pin the tested base for publication even when no metrics warrant a recheck.
+    Return its comparison history and any checkout already built for this run."""
+    history = compare.history_at(data, sha)
+    checkout = None
+    record = {"sha": sha}
+    # The publisher can detect a changed target even if measuring the base fails.
+    path = Path(results_dir, "pr-base.json")
+    path.write_text(json.dumps(record))
+    if history is None:
+        bench.log(f"No complete dashboard results for PR base {sha[:8]}. Measuring it here.")
+        checkout = build_base(sha, directory, scala_js=True)
+        measured = bench.measure(checkout, bench.iterations(False))
+        record["results"] = {"time": measured.time, "memory": measured.memory}
+        path.write_text(json.dumps(record))
+        history = compare.measured_history({"id": sha}, record["results"])
+    return history, checkout
+
+
+def recheck_plan(results, data, *, regressions_only, confirmed):
+    """Return the flags that schedule work, the baseline commit and the signed changes
+    and units of all metrics eligible for confirmation, including those measured incidentally."""
     base, commit = compare.baseline(data)
     ranges = compare.noise_ranges(data, commit)
-    candidates = (c for c in compare.changes(results, base, ranges)
-                  if c[3] and (not regressions_only or c[2] > 0) and c[0]["name"] not in confirmed)
-    big = sorted(candidates, key=lambda c: -abs(c[2]))
-    return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
+    candidates = {}
+    flags = []
+    for metric, _, change, flagged in compare.changes(results, base, ranges):
+        name = metric["name"]
+        if not compare.confirmable(name, change) or name in confirmed or (regressions_only and change < 0):
+            continue
+        candidates[name] = (change, metric["unit"])
+        if flagged:
+            flags.append(name)
+    flags.sort(key=lambda name: -abs(candidates[name][0]))
+    return flags[:compare.MAX_FLAGS], commit, candidates
 
 
 def iterations():
@@ -170,9 +203,14 @@ def alternating_runs(plan, checkouts, pairs):
             yield side, results
 
 
-def measure_again(changes, units, checkouts, rounds):
-    """Collect round medians for each flag. Omit failed measurements and mark early stops."""
-    pending = {name: {"name": name, "unit": units[name], "base": [], "head": []} for name in changes}
+def measure_again(flags, candidates, checkouts, rounds):
+    """Collect round medians for the selected flags and any other changes they confirm.
+    Only the selected flags can start a step or keep it running after the first two pairs."""
+    def entry(name):
+        return {"name": name, "unit": candidates[name][1], "base": [], "head": []}
+
+    pending = {name: entry(name) for name in flags}
+    incidental = {}
     stopped = []
     for pairs in (range(min(2, rounds)), range(2, rounds)):
         if not pairs or not pending:
@@ -180,19 +218,29 @@ def measure_again(changes, units, checkouts, rounds):
         # Several flags can share a step. If only a cold JS flag remains
         # after the first two pairs, the next pairs can skip warm compilations.
         for side, results in alternating_runs(selected_steps(pending), checkouts, pairs):
-            for name, metric in pending.items():
-                if name in results.samples:
-                    metric[side].append(statistics.median(results.samples[name]))
+            for name, values in results.samples.items():
+                if name in pending:
+                    metric = pending[name]
+                elif name in candidates and name not in flags:
+                    if name not in incidental:
+                        incidental[name] = entry(name)
+                    metric = incidental[name]
+                else:
+                    continue
+                metric[side].append(statistics.median(values))
 
         # Later pairs can move the median across 5%, but can never undo
         # a tie or a crossing between the two sets of round medians.
         for name, metric in list(pending.items()):
             if len(metric["base"]) != pairs.stop or len(metric["head"]) != pairs.stop:
                 del pending[name]
-            elif pairs.stop < rounds and not compare.separated(metric, changes[name]):
+            elif pairs.stop < rounds and not compare.separated(metric, candidates[name][0]):
                 metric["stopped_early"] = True
                 stopped.append(pending.pop(name))
-    return stopped + list(pending.values())
+    # A shared step can stop or drop some measurements midway through the run.
+    extra = [m for name, m in incidental.items() if len(m["base"]) == len(m["head"]) == rounds
+             and compare.remeasured(m, candidates[name][0])[1]]
+    return stopped + list(pending.values()) + extra
 
 
 def main():
@@ -200,41 +248,48 @@ def main():
     ap.add_argument("--results", required=True)
     ap.add_argument("--base-dir", default=os.path.join(os.path.dirname(bench.ROOT), "perf-base"))
     ap.add_argument("--rounds", type=int, default=PAIRS)
-    ap.add_argument("--regressions-only", action="store_true",
-                    help="On hkmc2 pushes, spend the recheck budget only on regressions.")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--regressions-only", action="store_true",
+                      help="On hkmc2 pushes, spend the recheck budget only on regressions.")
+    mode.add_argument("--pr-base", help="Full base SHA from the pull request event.")
     args = ap.parse_args()
     if not 1 <= args.rounds <= 100:
         ap.error("--rounds must be between 1 and 100")
+    if args.pr_base is not None and not re.fullmatch("[0-9a-f]{40}", args.pr_base):
+        ap.error("--pr-base must be a full commit SHA")
 
     results = compare.load_results(args.results)
     confirmed = set(json.loads(os.environ.get("PR_CONFIRMATIONS") or "[]")) if args.regressions_only else set()
     if confirmed:
         bench.log("Already confirmed on the PR: " + ", ".join(sorted(confirmed)))
-    changes, commit, units = flagged_metrics(results, compare.fetch_data(),
+    data = compare.fetch_data()
+    baseline = None
+    if args.pr_base:
+        data, baseline = pr_baseline(data, args.pr_base, args.base_dir, args.results)
+    flags, commit, candidates = recheck_plan(results, data,
                                             regressions_only=args.regressions_only, confirmed=confirmed)
     if args.regressions_only and not commit:
         raise SystemExit("No published baseline available for the hkmc2 regression check.")
     if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():
         bench.log("The dashboard already includes this commit.")
         return
-    if not changes:
+    if not flags:
         bench.log("No metric is flagged; nothing to measure again.")
         return
-    bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(changes)}")
+    bench.log(f"Measuring again, alternating with {commit['id'][:8]}: {', '.join(flags)}")
 
-    checkout_base(commit["id"], args.base_dir)
-    install_base_dependencies(args.base_dir)
-    # The run step uses JavaScript emitted by the JVM compiler. Only steps that
-    # load the Scala.js compiler under Node need its linked bundle.
-    scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
-                   for step, _, _ in selected_steps(changes))
-    bench.build(args.base_dir, scala_js=scala_js)
-    checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
-    metrics = measure_again(changes, units, checkouts, args.rounds)
+    if baseline is None:
+        # The run step uses JavaScript emitted by the JVM compiler. Only steps that
+        # load the Scala.js compiler under Node need its linked bundle.
+        scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
+                       for step, _, _ in selected_steps(flags))
+        baseline = build_base(commit["id"], args.base_dir, scala_js=scala_js)
+    checkouts = {"base": baseline, "head": bench.Checkout()}
+    metrics = measure_again(flags, candidates, checkouts, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
     for m in metrics:
-        change, confirmed = compare.remeasured(m, changes[m["name"]])
+        change, confirmed = compare.remeasured(m, candidates[m["name"]][0])
         bench.log(f"  {m['name']}: {change:+.1%} after {len(m['base'])} pairs "
                   f"({'reproduced' if confirmed else 'not reproduced'})")
 

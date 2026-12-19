@@ -17,6 +17,21 @@ pattern Parse = Sum as Parse | _
 if [1, "+", "(", "x", ")"] is Parse([_, _, n]) then n
 //│ = 1
 
+// Even and Odd each prepend a Link to the other's result. Joining the
+// elements of the recursive spreads keeps both classes for the last field,
+// so the selection has a known shape and dispatches on the runtime value.
+class Link { fun depth = 1 }
+class End { fun depth = 0 }
+pattern Even =
+  | [] => [new End]
+  | [_, ..Odd as tail] => [new Link, ..tail]
+pattern Odd =
+  | [_, ..Even as tail] => [new Link, ..tail]
+
+:expect 0
+if [0, 0, 0, 0] is Even([_, _, _, _, last]) then last.depth
+//│ = 0
+
 // Both calls to Wrap reach the same internal use of Prefix. Neither
 // pattern calls back into the other, so the second field is a Header.
 :expect 0
@@ -28,6 +43,68 @@ private pattern Wrap = [..Prefix as result] => [..result]
 private pattern Twice = Wrap >> Wrap
 if [Item(5)] is Twice as xs then xs.1.number
 //│ = 0
+
+// Each pattern of the cycle prepends its own class, and the input has four
+// elements, so the second field of the result comes from Second. The fourth
+// step calls First again. Joining the elements of that recursive spread
+// offers the classes of all three patterns for every field after the first.
+#lang(strictResolution: true)
+class One { fun rank = 1 }
+class Two { fun rank = 2 }
+class Three { fun rank = 3 }
+private pattern First =
+  | [] => []
+  | [_, ..Second as tail] => [new One, ..tail]
+private pattern Second =
+  | [] => []
+  | [_, ..Third as tail] => [new Two, ..tail]
+private pattern Third =
+  | [] => []
+  | [_, ..First as tail] => [new Three, ..tail]
+
+:!js
+:e
+#lang(strictResolution: true)
+if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+2: 	if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
+//│ ║        	                                                 ^^^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'One'
+//│ ║  l.XX: 	class One { fun rank = 1 }
+//│ ║        	                ^^^^
+//│ ╟── target: function 'rank' in class 'Three'
+//│ ║  l.XX: 	class Three { fun rank = 3 }
+//│ ║        	                  ^^^^
+//│ ╟── target: function 'rank' in class 'Two'
+//│ ║  l.XX: 	class Two { fun rank = 2 }
+//│ ╙──      	                ^^^^
+
+// Giving the second position its known interface disambiguates the read.
+:js
+:expect 2
+#lang(strictResolution: true)
+if [0, 0, 0, 0] is First([_, second, _, _]) then {
+  val two: Two = second
+  two.rank
+}
+//│ = 2
+
+// Each operator level can forward its successor's result unchanged.
+// After Level1 forwards Level2, Level0 can spread a tuple made in Level2
+// even though no direct call connects them.
+pattern Level0 =
+  | ["op0", ..Level1 as rest] => ["op0", ..rest]
+  | Level1
+pattern Level1 =
+  | ["op1", ..Level2 as rest] => ["op1", ..rest]
+  | Level2
+pattern Level2 =
+  | [] => []
+  | ["(", ..Level0 as rest] => ["(", ..rest]
+
+:expect ["op0", "(", "op1"]
+if ["op0", "(", "op1"] is Level0([x, y, z]) then [x, y, z]
+//│ = ["op0", "(", "op1"]
 
 // The path from Sum through Bracket and Group back to Sum has three
 // distinct sites. An importer also needs the exporting unit's call graph.

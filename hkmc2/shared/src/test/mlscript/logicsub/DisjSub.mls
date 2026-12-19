@@ -1,13 +1,13 @@
 :.
 
-declare fun (&&): (Bool, Bool) -> Bool
+// Here x + 1 must constrain x to Int before idIB selects an overload.
 declare fun (+): (Int, Int) -> Int
 
 
 
 fun andt(x) = x && true
 fun k(f: Nothing -> Bool) = 1
-fun ap(f) = x => f(x)
+private fun ap(f) = x => f(x)
 //│ Signature of andt: (Bool) -> Bool
 //│ Signature of k: ((⊥) -> Bool) -> 1
 //│ Signature of ap: ['x, 'app, 'eff] -> (('x) ->{'eff} 'app) -> ('x) ->{'eff} 'app
@@ -57,7 +57,7 @@ x =>
   idIB(idIB(x))
 //│ Type: (Bool) -> Bool
 
-fun ap1(f)=f(1)
+private fun ap1(f)=f(1)
 ap1(idIB)
 //│ Signature of ap1: ['app, 'eff] -> ((1) ->{'eff} 'app) ->{'eff} 'app
 //│ Type: Int
@@ -160,17 +160,15 @@ fun foo(x) = if x is
 //│ Type: ‹error›
 
 :fixme
-fun k(f) =
+private fun k(f) =
   a: f(0)
   b: f(true)
-k
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+2: 	  a: f(0)
 //│ ║        	  ^^^^^^^
 //│ ║  l.+3: 	  b: f(true)
 //│ ╙──      	^^^^^^^^^^^^
 //│ Signature of k: (⊤) -> ‹error›
-//│ Type: (⊤) -> ‹error›
 
 :fixme
 k(idIB) as {a: Int, b: Bool}
@@ -180,17 +178,15 @@ k(idIB) as {a: Int, b: Bool}
 //│ Type: ‹error›
 
 :fixme
-fun k(f) = (x, y) =>
+private fun k(f) = (x, y) =>
   a: f(x)
   b: f(y)
-k
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
 //│ ║  l.+2: 	  a: f(x)
 //│ ║        	  ^^^^^^^
 //│ ║  l.+3: 	  b: f(y)
 //│ ╙──      	^^^^^^^^^
 //│ Signature of k: (⊤) -> (⊤, ⊤) -> ‹error›
-//│ Type: (⊤) -> (⊤, ⊤) -> ‹error›
 
 :fixme
 k(idIB)(true, 1) as {a: Bool, b: Int}
@@ -224,8 +220,8 @@ fun cons(x, y) = new Ls((n, r) => r(x, y))
 
 fun map: [A, B, E] -> Ls[out A] -> (A -> B) -> Ls[out B]
 
-fun map: [A, B, E] -> Ls[A] -> (A -> B) -> Ls[B]
-fun map = x => f => x.Ls#prim(() => nil(), (a, b) => cons(f(a), map(b)(f)))
+fun map: [A, B, E] -> Ls[A] -> ((A -> B) -> Ls[B])
+fun map(x) = f => x.Ls#prim(() => nil(), (a, b) => cons(f(a), map(b)(f)))
 
 // fun map = x => f => new Ls((n, r) => x.Ls#prim(n, (a, b) => r(f(a), map(b)(f))))
 
@@ -309,7 +305,7 @@ x => k(x, x)
 //│   'x <: Int | Bool
 
 // Recursive functions and higher-rank ascription from the BbML worksheets.
-fun f(x) = f(x.a)
+fun f(x) = f(x.'a)
 //│ Signature of f: ['x, 'tmp] -> ('x) -> ⊥
 //│ Where:
 //│   'x <: Object & {a: 'tmp}
@@ -317,12 +313,12 @@ fun f(x) = f(x.a)
 
 // A caller can choose an A whose values cannot be applied to themselves.
 :e
-f => (let g = x => f(x(x)) in g) as [A] -> A -> A
+private fun selfApply(f) = (let g = x => f(x(x)) in g) as [A] -> A -> A
 //│ ╔══[COMPILATION ERROR] Type error in block with expected type (A) -> A
-//│ ║  l.+1: 	f => (let g = x => f(x(x)) in g) as [A] -> A -> A
-//│ ║        	              ^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	private fun selfApply(f) = (let g = x => f(x(x)) in g) as [A] -> A -> A
+//│ ║        	                                    ^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x) ->{'eff | 'eff1} 'app  <:  (A) -> A
 //│ ╟── because: cannot constrain  Array & {0: A}  <:  Array & {0: 'x}
 //│ ╟── because: cannot constrain  A  <:  'x
 //│ ╙── because: cannot constrain  A  <:  ('x) ->{'eff} 'app1
-//│ Type: ((⊥) -> ⊥) -> [outer, 'A1] -> ('A1) -> 'A1
+//│ Signature of selfApply: ((⊥) -> ⊥) -> [outer, 'A1] -> ('A1) -> 'A1

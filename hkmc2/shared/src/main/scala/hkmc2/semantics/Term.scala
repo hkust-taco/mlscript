@@ -11,7 +11,7 @@ import hkmc2.document.*
 import hkmc2.document.Document.*
 
 import Elaborator.State
-import hkmc2.typing.Type
+import legacy.Type
 import hkmc2.semantics.Elaborator.{Ctx, ctx}
 import hkmc2.Message.MessageContext
 import hkmc2.codegen.{ErasedValueType, Erasure, HasDelayedErasedType}
@@ -531,11 +531,13 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     case app: TyApp => app.lhs.resolvedSymImpl
     case _ => N
   
-  /** The type named by a reference in a completed class header. Ancestor
-    * queries can outlive the erasure pass for the declaring block. Use
-    * the same completion check as an imported signature. */
-  private[hkmc2] def completedTypeSymbol: Opt[TypeSymbol] =
-    symbol.flatMap(_.asTpe).orElse(legacyResolvedSym.flatMap(_.asTpe))
+  /** The type selected by a completed reference. Ancestor queries can
+    * outlive the erasure pass for the block that declared the class. */
+  private[hkmc2] def completedTypeSymbol: Opt[TypeSymbol] = classHead match
+    case ref: NewResolvable =>
+      assert(ref.originalData.completed, "Type lookup before resolution completed")
+      ref.resolvedSymImpl.flatMap(_.asTpe)
+    case _ => N
 
   /** The old resolver may inspect its own expansions while resolving legacy terms,
     * and completed references in imported new-resolution signatures. Never observe

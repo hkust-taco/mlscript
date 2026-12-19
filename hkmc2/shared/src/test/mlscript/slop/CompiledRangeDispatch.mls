@@ -131,28 +131,44 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│ classify = function classify(x) {
 //│   let patternOutput, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
 //│   if (x === 2) {
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class("low", null));
+//│     let lambda;
+//│     lambda = (undefined, function () {
+//│       return "low"
+//│     });
+//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
 //│     patternOutput = inlinedVal.output;
-//│     return patternOutput /* as! Str */
+//│     return runtime.safeCall(patternOutput()) /* as! Str */
 //│   } else if (x === 7) {
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class("seven", null));
+//│     let lambda;
+//│     lambda = (undefined, function () {
+//│       return "seven"
+//│     });
+//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
 //│     patternOutput = inlinedVal.output;
-//│     return patternOutput /* as! Str */
+//│     return runtime.safeCall(patternOutput()) /* as! Str */
 //│   } else if (globalThis.Number.isInteger(x)) {
+//│     let lambda;
+//│     lambda = (undefined, function () {
+//│       return "low"
+//│     });
 //│     isGreaterThanLower1 = 1 <= x;
 //│     σ$x: {
+//│       let lambda1;
 //│       if (isGreaterThanLower1 === true) {
 //│         isLessThanUpper1 = x < 4;
 //│         if (isLessThanUpper1 === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class("low", null));
+//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
 //│           break σ$x
 //│         }
 //│       }
+//│       lambda1 = (undefined, function () {
+//│         return "high"
+//│       });
 //│       isGreaterThanLower = 5 <= x;
 //│       if (isGreaterThanLower === true) {
 //│         isLessThanUpper = x <= 9;
 //│         if (isLessThanUpper === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class("high", null));
+//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda1, null));
 //│         } else {
 //│           tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
 //│         }
@@ -162,7 +178,7 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│     }
 //│     if (tmp27 instanceof runtime.MatchSuccess.class) {
 //│       patternOutput = tmp27.output;
-//│       return patternOutput /* as! Str */
+//│       return runtime.safeCall(patternOutput()) /* as! Str */
 //│     }
 //│     return "other";
 //│   }

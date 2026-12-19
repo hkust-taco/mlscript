@@ -32,13 +32,34 @@ function render(base) {
 test('PR comparisons use the recorded baseline even outside the visible history', () => {
   const {meta, summary} = render('complete');
   assert.match(meta.innerHTML, /compared with hkmc2 at <a href="\/complete">/);
+  assert.doesNotMatch(meta.innerHTML, /The PR base changed/);
   assert.match(summary.innerHTML, /latency<\/a><\/td><td>10\.0 ms<\/td><td>15\.0 ms<\/td><td class="worse">\+50\.0%/);
+});
+
+test('A change of target at publication leaves comparisons on the tested base', () => {
+  const baseChange = {tested: 'aaaaaaaa', ref: 'stack/<next>', tip: 'bbbbbbbb'};
+  const {meta, summary} = renderData({pr: {base: baseChange.tested, baseChange}, entries: {Time: [
+    entry(baseChange.tested, 1, 'latency', 10, 'ms'),
+    {...entry('feature', 2, 'latency', 11, 'ms'), pr: true},
+  ]}});
+  assert.match(meta.innerHTML, /The PR base changed.*aaaaaaaa.*stack\/&lt;next&gt;.*bbbbbbbb/);
+  assert.match(summary.innerHTML, /\+10\.0%/);
 });
 
 test('PR pages with no recorded baseline omit comparisons with hkmc2', () => {
   const {meta, summary} = render(null);
-  assert.match(meta.innerHTML, /no hkmc2 results to compare with/);
+  assert.match(meta.innerHTML, /no measurements for the tested PR base/);
   assert.doesNotMatch(summary.innerHTML, /vs hkmc2/);
+});
+
+test('A locally measured base is labeled separately from hkmc2', () => {
+  const base = entry('stack', 1, 'latency', 10, 'ms');
+  base.commit.measured = true;
+  const head = {...entry('feature', 2, 'latency', 11, 'ms'), pr: true};
+  const {meta, summary} = renderData({pr: {base: 'stack', noiseRanges: {}}, entries: {Time: [base, head]}});
+  assert.match(meta.innerHTML, /compared with PR base at <a href="\/stack">/);
+  assert.match(summary.innerHTML, /\+10\.0%<\/span> vs PR base/);
+  assert.doesNotMatch(summary.innerHTML, /hkmc2/);
 });
 
 test('A PR keeps the noise range from before its archived chart history', () => {

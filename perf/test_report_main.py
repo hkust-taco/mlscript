@@ -40,14 +40,20 @@ def pull(author):
 
 def pr_comment(sha, confirmation):
     commit = {"id": sha, "url": f"https://github.com/{REPO}/pull/693/commits/{sha}"}
-    values = {"parsing / run / JS": 120, "speedup": 80, "noise": 110, "unchecked": 110}
+    values = {"parsing / run / JS": 120, "speedup": 80, "noise": 110, "unchecked": 110, "incidental": 102}
     results = {"time": [{"name": k, "unit": "ms", "value": v} for k, v in values.items()], "memory": []}
     body = pr_page.comment(results, dict.fromkeys(values, 100), {"id": BASE, "url": "base"}, {},
-                           confirmation, commit, "page", "run")
+                           confirmation, commit, "page", "run", "")
     return {"body": body, "user": {"login": "github-actions[bot]"}}
 
 
 class MainReportTests(unittest.TestCase):
+    def test_incidental_slowdown_is_reported_once(self):
+        report = result()
+        report["metrics"].append({"name": "incidental", "unit": "ms", "base": [100] * 4, "head": [107] * 4})
+        with patch.object(pr_page, "api", side_effect=[[pull("a")], [pr_comment(PR_HEAD, report)]]):
+            self.assertEqual(report_main.pr_confirmations(REPO, HEAD), {"parsing / run / JS", "incidental"})
+
     def test_only_confirmed_slowdowns_on_the_final_pr_commit_count(self):
         report = result()
         report["metrics"] += [

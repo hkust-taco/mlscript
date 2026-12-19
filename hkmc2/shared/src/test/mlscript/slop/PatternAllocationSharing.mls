@@ -29,6 +29,15 @@ if Box(1) is Twice as [Box(a), Box(b)] then observe(a, b)
 if Box(1) is @compile Twice as [Box(a), Box(b)] then observe(a, b)
 //│ = [42, 42]
 
+// A transformation that reads a binding must also share its allocation
+// when both conjuncts consume the same field result.
+pattern AllocatePair = x => [x, Cell()]
+pattern TwiceWithInput = Box(AllocatePair) & Box(AllocatePair)
+
+:expect [1, 1, [42, 42]]
+if Box(1) is @compile TwiceWithInput as [Box([x, a]), Box([y, b])] then [x, y, observe(a, b)]
+//│ = [1, 1, [42, 42]]
+
 // Two separately written transformations each allocate a cell.
 :expect [42, 0]
 if Box(1) is @compile Separate as [Box(a), Box(b)] then observe(a, b)

@@ -5,11 +5,22 @@ self-hosted macOS runner, on every push to `hkmc2` and on PRs. Results of `hkmc2
 https://hkust-taco.github.io/mlscript-perf/dev/bench/.
 
 After each run on a PR, the `Performance of PRs` workflow (`.github/workflows/perf-pr.yml`) publishes
-a dashboard of the run at `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/<commit>/`, which shows
-the latest `hkmc2` history followed by the PR's measured commits, and posts a new comment on the PR
-that summarizes the changes from the latest `hkmc2` results and links that page.
+a dashboard of the run at `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/<commit>/` and posts
+a comment summarizing the changes from the base of the merge that GitHub tested.
 `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/` shows every measured commit of the PR.
 These pages are kept after the PR is closed, as a record of how its commits performed.
+
+The worker records the pull request event's base SHA in `pr-base.json`. The PR can change
+targets or `hkmc2` can advance while the job runs. If both dashboard series include that SHA,
+the worker and publisher use the history through that commit. For an unpublished base, such
+as another branch in a stack, the worker runs the suite once on that checkout with the same
+harness and sampling plan, saves the measurements in `pr-base.json`, and reuses the build
+for rechecks. If the publisher cannot recover the tested baseline, it publishes the PR's
+measurements without attributing any changes to the PR.
+
+If the target branch points to a different commit when the publisher writes the report,
+the PR comment, job summary and dashboard flag the difference and show both commits.
+The comparison and any rechecks remain tied to the tested base.
 
 Pushes to `hkmc2` check for regressions even if the PR had no performance run.
 Before selecting up to five regressions to recheck, the worker skips metrics the
@@ -55,6 +66,10 @@ For each application:
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
 | `... peak RSS` | Peak resident memory of the process (median when several processes run) |
 | `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
+
+For JS retained heap, Node runs GC before and after an event-loop turn at each sampling
+point. The warm-up context can survive several collections in a single turn. Subtracting
+that heap from the heap with the measured context alive can hide nearly the entire context.
 
 And a worksheet session, which is what a live environment such as Recho keeps in memory:
 the Prelude, `Runtime`, `Predef` and a few standard modules, loaded in one compiler context by
@@ -171,17 +186,25 @@ app alternates between about 219 MB and 313 MB. RSS metrics are therefore shown 
 and are left out of the geometric means. The allocated and retained heap metrics track the memory
 use of the compiler without that noise.
 
-The PR comments and the dashboards flag a change of a metric only if it is larger than 5% relative
+For published baselines the PR comments and dashboards flag a change only if it is larger than 5% relative
 to the baseline *and* the new value lies outside the range of that metric over the last 20 `hkmc2`
 commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
-when it leaves that range (see `compare.significant`).
+when it leaves that range (see `compare.significant`). For a base measured in the same job,
+the worker uses the 5% threshold alone to select rechecks. The same confirmation rules apply.
 
-When a PR's run flags some metrics, `perf/confirm.py` checks out the `hkmc2` baseline in a worktree
+When a PR's run flags some metrics, `perf/confirm.py` uses the tested base in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
-builds it, and repeats only the steps behind the five largest flags. Each pair measures
+and repeats only the steps behind the five largest flags. Each pair measures
 both revisions, reversing their order in the next pair to reduce the effect of drift.
 Confirmation requires four pairs, a difference of more than 5% between the medians, and
 every head sample strictly beyond every base sample in the original direction.
+
+The same steps can confirm additional changes. For example, rechecking JVM allocation
+also measures compilation time. The PR comment lists a timing change separately if all
+four pairs confirm it, even when the initial difference was below 5% or within the recent
+range. Only the selected flags determine which steps run and how long they continue.
+The same rule applies to regression checks on `hkmc2`, which exclude speedups and
+regressions already confirmed on the PR.
 
 After two pairs (base, head, head, base), a tie or overlap between the two sets of samples
 already rules out confirmation, as does separation in the opposite direction. The worker
@@ -194,7 +217,7 @@ warm step. For a cold-only JS compilation check, each of the three Node processe
 after its first compilation. If the application also needs warm JS timings, those same
 processes run all four compilations. The worker checks which measurements each application
 needs again after the first two pairs. Worksheet measurements run separately by platform.
-The baseline build skips Scala.js linking unless a selected step loads the Scala.js compiler.
+For a published baseline, the build skips Scala.js linking unless a selected step loads the Scala.js compiler.
 
 ## Running it locally
 
@@ -262,8 +285,8 @@ github-action-benchmark maintains next to it, and shows a summary of the latest 
 chart per metric with both sample applications. The y axes start at 0, so that changes appear in
 proportion to the values; the *Zoomed* toggle fits them to the range of the values instead. Each run on `hkmc2` copies it to
 `dev/bench/index.html` on the `gh-pages` branch of `mlscript-perf`. The pages of PRs use the same
-file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The page and
-comment compare against the latest `hkmc2` commit with both time and memory results. A change
+file, as it is on `hkmc2`, with the PR's commits drawn dashed on a shaded band. The charts start
+with the history through the tested base or the single base point measured in the job. A change
 to the page shows on the pages of PRs once it is merged.
 
 To try a change to it locally, put it next to a `data.js` (for example the one at

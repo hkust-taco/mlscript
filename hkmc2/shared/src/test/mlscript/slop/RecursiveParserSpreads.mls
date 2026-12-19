@@ -76,8 +76,8 @@ private pattern PrivateTagged =
   | [] => [new Header]
   | [_, ..PrivateTagged as tail] => [Item(7), ..tail]
 
-:fixme
-:expect 0
+:!js
+:e
 #lang(strictResolution: true)
 if [0] is Tagged([_, last]) then last.number
 //│ ╔══[COMPILATION ERROR] This selection of member 'number' is ambiguous, as it has multiple resolved targets
@@ -89,11 +89,8 @@ if [0] is Tagged([_, last]) then last.number
 //│ ╟── target: function 'number' in class 'Header'
 //│ ║  l.XX: 	class Header { fun number = 0 }
 //│ ╙──      	                   ^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '0', got: 'undefined'
 
-:fixme
-:expect 7
+:e
 #lang(strictResolution: true)
 if [0, 0] is PrivateTagged([_, item, _]) then item.number
 //│ ╔══[COMPILATION ERROR] This selection of member 'number' is ambiguous, as it has multiple resolved targets
@@ -105,23 +102,88 @@ if [0, 0] is PrivateTagged([_, item, _]) then item.number
 //│ ╟── target: value 'number' in overloaded function and class 'Item'
 //│ ║  l.XX: 	class Item(val number: Int)
 //│ ╙──      	               ^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
-//│ ═══[RUNTIME ERROR] Expected: '7', got: 'undefined'
+
+// Strict resolution can use the class guaranteed by the last position.
+:js
+:expect 0
+#lang(strictResolution: true)
+if [0] is Tagged([_, last]) then {
+  val header: Header = last
+  header.number
+}
+//│ = 0
+
+// A result annotation on the helper gives the recursive pattern one
+// interface for all the prefixes that the helper can rebuild.
+:expect 3
+module ViaHelper {
+  type Tokens = Array[Int | Str]
+  fun plus(a, rest): Tokens = [a, "+", ...rest]
+  pattern Reduce =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce as Parse | _
+}
+if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
+//│ = 3
+
+// When both steps are functions, the result type of reduce also covers
+// the recursive spread inside reduce and the value passed back to parse.
+:expect 3
+module ViaFunctions {
+  type Tokens = Array[Int | Str]
+  fun reduce(tokens): Tokens = if tokens is
+    ["x", ...rest] then [1, ...rest]
+    [Int as a, "+", Int as b, ...rest] then [a + b, ...rest]
+    [Int as a, "+", ...rest] then [a, "+", ...reduce(rest)]
+  fun parse(tokens) = if tokens is [e] then e else parse(reduce(tokens))
+}
+ViaFunctions.parse(["x", "+", "x", "+", "x"])
+//│ = 3
+
+// The exact two-element match puts the file in the second position.
+// The imported pattern can also build longer paths, where a directory
+// occupies that position. Both classes define their own name field.
+:!js
+:e
+#lang(strictResolution: true)
+import "../../../test-fixtures/PathParser.mls"
+if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
+//│ ╔══[COMPILATION ERROR] This selection of member 'name' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+3: 	if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
+//│ ║        	                                                               ^^^^^^^^^
+//│ ╟── target: value 'name' in overloaded function and class 'Directory'
+//│ ║  in ../../../test-fixtures/PathParser.mls
+//│ ║  l.XX: 	  class Directory(val name: Str)
+//│ ║        	                      ^^^^
+//│ ╟── target: value 'name' in overloaded function and class 'File'
+//│ ║  l.XX: 	  class File(val name: Str)
+//│ ╙──      	                 ^^^^
+
+#lang(strictResolution: true)
+if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then {
+  val source: PathParser.File = file
+  source.name
+}
 
 // The imported pattern declares a sequence of directories ending in one
 // file. Even though both classes define name, the exact length fixes its owner.
+:js
 :expect "Main.mls"
 #lang(strictResolution: true)
-import "../../mlscript-compile/PathParser.mls"
-if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
+import "../../mlscript-compile/PathParser.mls" as SignedPathParser
+if ["src", "/", "Main.mls"] is SignedPathParser.Path([_, file]) then file.name
 //│ = "Main.mls"
 
 :expect ["Main.mls", "lib", "Tools.mls", "Main.mls"]
 #lang(strictResolution: true)
 let path = ["lib", "/", "src", "/", "Tools.mls"]
-let first = if ["Main.mls"] is PathParser.Path([file]) then file.name
-let parts = if path is PathParser.Path([dir, _, file]) then [dir.name, file.name]
-let last = if PathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file] then file.name
+let first = if ["Main.mls"] is SignedPathParser.Path([file]) then file.name
+let parts = if path is SignedPathParser.Path([dir, _, file]) then [dir.name, file.name]
+let last = if SignedPathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file] then file.name
 [first, ...parts, last]
 //│ = ["Main.mls", "lib", "Tools.mls", "Main.mls"]
 //│ first = "Main.mls"

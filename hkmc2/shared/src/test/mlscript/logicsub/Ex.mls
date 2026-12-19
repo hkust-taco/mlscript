@@ -1,6 +1,6 @@
 :.
 
-declare class Str(length: Int, concat: Str -> Str)
+declare class Str(length: Int, val concat: Str -> Str)
 declare fun (+): (Int, Int) -> Int
 
 fun addImpl(x, y) = if x is
@@ -90,7 +90,7 @@ selfAdd3(intstr)
 fun selfAdd5: (Int | Str) -> (Int | Str)
 fun selfAdd5(x) = selfAdd3(x)
 
-fun cast : ((Int -> Int) & (Str -> Str)) -> (Int | Str) -> (Int | Str)
+fun cast : ((Int -> Int) & (Str -> Str)) -> ((Int | Str) -> (Int | Str))
 fun cast(f) = f
 
 // cast(selfAdd1)
@@ -237,7 +237,7 @@ fun test(x) = all2(cons(tru, cons(x, nil)))
 fun test: Fls -> Tru | Fls
 fun test(x) = all2(cons(tru, cons(x, nil)))
 
-fun foldLeft(xs, y, f) = if xs is
+private fun foldLeft(xs, y, f) = if xs is
   Nil then y
   Cons then foldLeft(xs.Cons#tl, f(y,xs.Cons#hd), f)
 //│ Signature of foldLeft: ['xs, 'eff, 'eff1, 'eff2, 'B, 'eff3, 'res, 'y, 'f, 'app, 'A] -> ('xs, 'y, 'f) ->{'eff2} 'res

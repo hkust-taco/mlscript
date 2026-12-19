@@ -1610,12 +1610,11 @@ pattern Zero = 0
 pattern Choice = [1] | [x => Zero.apply(x)]
 Choice.apply([1])    // [1]
 Choice.apply([0])    // [0]
+if [1] is @compile Choice as result then result    // [1]
 ```
 
 On `[1]`, evaluating `Zero.apply(1)` would raise a match error. The first
-alternative succeeds without that call. The current `@compile` implementation
-can evaluate field transformations too early. For example, it raises a match
-error in `if [1] is @compile Choice as result then result`.
+alternative succeeds without that call in both ordinary and compiled matching.
 
 ```mlscript
 fun foo(x) = x is Pair | Int
@@ -1769,9 +1768,13 @@ the sum once and share it, or compute it once per element. A new match
 or a new recursive step can require a new evaluation.
 
 These rules apply even when a transformation is expensive or can throw.
-Both matchers currently compute some field outputs before discovering
-that a later field fails. The compiled matcher can also evaluate a skipped
-alternative, as in the `Choice` example above. Both behaviors are bugs.
+They apply to both ordinary and compiled matching, including transformations
+inside a named pattern such as `Next`.
+
+Ordinary matching does not yet follow these rules for the extraction
+arguments of a named pattern. It computes every extraction output before
+matching the arguments, even when an argument rejects the match or is `_`.
+This behavior is a bug.
 
 #### Applying a Pattern
 

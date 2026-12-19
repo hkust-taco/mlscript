@@ -135,7 +135,7 @@ nestedJoin as ((Int | Str, Int | Str, Int) -> Int)
 //│ Type: (Int | Str, Int | Str, Int) -> Int
 
 // The arguments to f must come from the same surviving pair.
-fun callDiagonal(f, x, y) = if
+private fun callDiagonal(f, x, y) = if
   x is Int and y is Str then 0
   x is Str and y is Int then 0
   else f(x, y)
@@ -155,7 +155,7 @@ callDiagonal as ((((Int, Int) -> Int) & ((Str, Str) -> Int), Int | Str, Int | St
 
 :e
 callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
 //│ ║  l.+1: 	callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
@@ -178,7 +178,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str & 'x  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╙── because: cannot constrain  Str  <:  ¬Str
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
 //│ ║  l.+1: 	callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
@@ -249,7 +249,7 @@ fun throughSame(x, y) = if
 // A single polymorphic instantiation cannnot satisfy this.
 :e
 throughSame as ((Int | Str, Int | Str) -> Int)
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (Int | Str, Int | Str) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Int | Str) -> Int
 //│ ║  l.+1: 	throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int
@@ -267,7 +267,7 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  'y1  <:  Str
 //│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (Int | Str, Int | Str) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Int | Str) -> Int
 //│ ║  l.+1: 	throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int

@@ -87,22 +87,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 perf/report_main.py --pr-confirmations >> "$GITHUB_OUTPUT"
 
-      # A flagged change may come from the state of the machine when hkmc2 was measured. Measuring
-      # the flagged metrics again on this commit and on the hkmc2 baseline, alternately, in this job
+      # A flagged change may come from the state of the machine when the baseline was measured. Measuring
+      # the flagged metrics again on this commit and on the baseline, alternately, in this job
       # tells such noise from a real change. The PR comment reports both; on a push, the report job
       # reports reproduced regressions. A push rechecks here, before the publish job makes it the
       # dashboard's baseline, and spends that time on the regressions that the merged PR's report
       # did not already confirm on its final commit.
-      - name: Measure flagged metrics again, alternating with hkmc2
+      - name: Measure flagged metrics again, alternating with the baseline
         id: confirm
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         continue-on-error: true
-        timeout-minutes: 45
+        # Allow one extra benchmark run when the PR base has no published measurements.
+        timeout-minutes: 65
         env:
           PR_CONFIRMATIONS: ${{ steps.previous.outputs.confirmed }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          args=()
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then args+=(--regressions-only); fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            args=(--regressions-only)
+          else
+            args=(--pr-base "$PR_BASE_SHA")
+          fi
           caffeinate -dimsu python3 perf/confirm.py --results perf/results "${args[@]}"
 
       - name: Flag an incomplete regression check
