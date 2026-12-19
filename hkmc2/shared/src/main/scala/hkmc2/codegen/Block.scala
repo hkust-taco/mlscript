@@ -234,12 +234,12 @@ sealed abstract class Block extends Product:
     case Continue(label) => Set.single(label)
     case Begin(sub, rest) => sub.freeVars ++ rest.freeVars
     case TryBlock(sub, finallyDo, rest) => sub.freeVars ++ finallyDo.freeVars ++ rest.freeVars
-    case Assign(NoSymbol, rhs, rest) => rhs.freeVars ++ rest.freeVars
-    case Assign(lhs: LocalVarSymbol, rhs, rest) => Set.single(lhs) ++ rhs.freeVars ++ rest.freeVars
-    case AssignField(lhs, nme, rhs, rest) => lhs.freeVars ++ rhs.freeVars ++ rest.freeVars
-    case AssignDynField(lhs, fld, kind, rhs, rest) => lhs.freeVars ++ fld.freeVars ++ rhs.freeVars ++ rest.freeVars
-    // Lifting can produce long runs of small definitions. Extend the cached set
-    // for the remaining block so each definition can share most of that set.
+    // Long runs of assignments and lifted definitions cache a set for every
+    // suffix. Extend the remaining block's set so successive suffixes share it.
+    case Assign(NoSymbol, rhs, rest) => rest.freeVars ++ rhs.freeVars
+    case Assign(lhs: LocalVarSymbol, rhs, rest) => rest.freeVars + lhs ++ rhs.freeVars
+    case AssignField(lhs, nme, rhs, rest) => rest.freeVars ++ lhs.freeVars ++ rhs.freeVars
+    case AssignDynField(lhs, fld, kind, rhs, rest) => rest.freeVars ++ lhs.freeVars ++ fld.freeVars ++ rhs.freeVars
     case Define(defn, rest) => rest.freeVars ++ defn.freeVars
     case Scoped(syms, body) => body.freeVars -- syms
     case End(msg) => Set.empty
