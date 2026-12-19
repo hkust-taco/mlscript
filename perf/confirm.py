@@ -34,8 +34,6 @@ import patterns
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
-# The PR comment lists at most this many flagged metrics, so only those are measured again.
-MAX_METRICS = 5
 # An even number of pairs balances which revision runs first.
 PAIRS = 4
 
@@ -102,15 +100,22 @@ def install_base_dependencies(directory):
     subprocess.run(["npm", "ci"], cwd=directory, check=True, stdout=sys.stderr)
 
 
-def flagged_metrics(results, data, *, regressions_only, confirmed):
-    """Select up to MAX_METRICS changes, excluding regressions already reported on the PR
-    before ranking the remaining changes. Return their signed changes, baseline and units."""
+def recheck_plan(results, data, *, regressions_only, confirmed):
+    """Return the flags that schedule work, the baseline commit and the signed changes
+    and units of all metrics eligible for confirmation, including those measured incidentally."""
     base, commit = compare.baseline(data)
     ranges = compare.noise_ranges(data, commit)
-    candidates = (c for c in compare.changes(results, base, ranges)
-                  if c[3] and (not regressions_only or c[2] > 0) and c[0]["name"] not in confirmed)
-    big = sorted(candidates, key=lambda c: -abs(c[2]))
-    return {c[0]["name"]: c[2] for c in big[:MAX_METRICS]}, commit, {c[0]["name"]: c[0]["unit"] for c in big}
+    candidates = {}
+    flags = []
+    for metric, _, change, flagged in compare.changes(results, base, ranges):
+        name = metric["name"]
+        if not compare.confirmable(name, change) or name in confirmed or (regressions_only and change < 0):
+            continue
+        candidates[name] = (change, metric["unit"])
+        if flagged:
+            flags.append(name)
+    flags.sort(key=lambda name: -abs(candidates[name][0]))
+    return flags[:compare.MAX_FLAGS], commit, candidates
 
 
 def iterations():
@@ -170,9 +175,14 @@ def alternating_runs(plan, checkouts, pairs):
             yield side, results
 
 
-def measure_again(changes, units, checkouts, rounds):
-    """Collect round medians for each flag. Omit failed measurements and mark early stops."""
-    pending = {name: {"name": name, "unit": units[name], "base": [], "head": []} for name in changes}
+def measure_again(flags, candidates, checkouts, rounds):
+    """Collect round medians for the selected flags and any other changes they confirm.
+    Only the selected flags can start a step or keep it running after the first two pairs."""
+    def entry(name):
+        return {"name": name, "unit": candidates[name][1], "base": [], "head": []}
+
+    pending = {name: entry(name) for name in flags}
+    incidental = {}
     stopped = []
     for pairs in (range(min(2, rounds)), range(2, rounds)):
         if not pairs or not pending:
@@ -180,19 +190,29 @@ def measure_again(changes, units, checkouts, rounds):
         # Several flags can share a step. If only a cold JS flag remains
         # after the first two pairs, the next pairs can skip warm compilations.
         for side, results in alternating_runs(selected_steps(pending), checkouts, pairs):
-            for name, metric in pending.items():
-                if name in results.samples:
-                    metric[side].append(statistics.median(results.samples[name]))
+            for name, values in results.samples.items():
+                if name in pending:
+                    metric = pending[name]
+                elif name in candidates and name not in flags:
+                    if name not in incidental:
+                        incidental[name] = entry(name)
+                    metric = incidental[name]
+                else:
+                    continue
+                metric[side].append(statistics.median(values))
 
         # Later pairs can move the median across 5%, but can never undo
         # a tie or a crossing between the two sets of round medians.
         for name, metric in list(pending.items()):
             if len(metric["base"]) != pairs.stop or len(metric["head"]) != pairs.stop:
                 del pending[name]
-            elif pairs.stop < rounds and not compare.separated(metric, changes[name]):
+            elif pairs.stop < rounds and not compare.separated(metric, candidates[name][0]):
                 metric["stopped_early"] = True
                 stopped.append(pending.pop(name))
-    return stopped + list(pending.values())
+    # A shared step can stop or drop some measurements midway through the run.
+    extra = [m for name, m in incidental.items() if len(m["base"]) == len(m["head"]) == rounds
+             and compare.remeasured(m, candidates[name][0])[1]]
+    return stopped + list(pending.values()) + extra
 
 
 def main():
@@ -210,31 +230,31 @@ def main():
     confirmed = set(json.loads(os.environ.get("PR_CONFIRMATIONS") or "[]")) if args.regressions_only else set()
     if confirmed:
         bench.log("Already confirmed on the PR: " + ", ".join(sorted(confirmed)))
-    changes, commit, units = flagged_metrics(results, compare.fetch_data(),
+    flags, commit, candidates = recheck_plan(results, compare.fetch_data(),
                                             regressions_only=args.regressions_only, confirmed=confirmed)
     if args.regressions_only and not commit:
         raise SystemExit("No published baseline available for the hkmc2 regression check.")
     if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():
         bench.log("The dashboard already includes this commit.")
         return
-    if not changes:
+    if not flags:
         bench.log("No metric is flagged; nothing to measure again.")
         return
-    bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(changes)}")
+    bench.log(f"Measuring again, alternating with hkmc2 at {commit['id'][:8]}: {', '.join(flags)}")
 
     checkout_base(commit["id"], args.base_dir)
     install_base_dependencies(args.base_dir)
     # The run step uses JavaScript emitted by the JVM compiler. Only steps that
     # load the Scala.js compiler under Node need its linked bundle.
     scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
-                   for step, _, _ in selected_steps(changes))
+                   for step, _, _ in selected_steps(flags))
     bench.build(args.base_dir, scala_js=scala_js)
     checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
-    metrics = measure_again(changes, units, checkouts, args.rounds)
+    metrics = measure_again(flags, candidates, checkouts, args.rounds)
     with open(os.path.join(args.results, "confirm.json"), "w") as f:
         json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
     for m in metrics:
-        change, confirmed = compare.remeasured(m, changes[m["name"]])
+        change, confirmed = compare.remeasured(m, candidates[m["name"]][0])
         bench.log(f"  {m['name']}: {change:+.1%} after {len(m['base'])} pairs "
                   f"({'reproduced' if confirmed else 'not reproduced'})")
 

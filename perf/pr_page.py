@@ -42,8 +42,6 @@ import compare
 # Every run writes a page that is kept, so this bounds the growth of the gh-pages branch;
 # it matches the number of commits the dashboard shows by default.
 HISTORY = 50
-# The number of changes over the threshold listed in the PR comment; the page lists all of them.
-COMMENT_CHANGES = 5
 DASHBOARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard", "index.html")
 
 NAME = re.compile(r"[A-Za-z0-9 ./()_-]{1,120}")
@@ -240,6 +238,13 @@ def confirmed_regressions(repo, pr, body):
     return names
 
 
+def metric_row(bench, old, change, marked):
+    """Render the initial comparison so a recheck can be appended in the last column."""
+    u = bench["unit"]
+    return (f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} | "
+            f"{change:+.1%}{compare.mark(change, marked)} |")
+
+
 def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url):
     """A short Markdown summary of the run, linking its page. `ranges` are the noise ranges of the
     metrics on hkmc2 (see compare.noise_ranges), and `confirmation` is the validated output of
@@ -254,13 +259,14 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         lines.append(f"Compared with `hkmc2` at [`{base_commit['id'][:8]}`]({base_commit['url']}).")
         if parts:
             lines.append(f"Geometric means excluding {compare.EXCLUSIONS} — " + ", ".join(parts) + ". Lower is better.")
-        big = sorted((c for c in compare.changes(results, base, ranges) if c[3]), key=lambda c: -abs(c[2]))
+        changes = list(compare.changes(results, base, ranges))
+        big = sorted((c for c in changes if c[3]), key=lambda c: -abs(c[2]))
         lines.append("")
         criterion = f"by more than {compare.THRESHOLD:.0%} and beyond its range over the last {compare.NOISE_WINDOW} `hkmc2` commits"
         if not big:
             lines.append(f"No metric changed {criterion}.")
         else:
-            shown = big[:COMMENT_CHANGES]
+            shown = big[:compare.MAX_FLAGS]
             # The re-measurements apply to this baseline only: a newer hkmc2 baseline may have been published since.
             samples = {}
             if confirmation and confirmation["base"] == base_commit["id"]:
@@ -274,6 +280,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                     again[b["name"]] = compare.remeasured(metric, change)
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
+            header = ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
             if again:
                 reproduced = sum(1 for _, confirmed in again.values() if confirmed)
                 which = "It was" if len(big) == 1 else "All were" if len(again) == len(big) else \
@@ -282,15 +289,11 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                 times = "" if early else f" {confirmation['rounds']} times"
                 lines += ["", f"{which} measured again{times}, alternating with `hkmc2` in the same job. "
                           f"{reproduced} of {len(again)} reproduced the change."]
-                lines += ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
+                lines += header
             else:
                 lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
             for bench, old, change, _ in shown:
-                u = bench["unit"]
-                row = f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} |"
-                if not again:
-                    lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} |")
-                elif bench["name"] in again:
+                if bench["name"] in again:
                     ab, confirmed = again[bench["name"]]
                     metric = samples[bench["name"]]
                     outcome = "reproduced" if confirmed else "not reproduced"
@@ -298,10 +301,25 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                         outcome += ", stopped after 2 pairs"
                     elif early:
                         outcome += f", {confirmation['rounds']} pairs"
-                    lines.append(f"{row} {change:+.1%}{compare.mark(change, confirmed)} | "
-                                 f"{ab:+.1%} ({outcome}) |")
+                    lines.append(f"{metric_row(bench, old, change, confirmed)} {ab:+.1%} ({outcome}) |")
                 else:
-                    lines.append(f"{row} {change:+.1%}{compare.mark(change, True)} | |")
+                    lines.append(metric_row(bench, old, change, True) + (" |" if again else ""))
+
+            # The same steps can confirm metrics below the initial threshold or outside
+            # the top five. Keep these separate from the count of flags above.
+            selected = {b["name"] for b, _, _, _ in shown}
+            extra = []
+            for bench, old, change, _ in changes:
+                name = bench["name"]
+                metric = samples.get(name)
+                if (not metric or name in selected or not compare.confirmable(name, change)
+                        or metric.get("stopped_early") or metric["unit"] != bench["unit"]):
+                    continue
+                ab, confirmed = compare.remeasured(metric, change)
+                if confirmed:
+                    extra.append(f"{metric_row(bench, old, change, True)} {ab:+.1%} (reproduced) |")
+            if extra:
+                lines += ["", f"**Also confirmed in the same {confirmation['rounds']} pairs**"] + header + extra
     lines += ["", f"**[Dashboard of this run]({page_url})** · [Measurement run]({run_url})"]
     return "\n".join(lines) + "\n"
 
