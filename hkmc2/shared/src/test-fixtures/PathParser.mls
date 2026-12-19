@@ -1,0 +1,9 @@
+#lang(0.3.x, strictResolution: true)
+
+module PathParser {
+  class Directory(val name: Str)
+  class File(val name: Str)
+  pattern Path =
+    | [Str as file] => [File(file)]
+    | [Str as dir, "/", ..Path as rest] => [Directory(dir), ..rest]
+}
