@@ -410,6 +410,28 @@ narrowOpt(opt)
 //│ Signature of narrowOpt: ((Int) -> Object) -> Object
 //│ Type: Object
 
+// Invoke a callback with Array.map's element, index and array at index 1.
+:js
+:expect [42, 42, [0, 41], 42]
+fun mapOne[U](f: (Int, drop Int, drop Array[Int]) -> U): U = f(41, 1, ints(0, 41))
+fun forwardUnary(f: Int -> Int) = mapOne(f)
+[mapOne(x => x + 1), mapOne((x, i) => x + i), mapOne((x, i, xs) => xs), forwardUnary(x => x + 1)]
+//│ = [42, 42, [0, 41], 42]
+//│ Signature of mapOne: [U] -> ((Int, Int, Array[Int]) -> U) -> U
+//│ Signature of forwardUnary: ((Int) -> Int) -> Int
+//│ Type: Object & {0: Int, 1: Int, 2: Array[Int], 3: Int}
+
+// A rest parameter collects the array too, so its element type must accept it.
+:e
+mapOne(ints)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	mapOne(ints)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int, Int, Int) -> Array[Int]  <:  (Int, Int, Array[Int]) -> 'U
+//│ ╟── because: cannot constrain  Array & {0: Int, 1: Int, 2: Array[Int]}  <:  Array & {0: Int, 1: Int, 2: Int}
+//│ ╙── because: cannot constrain  Array[Int]  <:  Int
+//│ Type: Array[Int]
+
 // A callback may ignore a droppable argument when all the parameter types of the callee are monomorphic.
 :js
 fun dropLast(g: (Int, drop Int) -> Int) = g(1, 2)
