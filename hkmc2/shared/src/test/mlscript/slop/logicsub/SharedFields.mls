@@ -223,3 +223,21 @@ fun number(v: Even | One) = if v.n is Int then 1 else 0
 //│ ║  l.+1: 	fun number(v: Even | One) = if v.n is Int then 1 else 0
 //│ ╙──      	                                                      ^
 //│ Signature of number: (Even | One) -> 1
+
+// Calling a selected function must account for the effects of each
+// possible implementation. Only the class test rules out the Str effect.
+class Count(val call: () ->{Bool} Int)
+class Text(val call: () ->{Str} Str)
+fun callEither(v: Count | Text) = v.call()
+fun callCount(v: Count | Text) = if v is Count then v.call() else 0
+//│ Signature of callEither: (Count | Text) ->{Bool | Str} Int | Str
+//│ Signature of callCount: (Count | Text) ->{Bool} Int
+
+:e
+fun missingEffect: (Count | Text) ->{Bool} (Int | Str)
+fun missingEffect(v) = v.call()
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Count | Text) ->{Bool} Int | Str
+//│ ║  l.+2: 	fun missingEffect(v) = v.call()
+//│ ║        	                 ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'eff  <:  Bool
+//│ ╙── because: cannot constrain  Str  <:  Bool
