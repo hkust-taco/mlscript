@@ -844,6 +844,7 @@ object Elaborator:
     val runtimeSymbol = VarSymbol(Ident("runtime"), erasedType = N, mut = false)
     val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, "definitionMetadata")
     val prettyPrintSymbol = TempSymbol(N, initErasedType = N, "prettyPrint")
+    lazy val patternHelpers = new ups.PatternHelpers(using this)
     val termSymbol = VarSymbol(Ident("Term"), erasedType = N, mut = false)
     val blockSymbol = VarSymbol(Ident("Block"), erasedType = N, mut = false)
     val optionSymbol = VarSymbol(Ident("option"), erasedType = N, mut = false)

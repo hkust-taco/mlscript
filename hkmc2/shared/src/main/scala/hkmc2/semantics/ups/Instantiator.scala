@@ -60,7 +60,7 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
   // All specializations of a structure share the same source decision.
   private val reconstruction = MutMap.empty[Identity[SP], Bool]
   private def rebuild(pattern: SP): Bool =
-    reconstruction.getOrElseUpdate(Identity(pattern), !splitCompiler.preservesOriginalScrutinee(pattern))
+    reconstruction.getOrElseUpdate(Identity(pattern), !PatternAnalysis.preservesOriginalScrutinee(pattern))
 
   /** Select the pattern bindings that the guard reads. A Boolean
     * matcher may skip transformations supplying all other bindings.
@@ -68,7 +68,9 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
   private def guardInputs(pattern: SP, guard: Term): Ls[VarSymbol] =
     val candidates = pattern.variables.symbols
     if candidates.isEmpty then Nil
-    else candidates.filter(SplitCompiler.referencedSymbols(Iterator.single(guard)).contains)
+    else
+      val used = SplitCompiler.referencedSymbols(Iterator.single(guard))
+      candidates.filter(used.contains)
 
   /** Instantiate an anonymous pattern. The instantiated pattern binds the variables in `exported`, which are
     * bindings of `pattern`, and no other variable of `pattern`.

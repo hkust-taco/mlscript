@@ -94,7 +94,7 @@ private fun countSlices(matchInput) =
 //│   [[2, 3], 1]
 //│ ]
 
-:expect [[4, 0], [4, 0], [[2], 1], [3, 0], [[2, 2, 3], 1], ["matched", 0]]
+:expect [[4, 0], [4, 0], [[2], 1], [3, 0], [[2, 2, 3], 1], ["matched", 0], [3, 0]]
 private fun countCompiledSlices(matchInput) =
   let log = mut []
   [matchInput(Indexed([1, 2, 3], log)), log.length]
@@ -105,8 +105,10 @@ private fun countCompiledSlices(matchInput) =
   countCompiledSlices(xs => if xs is @compile ([x, ..ys, y] where x < y) then y)
   countCompiledSlices(xs => if xs is @compile ([x => x + 1, .._] as r) then [...r])
   countCompiledSlices(xs => if xs is @compile [_ => 0, .._] then "matched")
+  // The outer alias reads the whole result even though the matcher can skip the slice.
+  countCompiledSlices(xs => if xs is (@compile [_, ..ys, _]) as whole then whole.length)
 ]
-//│ = [[4, 0], [4, 0], [[2], 1], [3, 0], [[2, 2, 3], 1], ["matched", 0]]
+//│ = [[4, 0], [4, 0], [[2], 1], [3, 0], [[2, 2, 3], 1], ["matched", 0], [3, 0]]
 
 pattern Ends = [x, ..ys, y] => [x, y]
 pattern Middle = [x, ..ys, y] => ys

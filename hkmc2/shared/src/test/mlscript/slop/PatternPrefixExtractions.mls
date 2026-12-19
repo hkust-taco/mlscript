@@ -54,13 +54,19 @@ pattern Bit = (0 | 1) where true
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Bit⁰ as pattern Bit¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
-//│     let guardResult, guardOutput, guardInput, tmp;
+//│     let guardResult, guardOutput, guardInput, lambda, tmp, lambda1, tmp1;
 //│     match input
 //│       0 =>
-//│         set tmp = [input];
+//│         define lambda as fun lambda⁰() {
+//│           return input
+//│         };
+//│         set tmp = [lambda⁰];
 //│         end
 //│       1 =>
-//│         set tmp = [input];
+//│         define lambda1 as fun lambda¹() {
+//│           return input
+//│         };
+//│         set tmp = [lambda¹];
 //│         end
 //│       else
 //│         set tmp = null;
@@ -72,7 +78,8 @@ pattern Bit = (0 | 1) where true
 //│         set guardResult = true;
 //│         match guardResult
 //│           true =>
-//│             return new runtime⁰.MatchSuccess⁰(guardOutput, null)
+//│             set tmp1 = guardOutput();
+//│             return new runtime⁰.MatchSuccess⁰(tmp1, null)
 //│           else
 //│             return new runtime⁰.MatchFailure⁰(null)
 //│         end

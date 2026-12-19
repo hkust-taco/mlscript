@@ -923,6 +923,10 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
     val member: BlockMemberSymbol = BlockMemberSymbol(name, Nil)
     val term: TermSymbol = TermSymbol(syntax.Fun, S(PatternSymbol.this), Tree.Ident(name))
     member.tsym = S(term)
+
+    /** A symbol-keyed entry point for nested matches. It takes the same arguments
+      * as the public method but returns its output as a suspended computation. */
+    lazy val deferred: Method = Method(name + "$match")
   /** The method that matches a whole value against this pattern. */
   val unapply: Method = Method("unapply")
   /** The method that matches a prefix of a string against this pattern. */
