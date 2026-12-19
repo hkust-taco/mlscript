@@ -295,6 +295,17 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         // No prefix length or position should enter the dependency graph.
         assert(current._4 == historiesAtStart)
 
+  // A diff test can observe completed results only. Here the final
+  // operand never arrives, but k independent binary choices can install
+  // 2^k subscriptions to that operand before producing a single result.
+  test("pending tuple spreads bound the number of partial layouts"):
+    assertLinearListeners("PendingPrefixes", 64): k =>
+      val choices = List.fill(k)("...choose(flag)").mkString(", ")
+      s"""#lang(0.3.x)
+         |private fun choose(flag: Bool) = if flag then [1] else [2]
+         |private fun build(flag: Bool, pending) = [$choices, ...pending]
+         |""".stripMargin
+
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each
   // prefix adds k² listeners to the source terms that implement its iteration.

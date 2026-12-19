@@ -411,18 +411,18 @@ final class NewResolverState(val owner: Elaborator.State):
   // definition (see NewResolver.checkPatternDefinition).
   private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
     new Cache(_.patternResults, identity)
-  // Recursive matching can consume one field at a time. The input hosts already
-  // suppress duplicates, but synchronous delivery would nest a match per field.
-  // Keep the current job at the head until it returns, so only the outermost
-  // caller drains the queue, including jobs from imported definitions.
-  private val patternMatches = mutable.Queue.empty[() => Unit]
-  private[semantics] def runPatternMatch(job: () => Unit): Unit =
-    patternMatches.enqueue(job)
-    if patternMatches.size == 1 then
-      try while patternMatches.nonEmpty do
-        patternMatches.front()
-        patternMatches.dequeue()
-      finally patternMatches.clear()
+  // Removing a field can trigger another match. A rebuilt tuple can
+  // likewise reach its own spread through a function call. Break both
+  // callback chains even when the number of alternatives is small.
+  // Only the outermost caller drains jobs, including imported callbacks.
+  private val matchesAndSpreads = mutable.Queue.empty[() => Unit]
+  private[semantics] def runMatchOrSpread(job: () => Unit): Unit =
+    matchesAndSpreads.enqueue(job)
+    if matchesAndSpreads.size == 1 then
+      try while matchesAndSpreads.nonEmpty do
+        matchesAndSpreads.front()
+        matchesAndSpreads.dequeue()
+      finally matchesAndSpreads.clear()
   // A result host supplies all successful matches to the same destination
   // and activation. Replaying it per input would pair every prefix with every suffix.
   private[semantics] val patternSubscriptions:
@@ -440,8 +440,8 @@ final class NewResolverState(val owner: Elaborator.State):
   // also shares listeners across independent ranges and rebuilt prefixes.
   private[semantics] val recursiveSpreadStarts: Cache[(IterationFlow, TupleLayout.Endpoint, Marks, TypeSubstitution), Int] =
     new Cache(_.recursiveSpreadStarts, identity)
-  private[semantics] val recursiveSpreadFields: Seen[(IterationFlow, TupleShape.Fixed, Marks, TypeSubstitution)] =
-    new Seen(_.recursiveSpreadFields)
+  private[semantics] val joinedSpreadFields: Seen[(TypeResolution, TupleShape.Fixed, Marks, TypeSubstitution)] =
+    new Seen(_.joinedSpreadFields)
   // The values that each pattern parameter exchanges with its arguments, recorded before
   // the definition's guards and transformations can refer to the parameter.
   private[semantics] val patternParameters: Cache[VarSymbol, PatternParameter] =
@@ -513,8 +513,11 @@ final class NewResolverState(val owner: Elaborator.State):
   // RecordFieldAlternativesSymbol). The set of these fields identifies it.
   val alternativeFields: Cache[Set[RecordFieldSymbol], RecordFieldAlternativesSymbol] =
     new Cache(_.alternativeFields, identity)
-  val aggregateProducers: Seen[Tup | CtxTup | Rcd] =
-    new Seen(_.aggregateProducers)
+  // A registered literal starts with one path through its fields. Each
+  // additional operand choice forks that path. Importers inherit the count
+  // with their prefix listeners and can widen without affecting the exporter.
+  private[semantics] val aggregateProducers: Cache[Tup | CtxTup | Rcd, Int] =
+    new Cache(_.aggregateProducers, identity)
   // Whether a binder is supplied is fixed by its authoritative syntactic site.
   // Each definition/site has its own parameter instances; marks distinguish the
   // enclosing activations of their bounds, not whether the slot is explicit.
