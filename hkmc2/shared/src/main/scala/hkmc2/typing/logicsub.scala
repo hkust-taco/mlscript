@@ -786,6 +786,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Nil => Bot
       case (_, sign, bindings) :: Nil => typeAndSubstType(sign, pol = true)(using bindings)
       case _ =>
+        val reads = possible.map: (view, sign, bindings) =>
+          val fieldType = typeAndSubstType(sign, pol = true)(using bindings)
+          view -> tryMkMono(fieldType, sel, Top)
+        // A common field type is independent of the receiver's class.
+        // Keep it visible to reachability and short-circuit checks, which
+        // cannot rely on the current bounds of an inference variable.
+        val first = reads.head._2
+        if reads.tail.forall(_._2 === first) then return first
         // The selection reads the field of the class of the receiver. Each
         // field type flows to the result under the guard "the receiver is no
         // instance of the class, or the field type is below the result". A
@@ -795,10 +803,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // ConstraintSolver.constrainArrows selects the result of an overloaded
         // function from the class of its argument with the same guard.
         val result = freshVar(sel, "")
-        possible.foreach: (view, sign, bindings) =>
+        reads.foreach: (view, fieldType) =>
           val pattern = view.discriminator
-          val fieldType = typeAndSubstType(sign, pol = true)(using bindings)
-          val read = SubOr(tryMkMono(fieldType, sel, Top), result, N)
+          val read = SubOr(fieldType, result, N)
           // The type of the receiver can decide the class test on its own, as
           // in a branch that tests the class of the receiver. A receiver within
           // the class reads the field unconditionally: the guard would only

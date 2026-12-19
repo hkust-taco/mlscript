@@ -178,3 +178,35 @@ fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
 //│ Signature of applyIdentity: (Apply | Identity) -> Int
 //│ Signature of reuseIdentity: (Apply | Identity) -> Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}
 //│ Type: Object & {0: Int, 1: Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}}
+
+// All owners give the field the same type. A true flag short-circuits
+// the call for both annotated and inferred receivers.
+class Ready(val ok: true)
+class Done(val ok: true)
+fun keepTrue(v: Ready | Done, run: () ->{Str} Bool): true = v.ok || run()
+//│ Signature of keepTrue: (Ready | Done, () ->{Str} Bool) -> true
+
+fun inferredFlag() = {
+  fun read(v): true = v.ok || false
+  [read(new Ready(true)), read(new Done(true))]
+}
+//│ Signature of read: (Done | Ready) -> true
+//│ Signature of inferredFlag: () -> Object & {0: true, 1: true}
+
+:w
+fun branch(v: Ready | Done) = if v.ok then 1 else 0
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun branch(v: Ready | Done) = if v.ok then 1 else 0
+//│ ╙──      	                                                  ^
+//│ Signature of branch: (Ready | Done) -> 1
+
+// Neither read can produce a value for the tuple.
+class First(val value: Nothing)
+class Second(val value: Nothing)
+
+:w
+fun stop(v: First | Second) = [v.value, 2 as 1]
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun stop(v: First | Second) = [v.value, 2 as 1]
+//│ ╙──      	                                        ^^^^^^
+//│ Signature of stop: (First | Second) -> ⊥
