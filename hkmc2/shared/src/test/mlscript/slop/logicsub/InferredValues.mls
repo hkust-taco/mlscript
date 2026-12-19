@@ -60,6 +60,7 @@ new StrictCycle(1).call()
 //│ Signature of keep: ['f] -> ('f) -> 'f
 //│ Signature of call: ['res] -> (⊤?, Bool?) ->{'eff} 'res
 //│ Where:
+//│   1 <: 'x
 //│   'app <: 'res
 //│   'app <: 'retret
 //│   'retret <: 'app

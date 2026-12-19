@@ -280,6 +280,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           constrain(ascribe(body, signature)._2, accessEffect)
         ConstraintSolver.extrudeChecked(local, ctx)
 
+  /** A strict initializer in a cycle can call a function or a constructor
+    * before its body is checked. Its argument must flow into the parameter
+    * through a slot owned by the initializer's scope. */
+  private def sharedInput(v: InfVar, shared: InfCtx)(using ctx: InfCtx, cc: CCtx): InfVar =
+    if v.lvl <= shared.lvl then v else
+      val slot = freshVar(v.sym, "")(using shared)
+      ctx.unguarded.constrain(SubOr(slot, v, N))
+      slot
+
   /** The type available to recursive calls until every body in a component
     * has contributed its constraints. Each definition binds its parameters
     * in a private environment at the component's shared level. */
@@ -299,7 +308,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else
         // Recursive calls need the complete parameter layout and the binders of
         // higher-rank arguments. A monomorphic bound loses this information.
-        PolyFunType(args, freshVar(result, "ret")(using shared), freshVar(result, "eff")(using shared), params)
+        val domain = if local.lvl === shared.lvl then args else
+          // Move only the free inputs across this boundary. A nested forall
+          // keeps its binders. The header's unbounded skolems have no usable
+          // lower bound at the initializer's level.
+          val names = explicit.iterator.map(v => v.sym -> Wildcard.empty).toMap
+          val rename = SchemeRenaming(names, shared.lvl + 1, positive = true)
+          args.map:
+            case v: InfVar if !v.isSkolem => sharedInput(v, shared)
+            case t => rename.body(t, false)
+        PolyFunType(domain, freshVar(result, "ret")(using shared), freshVar(result, "eff")(using shared), params)
     private def binding(ty: PolyFunType | PolyType | InfVar): Binding =
       if lambda.isDefined then WhenInhabited.always(ty) else ty match
         case g: (PolyType | PolyFunType) => new Getter(g)
@@ -1574,10 +1592,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case (p, v: InfVar) if p.sign.isEmpty => p.sym.id -> v
     private val instance = ClassLikeType(tag, explicit, inputs, explicit.map(_ => false), N)
     private val recursiveEffect = freshVar(TempSymbol(S(body), N, "eff"), "")(using shared)
-    private val sharedInputs = if shared.lvl === local.lvl then inputs else inputs.map: (label, v) =>
-      val slot = freshVar(v.sym, "")(using shared)
-      constrain(slot, v)
-      label -> slot
+    private val sharedInputs = if shared.lvl === local.lvl then inputs else
+      inputs.map((label, v) => label -> sharedInput(v, shared))
     // A recursive construction checks its arguments against the shared
     // domain, but its result describes this call's fields. Equating the
     // two makes a fresh instance inherit the calling receiver's input.

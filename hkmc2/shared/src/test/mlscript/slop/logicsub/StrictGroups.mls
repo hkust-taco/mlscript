@@ -1,0 +1,49 @@
+:.
+
+// A call in a strict initializer runs at the field's level.
+class Strict(val base) {
+  val value = choose(base, true)
+  fun choose(x?, done?: Bool) = if done is true then x else value
+}
+new Strict(1).choose()
+//│ Signature of choose: ['res] -> ('res?, Bool?) -> 'res
+//│ Where:
+//│   'x <: 'res
+//│   'x <: 'retret
+//│   null <: 'retret
+//│   null <: 'res
+//│   'value <: 'res
+//│   'value <: 'retret
+//│   'res <: 'retret
+//│ Type: null | 1
+
+:e
+new Strict('bad).choose() as (Int | null)
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | null
+//│ ║  l.+1: 	new Strict('bad).choose() as (Int | null)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int | null
+//│ ╟── because: cannot constrain  'value  <:  Int | null
+//│ ╙── because: cannot constrain  "bad"  <:  Int | null
+//│ Type: Int | null
+
+val value = choose(1, true)
+fun choose(x?, done?: Bool) = if done is true then x else value
+choose()
+//│ Signature of choose: ['res] -> ('res?, Bool?) -> 'res
+//│ Where:
+//│   'x <: 'res
+//│   1 <: 'x
+//│   'x <: 'retret
+//│   1 <: 'retret
+//│   null <: 'retret
+//│   'retret <: 'value
+//│   1 <: 'value
+//│   null <: 'value
+//│   'value <: 'retret
+//│   null <: 'res
+//│   'value <: 'res
+//│   'res <: 'retret
+//│ Type: null | 1

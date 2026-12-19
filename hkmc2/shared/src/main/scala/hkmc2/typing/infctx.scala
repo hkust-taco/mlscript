@@ -269,7 +269,9 @@ class InfCtx(
 
   def addub(s: InfVar, ub: Type, cs: Opt[Ls[SubOr]])(using CCtx, TL, Raise): Unit =
     val k = SubOr(s, ub, cs)
-    if s.lvl < k.lvl then constraintScope.store(k, constraintScope.extruded)
+    val level = k.lvl
+    require(level <= lvl, s"upper bound at level $level in scope $lvl")
+    if s.lvl < level then constraintScope.store(k, constraintScope.extruded)
     else
       val v = varSt.getOrElseUpdate(s.sym, new InfVarState)
       // A bound on a captured variable outlives this level. Only a discharge
@@ -278,7 +280,9 @@ class InfCtx(
         v.lowerBounds.foreach(lb => constrain(SubOr(lb, ub, cs)))
   def addlb(lb: Type, s: InfVar)(using CCtx, TL, Raise): Unit =
    val k = SubOr(lb, s, N)
-   if s.lvl < k.lvl then constraintScope.extruded.prepend(k)
+   val level = k.lvl
+   require(level <= lvl, s"lower bound at level $level in scope $lvl")
+   if s.lvl < level then constraintScope.extruded.prepend(k)
    else
      val v = varSt.getOrElseUpdate(s.sym, new InfVarState)
      v.lowerBounds = lb :: v.lowerBounds
