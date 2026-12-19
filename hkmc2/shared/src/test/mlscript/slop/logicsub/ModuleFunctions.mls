@@ -24,12 +24,25 @@ declare module Operations {
   fun read: Int ->{Str} Bool
   fun accepts(x: Int): Bool
   fun incomplete(x): Bool
+  fun partial(x: Int, y): Bool
+  fun noResult(x: Int)
+  fun untyped(x)
   fun optional(x?: Int): Bool
+  fun required(x: Int | null): Bool
+  fun optionalSuffix[A](first: A, n?: Int, flag?: Bool): A
+  fun optionalArrow: (Int?) ->{Str} Bool
   fun identity[A](x: A): A
   fun lookup(x: Int): (Int ->{Str} Bool)
+  fun separate: Int ->{Str} Num
+  fun separate(x: Any): Int = 1
 }
 fun use(x: Int) = Operations.read(x)
 //│ Signature of use: (Int) ->{Str} Bool
+
+// Callers see the separate signature, including its effect. The implementation
+// accepts a wider domain and gives a more precise result.
+fun fromSeparate(x) = Operations.separate(x)
+//│ Signature of fromSeparate: (Int) ->{Str} Num
 
 // An inline header supplies both the domain and result of the selected function.
 fun check(x) = Operations.accepts(x)
@@ -51,22 +64,129 @@ Operations.accepts(2.5)
 fun lookup(x: Int) = Operations.lookup(x)
 //│ Signature of lookup: (Int) -> (Int) ->{Str} Bool
 
-// A result annotation alone gives no type for the argument.
+// Each missing annotation stands for Any. Keep the information in every other slot.
+fun resultOnly(x) = Operations.incomplete(x)
+fun noResult(x) = Operations.noResult(x)
+//│ Signature of resultOnly: (⊤) -> Bool
+//│ Signature of noResult: (Int) -> ⊤
+
+Operations.partial
+//│ Type: (Int, ⊤) -> Bool
+
 :e
-Operations.incomplete(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'incomplete' of module 'Operations'.
-//│ ║  l.+1: 	Operations.incomplete(1)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+Operations.partial(2.5, "ok")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.partial(2.5, "ok")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 2.5, 1: "ok"}  <:  Array & {0: Int, 1: ⊤}
+//│ ╙── because: cannot constrain  2.5  <:  Int
+//│ Type: Bool
+
+:e
+Operations.noResult(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.noResult(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+// Neither a parameter nor a result type is available.
+:e
+Operations.untyped(1)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'untyped' of module 'Operations'.
+//│ ║  l.+1: 	Operations.untyped(1)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
-// Optional and variadic parameters cannot describe a fixed-arity function.
+// A standalone foreign declaration can also leave its result unannotated.
+declare fun evaluate(x: Int)
+evaluate(42)
+//│ Type: ⊤
+
+// An omitted optional argument binds null. A supplied one must have the annotated type.
+Operations.optional
+//│ Type: (Int?) -> Bool
+
+[Operations.optional(), Operations.optional(null), Operations.optional(1)]
+//│ Type: Object & {0: Bool, 1: Bool, 2: Bool}
+
 :e
-Operations.optional()
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'optional' of module 'Operations'.
-//│ ║  l.+1: 	Operations.optional()
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+Operations.optional(2.5)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.optional(2.5)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  2.5  <:  Int | null
+//│ Type: Bool
+
+// A required parameter may also accept null.
+:e
+Operations.required()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Operations.required()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'required' expected 1 argument, but got 0
+//│ ║  l.XX: 	  fun required(x: Int | null): Bool
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
+// A generic function value retains the whole range of accepted arities.
+let f = Operations.optionalSuffix
+[f(1), f(2, 0), f("three", null, true)]
+//│ Type: Object & {0: 1, 1: 2, 2: "three"}
+
+:e
+Operations.optionalSuffix(0, 2.5)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.optionalSuffix(0, 2.5)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 0, 1: 2.5}  <:  Array & {0: 'A, 1: Int | null}
+//│ ╙── because: cannot constrain  2.5  <:  Int | null
+//│ Type: 0
+
+// Keep the latent effect through the optional domain of a written arrow.
+fun optionalEffect() = Operations.optionalArrow()
+//│ Signature of optionalEffect: () ->{Str} Bool
+
+// An optional callback accepts both arities and binds a missing argument to null.
+:js
+:expect [null, 1]
+fun invoke(f: (Int?) -> (Int | null)) = [f(), f(1)]
+fun get(x?: Int) = x
+invoke(get)
+//│ = [null, 1]
+//│ Signature of invoke: ((Int?) -> Int | null) -> Object & {0: Int | null, 1: Int | null}
+//│ Signature of get: (Int?) -> Int | null
+//│ Type: Object & {0: Int | null, 1: Int | null}
+
+// A caller can use either arity of the same optional function.
+fun zero(f: () -> Bool) = f()
+fun one(f: Int -> Bool) = f(1)
+[zero(Operations.optional), one(Operations.optional)]
+//│ Signature of zero: (() -> Bool) -> Bool
+//│ Signature of one: ((Int) -> Bool) -> Bool
+//│ Type: Object & {0: Bool, 1: Bool}
+
+// An unannotated optional parameter must also account for null.
+:js
+:expect null
+fun inferred(x?) = x
+inferred()
+//│ = null
+//│ Signature of inferred: ['x] -> ('x?) -> 'x
+//│ Where:
+//│   null <: 'x
+//│ Type: null
+
+// A fixed callback receives no value for the lambda's extra optional parameter.
+:js
+:expect null
+let empty = ((x?: Int) => x) as (() -> null)
+empty()
+//│ = null
+//│ empty = fun empty
+//│ Type: null
+
+// A variadic parameter has no maximum arity.
 :e
 Predef.foldr
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'foldr' of module 'Predef'.
@@ -74,7 +194,7 @@ Predef.foldr
 //│ ╙──      	^^^^^^^^^^^^
 //│ Type: ‹error›
 
-// A member without a complete signature has no type to read. The diagnostic
+// A member without a signature has no type to read. The diagnostic
 // locates the selection, including when Predef is its implicit receiver.
 :e
 print("unchecked")
