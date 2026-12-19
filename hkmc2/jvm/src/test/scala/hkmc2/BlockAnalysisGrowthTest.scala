@@ -43,6 +43,17 @@ abstract class BlockAnalysisGrowthTest extends AnyFunSuite:
       (1 to n).foldLeft[Block](End()): (rest, _) =>
         Assign(TempSymbol(N, N), input, rest)
 
+  test("nested branches share sets from the larger arm"):
+    checkGrowth(64, 256): n =>
+      (1 to n).foldLeft[Block](End()): (body, i) =>
+        val branch = Assign(TempSymbol(N, N), input, body)
+        Match(input, (Case.Lit(Tree.IntLit(i)) -> branch) :: Nil, N, End())
+
+  test("nested labels share sets from their bodies"):
+    checkGrowth(64, 256): n =>
+      (1 to n).foldLeft[Block](End()): (body, _) =>
+        Label(LabelSymbol(N), false, Assign(TempSymbol(N, N), input, body), End())
+
 
 class SpecializedSwitchGrowthTest extends BlockAnalysisGrowthTest:
 
@@ -54,17 +65,6 @@ class SpecializedSwitchGrowthTest extends BlockAnalysisGrowthTest:
       val arms = List.tabulate(n): i =>
         Case.Lit(Tree.IntLit(i)) -> Assign(TempSymbol(N, N), input, End())
       Match(input, arms, N, End())
-
-  test("nested branches share facts about one-sided writes"):
-    checkGrowth(64, 256): n =>
-      (1 to n).foldLeft[Block](End()): (body, i) =>
-        val branch = Assign(TempSymbol(N, N), input, body)
-        Match(input, (Case.Lit(Tree.IntLit(i)) -> branch) :: Nil, N, End())
-
-  test("nested labels share their bodies' writes"):
-    checkGrowth(64, 256): n =>
-      (1 to n).foldLeft[Block](End()): (body, _) =>
-        Label(LabelSymbol(N), false, Assign(TempSymbol(N, N), input, body), End())
 
   test("label analysis visits each shared continuation once"):
     checkGrowth(6, 14): n =>
@@ -78,3 +78,8 @@ class BlockFreeVarsGrowthTest extends BlockAnalysisGrowthTest:
 
   protected def analyze(block: Block): Unit =
     val _ = block.freeVars
+
+  test("successive labels share the free variables of the remaining block"):
+    checkGrowth(64, 256): n =>
+      (1 to n).foldLeft[Block](End()): (rest, _) =>
+        Label(LabelSymbol(N), false, Assign(TempSymbol(N, N), input, End()), rest)
