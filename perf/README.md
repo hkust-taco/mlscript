@@ -56,6 +56,10 @@ For each application:
 | `... peak RSS` | Peak resident memory of the process (median when several processes run) |
 | `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
 
+For JS retained heap, Node runs GC before and after an event-loop turn at each sampling
+point. The warm-up context can survive several collections in a single turn. Subtracting
+that heap from the heap with the measured context alive can hide nearly the entire context.
+
 And a worksheet session, which is what a live environment such as Recho keeps in memory:
 the Prelude, `Runtime`, `Predef` and a few standard modules, loaded in one compiler context by
 compiling `hkmc2Perf/bench/Worksheet.mls`.
