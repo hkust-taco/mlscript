@@ -832,6 +832,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** A resolved declaration that supplies a type for an instance selection.
     * A constructor annotation is available even for an imported class.
     * Inferred members use the receiver scheme checked in the defining block. */
+  private def memberType(binding: Binding, receiver: Receiver)(using InfCtx): MemberType =
+    val ty = binding match
+      case WhenInhabited(_, value) => value
+      case g: Getter => g.arrow
+    // Bounds can point from a constructor input to a returned variable.
+    // Include the input roots even when the member type mentions only the
+    // other endpoint, and reopen them with the receiver's refinements.
+    val variables = quantify(ty, Nil, receiver.roots, receiver.explicit)
+    MemberType(PolyType(variables, N, Nil, ty), binding.isInstanceOf[Getter])
+
   private final case class Projection(owner: BaseTypeSymbol, member: TermSymbol, sign: Opt[Term])
 
   private def projectableField(declaration: DefinitionSymbol[?])(using ctx: InfCtx): Opt[Projection] =
@@ -839,7 +849,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case member: TermSymbol => member.owner match
         case S(owner: BaseTypeSymbol) => member.decl match
           case S(Param(sign = sign @ S(_))) => S(Projection(owner, member, sign))
-          case _ if ctx.receiver(owner).exists(r => r.members.contains(member) || r.pending.contains(member)) => S(Projection(owner, member, N))
+          case S(_: Param) if ctx.receiver(owner).exists(_.hasInput(member.id)) => S(Projection(owner, member, N))
+          case _ if ctx.receiver(owner).exists(r => r.members.contains(member) || r.pending.contains(member)) =>
+            S(Projection(owner, member, N))
           case _ => N
         case _ => N
       case _ => N
@@ -881,15 +893,23 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case S(sign) =>
           val bindings = new TypeBindings(params.lazyZip(args).map((p, a) => p.sym -> a).toMap)
           base -> (() => typeAndSubstType(sign, pol = true)(using bindings))
+        case N if field.member.decl.exists(_.isInstanceOf[Param]) =>
+          // Reading a constructor field on a second instance must select
+          // that instance's slot, including during recursive construction.
+          val result = freshVar(field.member, "")
+          base.copy(refinement = (field.member.id -> result) :: Nil) -> (() => result)
         case N =>
           val info = ctx.receiver(owner).get
-          info.pending.get(field.member) match
-            case S(recursion) =>
+          val available = info.members.get(field.member).orElse:
+            field.member.defn.flatMap(td => ctx.completed(td.sym)).map: (declaring, binding) =>
+              memberType(binding, info)(using declaring)
+          available match
+            case N =>
+              val recursion = info.pending(field.member)
               base.copy(args = info.recursiveArgs, refinement = info.recursiveInputs) -> (() => recursion.read() match
                 case WhenInhabited(_, value) => value
                 case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
-            case N =>
-              val member = info.members(field.member)
+            case S(member) =>
               val (value, names) = openScheme(member.scheme, S(info -> args))
               val inputs = info.inputs.map((label, v) => label -> names(v.sym))
               def read(): InfType =
@@ -1344,12 +1364,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case _ => unexplained
           case _ => unexplained
 
+  private def generated(td: TermDefinition): Bool = td.tsym.decl.exists(_.isInstanceOf[Param])
+
   /** Install written signatures before scheduling bodies. A full signature
     * permits polymorphic recursion. A result annotation alone leaves the
     * parameter types and latent effect to inference. */
   private def checkBlock(stats: Ls[Statement])(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
     val groups = DefinitionGroups(stats)
-    def generated(td: TermDefinition): Bool = td.tsym.decl.exists(_.isInstanceOf[Param])
     def implementation(td: TermDefinition, body: Term): Term = td.params.foldRight(body): (ps, result) =>
       Term.Lam(ps, result)(td.writtenType.filter(_ => td.flags.hasResultAnnotation && (result is body)))
 
@@ -1576,13 +1597,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // method-local variable. Give it a placeholder in the component's common
     // scope. Lexical calls use the method group directly, without extrusion.
     body.stats.foreach:
-      case td: TermDefinition if td.body.isDefined =>
-        val value = freshVar(td.sym, "")(using shared)
-        val recursive: Binding =
+      case td: TermDefinition if td.body.isDefined && !generated(td) =>
+        receiver.pending(td.tsym) = new RecursiveBinding({
+          val value = freshVar(td.sym, "")(using shared)
           if td.k === Fun && td.params.isEmpty && !td.body.exists(_.isInstanceOf[Term.Lam]) then
             new Getter(PolyFunType(Nil, value, freshVar(td.sym, "eff")(using shared), FunctionParams.fixed(0)))
           else WhenInhabited.always(value)
-        receiver.pending(td.tsym) = new RecursiveBinding(recursive)
+        })
       case _ => ()
 
     /** Relate every selected member to the type used by its cousins.
@@ -1626,8 +1647,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         if inherited.nonEmpty then local += symbol -> instance.copy(refinement = inherited ::: inputs)
         evaluate(body)
         val fields = body.stats.collect:
-          case td: TermDefinition if td.k === ImmutVal && td.sign.isEmpty &&
-              !td.tsym.decl.exists(_.isInstanceOf[Param]) => td
+          case td: TermDefinition if td.k === ImmutVal && td.sign.isEmpty && !generated(td) => td
         val inferred = fields.flatMap: td =>
           local.get(td.sym).toList.flatMap:
             case WhenInhabited(_, value) => mono(value).map(td.tsym.id -> _)
@@ -1640,20 +1660,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     def publish(fn: PolyFunType): Unit =
       val scheme = generalize(fn, N, explicit).scheme
       enclosing.constructors(symbol) = scheme
-      // Bounds can point from a constructor input to a returned variable.
-      // Include the input roots even when the member type mentions only the
-      // other endpoint, and reopen them with the receiver's refinements.
-      val roots = inputs.map(_._2)
       receiver.recordGuarantees()
       body.stats.foreach:
-        case td: TermDefinition =>
-          local.get(td.sym).foreach: binding =>
-            val ty = binding match
-              case WhenInhabited(_, value) => value
-              case g: Getter => g.arrow
-            val variables = quantify(ty, Nil, roots, explicit.toSet)
-            val member = PolyType(variables, N, Nil, ty)
-            receiver.members(td.tsym) = MemberType(member, binding.isInstanceOf[Getter])
+        case td: TermDefinition if !generated(td) =>
+          local.get(td.sym).foreach(binding => receiver.members(td.tsym) = memberType(binding, receiver))
         case _ => ()
 
     def initializeObject(): Unit = cls match

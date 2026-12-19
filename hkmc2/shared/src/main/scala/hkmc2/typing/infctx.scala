@@ -156,6 +156,8 @@ private[logicsub] final class Receiver(
 ):
   val members = HashMap.empty[TermSymbol, MemberType]
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
+  val roots = inputs.map(_._2)
+  val explicit = parameters.toSet
   private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
 
@@ -163,7 +165,6 @@ private[logicsub] final class Receiver(
     * input. Only bounds expressible with the written parameters survive
     * widening to the nominal class. */
   def recordGuarantees()(using ctx: InfCtx): Unit =
-    val explicit = parameters.toSet
     def expressible(t: Type): Bool =
       object Check extends TypeTraverser:
         var valid = true
@@ -185,6 +186,8 @@ private[logicsub] final class Receiver(
     * x <: Nothing, even though the receiver guarantees x <: Int. */
   def established(c: SubOr): Bool = checked(c)
 
+  def hasInput(label: Tree.Ident): Bool = guarantees.contains(label)
+
   def guarantee(label: Tree.Ident, args: Ls[TypeArg]): Opt[Type] =
     guarantees.get(label).map: bound =>
       if bound.lvl === 0 then bound else
@@ -200,7 +203,8 @@ private[logicsub] final class Receiver(
 /** The provisional type available while inferring a recursive component.
   * Only a binding read by one of the bodies needs to tie its inferred
   * arrow back to the monomorphic recursion variable. */
-final class RecursiveBinding(value: Binding):
+final class RecursiveBinding(prepare: => Binding):
+  private lazy val value = prepare
   private var used = false
   def wasRead: Bool = used
   def read(): Binding =
@@ -249,6 +253,14 @@ class InfCtx(
     case Some(b: RecursiveBinding) => Some(b.read())
     case Some(b: Binding) => Some(b)
     case None => parent.flatMap(_.get(sym))
+  /** A lexical dependency whose component has closed can be projected on
+    * another receiver even while checking the enclosing class. Reading a
+    * provisional binding here would tie an unrelated call into the cycle. */
+  private[logicsub] def completed(sym: Symbol): Opt[(InfCtx, Binding)] = env.get(sym) match
+    case S(binding: Binding) => S(this -> binding)
+    case S(_: RecursiveBinding) => N
+    case N => parent.flatMap(_.completed(sym))
+
   private[logicsub] def arm: Opt[MatchCtx.Arm] = N
   private[logicsub] def unguarded: InfCtx = this
   def nest: InfCtx = InfCtx(Some(this), HashMap.empty, outRegAcc, levelScopes)
