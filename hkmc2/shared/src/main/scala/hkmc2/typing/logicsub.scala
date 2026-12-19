@@ -199,16 +199,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** The public type of a member, with the binders and parameter lists
     * written outside the type expression. A separate signature supplies
     * the whole type, even if the implementation also has annotations. */
-  private final case class MemberSignature(header: TermDefinition, inputs: Ls[ParamList], result: Term):
+  private final case class MemberSignature(header: TermDefinition, inputs: Ls[ParamList], result: Opt[Term]):
     def toType(using ctx: InfCtx, cc: CCtx): InfType =
       def declared(using InfCtx): InfType =
-        inputs.foldRight(typeType(result)): (ps, ret) =>
-          ps match
-            case PlainParamList(params) =>
-              val args = params.map: p =>
-                p.sign.fold[InfType](error(msg"Missing parameter type in declaration." -> p.toLoc :: Nil, N))(typeType)
-              PolyFunType(args, ret, Bot)
-            case _ => error(msg"Unsupported parameter list in declaration." -> ps.toLoc :: Nil, N)
+        // No body is available for inference at the use site. Missing inputs
+        // accept any value, and a missing result promises only Any.
+        def annotation(t: Opt[Term]): InfType = t.fold[InfType](Top)(typeType)
+        inputs.foldRight(annotation(result)): (ps, ret) =>
+          PolyFunType(ps.params.map(p => annotation(p.sign)), ret, Bot)
       header.typeParamSymbols match
         case Nil => declared
         case params =>
@@ -219,8 +217,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def memberSignature(td: TermDefinition): Opt[MemberSignature] =
     val header = td.signatureHeader
     header.fullSignature match
-      case S(sign) => S(MemberSignature(header, Nil, sign))
-      case N => header.writtenType.map(MemberSignature(header, header.params, _))
+      case sign @ S(_) => S(MemberSignature(header, Nil, sign))
+      case N =>
+        val inputs = header.params
+        if inputs.exists(ps => ps.variadic.nonEmpty || ps.flags.ctx) then N
+        else if header.writtenType.isEmpty && !inputs.exists(_.params.exists(_.sign.nonEmpty)) then N
+        else S(MemberSignature(header, inputs, header.writtenType))
 
   /** Explicit type parameters stand for arbitrary types while checking the
     * definition. An inferred member abstracts over them when it closes. */
@@ -1045,8 +1047,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else WhenInhabited.result(flow.reach ++ result.domain, result.value)
 
   /** Read a function's public signature from an imported or external module.
-    * As for a declaration without a body, an inline header supplies the
-    * parameter and result types and implies a pure call. */
+    * As for a declaration without a body, inline annotations imply a pure call. */
   private object ModuleFunction:
     def unapply(sel: NewSel): Opt[MemberSignature] = sel.prefix.withoutCaptures match
       case ref: MemberRef if sel.cls.isEmpty && sel.keyAccess.isEmpty && !sel.hasDynamicTarget =>
@@ -1058,9 +1059,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           if (owner.getState isnt Elaborator.State) || Inheritance.isExternal(td)
           if td.k === Fun && td.publicParams.nonEmpty && td.resultWrapperAnnotation.isEmpty
           signature <- memberSignature(td)
-          if signature.inputs.forall:
-            case PlainParamList(params) => params.forall(p => p.sign.isDefined && !p.flags.opt)
-            case _ => false
+          if !signature.inputs.exists(_.hasOptParams)
         yield signature
       case _ => N
 
@@ -1177,7 +1176,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
             fundef(td, body)  // * may be a case expressions
             goStats(stats)
-          case TermDefinition(k = Fun, writtenType = S(_), body = None) :: stats =>
+          case (td @ TermDefinition(k = Fun, body = None)) :: stats if ctx.env.contains(td.sym) =>
             goStats(stats)
           case (field: TermDefinition) :: stats if isField(field) =>
             // Elaboration also generates a field for each constructor

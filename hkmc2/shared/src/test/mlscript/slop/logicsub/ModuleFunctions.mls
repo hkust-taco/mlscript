@@ -24,6 +24,9 @@ declare module Operations {
   fun read: Int ->{Str} Bool
   fun accepts(x: Int): Bool
   fun incomplete(x): Bool
+  fun partial(x: Int, y): Bool
+  fun noResult(x: Int)
+  fun untyped(x)
   fun optional(x?: Int): Bool
   fun identity[A](x: A): A
   fun lookup(x: Int): (Int ->{Str} Bool)
@@ -58,13 +61,44 @@ Operations.accepts(2.5)
 fun lookup(x: Int) = Operations.lookup(x)
 //│ Signature of lookup: (Int) -> (Int) ->{Str} Bool
 
-// A result annotation alone gives no type for the argument.
+// Each missing annotation stands for Any. Keep the information in every other slot.
+fun resultOnly(x) = Operations.incomplete(x)
+fun noResult(x) = Operations.noResult(x)
+//│ Signature of resultOnly: (⊤) -> Bool
+//│ Signature of noResult: (Int) -> ⊤
+
+Operations.partial
+//│ Type: (Int, ⊤) -> Bool
+
 :e
-Operations.incomplete(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'incomplete' of module 'Operations'.
-//│ ║  l.+1: 	Operations.incomplete(1)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+Operations.partial(2.5, "ok")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.partial(2.5, "ok")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 2.5, 1: "ok"}  <:  Array & {0: Int, 1: ⊤}
+//│ ╙── because: cannot constrain  2.5  <:  Int
+//│ Type: Bool
+
+:e
+Operations.noResult(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.noResult(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+// Neither a parameter nor a result type is available.
+:e
+Operations.untyped(1)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'untyped' of module 'Operations'.
+//│ ║  l.+1: 	Operations.untyped(1)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
+
+// A standalone foreign declaration can also leave its result unannotated.
+declare fun evaluate(x: Int)
+evaluate(42)
+//│ Type: ⊤
 
 // Optional and variadic parameters cannot describe a fixed-arity function.
 :e
@@ -81,7 +115,7 @@ Predef.foldr
 //│ ╙──      	^^^^^^^^^^^^
 //│ Type: ‹error›
 
-// A member without a complete signature has no type to read. The diagnostic
+// A member without a signature has no type to read. The diagnostic
 // locates the selection, including when Predef is its implicit receiver.
 :e
 print("unchecked")
