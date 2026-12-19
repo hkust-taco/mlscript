@@ -18,3 +18,42 @@ declare module Operations {
 }
 fun use(x: Int) = Operations.read(x)
 //│ Signature of use: (Int) ->{Str} Bool
+
+// A member without a complete signature has no type to read. The diagnostic
+// locates the selection, including when Predef is its implicit receiver.
+:e
+print("unchecked")
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this selection.
+//│ ║  l.+1: 	print("unchecked")
+//│ ╙──      	^^^^^
+//│ Type: ‹error›
+
+// The argument of the unchecked call keeps its effect.
+:e
+fun show(f: () ->{Str} Int) = Predef.print(f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this selection.
+//│ ║  l.+1: 	fun show(f: () ->{Str} Int) = Predef.print(f())
+//│ ╙──      	                              ^^^^^^^^^^^^
+//│ Signature of show: (() ->{Str} Int) ->{Str} ‹error›
+
+// A module declared in the checked block is no receiver value either.
+module Local with
+  fun twice(x: Int): Int = x + x
+
+:e
+Local.twice(1)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this selection.
+//│ ║  l.+1: 	Local.twice(1)
+//│ ╙──      	^^^^^^^^^^^
+//│ Type: ‹error›
+
+// A failed selection from a module reports only the resolution error.
+:e
+Local.missing(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Local.missing(1)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Module 'Local' does not contain member 'missing'
+//│ ║  l.XX: 	module Local with
+//│ ╙──      	^^^^^^^^^^^^
+//│ Type: ‹error›

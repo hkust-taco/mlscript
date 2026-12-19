@@ -1019,6 +1019,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         yield td -> sign
       case _ => N
 
+  /** Whether a selection reads a member directly from a module. The checker
+    * gives a module no type of its own: ModuleFunction supplies the types of
+    * the members that it can check. */
+  private def selectsModuleMember(sel: NewSel): Bool = sel.prefix.withoutCaptures match
+    case ref: MemberRef => ref.resolvedSym.exists(_.asMod.isDefined)
+    case _ => false
+
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
@@ -1031,7 +1038,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case site: (NewSel | Term.TyApp) if failedResolution(site) =>
         site match
           case Term.TyApp(prefix, _) => evaluate(prefix)
-          case NewSel(prefix, _, _) => evaluate(prefix)
+          // Reading a module has no effect to preserve, and its lookup
+          // would add a missing-variable error to the failed selection.
+          case sel: NewSel => if !selectsModuleMember(sel) then evaluate(sel.prefix)
         WhenInhabited.always(ctx.prim.recovery)
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
@@ -1211,6 +1220,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // the label required of the receiver.
       case DynSel(prefix = prefix, fld = key @ Lit(StrLit(name)), arrayIdx = false, checked = false) =>
         withReceiver(prefix)(structural(prefix, new Tree.Ident(name).withLocOf(key), _))
+      // Typing the module as a receiver would report it as a missing variable.
+      // An implicit Predef receiver also has no source location to report.
+      case sel: NewSel if selectsModuleMember(sel) => unsupported()
       case sel: NewSel => withReceiver(sel.prefix): receiver =>
         def unsupportedSelection() = receiver.value match
           // A call may hide the failed receiver behind its result variable.
