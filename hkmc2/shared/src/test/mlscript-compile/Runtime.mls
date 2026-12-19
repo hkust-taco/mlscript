@@ -105,9 +105,9 @@ abstract class Pattern[A, B] {
 // For pattern matching on tuples
 module Tuple with
   
-  @pure
+  // Both slices read the current contents of a possibly mutable array.
+  // Eta expansion must preserve the time of the read.
   fun slice[A](xs: Indexable[A], i: Int, j: Int): Indexable[A] = xs.slice(i, xs.length - j)
-  @pure
   fun sliceArray[A](xs: Array[A], i: Int, j: Int): Array[A] = xs.slice(i, xs.length - j)
   
   // Repeatedly peeling both ends on Node 24 favors native copies through
@@ -123,7 +123,7 @@ module Tuple with
   @pure
   fun lazyConcat(...args) = LazyFingerTree.__concat(...args)
   
-  @pure
+  // A later mutation can change both the element and whether the index is valid.
   fun get(xs: Indexable, i: Int) =
     if i >= xs.length do
       throw RangeError("Tuple.get: index out of bounds")

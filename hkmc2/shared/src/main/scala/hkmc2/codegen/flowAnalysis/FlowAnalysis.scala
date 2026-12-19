@@ -1369,8 +1369,12 @@ class FlowConstraintsCollector(
     case Match(scrut, arms, dflt, rest) =>
       val scrutStrat = processResult(scrut)
       cc.constrain(scrutStrat, new Dtor(scrut.uid, instId))
-      for case (Case.Cls(cls, path), _) <- arms do
-        cc.constrain(processResult(path), UnknownCons)
+      arms.foreach:
+        case (Case.Cls(_, path), _) => cc.constrain(processResult(path), UnknownCons)
+        // Even an empty tuple pattern reads the scrutinee's length. This read
+        // belongs to the match itself and can move past a mutation under eta expansion.
+        case (Case.Tup(_, _), _) => constrainEffect(UnsafeEta)
+        case _ => ()
       (arms.map(_._2) ++ dflt).foreach(processBlock)
       processBlock(rest)
     case Label(l, loop, body, rest) =>
