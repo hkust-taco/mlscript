@@ -9,7 +9,7 @@ let either = (||)
 //│ = [false, true]
 //│ both = fun both
 //│ either = fun either
-//│ Type: Object & {0: Bool, 1: Bool}
+//│ Type: [Bool, Bool]
 
 // Skipping a nonreturning computation preserves the result and its continuation.
 fun skipAnd(stop: () ->{Str} Nothing) = false && stop()

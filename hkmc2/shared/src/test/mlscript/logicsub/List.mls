@@ -62,10 +62,10 @@ cons(1, 2) map(x => x)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
+//│ ╟── because: cannot constrain  [Cons['A, 'Tl], ('x) -> 'x]  <:  ['xs, 'f]
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  ('A1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'A1}  <:  ⊥
+//│ ╟── because: cannot constrain  ['A1]  <:  ⊥
 //│ ╟── because: cannot constrain  'A1  <:  ⊥
 //│ ╟── because: cannot constrain  1  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  'app
@@ -164,12 +164,12 @@ cons(1, 2) map(x => x)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: Cons['A, 'Tl], 1: ('x) -> 'x}  <:  Array & {0: 'xs, 1: 'f}
+//│ ╟── because: cannot constrain  [Cons['A, 'Tl], ('x) -> 'x]  <:  ['xs, 'f]
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
 //│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  'r1
 //│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl1, 'f2, 'r1) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'Tl1, 1: 'f2, 2: 'r1}  <:  Array & {0: 'xs1, 1: 'f1, 2: 'r}
+//│ ╟── because: cannot constrain  ['Tl1, 'f2, 'r1]  <:  ['xs1, 'f1, 'r]
 //│ ╟── because: cannot constrain  'Tl1  <:  ⊥
 //│ ╟── because: cannot constrain  2  <:  ⊥
 //│ ╟── because: cannot constrain  'f2  <:  ⊥

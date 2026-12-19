@@ -65,7 +65,7 @@ fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
 //│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} Int
 
 fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
-//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} Object & {0: Int, 1: 1}
+//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} [Int, 1]
 
 // An unknown length cannot satisfy a fixed arity for every possible array.
 :e

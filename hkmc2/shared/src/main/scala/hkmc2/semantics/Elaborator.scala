@@ -1715,6 +1715,26 @@ extends Importer:
     res
   
   
+  private def tupleElements(tree: Tree.Tup)(element: Tree => Elem): Term.Tup | Term.CtxTup =
+    tree.fields match
+      case TermDef(Ins, f, N) :: fs => Term.CtxTup((f :: fs).map(element))(tree)
+      case fields => Term.Tup(fields.map(element))(tree)
+
+  /** Elaborate the immediate fields of a call before tuple literals acquire
+    * their lazy concatenation semantics. A tuple passed as one argument can
+    * itself contain lazy spreads. */
+  private def callArguments(tree: Tree)(using Ctx, UnderCtx): Term = tree match
+    case tup: Tree.Tup => withTypeBinders(tupleElements(tup)(callArgument))
+    case other => subterm(other)
+
+  private def callArgument(tree: Tree)(using Ctx, UnderCtx): Elem = fld(tree, Trm) match
+    case Spd(SpreadKind.Lazy, _, _) =>
+      raise(ErrorReport(msg"Lazy spreads are not supported in call arguments." -> tree.toLoc :: Nil))
+      // Retain an unknown argument count for arity checking. The invalid
+      // operand prevents lowering from executing the call during recovery.
+      Spd(SpreadKind.Eager, Term.Error().withLocOf(tree), false)
+    case field => field
+
   /** Elaborate a tuple literal and give a lazy concatenation the result interface of its runtime constructor. */
   private def tupleLiteral[T <: Term.Tup | Term.CtxTup](tuple: T, interp: Interpretation)(using Ctx, UnderCtx): T =
     withTypeBinders(tuple)
@@ -1792,8 +1812,8 @@ extends Importer:
           case (order, (field, Fld(flags, _, _))) =>
             order.checkFixed(flags.opt, field.toLoc)
             order.next(flags.opt, false)
-          case (order, (field, _: Spd)) =>
-            order.checkVariadic(field.toLoc)
+          case (order, (field, spread: Spd)) =>
+            order.checkVariadic(spread.k, field.toLoc)
             order.next(false, true)
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
@@ -1839,7 +1859,7 @@ extends Importer:
     def mkNonLabelSelectionApp(tree: App, sel: Sel, args: Ls[Tree]): Term =
       val sym = FlowSymbol.app()
       val lt = subterm(sel)
-      val rt = subterm(Tup(args))
+      val rt = callArguments(Tup(args))
       app(lt, rt)(tree, N, sym)
     
     def elaborateSelection(tree: Sel): Term =
@@ -1956,7 +1976,7 @@ extends Importer:
       // first parameter list with no arguments, including optional defaults.
       val args = argss match
         case Nil => withTypeBinders(Term.Tup(Nil)(Tree.DummyTup)) :: Nil
-        case args => args.map(subterm(_))
+        case args => args.map(callArguments)
       // The handler exposes its parent interface. Its implementations return
       // handled-block results, which are not the results of effect invocations.
       // Keep them out of the instance interface, and resolve the parent before
@@ -2193,7 +2213,7 @@ extends Importer:
       case N =>
         val sym = FlowSymbol.app()
         val lt = subterm(lhs, interp.applicationHead)
-        val rt = subterm(rhs)
+        val rt = callArguments(rhs)
         app(lt, rt)(tree, N, sym)
     case tree: OpApp => subterm(operatorApp(tree), interp)
     // Under new resolution, a leading-dot selection only consults the implicit namespace
@@ -2285,18 +2305,16 @@ extends Importer:
           App(nme, Tup(Nil)) // FIXME
           , N, rs)
       )(N))
-    case tree @ Tup(TermDef(Ins, f, N) :: fs) =>
-      tupleLiteral(new Term.CtxTup((f :: fs).map(fld(_, interp.elements)))(tree), interp)
     case Modified(kw @ Keywrd(Keyword.`mut`), tree @ Tup(fields)) =>
       Term.Mut(tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)).mkLocWith(kw)
-    case tree @ Tup(fields) =>
-      tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)
+    case tree: Tree.Tup =>
+      tupleLiteral(tupleElements(tree)(fld(_, interp.elements)), interp)
       
     case DynamicNew(Apps(c, args)) =>
       val (mut, c2) = c match
         case Modified(Keywrd(Keyword.`mut`), c) => (true, c)
         case c => (false, c)
-      val base = new Term.DynNew(subterm(c2), args.map(subterm(_))).withLocOf(tree)
+      val base = new Term.DynNew(subterm(c2), args.map(callArguments)).withLocOf(tree)
       if mut then Term.Mut(base) else base
     // case New(c, rfto) =>
     //   assert(rfto.isEmpty)
@@ -2318,7 +2336,7 @@ extends Importer:
         val inner = mkNew(
           // * Note: we'll catch bad `new` targets during type checking
           subterm(c2, Clss(allowImplicitNamespaces = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
-          args.map(subterm(_)),
+          args.map(callArguments),
           bodo
         )(N)
         if mut then Term.Mut(inner) else inner
@@ -2464,12 +2482,12 @@ extends Importer:
           val sym = FlowSymbol.app()
           val fl = Fld(FldFlags.empty, res, N)
           val ap_ = app(subterm(f), withTypeBinders(Term.Tup(
-            fl :: args.map(fld(_, Trm)))(tup)))(ap, N, sym)
+            fl :: args.map(callArgument))(tup)))(ap, N, sym)
           go(ap_, trees)
         case (ap @ App(f, tup @ Tup(args))) :: trees =>
           val sym = FlowSymbol.app()
           go(app(subterm(f),
-              withTypeBinders(Term.Tup(Fld(FldFlags.empty, acc, N) :: args.map(fld(_, Trm)))(tup))
+              withTypeBinders(Term.Tup(Fld(FldFlags.empty, acc, N) :: args.map(callArgument))(tup))
             )(ap, N, sym), trees)
         case Block(sts) :: trees =>
           go(acc, sts ::: trees)
@@ -4079,15 +4097,13 @@ extends Importer:
                 raise(ErrorReport(msg"Variadic parameters cannot be optional." -> hd.toLoc :: Nil))
               else order.checkFixed(true, hd.toLoc)
             else if spd.isEmpty then order.checkFixed(false, hd.toLoc)
-            spd.foreach(_ => order.checkVariadic(hd.toLoc))
+            spd.foreach(kind => order.checkVariadic(kind, hd.toLoc))
             val nextOrder = order.next(p.flags.opt, spd.nonEmpty)
             val bindings = (p.sym.name -> p.sym) :: aliases.map(_ -> p.sym)
             val newCtx = if !inPattern || p.flags.pat then ctx ++ bindings else ctx
             val newFlags = flags.copy(ctx = inUsing)
             (spd, variadic) match
-            case (S(spd), N) =>
-              if spd is SpreadKind.Lazy then
-                raise(ErrorReport(msg"Lazy spread parameters not allowed." -> hd.toLoc :: Nil))
+            case (S(_), N) =>
               go(tl, acc, S(p -> Nil), newCtx, newFlags, nextOrder)
             case (S(_), S((vp, trailing))) =>
               // * Keep the parameter as a trailing one so that its references remain bound.
