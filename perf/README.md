@@ -112,20 +112,22 @@ or execution runs for this fixture.
 
 The Patterns charts compare ordinary matching with `@compile` on the same MLscript sources
 in [hkmc2Perf/bench/patterns](../hkmc2Perf/bench/patterns). The harness generates both
-variants from a single copy of each module. Only the five match annotations differ.
+variants from a single copy of each module. Only the seven match annotations differ.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|
 | CBV and CBN | n nested applications of a lambda that adds one to its integer argument | Both evaluators return n |
 | List fusion | Map increment and filter zero over n items | Every retained value in order and the end of the list |
 | Tree parity | Two balanced trees of n leaves, with mutually recursive even and odd patterns | One match and one rejection |
+| Tree rewrites | n leaves with zero, one or n edits (unchanged, sparse, dense) | Each zero becomes one and other leaves keep their value |
+| Guarded tuples | n ordered pairs alternating between the two arms of a distance pattern | Sum of absolute differences |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
 
 The parser carries its own stack. Each step inspects a bounded prefix of the stack and
 input, so ordinary matching already takes linear time. This complements workloads such
 as the evaluators, where ordinary matching can repeatedly traverse the same context.
 
-Each mode contributes a JVM compilation time for all four modules together (compilations
+Each mode contributes a JVM compilation time for all five modules together (compilations
 41–50) and a JavaScript running time for sizes 4, 32 and 256. A fifth metric covers
 compiled execution at 8,192 only. This bounds the cost of the superlinear ordinary matchers
 and keeps the shared-size comparison symmetric. The five metrics participate in the usual
@@ -136,7 +138,7 @@ Each runtime metric uses three fresh Node processes. Input construction and resu
 fall outside the timed batches. Each process warms up for ten batches and measures nine
 per case and size. The batch sizes are 512, 64, 8 and 1 invocations respectively.
 Within each process the score is the geometric mean of median times per invocation,
-giving equal weight to each size and to each of CBV, CBN, fusion, parity and parsing.
+giving equal weight to each size and to each workload, including each edit density.
 The flat and nested parser cases each receive half the parser weight. The dashboard shows
 the median of the three scores. The Actions job summary and `patterns.md` show the aggregate
 times and per-case breakdown. `pattern_runs_us` in `raw.json` retains the individual batch

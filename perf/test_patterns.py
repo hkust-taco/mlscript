@@ -14,7 +14,7 @@ def samples(sizes, batches, value):
 
 
 class PatternTests(unittest.TestCase):
-    def test_modes_differ_only_at_five_match_sites(self):
+    def test_modes_differ_only_at_seven_match_sites(self):
         with tempfile.TemporaryDirectory() as root:
             ordinary, compiled = (patterns.prepare(root, mode) for mode in patterns.MODES)
             self.assertEqual(len(ordinary), len(compiled))
@@ -23,13 +23,13 @@ class PatternTests(unittest.TestCase):
                 source = Path(root, annotated).read_text()
                 matches += source.count("@compile")
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
-            self.assertEqual(matches, 5)
+            self.assertEqual(matches, 7)
 
     def test_equal_weight_per_size_and_workload_after_batch_medians(self):
         process = samples(patterns.SHARED, 3, 1)
-        # One of 15 workload/size pairs is the geometric mean of 2^10 and 2^20.
-        process["32"]["flat"] = [1, 2**10, 2**30]
-        process["32"]["nested"] = [2**20, 2**30, 1]
+        # One of 27 workload/size pairs is the geometric mean of 2^24 and 2^30.
+        process["32"]["flat"] = [1, 2**24, 2**32]
+        process["32"]["nested"] = [2**30, 2**32, 1]
         self.assertAlmostEqual(patterns.score(process, patterns.SHARED, 3), 2)
         del process["32"]["flat"]
         with self.assertRaises(ValueError):

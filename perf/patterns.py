@@ -9,7 +9,7 @@ MODES = ("ordinary", "compiled")
 SHARED = ("4", "32", "256")
 LARGE = ("8192",)
 PARSERS = ("flat", "nested")
-OTHERS = ("cbv", "cbn", "fusion", "parity")
+OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance")
 CASES = OTHERS + PARSERS
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
@@ -19,11 +19,11 @@ def directory(mode):
 
 
 def prepare(root, mode):
-    """Stage the same four modules for either compiler checkout, changing only the match sites."""
+    """Stage the same modules for either compiler checkout, changing only the match sites."""
     target = directory(mode)
     (Path(root) / target).mkdir(parents=True, exist_ok=True)
     files = []
-    for module, matches in (("Evaluator", 2), ("Fusion", 1), ("Parity", 1), ("ShiftReduce", 1)):
+    for module, matches in (("Evaluator", 2), ("Fusion", 1), ("Parity", 1), ("ShiftReduce", 1), ("Rewrite", 2)):
         name = module + ".mls"
         source = (Path(__file__).resolve().parent.parent / SOURCES / name).read_text()
         ordinary = source.replace(" is @compile ", " is ")
