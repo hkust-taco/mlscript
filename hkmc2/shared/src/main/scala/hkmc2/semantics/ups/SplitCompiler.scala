@@ -829,7 +829,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       wrapPatternArgumentDefinitions(wrapUnapply(matched))
   
   /** Validate recorded constructor candidates for both full and prefix matching. */
-  private def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
+  private[ups] def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
     val target = ctor.target.withoutCaptures
     val ambiguousReceiver = target match
       case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
@@ -1030,7 +1030,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case ctor @ Constructor(target, arguments) if newResolution =>
         resolvedConstructor(ctor) match
           case S(classSymbol: ClassSymbol) =>
-            makeMatchClassSplit(scrutinee, target, classSymbol, arguments, outputNeeded)
+            makeMatchClassSplit(scrutinee, ctor.classOperand, classSymbol, arguments, outputNeeded)
           case S(objectSymbol: ModuleOrObjectSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>

@@ -49,8 +49,8 @@ private[hkmc2] object PatternAnalysis:
       case Constructor(_, N) => loop(p)
       case _ => forwardingOnly || loop(p)
     def loop(p: SP): Bool = p match
-      case ctor @ Constructor(target, args) =>
-        ctor.isErroneous || (target.resolvedSym match
+      case ctor @ Constructor(_, args) =>
+        ctor.isErroneous || (ctor.classOperand.resolvedSym match
           case S(sym: VarSymbol) => args.isDefined
           case S(sym) => sym.asClsLike match
             case S(name: PatternSymbol) =>
@@ -99,7 +99,7 @@ private[hkmc2] object PatternAnalysis:
     // scope so a recursive call cannot bind a free parameter of the query.
     lazy val pending = HashMap.empty[VarSymbol, Ls[(SP, Set[VarSymbol])]]
     def loop(pattern: SP, parameters: Set[VarSymbol]): Bool = pattern match
-      case Constructor(target, arguments) => target.resolvedSym match
+      case ctor @ Constructor(_, arguments) => ctor.classOperand.resolvedSym match
         case S(symbol: VarSymbol) =>
           if arguments.nonEmpty || !parameters.contains(symbol) then false
           else if !seen.add(symbol) then true

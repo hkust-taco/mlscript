@@ -237,9 +237,9 @@ fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
 
 
 // Not every argument of the constructor is given, so the value could not be
-// put back together after a rewriting.
+// put back together after a rewriting. Resolution rejects the arity before
+// the machine compiler can attempt to rebuild this constructor.
 :e
-:w
 pattern AritySum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
 pattern ArityGo = ArityCtx(AritySum) as ArityGo | _
@@ -249,17 +249,6 @@ fun arityGo(x) = if x is @compile ArityGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^^^^^^^^
 //│ ╟── Class definition 'Pair' expected 2 pattern arguments, but got 1
 //│ ║  l.XX: 	data class Pair(val first, val second)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Class `Pair` has 2 parameters.
-//│ ║  l.XX: 	data class Pair(val first, val second)
-//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── But 1 arguments were provided.
-//│ ║  l.+2: 	pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
-//│ ╙──      	                                       ^^^^^^^^^^^
-//│ ╔══[WARNING] Cannot rebuild `Pair` because not all of its parameters are accessible.
-//│ ║  l.+1: 	pattern AritySum = Pair(Lit(a), Lit(b)) => Lit(a + b)
-//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.+2: 	pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 

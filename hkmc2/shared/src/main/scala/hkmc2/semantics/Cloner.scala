@@ -429,10 +429,15 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     import Pattern.*
     val copy = source match
       case source @ Constructor(target, arguments) =>
-        val copy = Constructor(term(target), arguments.map(_.map(pattern)))
+        val head = term(target)
+        val copy = Constructor(head, arguments.map(_.map(pattern)))
         copy.resolvedTargets = source.resolvedTargets.map:
           case s: DefinitionSymbol[?] => s.subst
           case s: VarSymbol => s.subst
+        copy.classProjection = source.classProjection.map: sel =>
+          val projection = new Term.NewSel(head, sel.id, N)(sel.resSym)
+          projection.resolvedTargets = sel.resolvedTargets.map(_.subst)
+          copyMetadata(sel, projection)
         copy.isErroneous = source.isErroneous
         copy.shapes.copyFrom(source.shapes)
         copy
