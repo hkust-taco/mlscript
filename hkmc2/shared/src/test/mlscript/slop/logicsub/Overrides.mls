@@ -548,7 +548,7 @@ new InferredField { override val x = 2 }
 //│ ║  l.XX: 	  open val x = 1
 //│ ║        	  ^^^^^^^^^^
 //│ ╙── because: cannot constrain  2  <:  1
-//│ Type: new InferredField & {x: 1, x: 2}
+//│ Type: new InferredField & {x: 2}
 
 // An inline signature promises a pure implementation.
 :e
@@ -559,3 +559,10 @@ class UnexpectedEffect {
 //│ ║  l.+2: 	  open fun compute(n: Int): Int = tick()
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Str  <:  ⊥
+
+// The overriding field replaces its parent's public slot in the result.
+class ChildField extends InferredField {
+  override val x = 1
+}
+[new ChildField, new InferredField { override val x = 1 }]
+//│ Type: [ChildField & {x: 1}, new InferredField & {x: 1}]

@@ -1655,6 +1655,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case N => () // The open method itself lacks a complete signature.
       case _ => ()
 
+  /** An overriding field occupies the inherited public slot. Keeping
+    * both types would make structural reads and tests for inhabitation
+    * disagree about the fields present on this instance. Private labels
+    * name declarations and therefore never shadow one another. */
+  private def instanceFields(inherited: Ls[(FieldLabel, Type)], own: Ls[(FieldLabel, Type)]): Ls[(FieldLabel, Type)] =
+    if inherited.isEmpty then own
+    else if own.isEmpty then inherited
+    else
+      val labels = own.iterator.map(_._1).toSet
+      inherited.filterNot((label, _) => labels(label)) ::: own
+
   /** Keep inferred immutable fields on the instance so that a structural
     * read sees the same value as a selection through the declaration. */
   private def inferredFields(body: Blk)(using ctx: InfCtx): Ls[(FieldLabel, Type)] =
@@ -1712,7 +1723,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // make any field defined by reading this depend on itself.
           val initial = ClassLikeType(tag, slots, base.refinement, slots.map(_ => false), N)
           local.constrain(allocated.guard(SubOr(initial, self, N)))
-          initial.copy(refinement = base.refinement ::: inferredFields(body))
+          initial.copy(refinement = instanceFields(base.refinement, inferredFields(body)))
       case ty if ty === ctx.prim.recovery || ty === Bot => ty
       // Lowering diagnoses the missing parent argument lists. A partial
       // constructor has no instance on which to evaluate the body.
@@ -1846,10 +1857,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val inherited = parent.fold(Nil)(_.refinement)
         // The parent's construction has established its field refinements
         // before methods in this body can select inherited members on this.
-        if inherited.nonEmpty then local += symbol -> instance.copy(refinement = inherited ::: inputs)
+        val initial = instanceFields(inherited, inputs)
+        if inherited.nonEmpty then local += symbol -> instance.copy(refinement = initial)
         evaluate(body)
         parent.foreach(checkOverrides(body, _))
-        WhenInhabited.result(flow.reach, instance.copy(refinement = inherited ::: inputs ::: inferredFields(body)))
+        WhenInhabited.result(flow.reach, instance.copy(refinement = instanceFields(initial, inferredFields(body))))
       val effect = observeEffects(effects, live, body)
       constrain(effect, recursiveEffect)
       signature(result, effect, Map.empty)
