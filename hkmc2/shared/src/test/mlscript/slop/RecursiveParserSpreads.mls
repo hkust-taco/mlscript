@@ -128,3 +128,28 @@ let last = if PathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file] then 
 //│ last = "Main.mls"
 //│ parts = ["lib", "Tools.mls"]
 //│ path = ["lib", "/", "src", "/", "Tools.mls"]
+
+// T40 uses the same 79 tokens as the resolver growth test. The signature
+// on Reduce gives every recursive step the same token sequence interface.
+// Parse remains unannotated.
+:expect 40
+module T40 {
+  type Tokens = [...Array[Int | Str]]
+  pattern Reduce: Tokens -> Tokens =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce as Parse | _
+  fun parse(tokens) = if tokens is Parse([e]) then e
+  val result = parse([
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x"
+  ])
+}
+T40.result
+//│ = 40
