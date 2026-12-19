@@ -3,7 +3,7 @@
 // The binary operator is an overloaded value. Integer addition preserves
 // Int, and the other numeric cases cover Num in either argument position.
 (+)
-//│ Type: ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((Str, Str) -> Str)
+//│ Type: ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str)
 
 :js
 :expect [3, 3.5, 3.5, 4, "ab"]
@@ -24,15 +24,15 @@ fun append(x: Str, y: Str) = x + y
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	1 + 'x
 //│ ║        	^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
 //│ ╟── because: cannot constrain  "x"  <:  ⊥
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	1 + 'x
 //│ ║        	^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
 //│ ╙── because: cannot constrain  "x"  <:  ⊥
 //│ Type: ⊥
 
@@ -41,14 +41,14 @@ fun append(x: Str, y: Str) = x + y
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	'x + 1
 //│ ║        	^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
 //│ ╙── because: cannot constrain  "x"  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	'x + 1
 //│ ║        	^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
 //│ ╟── because: cannot constrain  "x"  <:  ⊥
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ Type: ⊥
@@ -62,28 +62,51 @@ fun combine(x, y) = x + y
 //│   'x >:< Int =>
 //│       Int & 'y <: ⊥ ∨ Int <: 'app
 //│       Num & 'y <: Int ∨ Num <: 'app
-//│   'y <: Num | Str ∨
+//│   'y <: Num | BigInt | Str ∨
 //│       'x <: ⊥
 //│       (¬Num | Int) & 'x <: ⊥
 //│       'x <: Int
-//│   'y <: Int | Str ∨ 'x <: Num | Int
-//│   'y <: Num ∨
+//│   'y <: Int | BigInt | Str ∨ 'x <: Num | Int
+//│   'y <: Num | Str ∨
+//│       'x <: BigInt
+//│       (¬Num | Int) & 'x <: BigInt
+//│       'x <: Int | BigInt
+//│   'y <: Int | Str ∨ 'x <: Num | Int | BigInt
+//│   'y <: Num | BigInt ∨
 //│       'x <: Str
 //│       (¬Num | Int) & 'x <: Str
 //│       'x <: Int | Str
-//│   'y <: Int ∨ 'x <: Num | Int | Str
+//│   'y <: Int | BigInt ∨ 'x <: Num | Int | Str
+//│   'y <: Num ∨
+//│       'x <: BigInt | Str
+//│       (¬Num | Int) & 'x <: BigInt | Str
+//│       'x <: Int | BigInt | Str
+//│   'y <: Int ∨ 'x <: Num | Int | BigInt | Str
 //│   'x <: ¬Num | Int ∨ Num & 'y <: ⊥ ∨ Num <: 'app
+//│   'x >:< BigInt => BigInt & 'y <: ⊥ ∨ BigInt <: 'app
 //│   'x >:< Str => Str & 'y <: ⊥ ∨ Str <: 'app
 //│   'x <: Int ∨
+//│       (¬Num | Int) & 'y <: Num | BigInt | Str
+//│       'y <: Num | BigInt | Str
+//│   'x <: Num ∨
+//│       (¬Num | Int) & 'y <: BigInt | Str
+//│       'y <: BigInt | Str
+//│   'x <: Int | BigInt ∨
 //│       (¬Num | Int) & 'y <: Num | Str
 //│       'y <: Num | Str
-//│   'x <: Num ∨
+//│   'x <: Num | BigInt ∨
 //│       (¬Num | Int) & 'y <: Str
 //│       'y <: Str
 //│   'x <: Int | Str ∨
+//│       (¬Num | Int) & 'y <: Num | BigInt
+//│       'y <: Num | BigInt
+//│   'x <: Num | Str ∨
+//│       (¬Num | Int) & 'y <: BigInt
+//│       'y <: BigInt
+//│   'x <: Int | BigInt | Str ∨
 //│       (¬Num | Int) & 'y <: Num
 //│       'y <: Num
-//│   'x <: Num | Str ∨
+//│   'x <: Num | BigInt | Str ∨
 //│       (¬Num | Int) & 'y <: ⊥
 //│       'y <: ⊥
 
@@ -100,7 +123,7 @@ combine(1, 'a)
 //│ ║        	^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
 //│ ╟── because: cannot constrain  "a"  <:  'y
-//│ ╟── because: cannot constrain  "a"  <:  Num
+//│ ╟── because: cannot constrain  "a"  <:  Num | BigInt
 //│ ╟── because: cannot constrain  'x  <:  Str
 //│ ╟── because: cannot constrain  'x  <:  Str
 //│ ╙── because: cannot constrain  1  <:  Str
@@ -109,10 +132,19 @@ combine(1, 'a)
 //│ ║        	^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
 //│ ╟── because: cannot constrain  "a"  <:  'y
-//│ ╟── because: cannot constrain  "a"  <:  Num
+//│ ╟── because: cannot constrain  "a"  <:  Num | BigInt
 //│ ╟── because: cannot constrain  ¬Num & ¬Str & 'x | Int & 'x  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  ¬Int
 //│ ╙── because: cannot constrain  1  <:  ¬Int
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	combine(1, 'a)
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  "a"  <:  'y
+//│ ╟── because: cannot constrain  "a"  <:  Num
+//│ ╟── because: cannot constrain  'x  <:  BigInt | Str
+//│ ╟── because: cannot constrain  'x  <:  BigInt | Str
+//│ ╙── because: cannot constrain  1  <:  BigInt | Str
 //│ Type: ⊥
 
 // A stored operator keeps its binary overloads. Direct calls select an
@@ -126,9 +158,9 @@ let plus = (+)
 //│ Type: Object & {0: Int, 1: Str, 2: Int, 3: Int, 4: Num, 5: Int, 6: Int, 7: Num, 8: Num}
 
 fun negate(n: Num) = -n
-fun large(a: BigInt, b: BigInt) = [a - b, a * b, a / b, a % b, -a, a < b]
+fun large(a: BigInt, b: BigInt) = [a + b, a - b, a * b, a / b, a % b, -a, a < b]
 //│ Signature of negate: (Num) -> Num
-//│ Signature of large: (BigInt, BigInt) -> Object & {0: BigInt, 1: BigInt, 2: BigInt, 3: BigInt, 4: BigInt, 5: Bool}
+//│ Signature of large: (BigInt, BigInt) -> Object & {0: BigInt, 1: BigInt, 2: BigInt, 3: BigInt, 4: BigInt, 5: BigInt, 6: Bool}
 
 :js
 :expect -3

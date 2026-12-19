@@ -379,8 +379,9 @@ object InfCtx:
     bind("~", Unary, unary(num, int) & unary(big, big))
     bind("!", Unary, unary(bool, bool))
     bind("typeof", Unary, unary(Top, str))
-    bind("+", Binary, numeric & binary(str, str, str))
     val arithmetic = numeric & bigArithmetic
+    // Only addition also concatenates strings.
+    bind("+", Binary, arithmetic & binary(str, str, str))
     bind("-", Binary, arithmetic)
     bind("*", Binary, arithmetic)
     // Division can produce a fraction and remainder by zero produces NaN.
