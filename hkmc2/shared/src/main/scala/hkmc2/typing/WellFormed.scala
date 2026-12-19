@@ -92,7 +92,7 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
           else if x.sym.isDisjointFrom(y.sym) then N
           else S(msg"Class types with constrained arguments in a negative union must have disjoint runtime tags.")
         else if xf then
-          def domain(f: ClassLikeType) = f.ov.fold[Type](Top)(i => f.args(i).negPart.discriminator)
+          def domain(f: ClassLikeType) = f.ov.fold[Type](Top)(ov => f.args(ov.index).negPart.discriminator)
           if disjoint(domain(x), domain(y)) then N
           else S(msg"Intersected function types must have disjoint parameter patterns.")
         else

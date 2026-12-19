@@ -228,13 +228,15 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       val elems = fields.map(f => value(f.term))
       interval(prim.tupTy(elems.map(_.negPart)), prim.tupTy(elems.map(_.posPart)))
     case FunTy(Tup(params), ret, eff) if params.forall {
-        case Fld(flags, _, None) => flags === FldFlags.empty
+        case Fld(flags, _, None) => flags.copy(droppable = false) === FldFlags.empty
         case _ => false
       } =>
       val ps = params.map(p => value(p.term))
       val res = value(ret)
       val effect = eff.fold[TypeArg](Bot)(value)
-      def arrow(positive: Bool) = prim.functionType(ps.map(bound(_, !positive)), bound(res, positive), bound(effect, positive))
+      val layout = FunctionParams(params)
+      def arrow(positive: Bool) = prim.functionType(
+        ps.map(bound(_, !positive)), bound(res, positive), bound(effect, positive), Overload.Signature(layout))
       interval(arrow(false), arrow(true))
     case _ =>
       term.completedTypeSymbol match

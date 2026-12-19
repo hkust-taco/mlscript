@@ -296,11 +296,12 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
             case _ => Left(other)
     loop(term, true)
 
-  def functionType(args: Ls[Type], ret: Type, eff: Type): ClassLikeType =
+  def functionType(args: Ls[Type], ret: Type, eff: Type, overload: Overload): ClassLikeType =
+    require(overload.params.arity.fixed && overload.params.arity.leading === args.length)
     val u = tupTy(args)
     val w = Ls(Wildcard.in(u), Wildcard.out(ret), Wildcard.out(eff))
     val i = Ls(true, false, false)
-    ClassLikeType(fnSym, w, Nil, i, S(0))
+    ClassLikeType(fnSym, w, Nil, i, S(overload))
   // Keep the length first so extracting the positional fields shares the list.
   // Reuse the singleton types across all calls of the same arity.
   private val tupleLengths = HashMap.empty[Int, ClassLikeType]
@@ -352,7 +353,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
 /** The positional fields of an exact tuple in index order. Partial array
   * refinements can arise during solving and must retain their field labels. */
 private[logicsub] object TupleType:
-  def unapply(t: Type)(using ctx: InfCtx): Opt[Ls[(Tree.Ident, Type)]] = t match
+  def unapply(t: Type)(using ctx: KCtx): Opt[Ls[(Tree.Ident, Type)]] = t match
     case ClassLikeType(sym = a, args = Nil, refinement = (label, ClassLikeType(sym = tag: LiteralTag)) :: fields)
         if a === ctx.prim.arrSym && label.name === "length" =>
       tag.sym.lit match
@@ -379,8 +380,8 @@ object InfCtx:
     val big = mkTag(prim.classTag(prim.builtins.BigInt))
     val str = mkTag(prim.classTag(prim.builtins.Str))
     val bool = prim.boolTy
-    def unary(arg: Type, result: Type) = prim.functionType(arg :: Nil, result, Bot)
-    def binary(left: Type, right: Type, result: Type) = prim.functionType(left :: right :: Nil, result, Bot)
+    def unary(arg: Type, result: Type) = prim.functionType(arg :: Nil, result, Bot, Overload.Signature(FunctionParams.fixed(1)))
+    def binary(left: Type, right: Type, result: Type) = prim.functionType(left :: right :: Nil, result, Bot, Overload.Signature(FunctionParams.fixed(2)))
     def bind(name: Str, arity: BuiltinSymbol.Arity, signature: InfType): Unit =
       root += st.builtinOpsByArity((name, arity)) -> signature
 
@@ -418,8 +419,8 @@ object InfCtx:
 
   def mkTag(s: ClsTag): ClassLikeType = ClassLikeType(s, Nil, Nil, Nil, N)
   def litTy(lit: Literal)(using ctx: InfCtx): ClassLikeType = mkTag(ctx.prim.litTag(lit))
-  def funTy(args: Ls[Type], ret: Type, eff: Type)(using ctx: InfCtx): ClassLikeType =
-    ctx.prim.functionType(args, ret, eff)
+  def funTy(args: Ls[Type], ret: Type, eff: Type, params: FunctionParams)(using ctx: InfCtx): ClassLikeType =
+    ctx.prim.functionType(args, ret, eff, Overload.Signature(params))
   def tupTy(e: Ls[Type])(using ctx: InfCtx): ClassLikeType = ctx.prim.tupTy(e)
   def refinedObj(r: Ls[Tree.Ident -> Type])(using ctx: InfCtx): ClassLikeType =
     ClassLikeType(ctx.prim.objSym, Nil, r, Nil, N)

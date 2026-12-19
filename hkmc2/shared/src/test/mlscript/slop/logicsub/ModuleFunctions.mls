@@ -158,13 +158,21 @@ invoke(get)
 //│ Signature of get: (Int?) -> Int | null
 //│ Type: [Int | null, Int | null]
 
-// A caller can use either arity of the same optional function.
+// The unary view exposes every optional position.
 fun zero(f: () -> Bool) = f()
 fun one(f: Int -> Bool) = f(1)
-[zero(Operations.optional), one(Operations.optional)]
+one(Operations.optional)
 //│ Signature of zero: (() -> Bool) -> Bool
 //│ Signature of one: ((Int) -> Bool) -> Bool
-//│ Type: [Bool, Bool]
+//│ Type: Bool
+
+// The nullary view would hide the optional parameter from later callers.
+:e
+zero(Operations.optional)
+//│ ╔══[COMPILATION ERROR] Cannot use (Int?) -> Bool as () -> Bool. An optional parameter would receive a surplus argument.
+//│ ║  l.+1: 	zero(Operations.optional)
+//│ ╙──      	     ^^^^^^^^^^^^^^^^^^^
+//│ Type: Bool
 
 // An unannotated optional parameter must also account for null.
 :js
@@ -177,14 +185,18 @@ inferred()
 //│   null <: 'x
 //│ Type: null
 
-// A fixed callback receives no value for the lambda's extra optional parameter.
+// A later caller could supply an argument the optional parameter observes.
+:e
 :js
 :expect null
 let empty = ((x?: Int) => x) as (() -> null)
 empty()
 //│ = null
 //│ empty = fun empty
-//│ Type: null
+//│ ╔══[COMPILATION ERROR] Cannot type this function literal as () -> null
+//│ ║  l.+1: 	let empty = ((x?: Int) => x) as (() -> null)
+//│ ╙──      	             ^^^^^^^^^^^^^^
+//│ Type: ‹error›
 
 // The first argument list binds the element type of the rest in the second.
 :js

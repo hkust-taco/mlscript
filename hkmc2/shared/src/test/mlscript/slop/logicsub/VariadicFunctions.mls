@@ -72,7 +72,9 @@ empty()
 //│ Signature of empty: (...Array[⊥]) -> 42
 //│ Type: 42
 
-// A variadic function can supply a fixed-arity callback.
+// A variadic function cannot promise to ignore surplus arguments,
+// even if its current body does not read the rest array.
+:e
 :js
 :expect 42
 fun answer(...xs: Array[Int]) = 42
@@ -81,6 +83,16 @@ two(answer)
 //│ = 42
 //│ Signature of answer: (...Array[Int]) -> 42
 //│ Signature of two: ((Int, Int) -> Int) -> Int
+//│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Int]) -> 42 as (Int, Int) -> Int. Its rest parameter would collect surplus arguments.
+//│ ║  l.+3: 	two(answer)
+//│ ╙──      	    ^^^^^^
+//│ Type: Int
+
+// An explicit adapter forwards only the two promised arguments.
+:js
+:expect 42
+two((x, y) => answer(x, y))
+//│ = 42
 //│ Type: Int
 
 // The signature names a rest array and the implementation receives that array.
