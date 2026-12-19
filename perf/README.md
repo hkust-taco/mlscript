@@ -146,6 +146,56 @@ the median of the three scores. The Actions job summary and `patterns.md` show t
 times and per-case breakdown. `pattern_runs_us` in `raw.json` retains the individual batch
 measurements in microseconds per invocation.
 
+### Matcher allocation experiments
+
+To time default `unapply`, replace `is @compile` with `is` at the benchmark
+match sites and leave the definitions unannotated. The dashboard keeps
+explicit `@compile` for comparisons with revisions that predate the default.
+
+The following local measurements used Node 26.13.0 on the same workloads
+and inputs as the dashboard. Each entry is the median of five fresh processes
+with ten warm-up batches and nine timed batches each. The three variants
+rotated between runs. The baseline used the compiler at
+`c1348ea9c4` with the expanded benchmark suite. Times are in microseconds per
+invocation. Machine load and JavaScript engine versions affect the numbers.
+
+| Workload | Baseline `@compile` | Optimized `@compile` | Default `unapply` |
+|---|---:|---:|---:|
+| Combined score, sizes 4, 32 and 256 | 12.18 | 2.90 | 3.08 |
+| Combined score, size 8,192 | 3,342 | 722 | 775 |
+| Call by value, size 8,192 | 7,749 | 1,624 | 1,652 |
+| Call by name, size 8,192 | 5,515 | 829 | 830 |
+| List fusion, size 8,192 | 7,750 | 1,260 | 1,260 |
+| Tree parity, size 8,192 | 1,057 | 287 | 284 |
+| Unchanged tree, size 8,192 | 1,464 | 672 | 676 |
+| Sparse rewrite, size 8,192 | 1,157 | 663 | 669 |
+| Dense rewrite, size 8,192 | 1,169 | 993 | 997 |
+| Guarded tuples, size 8,192 | 2,208 | 145 | 261 |
+| Flat parser, size 8,192 | 22,141 | 1,270 | 1,282 |
+| Nested parser, size 8,192 | 51,829 | 2,288 | 2,295 |
+
+The five generated JavaScript modules totaled about 250 KB at baseline,
+322 KB with explicit expansion and 264 KB with default `unapply`. Explicit
+expansion can generate a specialized matcher at the call site in addition
+to the compiled method on the pattern.
+
+Separate experiments varied the storage in intermediate versions of the
+generated JavaScript. For the 8,192-leaf parity test, records, pairs, a
+preallocated array and an object pool took 361, 379, 376 and 384 µs
+respectively. Packing eager Boolean results into one integer avoided the
+allocation. A subsequent comparison of compiler-generated matchers took
+312 µs with packing and 373 µs with records across seven alternating runs.
+
+For fixed-point machines the shared array reserved 8,192 frames. Each call
+saved the stack pointer and restored it on return or exception, clearing
+references as it popped frames. Both array variants passed tests for nested
+calls, exceptions and growth beyond the reserved capacity. A compact variant
+recovered children from the saved parent. On inputs of size 8,192 it improved
+CBV from 2,174 to 2,039 µs and CBN from 1,147 to 1,121 µs but slowed list
+fusion from 1,634 to 1,707 µs. Keeping all the fields in the array slowed
+all three. The compiler keeps local linked frames to avoid global storage
+and repeated field reads.
+
 ## JVM warm-up
 
 Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
