@@ -115,6 +115,54 @@ object NewResolverState:
       result.slice = slice
       result
 
+  /** Named pattern calls visible in one inference graph. A use is recursive
+    * exactly when its callee can call back into its enclosing pattern.
+    * Keep the site because other uses of the same callee can be unrelated.
+    */
+  private[semantics] final class PatternCalls:
+    private type Edge = (ResolutionBoundary, FlowSymbol)
+    private var calls = Map.empty[ResolutionBoundary, Set[Edge]]
+    def copy(): PatternCalls =
+      val result = new PatternCalls
+      result.calls = calls
+      result
+    private def outgoing(caller: ResolutionBoundary): Set[Edge] = calls.getOrElse(caller, Set.empty)
+    // Resolve components only along paths reached by a spread. Each queried
+    // node and its edges cost one visit until another call adds a target.
+    // An importer shares the immutable edges but owns its traversal state.
+    private final class Components extends SccAnalysis.NoopHandling[ResolutionBoundary]
+        with SccAnalysis.Caching[ResolutionBoundary]:
+      val recursive = mutable.Set.empty[Edge]
+      protected def successors(node: ResolutionBoundary): Iterator[ResolutionBoundary] =
+        outgoing(node).iterator.map(_._1)
+      override protected def handleScc(group: Ls[ResolutionBoundary], id: Int): Unit =
+        super.handleScc(group, id)
+        val members = group.toSet
+        group.foreach: caller =>
+          outgoing(caller).foreach: edge =>
+            if members(edge._1) then recursive += edge
+    private var components: Opt[Components] = N
+    def record(caller: ResolutionBoundary, callee: ResolutionBoundary, site: FlowSymbol): Unit =
+      val previous = outgoing(caller)
+      val next = previous + ((callee, site))
+      if next ne previous then
+        calls = calls.updated(caller, next)
+        // A newly resolved reference can close a cycle after a negative query.
+        components = N
+    def isRecursive(callee: ResolutionBoundary, site: FlowSymbol, other: ResolutionBoundary): Bool =
+      val edge = (callee, site)
+      // The opposite endpoint may be the callee itself when an input
+      // carries the result of another use of that same pattern.
+      if other != callee && !outgoing(other)(edge) then false
+      else if outgoing(callee)(edge) then true
+      else
+        val index = components.getOrElse:
+          val index = new Components
+          components = S(index)
+          index
+        index.query(callee)
+        index.recursive(edge)
+
   final class Seen[A](select: NewResolverState => Seen[A]):
     private val entries = mutable.HashMap.empty[ResolutionContext, mutable.Set[A]]
     def apply(value: A)(using context: ResolutionContext): Bool =
@@ -131,7 +179,7 @@ object NewResolverState:
   * they never allocate another resolver state or another set of memo tables.
   */
 final class NewResolverState(val owner: Elaborator.State):
-  import NewResolverState.{Cache, Seen, TupleFacts}
+  import NewResolverState.{Cache, PatternCalls, Seen, TupleFacts}
 
   private[hkmc2] val resolvedValues = new ResolvedValues
   private[semantics] val memberResults = mutable.Map.empty[TermSymbol, MemberResults]
@@ -380,10 +428,10 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val patternSubscriptions:
       Seen[(Pattern.Transform | DefinedPatternShape | RebuiltOutput[Term], FlowSymbol | TempSymbol, TypeSubstitution)] =
     new Seen(_.patternSubscriptions)
-  // A pattern use captures the definition that it names exactly when it occurs
-  // inside that definition. See NewResolver.recursivePatternSpread.
-  private[semantics] val recursivePatternSites: Seen[(ResolutionBoundary, FlowSymbol)] =
-    new Seen(_.recursivePatternSites)
+  // One call graph per resolution context, copied on first use like the
+  // hosts of the resolved constructors that supply its edges.
+  private[semantics] val patternCalls: Cache[Unit, PatternCalls] =
+    new Cache(_.patternCalls, _.copy())
   // Several spreads can share a layout, including an empty layout whose
   // dependency graph has exponentially more paths than nodes.
   private[semantics] val tupleSpreadDependencies: Cache[(TupleProvenance, ResolutionBoundary), Bool] =

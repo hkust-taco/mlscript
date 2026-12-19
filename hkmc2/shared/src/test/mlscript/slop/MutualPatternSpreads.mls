@@ -1,0 +1,36 @@
+:.
+
+// Exposing these definitions supplies an input of unknown length. Sum and
+// Group both rebuild a prefix around the other pattern's result, and Parse
+// feeds the rebuilt tuple back into Sum. Resolution must finish even before
+// the first call.
+pattern Sum =
+  | ["x", ..rest] => [1, ..rest]
+  | [Int as a, "+", ..Group as rest] => [a, "+", ..rest]
+  | Group
+pattern Group =
+  | ["(", Int as x, ")", ..rest] => [x, ..rest]
+  | ["(", ..Sum as rest] => ["(", ..rest]
+pattern Parse = Sum as Parse | _
+
+:expect 1
+if [1, "+", "(", "x", ")"] is Parse([_, _, n]) then n
+//│ = 1
+
+// Both calls to Wrap reach the same internal use of Prefix. Neither
+// pattern calls back into the other, so the second field is a Header.
+:expect 0
+#lang(strictResolution: true)
+class Item(val number: Int)
+class Header { fun number = 0 }
+private pattern Prefix = [..tail] => [new Header, ..tail]
+private pattern Wrap = [..Prefix as result] => [..result]
+private pattern Twice = Wrap >> Wrap
+if [Item(5)] is Twice as xs then xs.1.number
+//│ = 0
+
+// The path from Sum through Bracket and Group back to Sum has three
+// distinct sites. An importer also needs the exporting unit's call graph.
+:!js
+import "../../../test-fixtures/GroupedParser.mls"
+if [1, "+", "[", "(", "x", ")"] is GroupedParser.Parse([_, _, _, n]) then n

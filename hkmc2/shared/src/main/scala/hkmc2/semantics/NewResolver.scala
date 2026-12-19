@@ -3140,12 +3140,18 @@ class NewResolver:
     * Distinct, non-recursive applications of the same pattern retain exact positions.
     */
   private def recursivePatternSpread(tuple: TupleShape, marks: Marks)(using ResolutionContext): Bool = marks match
-    case EntryMark(into, entry, ExitMark(from, exit, _)) if into == from && into.symbol.isInstanceOf[PatternSymbol] =>
-      // A recursive use returns into the definition through a capture. A loop
-      // such as `Reduce as Parse` can also pass the result back at the same
-      // site, then match a suffix of it at a recursive site inside Reduce.
-      // A fixed base case contributes no spread dependency and stays exact.
-      (entry == exit || entry.forall(site => rctx.state.recursivePatternSites((into, site)))) && tuple.provenance.spreadsFrom(into)
+    case EntryMark(into, entry, ExitMark(from, exit, _))
+        if into.symbol.isInstanceOf[PatternSymbol] && from.symbol.isInstanceOf[PatternSymbol] =>
+      // A result may feed the same use directly (e.g. `Reduce as Parse`).
+      // Otherwise look up the use that brought this value into the pattern.
+      // A capture returns from a nested call, so its site is on the exit.
+      // Require a spread dependency too, keeping independent base cases exact.
+      def recursive(callee: ResolutionBoundary, site: FlowSymbol, other: ResolutionBoundary): Bool =
+        rctx.state.patternCalls.get(()).exists(_.isRecursive(callee, site, other))
+      val feedback = entry match
+        case S(site) => (into == from && exit.contains(site)) || recursive(into, site, from)
+        case N => into == from || exit.exists(recursive(from, _, into))
+      feedback && tuple.provenance.spreadsFrom(into)
     case _ => false
 
   /** Follow the actual iteration protocol. Each spread owns stable selection and
@@ -3448,10 +3454,17 @@ class NewResolver:
             case _ => TypeSubstitution.empty
           val exit = ExitMark(ResolutionBoundary(sym), S(useSite), NoMarks)
           val use = DefinedPatternShape(defn, res, exit :: reference.markss ::: captures(lhs), instances)
-          // A reference inside the definition captures its own boundary. Its input can
-          // be a suffix of the result of a different call to the same pattern.
-          if use.marks.exists(_.hasEntry(exit.boundary)) then
-            rctx.state.recursivePatternSites.add((exit.boundary, useSite))
+          // Captures identify enclosing patterns even when the reference
+          // reaches its definition indirectly. Register the edge before
+          // publishing the use, which can immediately resume a pending match.
+          @tailrec def record(marks: Marks): Unit = marks match
+            case EntryMark(caller, _, rest) =>
+              if caller.symbol.isInstanceOf[PatternSymbol] then
+                val calls = rctx.state.patternCalls.getOrElseUpdate((), new NewResolverState.PatternCalls)
+                calls.record(caller, exit.boundary, useSite)
+              record(rest)
+            case _ => ()
+          use.marks.foreach(record)
           // The arguments are matched once for each way of reaching the definition,
           // whatever the values that the pattern tests.
           if publish(use) then matchUseArguments(use)
