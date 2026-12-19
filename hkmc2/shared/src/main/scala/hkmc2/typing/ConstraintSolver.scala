@@ -5,6 +5,7 @@ package logicsub
 import scala.collection.mutable
 import syntax.*
 import semantics.*
+import Message.MessageContext
 import hkmc2.utils.*, shorthands.*
 import utils.*
 import utils.Scope
@@ -26,7 +27,15 @@ final class Cache:
     if forced.add(scope -> suffix) then scope.discharge(suffix)
 
 case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType],
-    missing: Opt[MissingType])(using Scope):
+    missing: Opt[MissingType], overrideSite: Opt[(TermDefinition, TermDefinition)])(using Scope):
+  /** A failed override concerns two declarations, including when the
+    * solver discovers the failure several bounds away from the comparison. */
+  def diagnostic(message: => Message): Ls[Message -> Opt[Loc]] = overrideSite match
+    case S((child, base)) =>
+      msg"Member '${child.tsym.nme}' does not satisfy the inherited type." -> child.headerLoc ::
+        msg"The inherited member is declared here." -> base.signatureHeader.headerLoc :: Nil
+    case N => message -> origin.toLoc :: Nil
+
   /** Record the source of the current input before normalization. A new
     * comparison starts its own evidence, so a failed guard or a different
     * argument of the same call cannot lend its location to the error. */
@@ -48,7 +57,7 @@ case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[
     )
 object CCtx:
   inline def init(origin: Term, exp: Opt[InfType])(using Scope) =
-    CCtx(new Cache, Nil, origin, exp, N)
+    CCtx(new Cache, Nil, origin, exp, N, N)
 
 object ConstraintSolver:
   private def log(msg: => Any)(using tl: TL) = tl.log(msg, false)

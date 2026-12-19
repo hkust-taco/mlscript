@@ -291,11 +291,10 @@ class InfCtx(
      (using CCtx, TL, Raise, Scope) = 
    given InfCtx = this
    raise(ErrorReport(
-       msg"Type error in ${origin.describe}${exp match
+       summon[CCtx].diagnostic(msg"Type error in ${origin.describe}${exp match
            case S(ty) => msg" with expected type ${ty.show}"
            case N => msg""
-         }" -> origin.toLoc
-       :: parents.reverse.map((lhs, rhs) =>
+         }") ::: parents.reverse.map((lhs, rhs) =>
          val (x, y) = PrettyPrinter.displayBound(lhs, rhs)
          msg"because: cannot constrain  ${x.show}  <:  ${y.show}" -> N
        ) ::: summon[CCtx].missing.toList.map(_.diagnostic)

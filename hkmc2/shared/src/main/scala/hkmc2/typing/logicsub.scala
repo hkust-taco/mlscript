@@ -93,6 +93,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _: Type => false
     lazy val cache = HashMap.empty[(Term, Bool, InfCtx), Type]
 
+  private def classBindings(owner: BaseTypeSymbol, args: Ls[TypeArg]): TypeBindings =
+    val params = owner.defn.get.tparams
+    require(params.lengthCompare(args) === 0)
+    new TypeBindings(params.lazyZip(args).map((p, a) => p.sym -> a).toMap)
+
   // An overload can check a lambda several times, and every projection
   // reinterprets the same field annotation. Report each ill-formed source
   // combination once, while returning recovery on every interpretation.
@@ -160,7 +165,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           val nestCtx = ctx.nestWithOuter(outVar)
           outer.foreach(sym => nestCtx += sym -> outVar)
           given InfCtx = nestCtx
-          genPolyType(tvs, outVar, typeAndSubstType(body, pol))
+          genPolyType(tvs, outVar, pol, typeAndSubstType(body, pol))
         case Neg(t) => ctx.prim.negatedPattern(t) match
           case Right(pattern) => pattern
           case Left(Term.Error()) => ctx.prim.recovery
@@ -176,8 +181,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
           case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
 
-  private def genPolyType(tvs: Ls[QuantVar], outer: InfVar, body: => InfType)
-      (using ctx: InfCtx, cctx: CCtx) =
+  private def genPolyType(tvs: Ls[QuantVar], outer: InfVar, pol: Bool, body: => InfType)
+      (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx) =
     val bds = tvs.map:
       case qv @ QuantVar(sym, ub, lb) =>
         val tv = freshVar(sym, "")
@@ -186,8 +191,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     bds.foreach:
       case (tv, QuantVar(_, ub, lb)) =>
         val v = ctx.varSt.getOrElseUpdate(tv.sym, new InfVarState)
-        ub.foreach(ub => v.upperBounds.prepend(SubOr(tv, typeMonoType(ub), N)))
-        lb.foreach(lb => v.lowerBounds = typeMonoType(lb) :: v.lowerBounds)
+        // A method's bounds can mention parameters of the declaring class.
+        // Project each side in the same direction as a subtype obligation.
+        ub.foreach(ub => v.upperBounds.prepend(SubOr(tv, monoOrErr(typeAndSubstType(ub, !pol), ub), N)))
+        lb.foreach(lb => v.lowerBounds = monoOrErr(typeAndSubstType(lb, pol), lb) :: v.lowerBounds)
         val lbty = ctx.lbs(tv.sym).foldLeft[Type](Bot)(_ | _)
         val ubty = ctx.ubs(tv.sym).foldLeft[Type](Top)(_ & _)
         constrain(lbty, ubty)
@@ -226,24 +233,31 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * written outside the type expression. A separate signature supplies
     * the whole type, even if the implementation also has annotations. */
   private final case class MemberSignature(header: TermDefinition, inputs: Ls[ParamList], result: Opt[Term]):
+    def complete: Bool = result.isDefined && inputs.forall(_.allParams.forall(_.sign.isDefined))
+
     def toType(using ctx: InfCtx, cc: CCtx): InfType =
+      projected(new TypeBindings(Map.empty))
+
+    /** Read a declaration through the type arguments of its receiver.
+      * Each argument position reverses the direction of projection. */
+    def projected(bindings: TypeBindings)(using ctx: InfCtx, cc: CCtx): InfType =
       def declared(using InfCtx): InfType =
         // A missing annotation promises only Any. Retain its slot on the
         // public header across instantiation and calls through a value.
-        val resultType = result.fold[InfType](new MissingType(header, N))(typeType)
+        val resultType = result.fold[InfType](new MissingType(header, N))(typeAndSubstType(_, true)(using bindings))
         inputs.foldRight(resultType): (ps, ret) =>
           val args = ps.allParams.map: p =>
             p.sign match
               case N => new MissingType(header, S(p))
-              case S(s) if ps.variadic.exists(_.param is p) => restElement(typeType(s), p)
-              case S(s) => typeType(s)
+              case S(s) if ps.variadic.exists(_.param is p) => restElement(typeAndSubstType(s, false)(using bindings), p)
+              case S(s) => typeAndSubstType(s, false)(using bindings)
           PolyFunType(args, ret, Bot, FunctionParams(ps))
       header.typeParamSymbols match
         case Nil => declared
         case params =>
           val outer = freshOuter(header.sym)
           ctx.nestWithOuter(outer).givenIn:
-            genPolyType(params.map(QuantVar(_, N, N)), outer, declared)
+            genPolyType(params.map(QuantVar(_, N, N)), outer, true, declared)(using bindings)
 
   private def memberSignature(td: TermDefinition): Opt[MemberSignature] =
     val header = td.signatureHeader
@@ -924,7 +938,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val base = ClassLikeType(tag, slots, Nil, slots.map(_ => false), N)
       field.sign match
         case S(sign) =>
-          val bindings = new TypeBindings(params.lazyZip(args).map((p, a) => p.sym -> a).toMap)
+          val bindings = classBindings(owner, args)
           base -> (() => typeAndSubstType(sign, pol = true)(using bindings))
         case N if field.member.decl.exists(_.isInstanceOf[Param]) =>
           // Reading a constructor field on a second instance must select
@@ -1225,8 +1239,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             subsume(x.ret, y.ret, live)
             ctx.demand(live.guard(SubOr(x.eff, y.eff, N)))
           case _ =>
-            error(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."
-              -> cc.origin.toLoc :: Nil, N)
+            error(cc.diagnostic(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."), N)
             ()
 
   /** Types seen by a lambda implementing a different layout. A value can
@@ -1407,6 +1420,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def generated(td: TermDefinition): Bool = td.tsym.decl.exists(_.isInstanceOf[Param])
 
+  /** A virtual call must have a contract before any implementation in
+    * the recursive group is inferred. Ordinary module functions and local
+    * definitions have no overriding implementations. */
+  private def openMethod(td: TermDefinition): Bool =
+    td.k === Fun && Inheritance.isOpen(td) && td.tsym.defn.exists(_ is td) &&
+      !Inheritance.isExternal(td) && td.owner.exists:
+        case _: ClassSymbol => true
+        case obj: ModuleOrObjectSymbol => obj.tree.k === Obj
+        case _ => false
+
   /** Install written signatures before scheduling bodies. A full signature
     * permits polymorphic recursion. A result annotation alone leaves the
     * parameter types and latent effect to inference. */
@@ -1422,6 +1445,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case td: TermDefinition if resultWrapper(td).nonEmpty =>
           ctx += td.sym -> ctx.prim.recovery
         case td: TermDefinition if generated(td) => ()
+        case td: TermDefinition if openMethod(td) =>
+          memberSignature(td) match
+            case S(signature) if signature.complete => ctx += td.sym -> signature.toType
+            case _ =>
+              error(msg"Open method '${td.tsym.nme}' requires a full type signature." -> td.headerLoc ::
+                msg"Annotate every parameter and the result, or provide a separate signature." -> N :: Nil, N)
+              if td.body.isEmpty then ctx += td.sym -> ctx.prim.recovery
         case td: TermDefinition if td.body.isEmpty || td.k.isInstanceOf[syntax.Val] =>
           memberSignature(td).foreach(sig => ctx += td.sym -> sig.toType)
         case td @ TermDefinition(k = Fun, body = S(body)) =>
@@ -1585,6 +1615,46 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case LetDecl(sym, _) => ctx += sym -> ctx.prim.recovery
       case _ => ()
 
+  /** Check an implementation against the inherited declaration viewed
+    * through the constructed parent. Methods use their written contract,
+    * so the check needs no access to a pending ancestor's inference scope.
+    * An immutable field can also carry its type in the instance refinement. */
+  private def checkOverrides(body: Blk, parent: ClassLikeType)(using ctx: InfCtx, scope: Scope): Unit =
+    body.stats.foreach:
+      case td: TermDefinition if td.tsym.defn.exists(_ is td) && !td.isErroneous =>
+        for
+          target <- td.tsym.overriddenMembers
+          base <- target.defn
+          if Inheritance.isOpen(base) && !Inheritance.changesMemberKind(td, base)
+          if codegen.OverrideLayout.correspondingParameters(td.publicParams, base.publicParams).isRight
+          owner <- target.owner.collect { case s: BaseTypeSymbol => s }
+          view <- parent.atAncestor(ctx.prim.classTag(owner), checkingHeader = false)
+          binding <- ctx.get(td.sym)
+        do
+          given cc: CCtx = CCtx.init(td.body.getOrElse(body), N).copy(overrideSite = S(td -> base))
+          def arguments = classBindings(owner, view.args)
+          val contract = target.decl match
+            case S(Param(sign = S(sign))) => S(typeAndSubstType(sign, true)(using arguments))
+            case _ if base.k.isInstanceOf[syntax.Val] && base.sign.isEmpty =>
+              view.fieldsByLabel.get(FieldLabel.of(target))
+            case _ => memberSignature(base).filter(_.complete).map(_.projected(arguments))
+          contract match
+            case S(expected) =>
+              // Compare the getter's implicit call without running it. A
+              // written value type promises a pure read. Mutable fields
+              // also accept writes through the inherited interface.
+              binding match
+                case g: Getter =>
+                  subsume(g.arrow, PolyFunType(Nil, expected, Bot, FunctionParams.fixed(0)), CallDomain.always)
+                case WhenInhabited(_, supplied) =>
+                  subsume(supplied, expected, CallDomain.always)
+                  if td.k === MutVal then subsume(expected, supplied, CallDomain.always)
+            case N if !openMethod(base) =>
+              error(msg"Cannot determine the inherited type of '${target.nme}' for this override." -> td.headerLoc ::
+                msg"Provide a signature for the inherited member." -> base.headerLoc :: Nil, N)
+            case N => () // The open method itself lacks a complete signature.
+      case _ => ()
+
   /** Keep inferred immutable fields on the instance so that a structural
     * read sees the same value as a selection through the declaration. */
   private def inferredFields(body: Blk)(using ctx: InfCtx): Ls[(FieldLabel, Type)] =
@@ -1613,6 +1683,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           local += symbol -> self
           val allocated = local.evaluation.reach
           evaluate(body)
+          checkOverrides(body, base)
           val captures = List.newBuilder[InfVar]
           object Collect extends FreeVariables:
             // The enclosing scheme will traverse the bounds of a capture.
@@ -1767,14 +1838,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val live = CallDomain.of(parameterLists.iterator.flatMap((types, params) => params.arity.requiredInputs(types).flatMap(mono)))
       val flow = local.evaluation
       val (result, effects) = flow.isolated(live):
-        val inherited = cls.ext.toList.flatMap: parent =>
-          evaluate(parent).value match
-            case row: ClassLikeType => row.refinement
-            case _ => Nil
+        val parent = cls.ext match
+          case N => S(InfCtx.mkTag(local.prim.objSym))
+          case S(site) => evaluate(site).value match
+            case row: ClassLikeType if row != local.prim.recovery => S(row)
+            case _ => N
+        val inherited = parent.fold(Nil)(_.refinement)
         // The parent's construction has established its field refinements
         // before methods in this body can select inherited members on this.
         if inherited.nonEmpty then local += symbol -> instance.copy(refinement = inherited ::: inputs)
         evaluate(body)
+        parent.foreach(checkOverrides(body, _))
         WhenInhabited.result(flow.reach, instance.copy(refinement = inherited ::: inputs ::: inferredFields(body)))
       val effect = observeEffects(effects, live, body)
       constrain(effect, recursiveEffect)

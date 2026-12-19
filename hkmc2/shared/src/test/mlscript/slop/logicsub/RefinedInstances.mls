@@ -181,6 +181,15 @@ new Abstract { fun value() = 1 } as Abstract
 //│ ║  l.+1: 	new Abstract { fun value() = 1 } as Abstract
 //│ ╙──      	                             ^
 //│ Signature of value: () -> 1
+//│ ╔══[COMPILATION ERROR] Member 'value' does not satisfy the inherited type.
+//│ ║  l.+1: 	new Abstract { fun value() = 1 } as Abstract
+//│ ║        	               ^^^^^^^^^^^
+//│ ╟── The inherited member is declared here.
+//│ ║  l.XX: 	  fun value(): Str
+//│ ║        	  ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  () -> 1  <:  () -> Str
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╙── because: cannot constrain  1  <:  Str
 //│ Type: Abstract
 
 :js
@@ -190,7 +199,6 @@ class Parent(val a: Int) {
 }
 new Parent(1) { override fun value() = [this.a, true] }.value()
 //│ = [1, true]
-//│ Signature of value: () -> [Int, Bool]
 //│ Signature of value: ['app] -> () -> 'app
 //│ Where:
 //│   'this1 <: ⊥ ∨
