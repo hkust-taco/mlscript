@@ -186,13 +186,18 @@ empty()
 //│ empty = fun empty
 //│ Type: null
 
-// A variadic parameter has no maximum arity.
-:e
-Predef.foldr
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'foldr' of module 'Predef'.
-//│ ║  l.+1: 	Predef.foldr
-//│ ╙──      	^^^^^^^^^^^^
-//│ Type: ‹error›
+// The first argument list binds the element type of the rest in the second.
+:js
+:expect 6
+Predef.foldr((a: Int, b: Int) => a + b)(1, 2, 3)
+//│ = 6
+//│ Type: 'A
+//│ Where:
+//│   3 <: 'A
+//│   2 <: 'A
+//│   Int <: 'A
+//│   1 <: 'A
+//│   'A <: Int
 
 // A member without a signature has no type to read. The diagnostic
 // locates the selection, including when Predef is its implicit receiver.

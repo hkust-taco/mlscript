@@ -125,23 +125,32 @@ case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: 
     s"[${(lst ::: extra).mkString(", ")}] -> $rendered"
   def showDbg = s"[${(outer.toList ++ tvs).map(_.showDbg).mkString(", ")}] -> ${body.showDbg}"
 
-/** A function with a required prefix and an optional suffix. Elaboration
-  * includes null in each optional parameter type. The minimum arity records
-  * which parameters callers may omit, since a required type can admit null too. */
-case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, minArity: Int) extends InfType:
-  val maxArity = args.length
-  require(minArity >= 0 && minArity <= maxArity)
+/** An arrow with one type per parameter position. A rest position holds
+  * the element type accepted at each repetition. Its local binding receives
+  * the collected array. An optional parameter already includes null. */
+case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, arity: TupleArity) extends InfType:
+  require(arity.slots == args.length)
   lazy val lvl = (ret :: eff :: args).iterator.map(_.lvl).max
-  /** The fixed arrow for a call with n arguments. The omitted suffix
-    * receives null at function entry and has no argument expressions. */
+  /** Only required positions must be inhabited for some call to be possible.
+    * A rest parameter with element type Nothing can receive an empty array. */
+  def requiredInputs: Iterator[InfType] =
+    arity.requiredInputs(args)
+  /** Specialize the arrow to a concrete argument count. Reserve the trailing
+    * arguments before filling optional positions and the intervening rest. */
   def atArity(n: Int): Opt[PolyFunType] =
-    if n < minArity || n > maxArity then N
-    else if minArity == maxArity then S(this)
-    else S(copy(args = if n == maxArity then args else args.take(n), minArity = n))
+    if !arity.accepts(n) then N
+    else if arity.fixed then S(this)
+    else
+      val left = arity.leadingCount(n)
+      val expanded = if !arity.hasRest then args.take(left) else
+        val rest = args.drop(arity.leading)
+        args.take(left) ::: List.fill(n - left - arity.trailing)(rest.head) ::: rest.tail
+      S(copy(args = expanded, arity = TupleArity.fixed(n)))
   private[logicsub] def renderArgs(render: InfType => Str): Iterator[Str] =
-    if minArity == maxArity then args.iterator.map(render) else
+    if arity.fixed then args.iterator.map(render) else
       args.iterator.zipWithIndex.map: (arg, i) =>
-        if i < minArity then render(arg) else
+        if arity.hasRest && i == arity.leading then s"...Array[${render(arg)}]"
+        else if i < arity.leadingRequired || i >= arity.leading then render(arg) else
           // The optional marker already includes the null added by elaboration.
           val base = arg match
             case Union(t, ClassLikeType(sym = tag: LiteralTag)) if tag.sym.lit == Tree.UnitLit(true) => t

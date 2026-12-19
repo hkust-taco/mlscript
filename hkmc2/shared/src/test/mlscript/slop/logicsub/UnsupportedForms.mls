@@ -78,10 +78,10 @@ fun spreadUnknown(f: () ->{Str} Array[Int]) = takesTwo(...f())
 
 :e
 fun spreadParameter(f: (...Int) -> Int) = f
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread parameters in function types.
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker expects an Array type for a rest parameter.
 //│ ║  l.+1: 	fun spreadParameter(f: (...Int) -> Int) = f
 //│ ╙──      	                           ^^^
-//│ Signature of spreadParameter: (‹error›) -> ‹error›
+//│ Signature of spreadParameter: ((...Array[‹error›]) -> Int) -> (...Array[‹error›]) -> Int
 
 // A failed arity check leaves the operands' effects and evaluation order intact.
 fun two: (Int, Int) -> Int
