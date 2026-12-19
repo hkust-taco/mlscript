@@ -1,0 +1,454 @@
+:.
+
+:js
+fun strs(...xs: Array[Str]) = xs
+fun ints(...xs: Array[Int]) = xs
+fun pair(...xs: Array[Int], last: Str) = [xs, last]
+fun slots(a?: Int, ...xs: Array[Str], z: Bool) = [a, xs, z]
+//│ Signature of strs: (...Array[Str]) -> Array[Str]
+//│ Signature of ints: (...Array[Int]) -> Array[Int]
+//│ Signature of pair: (...Array[Int], Str) -> Object & {0: Array[Int], 1: Str}
+//│ Signature of slots: (Int?, ...Array[Str], Bool) -> Object & {0: Int | null, 1: Array[Str], 2: Bool}
+
+
+// A binding and a function result keep the variadic type, and each call selects its own arity.
+:js
+let alias = strs
+fun result() = strs
+[alias(), alias('a, 'b), result()('a)]
+//│ = [[], ["a", "b"], ["a"]]
+//│ alias = fun strs
+//│ Signature of result: () -> [outer] -> (...Array[Str]) -> Array[Str]
+//│ Type: Object & {0: Array[Str], 1: Array[Str], 2: Array[Str]}
+
+:e
+:js
+alias(1)
+//│ = [1]
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	alias(1)
+//│ ║        	^^^^^^^^
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Array[Str]
+
+// A fixed arrow of the solver accepts calls with more arguments than it has parameters,
+// which suits a function that ignores them. A rest parameter collects them, so a variadic
+// function has no fixed arrow unless an expected function type selects one arity.
+:e
+:js
+[strs].0(1, 2)
+//│ = [1, 2]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot use a variadic function of type (...Array[Str]) -> Array[Str] without an expected function type.
+//│ ║  l.+1: 	[strs].0(1, 2)
+//│ ╙──      	 ^^^^
+//│ Type: ‹error›
+
+:e // TODO: allow?
+:js
+private fun same(x) = x
+same(strs)('a, 'b)
+//│ = ["a", "b"]
+//│ Signature of same: ['x] -> ('x) -> 'x
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot use a variadic function of type (...Array[Str]) -> Array[Str] without an expected function type.
+//│ ║  l.+2: 	same(strs)('a, 'b)
+//│ ╙──      	     ^^^^
+//│ Type: ‹error›
+
+// The parameter type of an inferred function supplies the arity.
+:js
+private fun applyTwo(f) = f('a, 'b)
+applyTwo(strs)
+//│ = ["a", "b"]
+//│ Signature of applyTwo: ['app, 'eff] -> (("a", "b") ->{'eff} 'app) ->{'eff} 'app
+//│ Type: Array[Str]
+
+:e
+:js
+private fun applyInts(f) = f(1, 2)
+applyInts(strs)
+//│ = [1, 2]
+//│ Signature of applyInts: ['app, 'eff] -> ((1, 2) ->{'eff} 'app) ->{'eff} 'app
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	applyInts(strs)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Str, Str) -> Array[Str]  <:  (1, 2) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 2}  <:  Array & {0: Str, 1: Str}
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	applyInts(strs)
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Str, Str) -> Array[Str]  <:  (1, 2) ->{'eff} 'app
+//│ ╟── because: cannot constrain  Array & {0: 1, 1: 2}  <:  Array & {0: Str, 1: Str}
+//│ ╙── because: cannot constrain  2  <:  Str
+//│ Type: Array[Str]
+
+// A parameter called at two arities has a type variable for its type, which selects no arity.
+:e
+:js
+private fun callBoth(f) = [f('a), f('a, 1)]
+callBoth(strs)
+//│ = [["a"], ["a", 1]]
+//│ Signature of callBoth: ['f, 'app, 'eff, 'app1, 'app2, 'eff1] -> ('f) ->{'eff1 | 'eff} 'app2
+//│ Where:
+//│   'f <: ("a") ->{'eff1} 'app
+//│   'app <: ⊥ ∨ 'f <: ("a", 1) ->{'eff} 'app1
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {0: 'app, 1: 'app1} <: 'app2
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot use a variadic function of type (...Array[Str]) -> Array[Str] without an expected function type.
+//│ ║  l.+2: 	callBoth(strs)
+//│ ╙──      	         ^^^^
+//│ Type: Object & {0: ‹error›, 1: ‹error›}
+
+// A function with optional parameters ignores additional arguments.
+// Without an expected arity its arrow takes every parameter.
+:js
+fun opt(x: Int, y?: Str) = [x, y]
+[opt].0(1, 'a)
+//│ = [1, "a"]
+//│ Signature of opt: (Int, Str?) -> Object & {0: Int, 1: Str | null}
+//│ Type: Object & {0: Int, 1: Str | null}
+
+:e // TODO: allow?
+:js
+[opt].0(1)
+//│ = [1, null]
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	[opt].0(1)
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  (1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  (Int, Str | null) -> Object & {0: Int, 1: Str | null}  <:  (1) ->{'eff} 'app
+//│ ╙── because: cannot constrain  Array & {0: 1}  <:  Array & {0: Int, 1: Str | null}
+//│ Type: Object & {0: Int, 1: Str | null}
+
+
+// A trailing parameter of the callback takes the last argument of a fixed arrow.
+:js
+fun callPair(f: (Int, Str) -> Object) = f(1, 'a)
+callPair(pair)
+//│ = [[1], "a"]
+//│ Signature of callPair: ((Int, Str) -> Object) -> Object
+//│ Type: Object
+
+// A lambda can place its rest parameter differently from the expected arrow.
+// Each of its parameters receives every argument that can reach it.
+:js
+fun two(f: (Int, Str) -> Object) = f(1, 'a)
+[two((...xs) => xs), two((a, ...xs) => [a, xs]), two((...xs, b) => [xs, b]), two((a?, ...xs, z) => [a, xs, z])]
+//│ = [[1, "a"], [1, ["a"]], [[1], "a"], [1, [], "a"]]
+//│ Signature of two: ((Int, Str) -> Object) -> Object
+//│ Type: Object & {0: Object, 1: Object, 2: Object, 3: Object}
+
+:e
+:js
+fun twoInt(f: (Int, Str) -> Int) = f(1, 'a)
+twoInt((...xs, b) => b)
+//│ = "a"
+//│ Signature of twoInt: ((Int, Str) -> Int) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	twoInt((...xs, b) => b)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ('xs, 'b) -> 'b  <:  (Int, Str) -> Int
+//│ ╟── because: cannot constrain  Array & {0: Int, 1: Str}  <:  ⊥
+//│ ╟── because: cannot constrain  'b  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+:js
+fun many(f: (Int, ...Array[Str]) -> Object) = f(1, 'a)
+[many((...xs) => xs), many((a, b?, ...xs) => [a, b, xs]), many((...xs, z) => [xs, z]), many((a, ...xs) => xs)]
+//│ = [[1, "a"], [1, "a", []], [[1], "a"], ["a"]]
+//│ Signature of many: ((Int, ...Array[Str]) -> Object) -> Object
+//│ Type: Object & {0: Object, 1: Object, 2: Object, 3: Object}
+
+// The trailing parameter receives the first argument when the rest is empty.
+:e
+:js
+fun manyInt(f: (Int, ...Array[Str]) -> Int) = f(1)
+manyInt((...xs, z) => z)
+//│ = 1
+//│ Signature of manyInt: ((Int, ...Array[Str]) -> Int) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+2: 	manyInt((...xs, z) => z)
+//│ ║        	                      ^
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Type: Int
+
+// The rest parameter of the lambda also collects the leading argument.
+:e
+:js
+fun manyStrs(f: (Int, ...Array[Str]) -> Array[Str]) = f(1, 'a)
+manyStrs((...xs) => xs)
+//│ = [1, "a"]
+//│ Signature of manyStrs: ((Int, ...Array[Str]) -> Array[Str]) -> Array[Str]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[Str]
+//│ ║  l.+2: 	manyStrs((...xs) => xs)
+//│ ║        	                    ^^
+//│ ╟── because: cannot constrain  Array[Int | Str]  <:  Array[Str]
+//│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Type: Array[Str]
+
+:js
+fun middle(f: (Int, ...Array[Str], Bool) -> Object) = [f(1, true), f(1, 'a, true)]
+[middle((a, ...xs, z) => [a, xs, z]), middle((a, b, ...xs) => [a, b, xs]), middle((a, ...xs) => xs)]
+//│ = [
+//│   [[1, [], true], [1, ["a"], true]],
+//│   [[1, true, []], [1, "a", [true]]],
+//│   [[true], ["a", true]]
+//│ ]
+//│ Signature of middle: ((Int, ...Array[Str], Bool) -> Object) -> Object & {0: Object, 1: Object}
+//│ Type: Object & {0: Object & {0: Object, 1: Object}, 1: Object & {0: Object, 1: Object}, 2: Object & {0: Object, 1: Object}}
+
+:js
+fun optRest(f: (Int?, ...Array[Str]) -> Object) = [f(), f(1), f(1, 'a)]
+[optRest((a?, ...xs) => [a, xs]), optRest((...xs) => xs)]
+//│ = [[[null, []], [1, []], [1, ["a"]]], [[], [1], [1, "a"]]]
+//│ Signature of optRest: ((Int?, ...Array[Str]) -> Object) -> Object & {0: Object, 1: Object, 2: Object}
+//│ Type: Object & {0: Object & {0: Object, 1: Object, 2: Object}, 1: Object & {0: Object, 1: Object, 2: Object}}
+
+// A quantified callback type instantiates its element type at each call.
+:js
+fun poly(f: [A] -> (...Array[A]) -> Array[A]) = [f(1), f('a, 'b)]
+poly((...xs) => xs)
+//│ = [[1], ["a", "b"]]
+//│ Signature of poly: ['A, 'A1] -> ([outer, 'A2] -> (...Array['A2]) -> Array['A2]) -> Object & {0: Array['A], 1: Array['A1]}
+//│ Where:
+//│   1 <: 'A
+//│   "b" <: 'A1
+//│   "a" <: 'A1
+//│ Type: Object & {0: Array['A], 1: Array['A1]}
+//│ Where:
+//│   1 <: 'A
+//│   "b" <: 'A1
+//│   "a" <: 'A1
+
+
+// A function type converts to another layout when the parameters of the
+// source accept every argument list of the target.
+:js
+fun asLeading(g: (...Array[Int | Str]) -> Object): (Int, ...Array[Str]) -> Object = g
+asLeading((...xs) => xs)(1, 'a)
+//│ = [1, "a"]
+//│ Signature of asLeading: ((...Array[Int | Str]) -> Object) -> (Int, ...Array[Str]) -> Object
+//│ Type: Object
+
+// Omitting the optional argument moves the first one to the trailing parameter.
+:e
+:js
+fun asOptional(g: (...Array[Int], Str) -> Object): (Int, Str?) -> Object = g
+asOptional(pair)(1)
+//│ = [[], 1]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (Int, Str?) -> Object
+//│ ║  l.+1: 	fun asOptional(g: (...Array[Int], Str) -> Object): (Int, Str?) -> Object = g
+//│ ║        	                                                                           ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (Int, Str?) -> Object
+//│ ║  l.+1: 	fun asOptional(g: (...Array[Int], Str) -> Object): (Int, Str?) -> Object = g
+//│ ║        	                                                                           ^
+//│ ╙── because: cannot constrain  Str | null  <:  Str
+//│ Signature of asOptional: ((...Array[Int], Str) -> Object) -> (Int, Str?) -> Object
+//│ Type: Object
+
+:e
+fun asVariadic(g: (Int, Int) -> Int): (...Array[Int]) -> Int = g
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	fun asVariadic(g: (Int, Int) -> Int): (...Array[Int]) -> Int = g
+//│ ║        	                                                               ^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	fun asVariadic(g: (Int, Int) -> Int): (...Array[Int]) -> Int = g
+//│ ║        	                  ^^^^^^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	fun asVariadic(g: (Int, Int) -> Int): (...Array[Int]) -> Int = g
+//│ ╙──      	                                      ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type (Int, Int) -> Int where (...Array[Int]) -> Int is expected.
+//│ ║  l.+1: 	fun asVariadic(g: (Int, Int) -> Int): (...Array[Int]) -> Int = g
+//│ ╙──      	                                                               ^
+//│ Signature of asVariadic: ((Int, Int) -> Int) -> (...Array[Int]) -> Int
+
+
+// Arguments fill an optional parameter before the rest parameter, after
+// the trailing parameter has taken the last one.
+:js
+fun layout(g: (Int?, ...Array[Str], Bool) -> Object) = [g(true), g(1, true), g(1, 'a, true)]
+layout(slots)
+//│ = [[null, [], true], [1, [], true], [1, ["a"], true]]
+//│ Signature of layout: ((Int?, ...Array[Str], Bool) -> Object) -> Object & {0: Object, 1: Object, 2: Object}
+//│ Type: Object & {0: Object, 1: Object, 2: Object}
+
+:e
+:js
+fun misplaced(g: (Int?, ...Array[Str], Bool) -> Object) = g('a, true)
+misplaced(slots)
+//│ = ["a", [], true]
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun misplaced(g: (Int?, ...Array[Str], Bool) -> Object) = g('a, true)
+//│ ║        	                                                          ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: "a", 1: true}  <:  Array & {0: Int | null, 1: Bool}
+//│ ╙── because: cannot constrain  "a"  <:  Int | null
+//│ Signature of misplaced: ((Int?, ...Array[Str], Bool) -> Object) -> Object
+//│ Type: Object
+
+:js
+fun forwardRest(g: (Int?, ...Array[Str], Bool) -> Object, xs: Array[Str]) = g(1, ...xs, true)
+forwardRest(slots, strs('a, 'b))
+//│ = [1, ["a", "b"], true]
+//│ Signature of forwardRest: ((Int?, ...Array[Str], Bool) -> Object, Array[Str]) -> Object
+//│ Type: Object
+
+// The first element of the spread fills the optional parameter.
+:e
+:js
+fun forwardOptional(g: (Int?, ...Array[Str], Bool) -> Object, xs: Array[Str]) = g(...xs, true)
+forwardOptional(slots, strs('a))
+//│ = ["a", [], true]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[out (Int | null) & Str]
+//│ ║  l.+1: 	fun forwardOptional(g: (Int?, ...Array[Str], Bool) -> Object, xs: Array[Str]) = g(...xs, true)
+//│ ║        	                                                                                     ^^
+//│ ╟── because: cannot constrain  Array[Str]  <:  Array[out (Int | null) & Str]
+//│ ╙── because: cannot constrain  Str  <:  Str & null
+//│ Signature of forwardOptional: ((Int?, ...Array[Str], Bool) -> Object, Array[Str]) -> Object
+//│ Type: Object
+
+// A fixed field between two spreads reaches the rest parameter when the second is not empty.
+:e
+:js
+fun between(xs: Array[Int], ys: Array[Str]) = pair(...xs, 'a, ...ys)
+between(ints(1), strs('b))
+//│ = [[1, "a"], "b"]
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	fun between(xs: Array[Int], ys: Array[Str]) = pair(...xs, 'a, ...ys)
+//│ ║        	                                                          ^^
+//│ ╙── because: cannot constrain  "a"  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[out Int & Str]
+//│ ║  l.+1: 	fun between(xs: Array[Int], ys: Array[Str]) = pair(...xs, 'a, ...ys)
+//│ ║        	                                                                 ^^
+//│ ╟── because: cannot constrain  Array[Str]  <:  Array[out Int & Str]
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of between: (Array[Int], Array[Str]) -> Object & {0: Array[Int], 1: Str}
+//│ Type: Object & {0: Array[Int], 1: Str}
+
+// A literal spread expands in place, including inside another one.
+:js
+[ints(...[1, 2], 3), ints(0, ...[1, ...ints(2, 3)])]
+//│ = [[1, 2, 3], [0, 1, 2, 3]]
+//│ Type: Object & {0: Array[Int], 1: Array[Int]}
+
+// A recursive call can forward the rest array after new arguments.
+:js
+fun countdown(n: Int, ...xs: Array[Int]) = if n == 0 then xs else countdown(n - 1, n, ...xs)
+countdown(2)
+//│ = [1, 2]
+//│ Signature of countdown: (Int, ...Array[Int]) -> Array[Int]
+//│ Type: Array[Int]
+
+// Without annotations an optional parameter includes null and the rest has its own element type.
+:js
+fun unannotated(a?, ...xs, z) = [a, xs, z]
+[unannotated(1), unannotated(1, 2), unannotated(1, 2, 3)]
+//│ = [[null, [], 1], [1, [], 2], [1, [2], 3]]
+//│ Signature of unannotated: ['a, 'xs, 'z] -> ('a?, ...Array['xs], 'z) -> Object & {0: 'a, 1: Array['xs], 2: 'z}
+//│ Where:
+//│   null <: 'a
+//│ Type: Object & {0: Object & {0: null, 1: Array['xs], 2: 1}, 1: Object & {0: 1 | null, 1: Array['xs1], 2: 2}, 2: Object & {0: 1 | null, 1: Array['xs2], 2: 3}}
+//│ Where:
+//│   2 <: 'xs2
+
+// The body sees the rest parameter as an array of its declared element type.
+:e
+:js
+fun widened(...xs: Array[Int]): Array[Num] = xs
+widened(1)
+//│ = [1]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[Num]
+//│ ║  l.+1: 	fun widened(...xs: Array[Int]): Array[Num] = xs
+//│ ║        	                                             ^^
+//│ ╟── because: cannot constrain  Array[Int]  <:  Array[Num]
+//│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of widened: (...Array[Int]) -> Array[Num]
+//│ Type: Array[Num]
+
+:e
+:js
+fun notArray(...xs: Int) = xs
+notArray(1)
+//│ = [1]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker expects an Array type for a rest parameter.
+//│ ║  l.+1: 	fun notArray(...xs: Int) = xs
+//│ ╙──      	             ^^^^^^^^^^
+//│ Signature of notArray: (...Array[‹error›]) -> Int
+//│ Type: Int
+
+// A call whose callee failed to resolve reports no further error for its spread.
+:e
+fun unresolved(xs: Array[Int]) = undefinedFunction(...xs)
+//│ ╔══[COMPILATION ERROR] Name not found: undefinedFunction
+//│ ║  l.+1: 	fun unresolved(xs: Array[Int]) = undefinedFunction(...xs)
+//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^
+//│ Signature of unresolved: (Array[Int]) -> ‹error›
+
+
+// FIXME: An arrow selected for a variadic or optional function at an expected arity
+// is exact. A droppable parameter lets its holder pass the function on with one
+// more argument, which the rest or optional parameter receives unchecked.
+:breakme
+:e
+:js
+fun callTwo(f: (Str, drop Int) -> Array[Str]) = f('a, 1)
+fun narrow(f: (Str) -> Array[Str]) = callTwo(f)
+narrow(strs)
+//│ = ["a", 1]
+//│ Signature of callTwo: ((Str, Int) -> Array[Str]) -> Array[Str]
+//│ Signature of narrow: ((Str) -> Array[Str]) -> Array[Str]
+//│ Type: Array[Str]
+
+:breakme
+:e
+:js
+fun callTwoOpt(f: (Int, drop Int) -> Object) = f(1, 2)
+fun narrowOpt(f: (Int) -> Object) = callTwoOpt(f)
+narrowOpt(opt)
+//│ = [1, 2]
+//│ Signature of callTwoOpt: ((Int, Int) -> Object) -> Object
+//│ Signature of narrowOpt: ((Int) -> Object) -> Object
+//│ Type: Object
+
+// A callback may ignore a droppable argument when all the parameter types of the callee are monomorphic.
+:js
+fun dropLast(g: (Int, drop Int) -> Int) = g(1, 2)
+dropLast(x => x)
+//│ = 1
+//│ Signature of dropLast: ((Int, Int) -> Int) -> Int
+//│ Type: Int
+
+// FIXME: The checker rejects the same callback when another parameter makes it check
+// the arguments one by one, and when the droppable parameter is a rest parameter.
+:fixme
+:js
+fun dropLastChecked(g: (Int, drop Int) -> Int, h: (Int?) -> Int) = g(1, 2)
+dropLastChecked(x => x, (y?) => 1)
+//│ = 1
+//│ Signature of dropLastChecked: ((Int, Int) -> Int, (Int?) -> Int) -> Int
+//│ ╔══[COMPILATION ERROR] Cannot type this function literal as (Int, Int) -> Int
+//│ ║  l.+2: 	dropLastChecked(x => x, (y?) => 1)
+//│ ╙──      	                ^^^^^^
+//│ Type: Int
+
+:fixme
+:js
+fun one(x: Int) = x
+fun dropRest(g: (Int, drop ...Array[Int]) -> Int) = g(1, 2, 3)
+[dropRest(one), dropRest(x => x)]
+//│ = [1, 1]
+//│ Signature of one: (Int) -> Int
+//│ Signature of dropRest: ((Int, ...Array[Int]) -> Int) -> Int
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type (Int) -> Int where (Int, ...Array[Int]) -> Int is expected.
+//│ ║  l.+3: 	[dropRest(one), dropRest(x => x)]
+//│ ╙──      	          ^^^
+//│ ╔══[COMPILATION ERROR] Cannot type this function literal as (Int, ...Array[Int]) -> Int
+//│ ║  l.+3: 	[dropRest(one), dropRest(x => x)]
+//│ ╙──      	                         ^^^^^^
+//│ Type: Object & {0: Int, 1: Int}
+
+// FIXME: Parameter lists reject lazy spreads, but a function type reads one as a rest parameter.
+:breakme
+:e
+fun lazyRest(g: (..Array[Int]) -> Int) = g(1)
+//│ Signature of lazyRest: ((...Array[Int]) -> Int) -> Int

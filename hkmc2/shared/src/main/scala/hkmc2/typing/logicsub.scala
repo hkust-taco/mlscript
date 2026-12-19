@@ -66,9 +66,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case pt: PolyType => tryMkMono(instantiate(pt), sc, expected)
     case ft: PolyFunType =>
       // A callback expected at one particular arity needs only that view of
-      // the function. Without an expected arity use all non-rest positions.
+      // the function. Without an expected arity, a function with optional
+      // parameters takes all of them.
       val view = if ft.arity.fixed then ft else
-        val n = arrow(expected).fold(ft.arity.leading + ft.arity.trailing)(_.arity.leading)
+        val n = arrow(expected) match
+          case S(callback) => callback.arity.leading
+          // The solver compares an argument tuple with a parameter tuple field
+          // by field, so a fixed arrow also accepts calls with more arguments.
+          // A function without a rest parameter ignores them. A rest parameter
+          // collects them at its element type, which no fixed arrow can check:
+          // `[f].0(1, 2)` would type check against the view `() -> R` of
+          // `f: (...Array[Str]) -> R`.
+          case N if ft.arity.hasRest => return error(
+            msg"The logic-subtyping checker cannot use a variadic function of type ${ft.show} without an expected function type." ->
+              sc.toLoc :: Nil, N)
+          case N => ft.arity.leading
         ft.atArity(n) match
           case S(view) => view
           case N => return error(msg"Cannot use a value of type ${ft.show} where ${expected.show} is expected." -> sc.toLoc :: Nil, N)
@@ -686,6 +698,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
       case ty => (ty, Set.empty[InfVar])
+    // An invalid callee has no parameter types. Its diagnostic already
+    // explains the failure, whatever the number of arguments.
+    opened match
+      case ty: Type if ty.toBasic === ctx.prim.recovery => return unchecked
+      case _ => ()
     val spreads = fields.count(_.isInstanceOf[Spd])
     if spreads > 0 then
       val fixed = fields.length - spreads
@@ -700,8 +717,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           unknownSpread(fields)
           return unchecked
     val callee = opened match
-      // An invalid callee has no parameter types.
-      case ty: Type if ty.toBasic === ctx.prim.recovery => return unchecked
       case f: PolyFunType => f.atArity(fields.length) match
         case S(view) => view
         case N =>
