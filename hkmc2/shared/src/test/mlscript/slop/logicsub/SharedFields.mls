@@ -160,3 +160,21 @@ fun usedInBranch() = {
 //│   'v <: Left ∨ 0 <: 'res
 //│   'v >:< Left => Int <: 'res
 //│ Signature of usedInBranch: () -> Object & {0: Int, 1: 0}
+
+// A class test can leave one declaration even when the selection resolves to
+// several. Keep the callback's polymorphic parameter and open a selected
+// identity function independently at each use.
+:js
+:expect [3, [1, "ok"]]
+class Apply(val run: ([T] -> T -> T) -> Int)
+class Identity(val run: [T] -> T -> T)
+fun applyIdentity(v: Apply | Identity) = if v is Apply then v.run(x => x) else 0
+fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
+  let id = v.run
+  [id(1) as Int, id('ok) as Str]
+}
+[applyIdentity(new Apply(f => f(3))), reuseIdentity(new Identity(x => x))]
+//│ = [3, [1, "ok"]]
+//│ Signature of applyIdentity: (Apply | Identity) -> Int
+//│ Signature of reuseIdentity: (Apply | Identity) -> Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}
+//│ Type: Object & {0: Int, 1: Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}}

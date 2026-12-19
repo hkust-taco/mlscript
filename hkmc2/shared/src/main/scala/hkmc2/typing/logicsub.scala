@@ -764,23 +764,28 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def projectFields(sel: NewSel, receiver: Value, fields: Ls[(ClassDef, Term)])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     val ty = observe(receiver, sel.prefix)
-    val views = fields.map: (owner, _) =>
+    val views = fields.map: (owner, sign) =>
       val bindings = Map.newBuilder[LocalSymbol, TypeArg]
       val args = owner.tparams.map: param =>
         val arg = freshWildcard(param.sym)
         bindings += param.sym -> arg
         arg
-      ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N) ->
-        new TypeBindings(bindings.result())
+      val view = ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N)
+      (view, sign, new TypeBindings(bindings.result()))
     val instance = tryMkMono(ty, sel.prefix, Top)
     // The solver compares each class of the receiver with the view that has
     // its tag, which bounds the arguments of that view alone.
     constrain(instance, views.iterator.map(_._1).reduceLeft[Type](_ | _))
-    // Both lists have one entry per field.
-    fields.lazyZip(views).map((field, view) => typeAndSubstType(field._2, pol = true)(using view._2)) match
-      // A single field keeps a polymorphic type.
-      case single :: Nil => single
-      case types =>
+    // Exclude impossible declarations before deciding whether to instantiate
+    // any field. A branch can leave a single polymorphic field, whose uses
+    // must each open the original binder. The discriminator erases the
+    // view's type arguments, as a class test does at runtime.
+    val possible = if views.tail.isEmpty then views else
+      views.filterNot((view, _, _) => cc.cache.facts.apart(instance, view.discriminator))
+    possible match
+      case Nil => Bot
+      case (_, sign, bindings) :: Nil => typeAndSubstType(sign, pol = true)(using bindings)
+      case _ =>
         // The selection reads the field of the class of the receiver. Each
         // field type flows to the result under the guard "the receiver is no
         // instance of the class, or the field type is below the result". A
@@ -790,21 +795,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // ConstraintSolver.constrainArrows selects the result of an overloaded
         // function from the class of its argument with the same guard.
         val result = freshVar(sel, "")
-        // Both lists have one entry per field.
-        fields.lazyZip(types).foreach: (field, fieldType) =>
-          val pattern = ctx.prim.classPattern(field._1.sym)
-          def read = SubOr(tryMkMono(fieldType, sel, Top), result, N)
+        possible.foreach: (view, sign, bindings) =>
+          val pattern = view.discriminator
+          val fieldType = typeAndSubstType(sign, pol = true)(using bindings)
+          val read = SubOr(tryMkMono(fieldType, sel, Top), result, N)
           // The type of the receiver can decide the class test on its own, as
           // in a branch that tests the class of the receiver. A receiver within
           // the class reads the field unconditionally: the guard would only
           // exempt a receiver without values, and it would repeat the condition
-          // of the branch in an inferred signature. A receiver outside the
-          // class never reads the field.
+          // of the branch in an inferred signature.
           if cc.cache.facts.below(instance, pattern) then ctx.demand(read)
-          else
-            val excluded = ~pattern
-            if !cc.cache.facts.below(instance, excluded) then
-              ctx.demand(SubOr(instance, excluded, S(read :: Nil)))
+          else ctx.demand(SubOr(instance, ~pattern, S(read :: Nil)))
         result
 
   /** Types the instantiation `t` of the class `cls` with the argument lists
