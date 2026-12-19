@@ -295,6 +295,35 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         // No prefix length or position should enter the dependency graph.
         assert(current._4 == historiesAtStart)
 
+  // A diff test can observe completed results only. Here the final
+  // operand never arrives, but k independent binary choices can install
+  // 2^k subscriptions to that operand before producing a single result.
+  test("pending tuple spreads bound the number of partial layouts"):
+    assertLinearListeners("PendingPrefixes", 64): k =>
+      val choices = List.fill(k)("...choose(flag)").mkString(", ")
+      s"""#lang(0.3.x)
+         |private fun choose(flag: Bool) = if flag then [1] else [2]
+         |private fun build(flag: Bool, pending) = [$choices, ...pending]
+         |""".stripMargin
+
+  // The inner literal produces enough alternatives to widen the outer spread.
+  // All have length four. Allocating slots for every supported length would
+  // retain nearly two thousand types without affecting the diff-test output.
+  test("a sole spread allocates positional types only for lengths it observes"):
+    val cases = (0 until 8).map(i => s"  $i then [$i, $i]").mkString("\n")
+    val source =
+      s"""#lang(0.3.x)
+         |private fun pair(n: Int) = if n is
+         |$cases
+         |  _ then [8, 8]
+         |fun forward(i: Int, j: Int) = {
+         |  let xs = [...pair(i), ...pair(j)]
+         |  [...xs]
+         |}
+         |""".stripMargin
+    val state = compile(sourceFile("ForwardPairs", source)).state.newResolverState
+    assert(state.templateBinders.localSize(using state.context) < 128)
+
   // The first spread supplies k layouts. The k iterables at the second spread
   // contribute to a single element flow. Observing each iterable again for each
   // prefix adds k² listeners to the source terms that implement its iteration.

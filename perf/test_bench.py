@@ -11,6 +11,27 @@ import pr_page
 
 
 class CheckoutTests(unittest.TestCase):
+    def test_retained_heap_excludes_warmup_objects_released_after_a_gc_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp, "compiler.mjs")
+            # Model a context that stays reachable until the turn following GC.
+            # Both compilations allocate the same large array. Subtracting two
+            # live contexts, or dropping both, would give a near-zero difference.
+            bundle.write_text("""
+                let pending;
+                const collect = globalThis.gc;
+                globalThis.gc = () => {
+                  collect();
+                  setImmediate(() => { pending = undefined; });
+                };
+                export function compileFiles() {
+                  pending = new Array(2 ** 21).fill(1);
+                  return pending;
+                }
+            """)
+            output = subprocess.check_output(["node", "--expose-gc", bench.RUN_JS, "retain", bundle])
+            self.assertGreater(json.loads(output)["retained_heap_bytes"], 4 * bench.MB)
+
     def test_relative_baseline_directory_resolves_the_js_bundle_once(self):
         with tempfile.TemporaryDirectory(dir=bench.ROOT) as tmp:
             root = Path(tmp) / "baselines" / "compiler"
@@ -24,11 +45,13 @@ class CheckoutTests(unittest.TestCase):
 
 
 class ResultsTests(unittest.TestCase):
-    def test_new_measurement_invalidates_previous_confirmation(self):
+    def test_new_measurement_invalidates_previous_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "confirm.json").write_text(json.dumps({"base": "a" * 40, "rounds": 1, "metrics": []}))
+            Path(tmp, "pr-base.json").write_text(json.dumps({"sha": "a" * 40}))
             bench.write(bench.Results(), tmp, bench.iterations(True))
             self.assertIsNone(pr_page.load_confirmation(tmp))
+            self.assertFalse(Path(tmp, "pr-base.json").exists())
 
 
 class WarmWindowTests(unittest.TestCase):

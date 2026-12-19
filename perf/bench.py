@@ -384,6 +384,18 @@ def run_step(checkout, results, step, app, n):
     step(checkout, results, app, files, n)
 
 
+def measure(checkout, n):
+    """Run the entire suite on a built checkout using this harness and sampling plan."""
+    results = Results()
+    current = object()
+    for step, app, _ in steps():
+        if app != current:
+            current = app
+            log(app or "worksheet")
+        run_step(checkout, results, step, app, n)
+    return results
+
+
 def write(results, out, n):
     os.makedirs(out, exist_ok=True)
     meta = {
@@ -392,9 +404,10 @@ def write(results, out, n):
         "platform": sys.platform,
         "iterations": n,
     }
-    # A confirmation belongs to one measurement, even when consecutive runs compare
-    # against the same baseline and write their results to the same directory.
+    # The runner reuses this directory. Never publish an earlier comparison if the
+    # baseline build or the recheck fails during this run.
     Path(out, "confirm.json").unlink(missing_ok=True)
+    Path(out, "pr-base.json").unlink(missing_ok=True)
     with open(os.path.join(out, "time.json"), "w") as f:
         json.dump(results.time, f, indent=2)
     with open(os.path.join(out, "memory.json"), "w") as f:
@@ -417,13 +430,7 @@ def main():
         build(ROOT, scala_js=True)
 
     n = iterations(args.quick)
-    checkout, results = Checkout(), Results()
-    current = object()
-    for step, app, _ in steps():
-        if app != current:
-            current = app
-            log(app or "worksheet")
-        run_step(checkout, results, step, app, n)
+    results = measure(Checkout(), n)
 
     write(results, os.path.join(ROOT, args.out), n)
     log(f"Results written to {args.out}")

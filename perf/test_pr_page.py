@@ -90,7 +90,7 @@ class CommentTests(unittest.TestCase):
 
     def comment(self, results, base, ranges=None, confirmation=None):
         return pr_page.comment(results, base, self.base_commit, ranges or {}, confirmation, self.commit,
-                               "https://example.com/page", "https://example.com/run")
+                               "https://example.com/page", "https://example.com/run", "")
 
     def test_lists_the_largest_changes_over_the_threshold(self):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
@@ -211,8 +211,8 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("measured again", text)
 
     def test_without_baseline(self):
-        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r")
-        self.assertIn("No `hkmc2` results are available to compare with yet.", text)
+        text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r", "")
+        self.assertIn("No comparison was made.", text)
 
 
 class ConfirmationTests(unittest.TestCase):
@@ -272,6 +272,50 @@ class DataTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def test_warning_requires_two_distinct_commits_and_quotes_the_branch_name(self):
+        target = {"sha": "a" * 40, "ref": "stack/`topic`"}
+        for tested in (target["sha"], None):
+            self.assertEqual(pr_page.base_warning(tested, target, "org/repo"), "")
+        self.assertIn("`` stack/`topic` ``", pr_page.base_warning("b" * 40, target, "org/repo"))
+
+    def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
+        sha = "a" * 40
+        run = {"repository": {"full_name": "org/repo"}, "created_at": "2026-12-19", "html_url": "run"}
+        pr = {"number": 720, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "b" * 40}}
+        commit = {"id": "c" * 40, "url": "head"}
+        measured = {"time": [bench("t", 100)], "memory": [bench("m", 20, "MB")]}
+        results = {"time": [bench("t", 110)], "memory": measured["memory"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            other = {"commit": {"id": pr["base"]["sha"]}, "benches": results["time"]}
+            pr_page.write_page(root / "dev/bench", {"entries": {"Time": [other], "Memory": [other]}})
+            self.assertEqual(pr_page.comparison_history(root, run, root), (None, None))
+            record = root / "pr-base.json"
+            record.write_text(json.dumps({"sha": sha}))
+            self.assertEqual(pr_page.comparison_history(root, run, root), (sha, None))
+            record.write_text(json.dumps({"sha": sha, "results": measured, "url": "unsafe"}))
+            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            data = pr_page.compare.parse_data((root / "pr/720/data.js").read_text())
+            self.assertEqual(data["pr"]["base"], sha)
+            self.assertEqual(data["pr"]["baseChange"], {"tested": sha, "ref": "hkmc2", "tip": "b" * 40})
+            self.assertEqual(data["pr"]["noiseRanges"], {})
+            self.assertEqual([e["commit"]["id"] for e in data["entries"]["Time"]], [sha, commit["id"]])
+            for name in ("comment.md", "summary.md"):
+                report = (root / "report" / name).read_text()
+                self.assertIn("> [!WARNING]", report)
+                self.assertIn(f"https://github.com/org/repo/commit/{sha}", report)
+                self.assertIn(f"https://github.com/org/repo/commit/{pr['base']['sha']}", report)
+                self.assertIn("+10.0%", report)
+                self.assertNotIn("| Metric | hkmc2 |", report)
+                self.assertNotIn("last 20", report)
+
+    def test_rejects_untrusted_baseline_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for record in ({"sha": "../path"}, {"sha": "a" * 40, "results": {"time": [bench("<b>", 1)]}}):
+                Path(tmp, "pr-base.json").write_text(json.dumps(record))
+                with self.assertRaises(ValueError):
+                    pr_page.comparison_history(tmp, {"repository": {"full_name": "o/r"}, "created_at": ""}, tmp)
+
     def test_rejected_push_regenerates_pages_comment_and_summary(self):
         identity = {"GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
                     "GIT_AUTHOR_EMAIL": "test@example.org", "GIT_COMMITTER_EMAIL": "test@example.org",
@@ -286,9 +330,13 @@ class PublishTests(unittest.TestCase):
             git(root, "init", "--bare", "-b", "gh-pages", remote)
             git(root, "clone", remote, pages)
             git(pages, "commit", "--allow-empty", "-m", "Initial dashboard")
-            base = {"id": "new-base", "url": "https://example.org/base"}
-            history = {"entries": {"Time": [{"commit": base, "benches": [bench("t", 10)]}],
-                                   "Memory": [{"commit": base, "benches": [bench("m", 20, "MB")]}]}}
+            base = {"id": "a" * 40, "url": "https://example.org/base"}
+            (root / "pr-base.json").write_text(json.dumps({"sha": base["id"]}))
+            newer = {"id": "b" * 40, "url": "https://example.org/newer"}
+            history = {"entries": {"Time": [{"commit": base, "benches": [bench("t", 10)]},
+                                             {"commit": newer, "benches": [bench("t", 15)]}],
+                                   "Memory": [{"commit": c, "benches": [bench("m", 20, "MB")]}
+                                              for c in (base, newer)]}}
             pr_page.write_page(pages / "dev/bench", history)
             git(pages, "add", "dev")
             git(pages, "commit", "-m", "Publish hkmc2 measurements")
@@ -298,7 +346,9 @@ class PublishTests(unittest.TestCase):
 
             (root / "time.json").write_text(json.dumps([bench("t", 15)]))
             (root / "memory.json").write_text(json.dumps([bench("m", 20, "MB")]))
-            pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7"}
+            pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7",
+                  "base": {"ref": "hkmc2", "sha": base["id"]}}
+            advanced = {**pr, "base": {"ref": "hkmc2", "sha": newer["id"]}}
             commit = {"sha": "0123456789", "commit": {"message": "Feature", "committer": {"date": "2026-01-01"}}}
             run = {"head_sha": commit["sha"], "html_url": "https://example.org/run",
                    "repository": {"id": 1, "full_name": "org/repo"},
@@ -307,7 +357,7 @@ class PublishTests(unittest.TestCase):
             event.write_text(json.dumps({"workflow_run": run}))
             argv = ["pr_page.py", "--publish", "--pages", str(pages), "--out", str(out),
                     "--event", str(event), "--results", str(root)]
-            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit]), \
+            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit, advanced]), \
                     patch.object(pr_page.time, "sleep") as sleep:
                 pr_page.main()
             sleep.assert_called_once()
@@ -315,8 +365,11 @@ class PublishTests(unittest.TestCase):
             for path in ("pr/7/data.js", "pr/7/01234567/data.js"):
                 data = pr_page.compare.parse_data(git(remote, "show", "gh-pages:" + path))
                 self.assertEqual(data["pr"]["base"], base["id"])
+                self.assertEqual(data["pr"]["baseChange"]["tip"], newer["id"])
                 self.assertEqual([e["commit"]["id"] for e in data["entries"]["Time"]], [base["id"], commit["sha"]])
             for name in ("comment.md", "summary.md"):
                 report = (out / name).read_text()
                 self.assertIn(base["url"], report)
+                self.assertIn("> [!WARNING]", report)
+                self.assertIn(newer["id"], report)
                 self.assertIn("+50.0%", report)

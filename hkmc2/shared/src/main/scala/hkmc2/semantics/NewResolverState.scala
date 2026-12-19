@@ -2,6 +2,7 @@ package hkmc2
 package semantics
 
 import scala.collection.mutable
+import scala.collection.immutable.IntMap
 import hkmc2.utils.*, shorthands.*
 import hkmc2.Message.MessageContext
 import Term.*
@@ -67,6 +68,26 @@ object NewResolverState:
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       assert(value != null, "Resolver cache values must be non-null")
       entries.getOrElseUpdate(context, mutable.HashMap.empty)(key) = value
+
+  /** Inputs observed by a spread and the positional summaries it has needed.
+    * A copied listener inherits the same slot identities for existing lengths.
+    * New lengths belong to the consumer that first observes them.
+    */
+  private[hkmc2] final class SpreadInputs:
+    val seen = mutable.Set.empty[ShapeIdentity.Key]
+    private var layouts = IntMap.empty[(TupleShape, Ls[TypeResolution])]
+    def copy(): SpreadInputs =
+      val result = new SpreadInputs
+      result.seen ++= seen
+      result.layouts = layouts
+      result
+
+    def fixed(size: Int)(make: => (TupleShape, Ls[TypeResolution])): (TupleShape, Ls[TypeResolution]) =
+      layouts.getOrElse(size, {
+        val result = make
+        layouts = layouts.updated(size, result)
+        result
+      })
 
   /** Facts about one tuple in a consuming graph. Resolve each component only
     * on demand. In particular, a positional match needs no Array element union
@@ -229,8 +250,8 @@ final class NewResolverState(val owner: Elaborator.State):
   val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
-  val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
-    new Cache(_.spreadInputs, _.clone())
+  private[semantics] val spreadInputs: Cache[Object, NewResolverState.SpreadInputs] =
+    new Cache(_.spreadInputs, _.copy())
   // * The `FlowSymbol`s are currently used to uniquely identify terms
   val appShapes: Cache[(ShapeIdentity.Key, FlowSymbol), AppShape] =
     new Cache(_.appShapes, identity)
@@ -411,18 +432,18 @@ final class NewResolverState(val owner: Elaborator.State):
   // definition (see NewResolver.checkPatternDefinition).
   private[semantics] val patternResults: Cache[PatternSymbol, PatternResults] =
     new Cache(_.patternResults, identity)
-  // Recursive matching can consume one field at a time. The input hosts already
-  // suppress duplicates, but synchronous delivery would nest a match per field.
-  // Keep the current job at the head until it returns, so only the outermost
-  // caller drains the queue, including jobs from imported definitions.
-  private val patternMatches = mutable.Queue.empty[() => Unit]
-  private[semantics] def runPatternMatch(job: () => Unit): Unit =
-    patternMatches.enqueue(job)
-    if patternMatches.size == 1 then
-      try while patternMatches.nonEmpty do
-        patternMatches.front()
-        patternMatches.dequeue()
-      finally patternMatches.clear()
+  // Removing a field can trigger another match. A rebuilt tuple can
+  // likewise reach its own spread through a function call. Break both
+  // callback chains even when the number of alternatives is small.
+  // Only the outermost caller drains jobs, including imported callbacks.
+  private val matchesAndSpreads = mutable.Queue.empty[() => Unit]
+  private[semantics] def runMatchOrSpread(job: () => Unit): Unit =
+    matchesAndSpreads.enqueue(job)
+    if matchesAndSpreads.size == 1 then
+      try while matchesAndSpreads.nonEmpty do
+        matchesAndSpreads.front()
+        matchesAndSpreads.dequeue()
+      finally matchesAndSpreads.clear()
   // A result host supplies all successful matches to the same destination
   // and activation. Replaying it per input would pair every prefix with every suffix.
   private[semantics] val patternSubscriptions:
@@ -440,8 +461,8 @@ final class NewResolverState(val owner: Elaborator.State):
   // also shares listeners across independent ranges and rebuilt prefixes.
   private[semantics] val recursiveSpreadStarts: Cache[(IterationFlow, TupleLayout.Endpoint, Marks, TypeSubstitution), Int] =
     new Cache(_.recursiveSpreadStarts, identity)
-  private[semantics] val recursiveSpreadFields: Seen[(IterationFlow, TupleShape.Fixed, Marks, TypeSubstitution)] =
-    new Seen(_.recursiveSpreadFields)
+  private[semantics] val joinedSpreadFields: Seen[(TypeResolution, TupleShape.Fixed, Marks, TypeSubstitution)] =
+    new Seen(_.joinedSpreadFields)
   // The values that each pattern parameter exchanges with its arguments, recorded before
   // the definition's guards and transformations can refer to the parameter.
   private[semantics] val patternParameters: Cache[VarSymbol, PatternParameter] =
@@ -513,8 +534,11 @@ final class NewResolverState(val owner: Elaborator.State):
   // RecordFieldAlternativesSymbol). The set of these fields identifies it.
   val alternativeFields: Cache[Set[RecordFieldSymbol], RecordFieldAlternativesSymbol] =
     new Cache(_.alternativeFields, identity)
-  val aggregateProducers: Seen[Tup | CtxTup | Rcd] =
-    new Seen(_.aggregateProducers)
+  // A registered literal starts with one path through its fields. Each
+  // additional operand choice forks that path. Importers inherit the count
+  // with their prefix listeners and can widen without affecting the exporter.
+  private[semantics] val aggregateProducers: Cache[Tup | CtxTup | Rcd, Int] =
+    new Cache(_.aggregateProducers, identity)
   // Whether a binder is supplied is fixed by its authoritative syntactic site.
   // Each definition/site has its own parameter instances; marks distinguish the
   // enclosing activations of their bounds, not whether the slot is explicit.
@@ -977,6 +1001,8 @@ final class ResolutionContext private[semantics] (
     canonical(site, _.operatorResults, (site, cls))(make)
   def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
+  private[hkmc2] def spreadInputsOf(key: Object): NewResolverState.SpreadInputs =
+    state.spreadInputs.getOrElseUpdate(key, new NewResolverState.SpreadInputs)
   def typeParameter(symbol: VarSymbol): TypeShape.Parameter =
     val values = symbol.inferenceHost
     val bindings = canonical(symbol, _.typeArgumentBindings, symbol)(new Host[TypeArgumentBinding]:

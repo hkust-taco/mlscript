@@ -860,7 +860,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * resolve to the same field declaration. `fields` lists the declaring class
     * and the type annotation of each field that the selection can read, and
     * must not be empty: the receiver must be an instance of one of these
-    * classes, and the result is the union of the types of their fields. */
+    * classes, and the result is the union of the types of the fields of the
+    * classes that the receiver can be an instance of. */
   private def projectFields(sel: NewSel, receiver: Value, fields: Ls[(ClassDef, Term)])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     val ty = observe(receiver, sel.prefix)
@@ -872,22 +873,64 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case S(length) => return length
           case N => ()
       case _ => ()
-    val views = fields.map: (owner, _) =>
+    val views = fields.map: (owner, sign) =>
       val bindings = Map.newBuilder[LocalSymbol, TypeArg]
       val args = owner.tparams.map: param =>
         val arg = freshWildcard(param.sym)
         bindings += param.sym -> arg
         arg
-      ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N) ->
-        new TypeBindings(bindings.result())
+      val view = ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N)
+      (view, sign, new TypeBindings(bindings.result()))
+    val instance = tryMkMono(ty, sel.prefix, Top)
     // The solver compares each class of the receiver with the view that has
     // its tag, which bounds the arguments of that view alone.
-    constrain(tryMkMono(ty, sel.prefix, Top), views.iterator.map(_._1).reduceLeft[Type](_ | _))
-    // Both lists have one entry per field.
-    fields.lazyZip(views).map((field, view) => typeAndSubstType(field._2, pol = true)(using view._2)) match
-      // A single field keeps a polymorphic type.
-      case single :: Nil => single
-      case types => types.iterator.map(tryMkMono(_, sel, Top)).reduceLeft[Type](_ | _)
+    constrain(instance, views.iterator.map(_._1).reduceLeft[Type](_ | _))
+    // Exclude impossible declarations before deciding whether to instantiate
+    // any field. A branch can leave a single polymorphic field, whose uses
+    // must each open the original binder. The discriminator erases the
+    // view's type arguments, as a class test does at runtime.
+    val possible = if views.tail.isEmpty then views else
+      views.filterNot((view, _, _) => cc.cache.facts.apart(instance, view.discriminator))
+    possible match
+      case Nil => Bot
+      case (_, sign, bindings) :: Nil => typeAndSubstType(sign, pol = true)(using bindings)
+      case _ =>
+        val reads = possible.map: (view, sign, bindings) =>
+          val fieldType = typeAndSubstType(sign, pol = true)(using bindings)
+          view -> tryMkMono(fieldType, sel, Top)
+        // A common field type is independent of the receiver's class.
+        // Keep it visible to reachability and short-circuit checks, which
+        // cannot rely on the current bounds of an inference variable.
+        val first = reads.head._2
+        if reads.tail.forall(_._2 === first) then return first
+        // For a union of nominal instances, the tag tests above already
+        // exclude the other owners. No variable or required component can
+        // make an alternative disappear at a later call. Expose the union
+        // so a pattern test can recognize facts shared by different fields.
+        val fixedClasses = instance.disjuncts.forall:
+          case c @ ClassLikeType(sym = _: NominalTag) => !c.strictComponents.hasNext
+          case _ => false
+        if fixedClasses then return reads.iterator.map(_._2).reduceLeft[Type](_ | _)
+        // The selection reads the field of the class of the receiver. Each
+        // field type flows to the result under the guard "the receiver is no
+        // instance of the class, or the field type is below the result". A
+        // branch that tests the class of the receiver, and a call that passes
+        // an instance of one class to a function with an inferred parameter
+        // type, then leave the fields of the other classes out of the result.
+        // ConstraintSolver.constrainArrows selects the result of an overloaded
+        // function from the class of its argument with the same guard.
+        val result = freshVar(sel, "")
+        reads.foreach: (view, fieldType) =>
+          val pattern = view.discriminator
+          val read = SubOr(fieldType, result, N)
+          // The type of the receiver can decide the class test on its own, as
+          // in a branch that tests the class of the receiver. A receiver within
+          // the class reads the field unconditionally: the guard would only
+          // exempt a receiver without values, and it would repeat the condition
+          // of the branch in an inferred signature.
+          if cc.cache.facts.below(instance, pattern) then ctx.demand(read)
+          else ctx.demand(SubOr(instance, ~pattern, S(read :: Nil)))
+        result
 
   /** Types the instantiation `t` of the class `cls` with the argument lists
     * `args`. A class without a parameter list takes no arguments. */

@@ -460,6 +460,14 @@ object TypeResolution:
       (using ResolutionContext): TermShape =
     connected(rctx.state.mutableArrays, source)(make(at(source)))
 
+  /** A deferred element type for one position of a joined tuple spread.
+    * The spread listener owns this slot and supplies all of its alternatives.
+    */
+  private[semantics] def spreadSlot(source: Term, scope: Opt[Set[VarSymbol]])(using ResolutionContext): DeclaredType =
+    val node = at(source)
+    rctx.recordTemplateBinders(node, scope)
+    declared(node)
+
   private[semantics] def iteration(source: Term)(make: TypeResolution => IterationFlow)
       (using ResolutionContext): IterationFlow =
     rctx.spreadFlow(source)(make(at(source)))

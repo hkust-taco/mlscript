@@ -43,7 +43,7 @@ def pr_comment(sha, confirmation):
     values = {"parsing / run / JS": 120, "speedup": 80, "noise": 110, "unchecked": 110, "incidental": 102}
     results = {"time": [{"name": k, "unit": "ms", "value": v} for k, v in values.items()], "memory": []}
     body = pr_page.comment(results, dict.fromkeys(values, 100), {"id": BASE, "url": "base"}, {},
-                           confirmation, commit, "page", "run")
+                           confirmation, commit, "page", "run", "")
     return {"body": body, "user": {"login": "github-actions[bot]"}}
 
 
