@@ -25,6 +25,19 @@ class PatternTests(unittest.TestCase):
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
             self.assertEqual(matches, 7)
 
+    def test_ordinary_opts_out_of_compiled_unapply(self):
+        with tempfile.TemporaryDirectory() as root:
+            prelude = Path(root, patterns.PRELUDE)
+            prelude.parent.mkdir(parents=True)
+            prelude.write_text("object naiveMatching")
+            for file in patterns.prepare(root, "ordinary"):
+                source = Path(root, file).read_text()
+                self.assertNotIn("@compile", source)
+                for line in source.splitlines():
+                    if line.strip().startswith("pattern "):
+                        self.fail(f"missing opt-out in {file}: {line}")
+                self.assertIn("@annotations.naiveMatching pattern ", source)
+
     def test_equal_weight_per_size_and_workload_after_batch_medians(self):
         process = samples(patterns.SHARED, 3, 1)
         # One of 27 workload/size pairs is the geometric mean of 2^24 and 2^30.

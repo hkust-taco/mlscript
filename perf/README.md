@@ -112,7 +112,9 @@ or execution runs for this fixture.
 
 The Patterns charts compare ordinary matching with `@compile` on the same MLscript sources
 in [hkmc2Perf/bench/patterns](../hkmc2Perf/bench/patterns). The harness generates both
-variants from a single copy of each module. Only the seven match annotations differ.
+variants from a single copy of each module. The ordinary
+variant removes the seven match annotations and marks every pattern definition
+with `@naiveMatching` on compilers that support it.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|

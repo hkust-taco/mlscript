@@ -5,6 +5,7 @@ package ups
 import hkmc2.utils.*, shorthands.*
 import collection.mutable.{HashMap, HashSet}
 import semantics.Pattern as SP
+import Elaborator.{Ctx, State}
 
 /** Determine when a pattern can return its input directly. The caller
   * can avoid rebuilding a structure with unchanged fields. A definition
@@ -19,6 +20,61 @@ private[hkmc2] object PatternAnalysis:
   def deferredOutputs(using codegen.Erasure): PatternSymbol => Bool =
     reachable[PatternSymbol]: (symbol, visit) =>
       symbol.defn.exists(d => d.extractionParams.nonEmpty || !preservesInput(d.pattern, S(visit)))
+
+  /** Definitions which a multi-matcher must call through unapply. The
+    * prefix and chain splitters control backtracking, and an explicit
+    * opt-out also applies when compiling callers. Cache across definitions
+    * so mutual recursion and shared dependencies need one graph walk.
+    */
+  def requiresDirectMatch(using codegen.Erasure, Ctx, State): PatternSymbol => Bool =
+    reachable[PatternSymbol]: (symbol, visit) =>
+      symbol.defn.forall: d =>
+        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams.nonEmpty)
+
+  // Specializations are keyed by a declaration and its pattern arguments.
+  // Two receivers can give the same declaration different captured values.
+  // An imported body can also use names private to its compilation unit.
+  def localPattern(symbol: PatternSymbol)(using State): Bool =
+    (symbol.getState is State) && !symbol.defn.exists(_.owner.exists(_.isInstanceOf[ClassSymbol]))
+
+  /** The multi-matcher specializes each named reference it encounters.
+    * Keep calls that need prefix, extraction or chaining semantics in
+    * the ordinary splitter, which already handles these constructs.
+    */
+  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, forwardingOnly: Bool)(using codegen.Erasure, State): Bool =
+    import SP.*
+    def argument(p: SP): Bool = p match
+      // Forwarding a parameter preserves a finite set of instances.
+      // Nesting it in a new pattern on each recursive call need not.
+      case Constructor(_, N) => loop(p)
+      case _ => forwardingOnly || loop(p)
+    def loop(p: SP): Bool = p match
+      case ctor @ Constructor(target, args) =>
+        ctor.isErroneous || (target.resolvedSym match
+          case S(sym: VarSymbol) => args.isDefined
+          case S(sym) => sym.asClsLike match
+            case S(name: PatternSymbol) =>
+              !localPattern(name) || visit(name) || name.defn.forall: d =>
+                d.useArguments(args) match
+                  case PatternDef.UseArguments.Accepted(patterns, N) => patterns.exists(argument)
+                  case _ => true
+            case S(cls: ClassSymbol) => args.exists: fields =>
+              fields.exists(loop) || cls.defn.flatMap(_.paramsOpt).forall: ps =>
+                ps.params.size != fields.size || ps.params.exists(!_.flags.isVal)
+            case S(_: ModuleOrObjectSymbol) => args.nonEmpty
+            case N => true
+          case N => true)
+      case Composition(_, l, r) => loop(l) || loop(r)
+      case Tuple(fields, spread) => fields.exists(loop) || spread.exists:
+        case (_, mid, end) => loop(mid) || end.exists(loop)
+      case Record(fields) => fields.exists((_, p) => loop(p))
+      case Alias(p, _) => loop(p)
+      case Transform(p, _, _) => loop(p)
+      case Guarded(p, _) => loop(p)
+      case _: (Chain | Concatenation | Negation | Annotated) => true
+      case _: (Literal | Range | Wildcard) => false
+    loop(pattern)
+
 
   /** Conservatively checks whether a source-level pattern preserves its own
     * scrutinee as the produced output.

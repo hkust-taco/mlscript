@@ -20,6 +20,11 @@ let output = rewrite(input)
 //│ = [true, true, false, 1, true]
 //│ output = Fork(Fork(Leaf(1), Leaf(2)), Leaf(1))
 
+// The public unapply and apply methods use the same compiled rewrite.
+:expect [true, true]
+[Rewrite.apply(kept) === kept, Rewrite.apply(input).left === kept]
+//│ = [true, true]
+
 // Equal new objects are distinct field values.
 pattern Replace = Fork(Leaf(v) => Leaf(v), _)
 

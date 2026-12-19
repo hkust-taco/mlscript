@@ -1182,7 +1182,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               acc
             case N => true
         if shouldCompile then
-          compilePattern(scrutinee, pattern, outputNeeded)
+          compilePattern(scrutinee, pattern, outputNeeded, explicit = true)
         else
           makeMatchSplit(scrutinee, pattern, outputNeeded)
       case Guarded(pattern, guard) =>
@@ -1455,7 +1455,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * Named subpatterns must be simple predicates, since expanding recursion
     * or nested choices here could multiply work at every level.
     */
-  private def directBody(symbol: PatternSymbol, step: Bool): Opt[SP] =
+  private def directBody(pattern: SP, step: Bool): Bool =
     def body(name: PatternSymbol): Opt[SP] =
       name.defn.collect:
         case d if d.parameters.isEmpty => d.pattern
@@ -1469,7 +1469,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         sym.asClsLike match
           case S(name: PatternSymbol) => args.isEmpty && body(name).exists(predicate)
           case S(_) => args.forall(_.forall(simple))
-          case N => false
+          case N => args.isEmpty && sym.isInstanceOf[VarSymbol]
       case Alias(inner, _) => simple(inner)
       case Tuple(fields, N) => fields.forall(simple)
       case Guarded(inner, _) => simple(inner)
@@ -1483,7 +1483,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Composition(true, l, r) => hasInputs(l) || hasInputs(r)
       case Transform(_, params, _) => params.nonEmpty
       case _ => false
-    body(symbol).filter(p => eligible(p) && (step || hasInputs(p)))
+    eligible(pattern) && (step || hasInputs(pattern))
 
   /** Emit one function for a bounded match with no exported aliases.
     * Steps consume their outputs immediately. Other callers can discard
@@ -1493,26 +1493,28 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
       // Keep head-only dispatch in the multi-matcher. It can specialize
       // literal branches against ranges without performing comparisons.
-      directBody(symbol, step).map: body =>
-        val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
-        val failure = if step then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
-        val split = makeMatchSplit(input.toScrut, body, true)(
-          (output, _) => Split.Else(if step then read(output) else suspend(output, reusable = true)),
-          Split.Else(failure))
-        (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
+      symbol.defn.collect:
+        case d if d.parameters.isEmpty && directBody(d.pattern, step) =>
+          val body = d.pattern
+          val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
+          val failure = if step then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
+          val split = makeMatchSplit(input.toScrut, body, true)(
+            (output, _) => Split.Else(if step then read(output) else suspend(output, reusable = true)),
+            Split.Else(failure))
+          (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
     case _ => N
 
   /** Compile a non-backtracking match. Known pattern arguments specialize
     * their definitions. An enclosing unapply can also supply a pattern
     * object at runtime, which the matcher calls when it reaches that test.
     */
-  def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
+  private def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool, explicit: Bool): MakeSplit =
     // Fixed-point patterns — patterns piping their own output back into
     // themselves, such as `pattern S = P as S | _` — are compiled to an
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
-    FixedPointCompiler(this).compile(pattern) match
+    FixedPointCompiler(this, explicit).compile(pattern) match
       case S(FixedPointCompiler.Outcome.Compiled(machine, outputPattern)) =>
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
@@ -1523,7 +1525,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         makeFixedPointMatchSplit(scrutinee, machine, outputPattern, outputNeeded)
       case S(FixedPointCompiler.Outcome.Unsupported) =>
         makeMatchSplit(scrutinee, pattern, outputNeeded)
-      case N => compilePatternImpl(scrutinee, pattern, outputNeeded)
+      case N if explicit => compilePatternImpl(scrutinee, pattern, outputNeeded)
+      case N => makeMatchSplit(scrutinee, pattern, outputNeeded)
 
   /** Embed a compiled fixed-point machine at a match site: bind the machine
     * as a local function, call it on the scrutinee, and destructure the
@@ -1668,8 +1671,22 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val strict = adaptResult(call, prefix)(force)
         emit(prefix, S(State.patternHelpers.key(prefix)), params(scrut), split) ::
           emit(prefix, N, params(argument), strict) :: Nil
+    def wholeMatcher(input: Scrut): MakeSplit =
+      val needed = extractions.isEmpty
+      def direct = makeMatchSplit(input, pattern, needed)
+      owner match
+        case name: PatternSymbol if newResolution && !name.defn.exists(_.naiveMatching) =>
+          if directBody(pattern, step = true) then direct
+          else if !summon[codegen.Erasure].requiresDirectMatch(name) then
+            compilePatternImpl(input, pattern, needed)
+          else if parameters.isEmpty && extractions.isEmpty then pattern match
+            case _: (Chain | Composition) =>
+              compilePattern(input, pattern, needed, explicit = false)
+            case _ => direct
+          else direct
+        case _ => direct
     val whole = scoped("ucs:translation"):
-      methods(prefix = false, input => makeMatchSplit(input, pattern, extractions.isEmpty)(
+      methods(prefix = false, input => wholeMatcher(input)(
         (output, bindings) => Split.Else(makeMatchSuccess(extractedOutput(output, bindings))),
         failure))
     val prefix = scoped("ucs:cp"):

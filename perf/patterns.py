@@ -4,6 +4,7 @@ import math
 from pathlib import Path
 from statistics import geometric_mean, median
 
+PRELUDE = Path("hkmc2/shared/src/test/mlscript/decls/Prelude.mls")
 SOURCES = Path("hkmc2Perf/bench/patterns")
 MODES = ("ordinary", "compiled")
 SHARED = ("4", "32", "256")
@@ -19,9 +20,13 @@ def directory(mode):
 
 
 def prepare(root, mode):
-    """Stage the same modules for either compiler checkout, changing only the match sites."""
+    """Stage equivalent workloads, including on revisions before compiled unapply."""
     target = directory(mode)
     (Path(root) / target).mkdir(parents=True, exist_ok=True)
+    prelude = Path(root) / PRELUDE
+    # PR comparisons run this harness against both compiler revisions. Older
+    # compilers already generate ordinary unapply and lack the opt-out.
+    opt_out = mode == "ordinary" and prelude.exists() and "object naiveMatching" in prelude.read_text()
     files = []
     for module, matches in (("Evaluator", 2), ("Fusion", 1), ("Parity", 1), ("ShiftReduce", 1), ("Rewrite", 2)):
         name = module + ".mls"
@@ -29,6 +34,8 @@ def prepare(root, mode):
         ordinary = source.replace(" is @compile ", " is ")
         if source.count("@compile") != matches or "@compile" in ordinary:
             raise ValueError(f"Expected {matches} annotated matches in {name}")
+        if opt_out:
+            ordinary = ordinary.replace("  pattern ", "  @annotations.naiveMatching pattern ")
         (Path(root) / target / name).write_text(ordinary if mode == "ordinary" else source)
         files.append(str(target / name))
     return files

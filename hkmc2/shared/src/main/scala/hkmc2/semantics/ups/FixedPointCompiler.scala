@@ -61,7 +61,7 @@ object FixedPointCompiler:
       * what keeps `@compile` from performing any rewriting step twice. */
     case Compiled(machine: Machine, outputPattern: Opt[SP])
     /** The pattern is fixed-point shaped but not supported by the machine
-      * compilation; a warning has been reported and the caller should use the
+      * compilation; an explicit request gets a warning and the caller should use the
       * naive backtracking translation. */
     case Unsupported
 
@@ -144,20 +144,24 @@ object FixedPointCompiler:
   * number of contractions. Both are observable as soon as a transformation
   * has side effects.
   *
-  * Like the rest of the efficient pattern compilation, this is opt-in via
-  * the `@compile` pattern annotation — either at a match site
-  * (`x is @compile Steps`) or on the definition's right-hand side
-  * (`pattern Steps = @compile (Step as Steps | _)`), in which case the
-  * generated `unapply` method embeds the machine and every match site
-  * benefits. Patterns that are not fixed-point shaped proceed with the
-  * regular multi-matcher compilation; fixed-point-shaped patterns that the
-  * machine compilation does not support get a warning and fall back to the
-  * naive backtracking translation.
+  * Named whole-value matchers use the machine by default. An explicit
+  * `@compile` at a match site (`x is @compile Steps`) or on a definition's
+  * right-hand side (`pattern Steps = @compile (Step as Steps | _)`) also
+  * requests a warning when the machine cannot handle the recursion and
+  * falls back to the ordinary backtracking translation.
   */
-class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
+class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
-  /** Try to compile the given `@compile`-annotated pattern into a fixed-point
+  // A rejected optimization is only a diagnostic when the source requested it.
+  private def reject(messages: (Message, Opt[Loc])*): Unit =
+    if explicit then warn(messages*)
+
+  private def needsDirect(steps: Ls[Ls[SP]], rest: Ls[SP]): Bool =
+    def check(p: SP) = PatternAnalysis.needsDirect(p, summon[codegen.Erasure].requiresDirectMatch, forwardingOnly = false)
+    !explicit && (steps.exists(_.exists(check)) || rest.exists(check))
+
+  /** Try to compile the given pattern into a fixed-point
     * machine. Two shapes are recognized:
     *
     *   - A reference to a pattern definition whose body is fixed-point
@@ -251,13 +255,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * naive translation, which handles all such shapes. Rejections found during
     * the build report themselves, with their own locations. */
   private def unsupported(reason: Message, loc: Opt[Loc]): Opt[Outcome] =
-    warn(msg"This fixed-point pattern is not supported by pattern compilation." -> loc,
+    reject(msg"This fixed-point pattern is not supported by pattern compilation." -> loc,
       reason -> N, msg"Falling back to the naive translation." -> N)
     S(Outcome.Unsupported)
 
   /** Remove `Annotated` wrappers (such as the `@compile` marking itself). */
   @tailrec private def stripAnnotations(pattern: SP): SP = pattern match
-    case SP.Annotated(pattern, _) => stripAnnotations(pattern)
+    case SP.Annotated(pattern, _) if explicit => stripAnnotations(pattern)
     case _ => pattern
 
   /** Flatten nested disjunctions into the list of their alternatives,
@@ -312,14 +316,16 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * search — a step written as a disjunction commits to the first of its
     * alternatives that applies (see `unmatchedIntermediates`). */
   private def recognizeShape(pattern: SP): Opt[(PatternSymbol, Ls[Ls[SP]], Ls[SP], Bool)] =
+    def tailPattern(target: Term): Opt[PatternSymbol] =
+      target.resolvedSym.flatMap(_.asPat).filter(symbol => explicit || PatternAnalysis.localPattern(symbol))
     pattern match
       case SP.Chain(stepPattern, tail) => disjuncts(tail) match
         case SP.Constructor(target, N) :: rest =>
-          target.resolvedSym.flatMap(_.asPat).map((_, disjuncts(stepPattern) :: Nil, rest, true))
+          tailPattern(target).map((_, disjuncts(stepPattern) :: Nil, rest, true))
         case _ => N
       case composition: SP.Composition => disjuncts(composition) match
         case SP.Chain(_, SP.Constructor(target, N)) :: _ =>
-          target.resolvedSym.flatMap(_.asPat).map: symbol =>
+          tailPattern(target).map: symbol =>
             def isSelf(target: Term): Bool =
               target.resolvedSym.flatMap(_.asPat).exists(_ is symbol)
             val (selfChains, rest) = disjuncts(composition).span:
@@ -545,11 +551,12 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * produces one warning per site. The rejection's own bits then point at the
     * individual patterns at fault, which live in the definition. */
   private def warnUnmatchedIntermediates(rejection: Rejection, origin: Opt[Loc]): Unit =
-    warn(msg"This fixed-point pattern is not supported by pattern compilation." -> origin ::
+    reject(msg"This fixed-point pattern is not supported by pattern compilation." -> origin ::
       rejection ::: (msg"Falling back to the naive translation." -> N) :: Nil*)
   
   private def compileMachine(steps: Ls[Ls[SP]], middles: Ls[SP], catchAll: Bool,
       requireProgress: Bool, origin: Opt[Loc]): Opt[Machine] =
+    if needsDirect(steps, middles) then return N
     val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil)
     val definition = halves.head
     val entry = definition.entry
@@ -611,29 +618,29 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
                   (index, argument)
               .toList
               if arity != entries.size then
-                warn(msg"Cannot rebuild `${cls.nme}` because not all of its parameters are accessible." -> pattern.toLoc)
+                reject(msg"Cannot rebuild `${cls.nme}` because not all of its parameters are accessible." -> pattern.toLoc)
                 N
               else if !sides.forall((_, side) => side.preservesOriginalScrutinee) then
-                warn(msg"Side patterns of a context alternative must be transform-free." -> pattern.toLoc)
+                reject(msg"Side patterns of a context alternative must be transform-free." -> pattern.toLoc)
                 N
               else S((head, cls, entries.size, AltInfo(holeIndex, sides)))
             case _ =>
-              warn(msg"The recursive context must occur as exactly one direct constructor argument." -> pattern.toLoc)
+              reject(msg"The recursive context must occur as exactly one direct constructor argument." -> pattern.toLoc)
               N
         case _: ModuleOrObjectSymbol =>
-          warn(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
+          reject(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
           N
       case _ =>
-        warn(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
+        reject(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
         N
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
       // would degenerate to a catch-all — would search forever.
-      warn(msg"The recursive context has no redex alternative, so no rewriting step can apply." -> ctxInst.toLoc)
+      reject(msg"The recursive context has no redex alternative, so no rewriting step can apply." -> ctxInst.toLoc)
       N
     else if descentAlternatives.exists(pattern => !mentions(pattern, ctxInst)) then
-      warn(msg"Redex alternatives must precede all recursive context alternatives." -> ctxInst.toLoc)
+      reject(msg"Redex alternatives must precede all recursive context alternatives." -> ctxInst.toLoc)
       N
     else
       val parsed = descentAlternatives.map(parse)
@@ -702,6 +709,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * its trailing alternatives, turned into a post pattern as in
     * `compileMachine`. */
   private def compileAlternatingMachine(links: Ls[Link], origin: Opt[Loc]): Opt[Machine] =
+    if links.exists((name, steps, rest, _) =>
+      (!explicit && name.defn.exists(_.naiveMatching)) || needsDirect(steps, rest)) then return N
     val (halves, context) =
       instantiateHalves(links.map((_, steps, middles, catchAll) => (steps, middles, catchAll)))
     val compiled = halves.map(link => (link.entry, link.post))

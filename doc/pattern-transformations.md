@@ -142,8 +142,10 @@ of `Cell` or fields that the inner match dropped.
   resolve. The result determines whether member lookup sees the input or
   the constructed output. See the [class, record and lazy tuple regressions](../hkmc2/shared/src/test/mlscript/slop/PatternOutputShapes.mls).
 
-The intended direction is to use compiled matching by default inside the
-synthetic `unapply`, leaving ordinary matching at the top level. Separate
+The new resolver enables compiled matching by default inside a named
+pattern's synthetic `unapply`. A top-level match calls that method unless
+it requests expansion with `@compile`. Use `@naiveMatching` on a definition
+to retain the ordinary matcher. Separate
 compilation means the generated method may receive a pattern object whose
 implementation its compiler has never seen. A decision at the definition
 works both there and at a specialized call site. It requires no runtime
@@ -179,13 +181,14 @@ The [mutable-cell regression](../hkmc2/shared/src/test/mlscript/slop/PatternAllo
 makes sharing visible by mutating a result **after** the match.
 
 ```mlscript
-open annotations.{ compile }
+open annotations.{ compile, naiveMatching }
 
 data class Box(value)
 class Cell() {
   mut val n = 0
 }
 pattern Allocate = _ => Cell()
+@naiveMatching pattern Ordinary = Box(Allocate) & Box(Allocate)
 pattern Twice = Box(Allocate) & Box(Allocate)
 pattern Separate = Box(_ => Cell()) & Box(_ => Cell())
 pattern Positions = [Allocate, Allocate]
@@ -195,8 +198,8 @@ fun observe(a: Cell, b: Cell) = {
   [a.n, b.n]
 }
 
+if Box(1) is Ordinary as [Box(a), Box(b)] then observe(a, b)
 if Box(1) is Twice as [Box(a), Box(b)] then observe(a, b)
-if Box(1) is @compile Twice as [Box(a), Box(b)] then observe(a, b)
 if Box(1) is @compile Separate as [Box(a), Box(b)] then observe(a, b)
 if [1, 1] is @compile Positions as [a, b] then observe(a, b)
 ```

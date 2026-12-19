@@ -1903,9 +1903,29 @@ if term is refined(Term) and term is
   App(_, _) then false
 ```
 
-### `@compile` Annotation on Patterns
+### Compiled patterns and `@naiveMatching`
 
-The `@compile` annotation forces compile-time expansion of a pattern:
+With the new resolver, the compiler specializes the whole-value `unapply` of a
+named pattern by default. Calls through `apply`, `lift` and pattern arguments
+benefit too. Simple cases use direct tests. For supported recursive chains
+such as `pattern Steps = Step as Steps | _`, an iterative machine applies the
+step until it fails. String prefix matching and patterns that require
+backtracking keep the ordinary translation.
+
+Use `@naiveMatching` on a definition to keep the ordinary matcher. For
+example, a rewrite system with overlapping rules can depend on restarting
+the search from the root after each step. A compiled machine can resume
+the search at the rewritten subterm.
+
+```mlscript
+open annotations.{ naiveMatching }
+pattern Unbox = Box(x) => x
+@naiveMatching pattern Peel = Unbox as Peel | _
+```
+
+An explicit `@compile` requests expansion at a particular use, even for a
+definition marked `@naiveMatching`. Place it on a pattern in a match or on
+the right-hand side of a definition.
 
 ```mlscript
 open annotations.{ compile }
@@ -3022,7 +3042,7 @@ fun
   max(x, y) = if x > y then x else y
 ```
 
-Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile` annotation for patterns is meaningful.
+Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile` and `@naiveMatching` annotations control pattern compilation.
 
 ### The `forall`/`virtual`/`abstract` Modifiers
 
