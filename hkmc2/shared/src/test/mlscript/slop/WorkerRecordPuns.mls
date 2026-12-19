@@ -1,0 +1,15 @@
+:.
+
+// The Web IDE worker uses explicit fields because a leading colon after another
+// field continues the previous expression and silently changes the message shape.
+:fixme
+fun success(id, result, changes) =
+  mut
+    'type: "compile-success"
+    :id
+    :result
+    :changes
+let reply = success(7, 42, 3)
+assert reply.'type === "compile-success"
+//│ ═══[RUNTIME ERROR] Error: Assertion failed (WorkerRecordPuns.mls:14)
+//│ reply = {type: {"compile-success": {id: {result: 3}}}}

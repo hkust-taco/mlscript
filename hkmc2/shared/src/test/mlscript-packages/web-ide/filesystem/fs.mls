@@ -1,0 +1,386 @@
+#lang(0.3.x)
+
+import "../common/JS.mls"
+
+open JS.{ Absent }
+
+module fs with...
+
+// Used only for files created by the IDE. Restored files retain their own language directives.
+val sourceHeader = "#lang(0.3.x)\n\n"
+
+abstract class FsNode: FileNode | FolderNode
+type Node = FileNode | FolderNode
+
+data class FileNode(
+  mut val name: Str
+  mut val content: Str
+  mut val readonly
+  mut val atime
+  mut val mtime
+  mut val ctime
+  mut val birthtime
+  mut val attrs
+) extends FsNode with
+  val id"type" = "file"
+
+data class FolderNode(
+  mut val name: Str
+  mut val children: Array[Node]
+  mut val readonly
+  mut val atime
+  mut val mtime
+  mut val ctime
+  mut val birthtime
+  mut val attrs
+) extends FsNode with
+  val id"type" = "folder"
+
+val fileTree = mut []
+
+let listeners = new Set()
+
+fun objectOrEmpty(value) = if
+  value is Absent then mut {}
+  else value
+
+fun textOrEmpty(value) = if
+  value is Absent then ""
+  else value
+
+fun splitPath(path: Str) =
+  path.replace(new RegExp("^/"), "").split("/").filter of (part, ...) => part !== ""
+
+fun timestamps() =
+  let now = Date.now()
+  atime: now
+  mtime: now
+  ctime: now
+  birthtime: now
+
+fun updateAccessTime(node: Node) =
+  set node.atime = Date.now()
+
+fun updateModifyTime(node: Node) =
+  let now = Date.now()
+  set
+    node.mtime = now
+    node.ctime = now
+
+fun updateChangeTime(node: Node) =
+  set node.ctime = Date.now()
+
+fun makeEvent(kind, path, node) =
+  mut { 'type: kind, :path, :node }
+
+fun notifyChange(event) =
+  listeners.forEach of (listener, ...) => listener(event)
+
+fun notifyAttr(path, node, key, value) =
+  let event = makeEvent("attr", path, node)
+  set
+    event.("key") = key
+    event.("value") = value
+  notifyChange(event)
+
+fun makeParentResult(parent: Array[Node], index: Int) =
+  { :parent, :index }
+
+fun sortNodes(nodes: Array[Node]) =
+  nodes.sort((a: Node, b: Node) => if
+    a is FolderNode and b is FileNode then -1
+    a is FileNode and b is FolderNode then 1
+    else a.name.localeCompare(b.name))
+
+fun findChild(nodes: Array[Node], name) =
+  let
+    result = null
+    i = 0
+  while i < nodes.length do
+    let node = nodes.at(i)
+    if result is null and node.name === name do
+      set result = node
+    set i += 1
+  result
+
+fun indexOfChild(nodes: Array[Node], name) =
+  let
+    result = -1
+    i = 0
+  while i < nodes.length do
+    let node = nodes.at(i)
+    if result < 0 and node.name === name do
+      set result = i
+    set i += 1
+  result
+
+fun findFrom(nodes: Array[Node], parts: Array[Str], index) = if
+  index >= parts.length then nodes
+  let node = findChild(nodes, parts.at(index))
+  node is FileNode and index === parts.length - 1 then node
+  node is FolderNode(_, children, _, _, _, _, _, _) and index === parts.length - 1 then node
+  node is FolderNode(_, children, _, _, _, _, _, _) then findFrom(children, parts, index + 1)
+  else null
+
+fun findNode(path: Str): Node | Array[Node] | null =
+  findFrom(fileTree, splitPath(path), 0)
+
+fun parentChildren(parentPath) = if
+  parentPath is "" then fileTree
+  findNode("/" + parentPath) is FolderNode(_, children, _, _, _, _, _, _) then children
+  else null
+
+fun findParent(path: Str) =
+  let parts = splitPath(path)
+  if
+    parts.length is 0 then null
+    let
+      parentPath = parts.slice(0, -1).join("/")
+      childName = parts.at(parts.length - 1)
+      parent = parentChildren(parentPath)
+    parent is null then null
+    let index = indexOfChild(parent, childName)
+    index >= 0 then makeParentResult(parent, index)
+    else null
+
+fun pathExists(path: Str) = if findNode(path) is
+  null then false
+  else true
+
+fun read(path: Str) = if findNode(path) is
+  FileNode(_, content, _, _, _, _, _, _) as node then
+    updateAccessTime(node)
+    textOrEmpty(content)
+  else throw Error("File not found: " + path)
+
+fun shouldMarkUncompiled(node: Node) = if
+  not node.name.endsWith(".mls") then false
+  node.attrs.("std") is true then false
+  node.attrs.("compiled") is false then false
+  else true
+
+fun markUncompiled(path, node: Node) =
+  if shouldMarkUncompiled(node) do
+    set node.attrs.("compiled") = false
+    notifyAttr(path, node, "compiled", false)
+
+fun write(path: Str, content) =
+  if findNode(path) is
+    null then createFile(path, content, force: true)
+    FileNode(_, _, true, _, _, _, _, _) then throw Error("File is readonly: " + path)
+    FileNode as node then
+      set node.content = content
+      updateModifyTime(node)
+      markUncompiled(path, node)
+      notifyChange(makeEvent("write", path, node))
+      true
+    else false
+
+fun ensureFolders(parentPath: Str) =
+  let
+    segments = parentPath.split("/")
+    currentPath = ""
+    i = 0
+  while i < segments.length do
+    let segment = segments.at(i)
+    set currentPath += "/" + segment
+    if not pathExists(currentPath) do
+      createFolder(currentPath, mut {})
+    set i += 1
+
+fun parentForNewFile(parentPath: Str, options) = if
+  parentPath is "" then fileTree
+  options.("force") is true then
+    ensureFolders(parentPath)
+    parentChildren(parentPath)
+  else parentChildren(parentPath)
+
+fun setDefaultCompiled(fileName: Str, attrs) =
+  if fileName.endsWith(".mls") and attrs.("compiled") is unsafe.undefined do
+    set attrs.("compiled") = attrs.("std") is true
+
+fun createFile(path: Str, contentArg, optionsArg) = if
+  pathExists(path) then false
+  let
+    content = textOrEmpty(contentArg)
+    options = objectOrEmpty(optionsArg)
+    parts = splitPath(path)
+  parts.length is 0 then false
+  let
+    fileName = parts.at(parts.length - 1)
+    parentPath = parts.slice(0, -1).join("/")
+    parent = parentForNewFile(parentPath, options)
+  parent is null then false
+  else
+    let
+      stamp = timestamps()
+      attrs = Object.assign(mut {}, objectOrEmpty(options.("attrs")))
+    setDefaultCompiled(fileName, attrs)
+    let node = new mut FileNode(
+      fileName
+      content
+      options.("readonly") is true
+      stamp.atime
+      stamp.mtime
+      stamp.ctime
+      stamp.birthtime
+      attrs
+    )
+    parent.push(node)
+    sortNodes(parent)
+    notifyChange(makeEvent("create", path, node))
+    true
+
+fun createFolder(path: Str, optionsArg) = if
+  pathExists(path) then false
+  let
+    options = objectOrEmpty(optionsArg)
+    parts = splitPath(path)
+  parts.length is 0 then false
+  let
+    folderName = parts.at(parts.length - 1)
+    parentPath = parts.slice(0, -1).join("/")
+    parent = parentChildren(parentPath)
+  parent is null then false
+  else
+    let
+      stamp = timestamps()
+      node = new mut FolderNode(
+        folderName
+        mut []
+        options.("readonly") is true
+        stamp.atime
+        stamp.mtime
+        stamp.ctime
+        stamp.birthtime
+        objectOrEmpty(options.("attrs"))
+      )
+    parent.push(node)
+    sortNodes(parent)
+    notifyChange(makeEvent("create", path, node))
+    true
+
+fun remove(path: Str) = if
+  let result = findParent(path)
+  result is null then false
+  else
+    let
+      parent = result.parent
+      index = result.index
+      node = parent.at(index)
+    parent.splice(index, 1)
+    notifyChange(makeEvent("delete", path, node))
+    true
+
+fun rename(path: Str, newName: Str) = if
+  let node = findNode(path)
+  node is null then false
+  let
+    parts = splitPath(path)
+    newPath = "/" + parts.slice(0, -1).concat([newName]).join("/")
+  pathExists(newPath) then false
+  else
+    let oldName = node.name
+    set node.name = newName
+    updateChangeTime(node)
+    let event = makeEvent("rename", path, node)
+    set
+      event.("newPath") = newPath
+      event.("oldName") = oldName
+    notifyChange(event)
+    true
+
+fun list(path: Str) = if findNode(path) is
+  FolderNode(_, children, _, _, _, _, _, _) then children
+  else null
+
+fun stat(path: Str) =
+  findNode(path)
+
+type FilePredicate = ((Str, FileNode) -> Bool) | unsafe.undefined
+
+fun acceptsFile(predicate: FilePredicate, path, node) = if
+  predicate is Absent then true
+  typeof(predicate) is "function" then predicate(path, node)
+  else false
+
+fun eventTouches(event: dyn, path) = if
+  event.path === path then true
+  event.newPath === path then true
+  else false
+
+fun collectFiles(nodes: Array[Node], currentPath, predicate: FilePredicate, result) =
+  nodes.forEach of (node, ...) =>
+    let nodePath = currentPath + "/" + node.name
+    if node is
+      FileNode(_, content, _, _, _, _, _, _) and acceptsFile(predicate, nodePath, node) do
+        set result.(nodePath) = textOrEmpty(content)
+      FolderNode(_, children, _, _, _, _, _, _) do
+        collectFiles(children, nodePath, predicate, result)
+
+fun getAllFiles(predicate: FilePredicate) =
+  let result = mut {}
+  collectFiles(fileTree, "", predicate, result)
+  result
+
+fun setAttr(path: Str, key, value) =
+  if findNode(path) is
+    (FileNode | FolderNode) as node then
+      set node.attrs.(key) = value
+      updateChangeTime(node)
+      notifyAttr(path, node, key, value)
+      true
+    else false
+
+fun getAttr(path: Str, key) =
+  if findNode(path) is
+    (FileNode | FolderNode) as node then node.attrs.(key)
+    else unsafe.undefined
+
+fun removeAttr(path: Str, key) =
+  let node = findNode(path)
+  if node is
+    (FileNode | FolderNode) as node and Reflect.has(node.attrs, key) then
+      Reflect.deleteProperty(node.attrs, key)
+      updateChangeTime(node)
+      notifyAttr(path, node, key, unsafe.undefined)
+      true
+    (FileNode | FolderNode) as node then
+      Reflect.deleteProperty(node.attrs, key)
+      false
+    else false
+
+fun setReadonly(path: Str, readonlyFlag) =
+  if findNode(path) is
+    (FileNode | FolderNode) as node then
+      set node.readonly = readonlyFlag
+      updateChangeTime(node)
+      let event = makeEvent("readonly", path, node)
+      set event.("readonly") = readonlyFlag
+      notifyChange(event)
+      true
+    else false
+
+fun resetAll() =
+  // Atomically empty the tree and notify subscribers with a single "reset"
+  // event so they can drop derived state without per-file delete fanout.
+  // `persistent.persistChange` ignores unknown event types, so this does not
+  // touch localStorage — the outgoing project's files remain persisted.
+  fileTree.splice(0, fileTree.length)
+  let event = mut { 'type: "reset", path: "", node: null }
+  notifyChange(event)
+
+fun subscribe(pathOrCallback: Str | (dyn -> Any), callback: (dyn -> Any) | unsafe.undefined) = if
+  typeof(pathOrCallback) is "function" then
+    let listener = pathOrCallback
+    listeners.add(listener)
+    () => listeners.delete(listener)
+  typeof(pathOrCallback) is "string" and typeof(callback) is "function" then
+    let
+      path = pathOrCallback
+      listener = (event: dyn) =>
+        if eventTouches(event, path) do
+          callback(event)
+    listeners.add(listener)
+    () => listeners.delete(listener)
+  else throw Error("Invalid arguments: expected subscribe(callback) or subscribe(path, callback)")

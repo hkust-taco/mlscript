@@ -380,7 +380,8 @@ class CompilerCtx(
     buildRecorder.foreach(_.note(file, lookup.value))
     lookup.value
 
-  /** Elaborate the prelude at `file`, caching the result. The given `Raise` receives the
+  /** Elaborate the shared builtins at `file` together with the sibling WebPrelude.mls for
+    * browser sessions. Cache the result until either source changes. The given `Raise` receives the
     * diagnostics of the prelude on every request, whether the request elaborates the prelude
     * or reuses the cached artifact. */
   def getPrelude
@@ -395,12 +396,14 @@ class CompilerCtx(
     // units would keep referring to whichever elaboration came first, and a body inlined
     // across units would then carry prelude symbols that the importing file does not recognize.
     val lastMod = fs.getLastChangedTimestamp(file)
+    val webFile = Opt.when(rootConfig.webPrelude)(file.up / "WebPrelude.mls")
+    val webLastMod = webFile.map(fs.getLastChangedTimestamp)
     val lookup = cache.upsertPrelude(file)(
       isCurrent = art =>
         // * See the corresponding assertion in `getElaboratedBlock` above.
         softAssert(art.config === rootConfig,
           s"Cached prelude for $file was elaborated under a different root configuration")
-        art.lastChangedTimestamp >= lastMod,
+        art.lastChangedTimestamp === lastMod && art.webLastChangedTimestamp === webLastMod,
       create =
         val diagnostics = collection.mutable.ListBuffer.empty[Diagnostic]
         given Raise = diagnostic =>
@@ -413,29 +416,34 @@ class CompilerCtx(
         given CompilerCtx = this
         given DebugPrinter = new DebugPrinter(S(state))
         val parse = ParserSetup(file, outputHandler)
-        val elaborationConfig = Config.elaborationConfig(parse.resultBlk, file.up)
+        // Parse each source with its own locations, then seed lookup and elaborate the
+        // combined declarations together so browser signatures refer to the same builtins.
+        val tree = webFile match
+          case N => parse.resultBlk
+          case S(path) => syntax.Tree.Block(parse.result ::: ParserSetup(path, outputHandler).result)
+        val elaborationConfig = Config.elaborationConfig(tree, file.up)
         debug.configure(elaborationConfig.debug)
         val etl = new PhaseTraceLogger(debug):
           protected def phaseEnabled(config: Config.Debug): Bool = config.elaboration
         // The prelude defines the builtins consulted during its own resolution.
         // Seed lookup with the block's original symbols, as block elaboration does,
         // so those lookups share the declarations that are being elaborated.
-        val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(parse.resultBlk.definedSymbols)
+        val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(tree.definedSymbols)
         val elab =
           given Config = elaborationConfig
-          // The prelude cache depends only on this file. Even looking up a missing import
+          // The cache tracks only the prelude sources. Even looking up a missing import
           // would introduce an untracked dependency, and compiling a source here would
           // require the very builtin definitions whose erasure we have yet to compute.
           new Elaborator(etl, file.up, initCtx):
             override def importPath(path: syntax.Tree.StrLit, alias: Opt[syntax.Tree.Ident])(loc: Opt[Loc])
                   (using Config, Ctx, ResolutionContext): Nothing =
               lastWords(s"The prelude must be self-contained, but $file imports '${path.value}'")
-        val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(parse.resultBlk, Nil)(using initCtx))
+        val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(tree, Nil)(using initCtx))
         // Prelude declarations have no executable program, but their signatures and nominal hierarchy
         // must be erased before any compilation unit can use them.
         given Ctx = ctx
         elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
-        PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, diagnostics.toList, lastMod),
+        PreludeArtifact(tree, blk, ctx, state, rootConfig, diagnostics.toList, lastMod, webLastMod),
     )
     lookup match
       case Lookup.Created(artifact) => artifact
@@ -686,6 +694,7 @@ object CompilerCache:
     /** What elaborating the prelude reported, in order. */
     val diagnostics: Ls[Diagnostic],
     val lastChangedTimestamp: Long,
+    val webLastChangedTimestamp: Opt[Long],
   )
 
   /** The dependencies between artifact builds that are active right now.

@@ -82,3 +82,6 @@ object PlatformPath:
 
   /** Implicit conversion from os.RelPath to io.RelPath (import to use) */
   given Conversion[os.RelPath, RelPath] = fromOsRelPath
+  
+  given getUnderlyingPath: Conversion[io.Path, os.Path] = _ match
+    case WrappedPath(underlying) => underlying
