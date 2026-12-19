@@ -970,8 +970,10 @@ class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
 extends Importer:
   import tl.*
   given TraceLogger = tl
-  private given NewResolver = this
-  private given ResolutionContext = state.newResolverState.context.withReporter(raise)
+  val resolver = new NewResolver(prelude, config)
+  export resolver.*
+  private given NewResolver = resolver
+  private given ResolutionContext = state.newResolverState.context
   
   val lang = config.language
   val newResolution: Bool = lang.useNewResolution
@@ -1155,7 +1157,7 @@ extends Importer:
       val resumeSym = VarSymbol(Ident("resume"), erasedType = N, mut = false)
       val mtdSym = BlockMemberSymbol(spec.methodName, Nil, true)
       val tsym = TermSymbol(Fun, S(clsSym), Ident(spec.methodName))
-      rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+      rctx.state.recordMemberScope(tsym, ctx.typeBinders)
       val td = TermDefinition(
         Fun,
         mtdSym,
@@ -1571,15 +1573,14 @@ extends Importer:
     * record these too, since new-resolution consumers can import them.
     */
   private def recordDefinitionScope(symbol: AnyDefinitionSymbol)(using Ctx): Unit =
-    rctx.state.lexicalTypeBinders(symbol) = ctx.typeBinders
-    rctx.state.lexicalBoundaries(symbol) = ctx.resolutionBoundaries
+    rctx.state.recordScope(symbol, ctx.typeBinders, ctx.resolutionBoundaries)
   
   /** A record field is a term definition (see RcdField.apply) written where its
     * record is. A structural projection of the field can instantiate a by-name
     * member there (see NewResolverState.siteBinders).
     */
   private def recordFieldScope(field: RcdField)(using Ctx): RcdField =
-    rctx.state.lexicalTypeBinders(field.tsym) = ctx.typeBinders
+    rctx.state.recordMemberScope(field.tsym, ctx.typeBinders)
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
       field.rhs match
@@ -1622,11 +1623,7 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    if newResolution then appliedFun match
-      // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
-      case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
+    if newResolution then resolveApplication(res)
     res
   
   /** With the new underscore syntax, some operator operands delimit their own implicit lambdas:
@@ -1749,7 +1746,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe => ref.typeInterpretation = S(typeResolution(ref))
+      case Tpe => typeResolution(ref).requireType()
       case _ => ()
     ref
 
@@ -2753,7 +2750,7 @@ extends Importer:
     val name = patSym.id
     val member = BlockMemberSymbol("apply", Nil)
     val method = TermSymbol(Fun, S(patSym), new Ident("apply").withLocOf(name))
-    rctx.state.lexicalTypeBinders(method) = ctx.typeBinders
+    rctx.state.recordMemberScope(method, ctx.typeBinders)
     val matchers = patternParams.map: p =>
       val sym = VarSymbol(p.sym.id, mut = false)
       sym.sourceAliases = p.sym.sourceAliases
@@ -3188,7 +3185,7 @@ extends Importer:
             
             val tsym = separate.map(_.tsym).getOrElse:
               val tsym = TermSymbol(definition.k, owner, definition.name.getOrElse(die))
-              rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+              rctx.state.recordMemberScope(tsym, ctx.typeBinders)
               tsym
             val bindingScope = ctx.scope
             
@@ -3433,10 +3430,10 @@ extends Importer:
             fsym.tsym = S(tsym)
             tsym.defn = S(fdef)
             // A generated field is written inside its class, like a member.
-            rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+            rctx.state.recordMemberScope(tsym, ctx.typeBinders)
             // The parameter's annotation lives in the constructor scope, one scope outside the field.
             if newResolution && (tsym.k is MutVal) then
-              p.sign.foreach(sign => listenTypeInstances(sign)(writeField(tsym, _, Nil)))
+              p.sign.foreach(seedField(tsym, _))
             fsym.complete()
             fdef :: Nil
           
@@ -3444,7 +3441,7 @@ extends Importer:
           def paramBinding(p: Param): Ls[Statement] =
             val psym = TermSymbol(ParamBind, owner, p.sym.id)
             psym.sourceAliases = p.sym.sourceAliases
-            rctx.state.lexicalTypeBinders(psym) = ctx.typeBinders
+            rctx.state.recordMemberScope(psym, ctx.typeBinders)
             val decl = LetDecl(psym, Nil)(p.toLoc) // TODO: never use term symbols on LetDecl LHS
             val defn = defineVar(psym, syntheticLocalRef(p.sym))(p.toLoc)
             p.fldSym = S(psym)
@@ -3770,14 +3767,7 @@ extends Importer:
                     msg"A term declaration cannot have an implemented ${sym.describeKind} companion" -> term.toLoc
                       :: msg"Companion '${sym.nme}' is defined here" -> d.toLoc
                       :: Nil
-            d.ext match
-            case S(ext) =>
-              listenTerm(ext): esh =>
-                val sh = BaseShape(d, S(esh)) // TODO actually use applied shape providing generics?
-                sym.notifyShapeListeners(sh)
-            case N =>
-              val sh = BaseShape(d, N) // TODO actually use applied shape providing generics?
-              sym.notifyShapeListeners(sh)
+            publishClassParent(sym, d)
         case sym: InnerSymbol =>
           // TODO: patterns
         case _ => ()
@@ -3852,9 +3842,7 @@ extends Importer:
           // that would hide the shapes inferred from their arguments.
           val initial = sig.orElse:
             if flg.opt then S(Term.Lit(UnitLit(true).withLoc(t.toLoc))) else N
-          initial.foreach: sign =>
-            listenTypeInstances(sign): shape =>
-              if sym.currentShapes.add(shape) then sym.notifyShapeListeners(shape)
+          initial.foreach(seedParameter(sym, _))
         (p, spd, aliases)
   
   /** Variadic parameters are not supported in class parameters. Report them and keep their trailing parameters. */
@@ -4017,8 +4005,7 @@ extends Importer:
       // Builtins ignore local name shadowing, but their interfaces still enter
       // the parameter's lexical scopes. Without these captures a generic Array
       // method mixes inference inside the function with inference outside it.
-      listenTypeInstances(ctx.scope.captureFromRoot[Term](initial)(Term.Capture(_, _))): shape =>
-        if p.sym.currentShapes.add(shape) then p.sym.notifyShapeListeners(shape)
+      seedParameter(p.sym, ctx.scope.captureFromRoot[Term](initial)(Term.Capture(_, _)))
   
   /** Elaborate a subtyping constraint. */
   def constraint(lhs: Tree, op: "<:<" | ">:>", rhs: Tree): Ctxl[SubConstraint] =
@@ -4424,26 +4411,26 @@ extends Importer:
       raise(ErrorReport(msg"Unsupported type parameter shape: ${t.describe}" -> t.toLoc :: Nil))
       Nil
   
-  def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] =
+  def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, newCtx) = block(sts, hasResult = false, resultInterp = Trm)
     // TODO handle name clashes
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
-      InterfaceExposure(this).check(exports, Nil)
+      InterfaceExposure(resolver).check(exports, Nil)
     rctx.completeBlock(res)
     (res, newCtx)
   
-  def topLevel(sts: Block): Ctxl[(Blk, Ctx)] =
+  def topLevel(sts: Block): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, ctx) = block(sts, hasResult = false, resultInterp = Trm)
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
       val exports = res.stats.collect:
         case d: Definition if InterfaceExposure.isPublic(d) => d.bsym
       val values = res.stats.collect:
         case DefineVar(sym: LocalVarSymbol, rhs) => Term.SimpleRef(sym)(N) -> rhs.toLoc
-      InterfaceExposure(this).check(exports, (res.res -> res.res.toLoc) :: values)
+      InterfaceExposure(resolver).check(exports, (res.res -> res.res.toLoc) :: values)
     rctx.completeBlock(res)
     (res, ctx)
   
