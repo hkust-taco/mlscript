@@ -108,6 +108,37 @@ if [0, 0] is PrivateTagged([_, item, _]) then item.number
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '7', got: 'undefined'
 
+// A result annotation on the helper gives the recursive pattern one
+// interface for all the prefixes that the helper can rebuild.
+:expect 3
+module ViaHelper {
+  type Tokens = Array[Int | Str]
+  fun plus(a, rest): Tokens = [a, "+", ...rest]
+  pattern Reduce =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce as Parse | _
+}
+if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
+//│ = 3
+
+// When both steps are functions, the result type of reduce also covers
+// the recursive spread inside reduce and the value passed back to parse.
+:expect 3
+module ViaFunctions {
+  type Tokens = Array[Int | Str]
+  fun reduce(tokens): Tokens = if tokens is
+    ["x", ...rest] then [1, ...rest]
+    [Int as a, "+", Int as b, ...rest] then [a + b, ...rest]
+    [Int as a, "+", ...rest] then [a, "+", ...reduce(rest)]
+  fun parse(tokens) = if tokens is [e] then e else parse(reduce(tokens))
+}
+ViaFunctions.parse(["x", "+", "x", "+", "x"])
+//│ = 3
+
 // The exact two-element match puts the file in the second position.
 // The imported pattern can also build longer paths, where a directory
 // occupies that position. Both classes define their own name field.

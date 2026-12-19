@@ -48,8 +48,6 @@ if [Item(5)] is Twice as xs then xs.1.number
 // elements, so the second field of the result comes from Second. The fourth
 // step calls First again. Joining the elements of that recursive spread
 // offers the classes of all three patterns for every field after the first.
-:fixme
-:expect 2
 #lang(strictResolution: true)
 class One { fun rank = 1 }
 class Two { fun rank = 2 }
@@ -63,21 +61,51 @@ private pattern Second =
 private pattern Third =
   | [] => []
   | [_, ..First as tail] => [new Three, ..tail]
+
+:fixme
+:expect 2
+#lang(strictResolution: true)
 if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
 //│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
-//│ ║  l.+14: 	if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
-//│ ║         	                                                 ^^^^^^^^^^^
+//│ ║  l.+2: 	if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
+//│ ║        	                                                 ^^^^^^^^^^^
 //│ ╟── target: function 'rank' in class 'One'
-//│ ║  l.+2: 	class One { fun rank = 1 }
+//│ ║  l.XX: 	class One { fun rank = 1 }
 //│ ║        	                ^^^^
 //│ ╟── target: function 'rank' in class 'Three'
-//│ ║  l.+4: 	class Three { fun rank = 3 }
+//│ ║  l.XX: 	class Three { fun rank = 3 }
 //│ ║        	                  ^^^^
 //│ ╟── target: function 'rank' in class 'Two'
-//│ ║  l.+3: 	class Two { fun rank = 2 }
+//│ ║  l.XX: 	class Two { fun rank = 2 }
 //│ ╙──      	                ^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
+
+// Giving the second position its known interface disambiguates the read.
+:expect 2
+#lang(strictResolution: true)
+if [0, 0, 0, 0] is First([_, second, _, _]) then {
+  val two: Two = second
+  two.rank
+}
+//│ = 2
+
+// Each operator level can forward its successor's result unchanged.
+// After Level1 forwards Level2, Level0 can spread a tuple made in Level2
+// even though no direct call connects them.
+pattern Level0 =
+  | ["op0", ..Level1 as rest] => ["op0", ..rest]
+  | Level1
+pattern Level1 =
+  | ["op1", ..Level2 as rest] => ["op1", ..rest]
+  | Level2
+pattern Level2 =
+  | [] => []
+  | ["(", ..Level0 as rest] => ["(", ..rest]
+
+:expect ["op0", "(", "op1"]
+if ["op0", "(", "op1"] is Level0([x, y, z]) then [x, y, z]
+//│ = ["op0", "(", "op1"]
 
 // The path from Sum through Bracket and Group back to Sum has three
 // distinct sites. An importer also needs the exporting unit's call graph.
