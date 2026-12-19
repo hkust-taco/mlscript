@@ -18,7 +18,7 @@ import collection.mutable.{Queue, Map as MutMap}, collection.immutable.{Set, Map
   * a few matcher functions. Each matcher function matches a set of patterns
   * and returns a record that contains the results of each pattern.
   */
-class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
+class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import Compiler.*, tl.*
   import Pattern.*
 
@@ -229,7 +229,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           SynthIf(branch ~: Split.Else(subScrutinee.default))
       DefineVar(subScrutinee.symbol, result)(N) :: LetDecl(subScrutinee.symbol, Nil)(N) :: statements
     val (bindings, subScrutinees) =
-      matchTuples(patterns.iterator.flatMap((_, p) => p.tuples), scrutinee, namedBindings, named)
+      matchTuples(patterns.iterator.flatMap((_, p) => p.tuples), scrutinee, namedBindings, named, knownFields)
     // For each pattern, we compile a split and bind the result to a variable.
     // The variable will be a field of the output record.
     val z = (bindings, Nil: Ls[(Label, Term)])
@@ -291,6 +291,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     * share a slot only for identical tests on the same part of the input.
     */
   private final case class FieldResults(
+      originals: Map[Ident, LocalVarSymbol],
       named: Map[Ident, MatcherResult],
       tuples: Map[Int, TupleResults],
       spreadSlots: Map[(TuplePart, Label), TempSymbol]
@@ -329,9 +330,10 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       tuples: Iterator[Tuple],
       scrutinee: LocalVarSymbol,
       bindings: Ls[Statement],
-      named: Map[Ident, MatcherResult]
+      named: Map[Ident, MatcherResult],
+      originals: Map[Ident, LocalVarSymbol]
   )(using ResultMode): (Ls[Statement], FieldResults) =
-    if !tuples.hasNext then return bindings -> FieldResults(named, Map.empty, Map.empty)
+    if !tuples.hasNext then return bindings -> FieldResults(originals, named, Map.empty, Map.empty)
     // Keep the first occurrence order of both arities and alternatives.
     val groups = collection.mutable.LinkedHashMap.empty[Int, collection.mutable.ListBuffer[Tuple]]
     lazy val seen = collection.mutable.HashSet.empty[(TuplePart, Label)]
@@ -372,7 +374,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       .toList
       size -> TupleResults(matches, elements)
     .toMap
-    statements -> FieldResults(named, results, spreadSlots)
+    statements -> FieldResults(originals, named, results, spreadSlots)
 
   /** A component either selects its label from a precomputed field matcher
     * or runs a single matcher when control reaches the component.
@@ -548,6 +550,44 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
           onMatch(result, output, Option.when(subject.symbols.nonEmpty)(bindings),
             check(condition, success), alternative)
 
+  /** Reuse a plain immutable node when every computed field agrees with
+    * the original. A constructor with additional state, initialization code
+    * or a parent constructor may do observable work even for equal fields.
+    */
+  private def rebuildClass(head: ClassLikeHead, input: LocalVarSymbol, fields: Iterator[Ident],
+      originals: Map[Ident, LocalVarSymbol], arguments: Iterator[Term]): Term =
+    def construct(values: Iterator[Term]): Term =
+      `new`(Compiler.preservedReference(head.constructor), tup(values) :: Nil, s"rebuilt ${head.symbol.nme}")
+    val plain = head.symbol.asCls.flatMap(_.defn).exists: cls =>
+      cls.isData.nonEmpty && cls.ext.isEmpty && cls.auxParams.isEmpty &&
+        cls.paramsOpt.exists: params =>
+          params.variadic.isEmpty && params.params.forall(p => p.flags.isVal && !p.flags.mut) &&
+            cls.body.nonMethods.size == params.params.size && cls.body.blk.res.isInstanceOf[Term.OmittedResult]
+    if !plain || config.target == CompilationTarget.Wasm then construct(arguments)
+    else
+      val names = fields.toList
+      if !names.forall(originals.contains) then construct(arguments)
+      else
+        // Evaluate outputs once, left to right, inside the delayed rebuild.
+        // A subclass can satisfy the head but reconstruction discards its
+        // extra fields. Check the prototype even when all arguments agree.
+        val values = names.map(_ => TempSymbol(N, initErasedType = N, "field"))
+        val bindings = values.flatMap: value =>
+          LetDecl(value, Nil)(N) :: DefineVar(value, arguments.next())(N) :: Nil
+        softAssert(!arguments.hasNext, "Each matched field contributes one constructor argument")
+        val cls = new Term.NewSel(Compiler.preservedReference(head.constructor), Ident("class"), N)(FlowSymbol.synthSel("class"))
+        cls.resolvedTargets = head.symbol :: Nil
+        def objectMethod(name: Str) = sel(ref(ctx.builtins.Object), name)
+        val prototype = app(objectMethod("getPrototypeOf"), tup(fld(input.safeRef)), "matched prototype")
+        val exact = app(State.builtinOpsMap("===").safeRef, tup(fld(prototype), fld(sel(cls, "prototype"))), "exact class")
+        val reuse = plainTest(exact, "exactClass")(Split.Else(input.safeRef))
+        val unchanged = names.lazyZip(values).foldRight(reuse):
+          case ((name, value), next) =>
+            // Signed zero compares equal under === but changes the sign of a quotient.
+            val same = app(objectMethod("is"), tup(fld(originals(name).safeRef), fld(value.safeRef)), "same field")
+            plainTest(same, "sameField")(next)
+        Blk(bindings, SynthIf(unchanged ~~: Split.Else(construct(values.iterator.map(_.safeRef)))))
+
   private def completePattern(
       pattern: SpPat,
       scrutinee: LocalVarSymbol,
@@ -563,7 +603,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     case MatchedClassLike(head, fields, rebuild) =>
       val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
       completeComponents(scrutinee, components, aliases, rebuild): arguments =>
-        `new`(Compiler.preservedReference(head.constructor), tup(arguments) :: Nil, s"rebuilt ${head.symbol.nme}")
+        rebuildClass(head, scrutinee, fields.keysIterator, subScrutinees.originals, arguments)
     case Tuple(leading, N, rebuild) =>
       val results = subScrutinees.tuples(leading.length)
       // The arity group supplies exactly one matcher result per position.

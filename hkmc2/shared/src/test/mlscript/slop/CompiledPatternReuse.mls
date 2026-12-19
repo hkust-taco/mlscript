@@ -1,0 +1,56 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+data class Leaf(value)
+data class Fork(left, right)
+pattern Rewrite = Fork(Rewrite, Rewrite) | Leaf(0 => 1 | _)
+fun rewrite(t) = if t is @compile Rewrite as result then result
+let kept = Fork(Leaf(1), Leaf(2))
+let input = Fork(kept, Leaf(0))
+//│ input = Fork(Fork(Leaf(1), Leaf(2)), Leaf(0))
+//│ kept = Fork(Leaf(1), Leaf(2))
+
+// Only the changed path is new. A second traversal reuses its root too.
+:expect [true, true, false, 1, true]
+let output = rewrite(input)
+[rewrite(kept) === kept, output.left === kept, output === input, output.right.value, rewrite(output) === output]
+//│ = [true, true, false, 1, true]
+//│ output = Fork(Fork(Leaf(1), Leaf(2)), Leaf(1))
+
+// Equal new objects are distinct field values.
+pattern Replace = Fork(Leaf(v) => Leaf(v), _)
+
+:expect false
+if kept is @compile Replace as result then result === kept
+//│ = false
+
+// Matching a superclass must discard subclass state even for unchanged fields.
+class Extra(v) extends Leaf(v)
+
+:expect false
+if Extra(2) is @compile Rewrite as result then result is Extra
+//│ = false
+
+// Opposite signs of zero are observable through division.
+pattern Negate = Leaf(x => 0 - x)
+
+:expect true
+if Leaf(-0.0) is @compile Negate as result then 1 / result.value > 0
+//│ = true
+
+// Rebuilding must run user initialization and reproduce the new state.
+let count = 0
+data class Counted(value) {
+  set count += 1
+}
+pattern Again = Counted(x => x)
+//│ count = 0
+
+:expect 2
+if Counted(0) is @compile Again as result then {
+  count + result.value
+}
+//│ = 2

@@ -163,6 +163,14 @@ A transformation can return a different value of the same type. Comparing
 object identities after a match also cannot establish a guarantee about
 every successful input.
 
+The JavaScript matcher can reuse an immutable data class instance after
+computing all the field outputs. It checks the exact prototype so that a
+subclass never replaces a reconstructed base instance. It uses `Object.is`
+for each field, which compares objects by reference and distinguishes the
+two signs of zero. This optimization applies to plain data classes with no
+parent constructor or additional initialization. The [rewrite tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternReuse.mls)
+check that a traversal can share entire unchanged branches.
+
 ## Observing allocation sharing
 
 The [identity tests](../hkmc2/shared/src/test/mlscript/ups/transformation/PatternIdentity.mls)
