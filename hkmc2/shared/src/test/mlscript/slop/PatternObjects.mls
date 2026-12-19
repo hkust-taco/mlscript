@@ -321,12 +321,11 @@ fun nestedZeros(xs) = xs is Twice(Twice(Zero))
 // A pattern parameter holds a pattern object, so a reference to it is passed as it is too.
 :sir
 :checkIR
-@annotations.naiveMatching pattern Pair'(pattern Q) = Twice(Q)
+pattern Pair'(pattern Q) = Twice(Q)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let matchPattern, matchPrefix;
 //│ set matchPattern = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
 //│ set matchPrefix = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
-//│ @annotations.naiveMatching
 //│ define Pair'⁰ as pattern Pair'¹ {
 //│   method unapply$match² = fun unapply$match³(Q, input) {
 //│     let patternArgument0$, unapplyResult, output, bindings;
@@ -809,14 +808,14 @@ fun copied(x, y) = if
 //│ let copied, matchPattern23;
 //│ matchPattern23 = globalThis.Symbol.for("mlscript.matchPattern");
 //│ copied = function copied(x, y) {
-//│   let patternArgument0$, unapplyResult, $anon18, $anon19;
+//│   let patternArgument0$, unapplyResult, $anon19, $anon20;
 //│   if (x instanceof Left1) {
 //│     if (y instanceof Right1) {
 //│       return "left and right"
 //│     }
-//│     (class $anon16 extends runtime.Pattern {
+//│     (class $anon17 extends runtime.Pattern {
 //│       static {
-//│         $anon18 = this
+//│         $anon19 = this
 //│       }
 //│       constructor() {
 //│         super();
@@ -836,7 +835,7 @@ fun copied(x, y) = if
 //│       toString() { return runtime.render(this); }
 //│       static [definitionMetadata] = ["class", "$anon"];
 //│     });
-//│     patternArgument0$ = globalThis.Object.freeze(new $anon18());
+//│     patternArgument0$ = globalThis.Object.freeze(new $anon19());
 //│     unapplyResult = runtime.safeCall(Nullable1[matchPattern23](patternArgument0$, y));
 //│     if (unapplyResult instanceof runtime.MatchSuccess.class) {
 //│       return "bit"
@@ -845,9 +844,9 @@ fun copied(x, y) = if
 //│   } else if (x instanceof Other1) {
 //│     return "other"
 //│   }
-//│   (class $anon17 extends runtime.Pattern {
+//│   (class $anon18 extends runtime.Pattern {
 //│     static {
-//│       $anon19 = this
+//│       $anon20 = this
 //│     }
 //│     constructor() {
 //│       super();
@@ -867,7 +866,7 @@ fun copied(x, y) = if
 //│     toString() { return runtime.render(this); }
 //│     static [definitionMetadata] = ["class", "$anon"];
 //│   });
-//│   patternArgument0$ = globalThis.Object.freeze(new $anon19());
+//│   patternArgument0$ = globalThis.Object.freeze(new $anon20());
 //│   unapplyResult = runtime.safeCall(Nullable1[matchPattern23](patternArgument0$, y));
 //│   if (unapplyResult instanceof runtime.MatchSuccess.class) { return "bit" }
 //│   return "none";

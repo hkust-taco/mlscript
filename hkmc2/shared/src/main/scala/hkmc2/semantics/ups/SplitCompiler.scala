@@ -1678,7 +1678,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       def direct = makeMatchSplit(input, pattern, needed)
       owner match
         case name: PatternSymbol if newResolution && !name.defn.exists(_.naiveMatching) =>
-          if directBody(pattern, step = true) then direct
+          // A definition that only forwards to another pattern has no
+          // tests of its own to combine with the callee's. Call the compiled
+          // method once, keeping specialization for enclosing matches.
+          val forwards = pattern match
+            case Constructor(target, _) => target.resolvedSym.flatMap(_.asPat).exists(_ isnt name)
+            case _ => false
+          if forwards || directBody(pattern, step = true) then direct
           else if !summon[codegen.Erasure].requiresDirectMatch(name) then
             compilePatternImpl(input, pattern, needed)
           else if parameters.isEmpty && extractions.isEmpty then pattern match
