@@ -1038,10 +1038,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else if flow.reach eq incoming then result
       else WhenInhabited.result(flow.reach ++ result.domain, result.value)
 
-  /** Read the complete signature of a function selected directly from an
-    * imported or external module. An inline result annotation alone leaves
-    * the function's effects unknown. */
+  /** Read a function's public signature from an imported or external module.
+    * As for a declaration without a body, an inline header supplies the
+    * parameter and result types and implies a pure call. */
   private object ModuleFunction:
+    // Each arrow that memberType builds from a parameter list has fixed arity.
+    private def hasFixedParameterTypes(header: TermDefinition): Bool =
+      header.params.forall:
+        case PlainParamList(params) => params.forall(p => p.sign.isDefined && !p.flags.opt)
+        case _ => false
+
     def unapply(sel: NewSel): Opt[(TermDefinition, Term)] = sel.prefix.withoutCaptures match
       case ref: MemberRef if sel.cls.isEmpty && sel.keyAccess.isEmpty && !sel.hasDynamicTarget =>
         for
@@ -1051,7 +1057,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           td <- member.defn
           if (owner.getState isnt Elaborator.State) || Inheritance.isExternal(td)
           if td.k === Fun && td.publicParams.nonEmpty && td.resultWrapperAnnotation.isEmpty
-          sign <- td.fullSignature
+          sign <- td.sign
+          if td.fullSignature.isDefined || hasFixedParameterTypes(td.signatureHeader)
         yield td -> sign
       case _ => N
 
