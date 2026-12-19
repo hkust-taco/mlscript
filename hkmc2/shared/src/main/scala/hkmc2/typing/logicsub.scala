@@ -931,7 +931,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (_, read) :: Nil => read()
       case _ =>
         val reads = possible.map: (view, read) =>
-          val fieldType = read()
+          // Reading a getter runs its body only on receivers with this tag.
+          // Keep the same guard on the effect even if all result types agree.
+          val (fieldType, effects) = ctx.evaluation.capture(read())
+          if effects.nonEmpty then
+            val selected = CallDomain.of(Iterator.single(instance & view.discriminator))
+            effects.foreach(e => ctx.evaluation.emit(WhenInhabited.result(selected ++ e.domain, e.value)))
           view -> tryMkMono(fieldType, sel, Top)
         // A common field type is independent of the receiver's class.
         // Keep it visible to reachability and short-circuit checks, which

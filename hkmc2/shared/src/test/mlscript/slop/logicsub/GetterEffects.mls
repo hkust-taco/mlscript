@@ -1,0 +1,36 @@
+:.
+
+class Pure() {
+  fun current = 1
+}
+class Effectful(val action: () ->{Str} Int) {
+  fun current = action()
+}
+//│ Signature of current: 1
+//│ Signature of current: Int
+
+// The pure call must exclude the effect of the other possible getter.
+fun both(f: () ->{Str} Int) = {
+  fun read(v) = v.current
+  fun pure: () -> Int
+  fun pure() = read(new Pure())
+  fun run() = read(new Effectful(f))
+  [pure, run]
+}
+//│ Signature of read: ['v, 'eff, 'tmp] -> ('v) ->{'eff} 'tmp
+//│ Where:
+//│   'v >:< Effectful =>
+//│       Str <: 'eff
+//│       Int <: 'tmp
+//│   'v >:< Pure => 1 <: 'tmp
+//│   'v <: Effectful | Pure
+//│ Signature of run: () ->{Str} Int
+//│ Signature of both: (() ->{Str} Int) -> [() -> Int, () ->{Str} Int]
+
+:e
+fun bad: (() ->{Str} Int) -> Int
+fun bad(f) = new Effectful(f).current
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (() ->{Str} Int) -> Int
+//│ ║  l.+2: 	fun bad(f) = new Effectful(f).current
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
