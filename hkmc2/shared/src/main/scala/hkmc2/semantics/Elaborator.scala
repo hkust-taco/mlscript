@@ -1792,8 +1792,8 @@ extends Importer:
           case (order, (field, Fld(flags, _, _))) =>
             order.checkFixed(flags.opt, field.toLoc)
             order.next(flags.opt, false)
-          case (order, (field, _: Spd)) =>
-            order.checkVariadic(field.toLoc)
+          case (order, (field, spread: Spd)) =>
+            order.checkVariadic(spread.k, field.toLoc)
             order.next(false, true)
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
@@ -4079,15 +4079,13 @@ extends Importer:
                 raise(ErrorReport(msg"Variadic parameters cannot be optional." -> hd.toLoc :: Nil))
               else order.checkFixed(true, hd.toLoc)
             else if spd.isEmpty then order.checkFixed(false, hd.toLoc)
-            spd.foreach(_ => order.checkVariadic(hd.toLoc))
+            spd.foreach(kind => order.checkVariadic(kind, hd.toLoc))
             val nextOrder = order.next(p.flags.opt, spd.nonEmpty)
             val bindings = (p.sym.name -> p.sym) :: aliases.map(_ -> p.sym)
             val newCtx = if !inPattern || p.flags.pat then ctx ++ bindings else ctx
             val newFlags = flags.copy(ctx = inUsing)
             (spd, variadic) match
-            case (S(spd), N) =>
-              if spd is SpreadKind.Lazy then
-                raise(ErrorReport(msg"Lazy spread parameters not allowed." -> hd.toLoc :: Nil))
+            case (S(_), N) =>
               go(tl, acc, S(p -> Nil), newCtx, newFlags, nextOrder)
             case (S(_), S((vp, trailing))) =>
               // * Keep the parameter as a trailing one so that its references remain bound.

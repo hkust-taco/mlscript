@@ -447,8 +447,19 @@ fun dropRest(g: (Int, drop ...Array[Int]) -> Int) = g(1, 2, 3)
 //│ ╙──      	                         ^^^^^^
 //│ Type: Object & {0: Int, 1: Int}
 
-// FIXME: Parameter lists reject lazy spreads, but a function type reads one as a rest parameter.
-:breakme
+// Function types and value parameters both require eager rest parameters.
+:noCodeGen
 :e
 fun lazyRest(g: (..Array[Int]) -> Int) = g(1)
+//│ ╔══[COMPILATION ERROR] Lazy spread parameters not allowed.
+//│ ║  l.+1: 	fun lazyRest(g: (..Array[Int]) -> Int) = g(1)
+//│ ╙──      	                 ^^^^^^^^^^^^
 //│ Signature of lazyRest: ((...Array[Int]) -> Int) -> Int
+
+:noCodeGen
+:e
+fun lazyDrop(g: (Int, drop ..Array[Int]) -> Int) = g(1)
+//│ ╔══[COMPILATION ERROR] Lazy spread parameters not allowed.
+//│ ║  l.+1: 	fun lazyDrop(g: (Int, drop ..Array[Int]) -> Int) = g(1)
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^
+//│ Signature of lazyDrop: ((Int, ...Array[Int]) -> Int) -> Int
