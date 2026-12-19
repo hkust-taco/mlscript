@@ -409,6 +409,44 @@ and a child can each store a different value named `x`.
 
 [Dependency analysis](../hkmc2/shared/src/main/scala/hkmc2/typing/DefinitionGroups.scala) · [Recursive groups](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveGroups.mls) · [Cross-level calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LevelExtrusion.mls) · [Inferred members](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Generic fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/GenericFields.mls)
 
+### Curried constructors and anonymous subclasses
+
+For `class Pair(val a)(val b)`, both `Pair(1)(true)` and
+`new Pair(1)(true)` construct a `Pair` with fields `a: 1` and `b: true`.
+The first call returns a function. Each call of that function chooses
+its own type for `b` and runs the class body. The constructor scheme
+binds a variable at the first parameter list that needs it, following
+bounds as well as occurrences in parameter types. Written class type
+parameters belong to the first list.
+
+`new C { ... }` and `new C with { ... }` both construct a single
+anonymous subclass. Construction needs all the parent argument lists.
+The parent runs first, then the new fields initialize in order. The
+instance keeps its parent's type arguments and field refinements. An
+anonymous method can also refer to a variable from the enclosing scope.
+For example, `fun make(x) = new C { fun read() = x }` must keep the
+types of `make(1).read()` and `make(true).read()` independent. The
+anonymous tag carries the free variables of its members as internal
+type arguments. Selection substitutes the chosen instance's arguments
+before opening the method's own quantifiers.
+
+### Override checking
+
+An open or abstract method needs a full signature. A separate signature
+can specify an effect. An inline header with all parameters and the
+result annotated promises a pure implementation. The overriding method
+can infer its own type unless it too is open.
+
+The resolver supplies each override edge. The checker interprets the
+ancestor's signature with the type arguments of the constructed parent
+and checks the implementation against that type. This works even when
+the base and subclass belong to the same recursive group. The override
+must accept every inherited call, return a subtype of the promised
+result, and stay within the declared effect. Immutable fields admit
+narrower read types. Mutable fields must also accept all inherited writes.
+
+[Curried constructors](../hkmc2/shared/src/test/mlscript/slop/logicsub/CurriedConstructors.mls) · [Anonymous instances](../hkmc2/shared/src/test/mlscript/slop/logicsub/RefinedInstances.mls) · [Override checks](../hkmc2/shared/src/test/mlscript/slop/logicsub/Overrides.mls)
+
 ## Solving under a shared guard
 
 At generalization and when displaying an inferred type, the simplifier takes
