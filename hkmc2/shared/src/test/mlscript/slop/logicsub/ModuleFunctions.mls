@@ -29,6 +29,7 @@ declare module Operations {
   fun explicit(x: Int): Any
   fun generic[A](x: A)
   fun untyped(x)
+  fun zero()
   fun optional(x?: Int): Bool
   fun required(x: Int | null): Bool
   fun optionalSuffix[A](first: A, n?: Int, flag?: Bool): A
@@ -161,12 +162,33 @@ Operations.partial(Operations.noResult(1), Operations.explicit(1))
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
 //│ Type: Bool
 
-// Neither a parameter nor a result type is available.
+// The parameter lists determine arity even if the header has no annotations.
+[Operations.untyped(1), Operations.untyped("ok"), Operations.zero()]
+//│ Type: Object & {0: ⊤, 1: ⊤, 2: ⊤}
+
 :e
-Operations.untyped(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'untyped' of module 'Operations'.
-//│ ║  l.+1: 	Operations.untyped(1)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^
+Operations.untyped(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.untyped(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'untyped' has no result type annotation.
+//│ ║  l.XX: 	  fun untyped(x)
+//│ ╙──      	  ^^^^^^^^^^^^^^
+//│ Type: Int
+
+declare fun foreign(x, y)
+foreign("ok", 1)
+//│ Type: ⊤
+
+:e
+foreign(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	foreign(1)
+//│ ║        	^^^^^^^^^^
+//│ ╟── Function 'foreign' expected 2 arguments, but got 1
+//│ ║  l.XX: 	declare fun foreign(x, y)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
 // A standalone foreign declaration can also leave its result unannotated.
@@ -270,22 +292,30 @@ Predef.foldr((a: Int, b: Int) => a + b)(1, 2, 3)
 //│   1 <: 'A
 //│   'A <: Int
 
-// A member without a signature has no type to read. The diagnostic
-// locates the selection, including when Predef is its implicit receiver.
-:e
-print("unchecked")
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'print' of module 'Predef'.
-//│ ║  l.+1: 	print("unchecked")
-//│ ╙──      	^^^^^
-//│ Type: ‹error›
+// Predef.print has an unannotated rest parameter and no result annotation.
+:js
+print("hello", 42)
+//│ > hello 42
+//│ Type: ⊤
 
-// The argument of the unchecked call keeps its effect.
-:e
+Predef.print()
+//│ Type: ⊤
+
+// A call with a missing result type keeps the effects of its arguments.
 fun show(f: () ->{Str} Int) = Predef.print(f())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'print' of module 'Predef'.
-//│ ║  l.+1: 	fun show(f: () ->{Str} Int) = Predef.print(f())
-//│ ╙──      	                              ^^^^^^^^^^^^
-//│ Signature of show: (() ->{Str} Int) ->{Str} ‹error›
+//│ Signature of show: (() ->{Str} Int) ->{Str} ⊤
+
+:e
+Predef.print(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Predef.print(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'print' has no result type annotation.
+//│ ║  in ../../../mlscript-compile/Predef.mls
+//│ ║  l.XX: 	fun print(...xs) =
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Type: Int
 
 // The checker types no member of a module declared in the checked block.
 module Local with

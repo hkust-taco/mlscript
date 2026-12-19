@@ -19,11 +19,10 @@ curried(1)(2)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
-:e
+// A bodyless declaration supplies its parameter list even without annotations.
 fun declared(x)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'declared'.
-//│ ║  l.+1: 	fun declared(x)
-//│ ╙──      	^^^^^^^^^^^^^^^
+declared(1)
+//│ Type: ⊤
 
 :e
 let z

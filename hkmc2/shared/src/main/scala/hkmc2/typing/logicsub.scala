@@ -244,7 +244,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case N =>
         val inputs = header.params
         if inputs.exists(_.flags.ctx) then N
-        else if header.writtenType.isEmpty && !inputs.exists(_.allParams.exists(_.sign.nonEmpty)) then N
+        // An explicit parameter list supplies a calling convention even
+        // when every type is missing. A bare name supplies no such signature.
+        else if inputs.isEmpty && header.writtenType.isEmpty then N
         else S(MemberSignature(header, inputs, header.writtenType))
 
   /** Explicit type parameters stand for arbitrary types while checking the
@@ -1179,7 +1181,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else WhenInhabited.result(flow.reach ++ result.domain, result.value)
 
   /** Read a function's public signature from an imported or external module.
-    * As for a declaration without a body, inline annotations imply a pure call. */
+    * As for a declaration without a body, an inline header implies a pure call. */
   private object ModuleFunction:
     def unapply(sel: NewSel): Opt[MemberSignature] = sel.prefix.withoutCaptures match
       case ref: MemberRef if sel.cls.isEmpty && sel.keyAccess.isEmpty && !sel.hasDynamicTarget =>
