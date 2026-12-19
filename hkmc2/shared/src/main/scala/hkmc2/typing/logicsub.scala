@@ -1621,6 +1621,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           evaluate(parent).value match
             case row: ClassLikeType => row.refinement
             case _ => Nil
+        // The parent's construction has established its field refinements
+        // before methods in this body can select inherited members on this.
+        if inherited.nonEmpty then local += symbol -> instance.copy(refinement = inherited ::: inputs)
         evaluate(body)
         val fields = body.stats.collect:
           case td: TermDefinition if td.k === ImmutVal && td.sign.isEmpty &&
