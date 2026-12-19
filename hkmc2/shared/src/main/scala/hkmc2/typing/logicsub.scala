@@ -915,14 +915,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Project each member against fresh bounds for the receiver. Use the
     * receiver's runtime tag to guard each read when several classes declare
     * the same name. A getter contributes its effect on the read itself. */
-  private def projectFields(sel: NewSel, receiver: Value, fields: Ls[Projection])
+  private def projectFields(sel: NewSel | Term.Super, receiver: Value, fields: Ls[Projection])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
-    val ty = observe(receiver, sel.prefix)
+    val (prefix, id) = sel match
+      case s: NewSel => s.prefix -> s.id
+      case s: Term.Super => s.receiver -> s.id
+    val ty = observe(receiver, prefix)
     // The Array declaration gives length the upper bound Int. A tuple
     // carries the more precise singleton for the same field.
     ty match
-      case row: ClassLikeType if row.sym === ctx.prim.arrSym && sel.id.name === "length" =>
-        row.fieldsByLabel.get(sel.id) match
+      case row: ClassLikeType if row.sym === ctx.prim.arrSym && id.name === "length" =>
+        row.fieldsByLabel.get(id) match
           case S(length) => return length
           case N => ()
       case _ => ()
@@ -952,10 +955,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               memberType(binding, info)(using declaring)
           available match
             case N =>
-              val recursion = info.pending(field.member)
-              base.copy(args = info.recursiveArgs, refinement = info.recursiveInputs) -> (() => recursion.read() match
-                case WhenInhabited(_, value) => value
-                case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
+              // A class in this component may override a member before
+              // the parent's body is checked. Its open signature already
+              // describes the inherited implementation, including the
+              // distinction between a pure getter and a method.
+              field.member.defn.filter(openMethod).flatMap(memberSignature).filter(_.complete) match
+                case S(signature) => base -> (() => signature.projected(classBindings(owner, args)))
+                case N =>
+                  val recursion = info.pending(field.member)
+                  base.copy(args = info.recursiveArgs, refinement = info.recursiveInputs) -> (() => recursion.read() match
+                    case WhenInhabited(_, value) => value
+                    case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
             case S(member) =>
               val (value, names) = openScheme(member.scheme, S(info -> args))
               val inputs = info.inputs.map((label, v) => label -> names(v.sym))
@@ -963,7 +973,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
                 else value
               base.copy(refinement = inputs) -> (() => read())
-    val instance = tryMkMono(ty, sel.prefix, Top)
+    val instance = tryMkMono(ty, prefix, Top)
     // The solver compares each class of the receiver with the view that has
     // its tag, which bounds the arguments of that view alone.
     constrain(instance, views.iterator.map(_._1).reduceLeft[Type](_ | _))
@@ -1983,6 +1993,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case sel @ ModuleMember(module) =>
         error(msg"The logic-subtyping checker has no type for member '${sel.id.name}' of module '${module.nme}'." ->
           sel.toLoc :: Nil, N)
+      case sup: Term.Super => withReceiver(sup.receiver): receiver =>
+        // Resolution fixes the implementation, but its type parameters
+        // and inferred fields still come from the current instance.
+        sup.resolvedTargets.distinct match
+          case target :: Nil if sup.keyAccess.isEmpty =>
+            projectableField(target) match
+              case S(field) => projectFields(sup, receiver, field :: Nil)
+              case N => unsupported()
+          case _ => unsupported()
       case sel: NewSel => withReceiver(sel.prefix): receiver =>
         def unsupportedSelection() = receiver.value match
           // A call may hide the failed receiver behind its result variable.

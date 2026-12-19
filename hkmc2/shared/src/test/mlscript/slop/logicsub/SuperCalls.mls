@@ -1,0 +1,106 @@
+:.
+
+:js
+:expect [1, 2, 3]
+class Base(val value) {
+  open fun get(): Int = value
+}
+class Child extends Base(1) {
+  override fun get() = super.get()
+}
+let before = (new Base(2) with { override fun get() = super.get() })
+let after = new Base(3) { override fun get() = super.get() }
+[new Child().get(), before.get(), after.get()]
+//│ = [1, 2, 3]
+//│ after = $anon { value: 3 }
+//│ before = $anon { value: 2 }
+//│ Signature of get: ['app] -> () -> 'app
+//│ Where:
+//│   'value <: ⊥ ∨ Int <: 'app
+//│   1 <: 'value
+//│   'value <: Int
+//│ Signature of get: ['app] -> () -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨
+//│       'this1 <: Base & {value: ⊤}
+//│       Int <: 'app
+//│ Signature of get: ['app] -> () -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨
+//│       'this1 <: Base & {value: ⊤}
+//│       Int <: 'app
+//│ Type: [Int, Int, Int]
+
+class Generic[A](val x: A) {
+  open fun read(): A = x
+}
+new Generic[Int](1) { override fun read() = super.read() }.read() as Int
+//│ Signature of read: ['app] -> () -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│ Type: Int
+
+:e
+new Generic[Int](1) { override fun read() = super.read() }.read() as Str
+//│ Signature of read: ['app] -> () -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	new Generic[Int](1) { override fun read() = super.read() }.read() as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Str
+
+class WithGetter {
+  open fun current: Int = 1
+}
+new WithGetter { override fun current = super.current }.current as Int
+//│ Signature of current: ['app] -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨
+//│       Int <: 'app
+//│       'this1 <: WithGetter
+//│ Type: Int
+
+fun tick: () ->{Str} Int
+class Effect {
+  open fun get: () ->{Str} Int
+  fun get() = tick()
+}
+fun read() = new Effect { override fun get() = super.get() }.get()
+//│ Signature of get: ['app, 'eff] -> () ->{'eff} 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨
+//│       Int <: 'app
+//│       'this1 <: Effect
+//│       Str <: 'eff
+//│ Signature of read: () ->{Str} Int
+
+:e
+fun pure: () -> Int
+fun pure() = new Effect { override fun get() = super.get() }.get()
+//│ Signature of get: ['app, 'eff] -> () ->{'eff} 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨
+//│       Int <: 'app
+//│       'this1 <: Effect
+//│       Str <: 'eff
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type () -> Int
+//│ ║  l.+2: 	fun pure() = new Effect { override fun get() = super.get() }.get()
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'eff  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+// A super reference can precede the parent body in a recursive group.
+class First extends Later {
+  override fun size = super.size
+}
+class Later {
+  open fun size: Int = 1
+  fun make() = new First
+}
+new First().size as Int
+//│ Signature of size: Int
+//│ Signature of make: () ->{'eff} First
+//│ Type: Int
