@@ -1269,12 +1269,22 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         yield signature
       case _ => N
 
-  /** The module that a selection directly reads a member from. The checker
-    * gives a module no type of its own: ModuleFunction supplies the types of
-    * the members that it can check. */
+  /** Identifies direct reads of module members. A module has no value
+    * type of its own and reading its namespace has no effects. */
   private object ModuleMember:
     def unapply(sel: NewSel): Opt[ModuleOrObjectSymbol] = sel.prefix.withoutCaptures match
       case ref: (MemberRef | NewSel) => ref.resolvedSym.flatMap(_.asMod)
+      case _ => N
+
+  /** A parameterized class also binds a constructor function. Its references
+    * use the same provisional or completed scheme as an explicit construction.
+    * Only lexical references and module paths can omit receiver evaluation. */
+  private object ConstructorFunction:
+    def unapply(ref: Term)(using ctx: InfCtx): Opt[PolyType] = ref match
+      case _: MemberRef | ModuleMember(_) | NewSel(_: SelfRef, _, N) => ref.resolvedSym match
+        case S(ctor: ClassCtorSymbol) if ctor.associatedCls.defn.exists(_.auxParams.isEmpty) =>
+          ctx.constructor(ctor.associatedCls)
+        case _ => N
       case _ => N
 
   /** Reports a use of a definition that the checker gives no type. The use
@@ -1456,17 +1466,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         WhenInhabited.always(ctx.prim.recovery)
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
+      case ConstructorFunction(scheme) => WhenInhabited.always(scheme)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
       case SelfRef(sym) => reference(sym)
       case ModuleFunction(signature) => WhenInhabited.always(signature.toType)
-      case sel @ ModuleMember(_) if sel.resolvedSym.flatMap(_.asTrm).flatMap(_.defn).isDefined =>
-        reference(sel.resolvedSym.get.asTrm.get.defn.get.sym)
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
-      case sel @ NewSel(prefix, _, N) if prefix.withoutCaptures.isInstanceOf[SelfRef] && sel.resolvedSym.isDefined =>
-        sel.resolvedSym.get match
-          case member: TermSymbol => reference(member.defn.fold[Symbol](member)(_.sym))
-          case sym => reference(sym)
+      case sel @ (ModuleMember(_) | NewSel(_: SelfRef, _, N)) =>
+        val binding = sel.resolvedSym.flatMap:
+          case member: TermSymbol => member.defn.map(_.sym)
+          case obj: ModuleOrObjectSymbol => obj.defn.map(_.bsym)
+          case _ => N
+        binding match
+          case S(sym) => reference(sym)
+          case N => WhenInhabited.always(typeTerm(sel))
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
         checkBlock(stats)

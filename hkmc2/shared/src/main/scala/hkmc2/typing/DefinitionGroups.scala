@@ -69,6 +69,7 @@ private[logicsub] object DefinitionGroups:
         case td: TermDefinition if td.k === Fun && td.fullSignature.nonEmpty && td.publicParams.nonEmpty => N
         case _ => S(node)
       case N => sym match
+        case ctor: ClassCtorSymbol => dependency(ctor.associatedCls)
         case t: TermSymbol => t.owner.flatMap(dependency)
         case cls: (ClassSymbol | ModuleOrObjectSymbol) => cls.defn.flatMap(_.owner).flatMap(dependency)
         case _ => N

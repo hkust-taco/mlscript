@@ -19,12 +19,8 @@ fun idcs: (C -> C) & (Str -> Str)
 idcs(new C())
 //│ Type: C
 
-:fixme
 idcs(D())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for class 'D'.
-//│ ║  l.+1: 	idcs(D())
-//│ ╙──      	     ^
-//│ Type: ‹error›
+//│ Type: C
 
 idcs(new D())
 //│ Type: C
