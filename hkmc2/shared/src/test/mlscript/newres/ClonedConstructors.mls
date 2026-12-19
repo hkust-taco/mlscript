@@ -80,5 +80,7 @@ fun throughVariableClass(x) = if x is @compile ctor.class(3) then true else fals
 // parameter and looks it up in the pattern-argument substitution.
 :fixme
 fun throughVariable(x) = if x is @compile ctor(3) then true else false
-//│ /!!!\ Uncaught error: java.util.NoSuchElementException: key not found: ctor
+//│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern
+//│ ║  l.+1: 	fun throughVariable(x) = if x is @compile ctor(3) then true else false
+//│ ╙──      	                                          ^^^^
 

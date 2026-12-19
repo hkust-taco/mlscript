@@ -18,7 +18,7 @@ import collection.mutable.{Queue, Map as MutMap}, collection.immutable.{Set, Map
   * a few matcher functions. Each matcher function matches a set of patterns
   * and returns a record that contains the results of each pattern.
   */
-class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
+class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import Compiler.*, tl.*
   import Pattern.*
 
@@ -709,6 +709,18 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
         tempLet("accepted", call): result =>
           val output = if isMatchOnly then scrutinee.safeRef else suspendInput(scrutinee)
           Branch(result.safeRef, makeConsequent(output, rcd())) ~: alternative
+    case Parameter(symbol) => (makeConsequent, alternative) =>
+      val call = splitCompiler.parameterMatch(symbol.safeRef, SplitCompiler.SymbolScrut(scrutinee), prefix = false)
+      tempLet("argumentMatch", call): result =>
+        val raw = TempSymbol(N, initErasedType = N, "argumentOutput")
+        val success =
+          if isMatchOnly then makeConsequent(scrutinee, rcd())
+          else
+            // The worker transfers its output to one consumer. A field
+            // matcher can share it across labels and enclosing aliases.
+            tempLet("shared", memoize(raw.safeRef)): output =>
+              makeConsequent(output, makeBindings(aliases.map(a => RcdField(str(a.name), output.safeRef))))
+        Branch(result.safeRef, matchSuccessPattern(S(raw :: Nil)), success) ~: alternative
     case guarded: Guarded => completeGuard(guarded, scrutinee, aliases)
     case Extract(pattern, used, term) =>
       if isMatchOnly then

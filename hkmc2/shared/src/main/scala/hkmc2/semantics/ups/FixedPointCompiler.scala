@@ -388,7 +388,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     case Extract(pattern, _, _) => mentions(pattern, target)
     case guarded: Guarded => mentions(guarded.pattern, target)
     case Test(pattern) => mentions(pattern, target)
-    case Literal(_) | _: Range => false
+    case Literal(_) | _: Range | Parameter(_) => false
 
   /** Instantiate the pattern groups with a shared `Instantiator`,
     * monomorphizing higher-order patterns such as `Ctx(Redex)` into
@@ -686,7 +686,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     private val direct = splitCompiler.directMatcher(pattern, step = true)
     private val (matcher, definitions) = direct match
       case S(impl) => impl._1 -> (impl :: Nil)
-      case N => (new Compiler).buildMatcher(pattern, ResultMode.Full)
+      case N => (new Compiler(splitCompiler)).buildMatcher(pattern, ResultMode.Full)
     def implementations: Ls[Compiler.Implementation] = definitions
     def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
       tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
@@ -754,7 +754,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     val matchers = links.map: (step, post) =>
       val stepMatcher = new Step(step)
       val postMatcherOpt = post.map: postPattern =>
-        val postCompiler = new Compiler
+        val postCompiler = new Compiler(splitCompiler)
         postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (stepMatcher, postMatcherOpt)
 
@@ -808,7 +808,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
   private def assemble(redexPattern: Pat, classes: Ls[ClassInfo], post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     val matchRedex = new Step(redexPattern)
     // Side conditions only need Booleans, even when a guard needs local bindings.
-    val sideCompiler = new Compiler
+    val sideCompiler = new Compiler(splitCompiler)
     val compiledSides =
       classes.iterator.flatMap(_.alts.iterator.flatMap(_.sides.iterator.map(_._2)))
         .distinct.map: side =>
@@ -821,7 +821,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     // The post matcher processes the final normal form using the same
     // result convention, including failure for a partial post pattern.
     val postMatcherOpt = post.map: postPattern =>
-      val postCompiler = new Compiler
+      val postCompiler = new Compiler(splitCompiler)
       val (postMatcher, postImpls) = postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (postMatcher, postImpls)
 

@@ -283,7 +283,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * objects and matchers that preserve their input only have the public
     * methods. Wrap their concrete output in the same calling convention.
     */
-  private def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
+  private[ups] def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
     val method = if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol
     def call(fn: Term): Term = app(fn, tup(fld(input())), "pattern argument match")
     val direct = adaptResult(call(sel(receiver, method)), prefix)(thunk)
@@ -850,7 +850,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         N
 
   /** Report errors when pattern parameters are used incorrectly. */
-  private def validatePatternParameter[A](
+  private[ups] def validatePatternParameter[A](
       parameterTerm: Term,
       parameterSymbol: VarSymbol,
       arguments: Opt[Ls[SP]],
@@ -1502,9 +1502,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
     case _ => N
 
-  /** This method handles the efficient and non-backtracking pattern compilation.
-    * Note that we still have not supported accessing pattern parameters in the
-    * naive pattern declaration in the efficient pattern compilation. */
+  /** Compile a non-backtracking match. Known pattern arguments specialize
+    * their definitions. An enclosing unapply can also supply a pattern
+    * object at runtime, which the matcher calls when it reaches that test.
+    */
   def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
     // Fixed-point patterns — patterns piping their own output back into
     // themselves, such as `pattern S = P as S | _` — are compiled to an
@@ -1598,7 +1599,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val direct = if resultMode is ResultMode.Full then directMatcher(synonym, step = false) else N
     val (matcherSymbol, implementations) = direct match
       case S(impl) => impl._1 -> (impl :: Nil)
-      case N => (new Compiler(using context)).buildMatcher(synonym, resultMode)
+      case N => (new Compiler(this)(using context)).buildMatcher(synonym, resultMode)
     val innermostSplit = resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")

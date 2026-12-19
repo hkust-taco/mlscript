@@ -153,7 +153,9 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
     case SP.Constructor(target, arguments) => target.resolvedSym match
       // Look up the corresponding pattern from the substitution.
-      case S(symbol: VarSymbol) => subst(symbol).pattern
+      case S(symbol: VarSymbol) =>
+        splitCompiler.validatePatternParameter[Pat](target, symbol, arguments, pattern.toLoc, Never):
+          subst.get(symbol).fold[Pat](Parameter(symbol))(_.pattern)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
