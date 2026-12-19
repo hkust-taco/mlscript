@@ -5,6 +5,7 @@
 
 module Space with
   fun twice(x: Int): Int = x + x
+//│ Signature of twice: (Int) -> Int
 
 :e
 let space = Space

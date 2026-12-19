@@ -3,13 +3,9 @@
 // The checker reports the statements that it does not support and goes on with
 // the next ones. Uses of the values that they define raise no further diagnostics.
 
-:e
 val v = 1
 v
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'v'.
-//│ ║  l.+1: 	val v = 1
-//│ ╙──      	^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: 1
 
 :e
 fun curried(x)(y) = x

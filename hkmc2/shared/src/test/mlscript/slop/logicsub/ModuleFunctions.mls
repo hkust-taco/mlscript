@@ -329,16 +329,14 @@ Predef.print(1) as Int
 //│ ╙──      	^^^^^^^^^^^^^^^^
 //│ Type: Int
 
-// The checker types no member of a module declared in the checked block.
-module Local with
+// Local module members use the signatures inferred from their bodies.
+module Local {
   fun twice(x: Int): Int = x + x
+}
+//│ Signature of twice: (Int) -> Int
 
-:e
 Local.twice(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'twice' of module 'Local'.
-//│ ║  l.+1: 	Local.twice(1)
-//│ ╙──      	^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Int
 
 // A failed selection from a module reports only the resolution error.
 :e
@@ -347,6 +345,6 @@ Local.missing(1)
 //│ ║  l.+1: 	Local.missing(1)
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── Module 'Local' does not contain member 'missing'
-//│ ║  l.XX: 	module Local with
+//│ ║  l.XX: 	module Local {
 //│ ╙──      	^^^^^^^^^^^^
 //│ Type: ‹error›

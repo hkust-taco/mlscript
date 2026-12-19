@@ -280,92 +280,71 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           constrain(ascribe(body, signature)._2, accessEffect)
         ConstraintSolver.extrudeChecked(local, ctx)
 
-  private def fundef(td: TermDefinition, lam: Term)
-      (using ctx: InfCtx, cctx: CCtx, scope: Scope) = lam match
-    case fn @ Term.Lam(ps, body) if !ps.flags.ctx =>
-      val sym = td.sym
-      val signature = td.fullSignature match
-        case S(_) => ctx.get(sym).collect { case w: WhenInhabited[InfType] => w.value }
-        case N if td.params.isEmpty => memberSignature(td).map(_.toType)
-        case N => N
-      signature match
-      case S(sigTy) =>
-        ctx += sym -> sigTy
-        checkMember(td, lam, sigTy, Bot)
-        ()
-      case N =>
-        val outer = freshOuter(TempSymbol(S(lam), N, "outer"))(using ctx)
-        given InfCtx = ctx.nestWithOuter(outer)
-        val explicit = rigidParameters(td.typeParamSymbols)
-        val locals = summon[InfCtx].nest
-        given CCtx = CCtx.init(fn, N)
-        val args = bindParams(ps)(using locals)
-        val params = FunctionParams(ps)
-        val funTy =
-          if !params.arity.fixed || args.exists(mono(_).isEmpty) then
-            // Recursive calls need the complete parameter layout and the binders of
-            // higher-rank arguments. A monomorphic bound loses this information.
-            val ret = freshVar(body, "ret")
-            val eff = freshVar(body, "eff")
-            val self = new RecursiveBinding(WhenInhabited.always(PolyFunType(args, ret, eff, params)))
-            locals.env.update(sym, self)
-            val inferred = inferLambda(fn, args, params)(using locals)
-            if self.wasRead then
-              constrain(recursiveResult(inferred.ret, body), ret)
-              constrain(inferred.eff, eff)
-            inferred
-          else
-            val funTyV = freshVar(sym, "")
-            val self = new RecursiveBinding(WhenInhabited.always(funTyV))
-            locals.env.update(sym, self)
-            val inferred = inferLambda(fn, args, params)(using locals)
-            mono(inferred) match
-              case S(t) =>
-                constrain(t, funTyV)
-                t
-              case N =>
-                if self.wasRead then
-                  val ret = recursiveResult(inferred.ret, body)
-                  constrain(InfCtx.funTy(args.map(monoOrErr(_, fn)), ret, inferred.eff, inferred.params), funTyV)
-                inferred
-        if explicit.nonEmpty || td.writtenType.nonEmpty then ConstraintSolver.extrudeChecked(summon[InfCtx], ctx)
-        val signature = generalize(funTy, S(outer), ctx.lvl + 1, explicit)
-        ctx += sym -> signature.scheme
-        onInferredSignature(sym, signature)
-    case body if td.params.isEmpty => getter(td, body)
-    case _ =>
-      error(msg"Function definition shape not yet supported for ${td.sym.nme}" -> lam.toLoc :: Nil, N)
+  /** The type available to recursive calls until every body in a component
+    * has contributed its constraints. Each definition binds its parameters
+    * in a private environment at the component's shared level. */
+  private final class PendingFunction(td: TermDefinition, body: Term, group: InfCtx, enclosing: InfCtx)
+      (using scope: Scope):
+    private given local: InfCtx = group.nest
+    private given cc: CCtx = CCtx.init(body, N)
+    private val explicit = rigidParameters(td.typeParamSymbols)
+    private val lambda = body match
+      case fn: Term.Lam => S(fn)
+      case _ => N
+    private val args = lambda.fold(List.empty[InfType])(fn => bindParams(fn.params))
+    private val params = lambda.fold(FunctionParams.fixed(0))(fn => FunctionParams(fn.params))
+    private val result = lambda.fold(body)(_.body)
+    private val provisional: InfVar | PolyFunType =
+      if lambda.isDefined && params.arity.fixed && args.forall(mono(_).isDefined) then freshVar(td.sym, "")
+      else
+        // Recursive calls need the complete parameter layout and the binders of
+        // higher-rank arguments. A monomorphic bound loses this information.
+        PolyFunType(args, freshVar(result, "ret"), freshVar(result, "eff"), params)
+    private def binding(ty: PolyFunType | PolyType | InfVar): Binding =
+      if lambda.isDefined then WhenInhabited.always(ty) else ty match
+        case g: (PolyType | PolyFunType) => new Getter(g)
+        case _: InfVar => die
+    private val recursion = new RecursiveBinding(binding(provisional))
+    enclosing.env.update(td.sym, recursion)
 
-  /** A parameterless definition generalizes the value computed on each read.
-    * Its effect is latent even when evaluating the body cannot return. */
-  private def getter(td: TermDefinition, body: Term)(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
-    ctx.get(td.sym) match
-      case S(g: Getter) => g.arrow match
-        case PolyFunType(Nil, declared, effect, _) =>
-          checkMember(td, body, declared, effect)
-        case _ => die
-      case _ =>
-        val outer = freshOuter(TempSymbol(S(body), N, "outer"))
-        val local = ctx.nestWithOuter(outer)
-        val signature = local.givenIn:
-          given CCtx = CCtx.init(body, N)
-          val explicit = rigidParameters(td.typeParamSymbols)
-          val ret = freshVar(body, "ret")
-          val eff = freshVar(body, "eff")
-          val self = new RecursiveBinding(new Getter(PolyFunType(Nil, ret, eff, FunctionParams.fixed(0))))
-          local.env.update(td.sym, self)
-          val (result, effect) = typeCheck(body)
-          if self.wasRead then
-            constrain(recursiveResult(result, body), ret)
-            constrain(effect, eff)
-          if explicit.nonEmpty then ConstraintSolver.extrudeChecked(local, ctx)
-          generalize(PolyFunType(Nil, result, effect, FunctionParams.fixed(0)), S(outer), local.lvl, explicit)
-        ctx.env.update(td.sym, new Getter(signature.scheme))
+    def checksCaptures: Bool = explicit.nonEmpty || td.writtenType.nonEmpty
+
+    /** Delay tying recursion until later bodies have had a chance to read
+      * this binding. An unused recursive result needs no monomorphic view. */
+    def infer(): PolyFunType = lambda match
+      case S(fn) => inferLambda(fn, args, params)
+      case N =>
+        val (value, effect) = typeCheck(body)
+        PolyFunType(Nil, value, effect, params)
+
+    def link(inferred: PolyFunType): InfType = provisional match
+      case f: PolyFunType =>
+        if recursion.wasRead then
+          constrain(recursiveResult(inferred.ret, result), monoOrErr(f.ret, result))
+          constrain(inferred.eff, f.eff)
+        inferred
+      case v: InfVar =>
+        mono(inferred) match
+          case S(t) =>
+            constrain(t, v)
+            t
+          case N =>
+            if recursion.wasRead then
+              val ret = recursiveResult(inferred.ret, result)
+              constrain(InfCtx.funTy(args.map(monoOrErr(_, body)), ret, inferred.eff, params), v)
+            inferred
+
+    def publish(ty: InfType, outer: InfVar): Unit =
+      val signature = generalize(ty, S(outer), local.lvl, explicit)
+      enclosing.env.update(td.sym, binding(signature.scheme))
+      if lambda.isDefined then onInferredSignature(td.sym, signature)
+      else
         // The implicit call belongs to lookup. A caller sees the returned value.
-        def result(p: PolyType): PolyType = p.body match
-          case PolyFunType(Nil, value, _, _) => p.copy(body = value)
+        def value(p: PolyType): PolyType = p.body match
+          case PolyFunType(Nil, result, _, _) => p.copy(body = result)
           case _ => die
-        onInferredSignature(td.sym, signature.copy(raw = result(signature.raw), scheme = result(signature.scheme)))
+        onInferredSignature(td.sym, signature.copy(raw = value(signature.raw), scheme = value(signature.scheme)))
+  end PendingFunction
 
   /** Recursive calls in an inferred definition share a monomorphic recursion
     * variable. An outer forall can supply an instance for that variable, but
@@ -1271,7 +1250,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * the members that it can check. */
   private object ModuleMember:
     def unapply(sel: NewSel): Opt[ModuleOrObjectSymbol] = sel.prefix.withoutCaptures match
-      case ref: MemberRef => ref.resolvedSym.flatMap(_.asMod)
+      case ref: (MemberRef | NewSel) => ref.resolvedSym.flatMap(_.asMod)
       case _ => N
 
   /** Reports a use of a definition that the checker gives no type. The use
@@ -1327,6 +1306,93 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case _ => unexplained
           case _ => unexplained
 
+  /** Install written signatures before scheduling bodies. A full signature
+    * permits polymorphic recursion. A result annotation alone leaves the
+    * parameter types and latent effect to inference. */
+  private def checkBlock(stats: Ls[Statement])(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
+    val groups = DefinitionGroups(stats)
+    def generated(td: TermDefinition): Bool = td.tsym.decl.exists(_.isInstanceOf[Param])
+    def implementation(td: TermDefinition, body: Term): Term = td.params.foldRight(body): (ps, result) =>
+      Term.Lam(ps, result)(td.writtenType.filter(_ => td.flags.hasResultAnnotation && (result is body)))
+
+    groups.foreach(_.foreach: node =>
+      node.statement match
+        case cls: ClassDef =>
+          ctx.constructors(cls.sym) = () => checkClass(cls)
+        // The signature of an async or generator function types the payload
+        // of its body. No use of the function may read it as the call's type.
+        case td: TermDefinition if resultWrapper(td).nonEmpty =>
+          ctx += td.sym -> ctx.prim.recovery
+        case td: TermDefinition if generated(td) => ()
+        case td: TermDefinition if td.body.isEmpty || td.k.isInstanceOf[syntax.Val] =>
+          memberSignature(td).foreach(sig => ctx += td.sym -> sig.toType)
+        case td @ TermDefinition(k = Fun, body = S(body)) =>
+          memberSignature(td).foreach: sig =>
+            if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
+              val arrow = PolyFunType(Nil, sig.toType, freshVar(body, "eff"), FunctionParams.fixed(0))
+              ctx.env.update(td.sym, new Getter(arrow))
+            else if sig.inputs.isEmpty then ctx += td.sym -> sig.toType
+        case _ => ()
+    )
+
+    groups.foreach: members =>
+      val recursive = members.tail.nonEmpty || members.head.recursive
+      val pending = HashMap.empty[Symbol, PendingFunction]
+      val functions = List.newBuilder[(PendingFunction, PolyFunType)]
+      lazy val outer = freshOuter(TempSymbol(N, N, "outer"))
+      lazy val group = ctx.nestWithOuter(outer)
+      members.foreach: node =>
+        node.statement match
+          case td @ TermDefinition(k = Fun, body = S(body)) if !ctx.env.contains(td.sym) &&
+              td.params.sizeIs <= 1 && !td.params.exists(_.flags.ctx) =>
+            pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx)
+          case td: TermDefinition if recursive && td.k.isInstanceOf[syntax.Val] &&
+              !generated(td) && !ctx.env.contains(td.sym) =>
+            ctx += td.sym -> freshVar(td.sym, "")
+          case _ => ()
+
+      members.foreach: node =>
+        node.statement match
+          case term: Term => evaluate(term)
+          case DefineVar(sym, rhs) if node.initializer => ctx.env.update(sym, evaluate(rhs))
+          // Only the definition of an async or generator function carries the
+          // annotation: a separate signature is another statement of the block.
+          case td: TermDefinition if resultWrapper(td).nonEmpty =>
+            td.resultWrapperAnnotation.foreach(unsupportedResultWrapper(td, _))
+          case td @ TermDefinition(k = Fun, body = S(body)) if td.params.sizeIs <= 1 =>
+            ctx.evaluation.fresh:
+              pending.get(td.sym) match
+                case S(fn) => functions += fn -> fn.infer()
+                case N =>
+                  val impl = implementation(td, body)
+                  ctx.get(td.sym) match
+                    case S(g: Getter) => g.arrow match
+                      case PolyFunType(Nil, declared, effect, _) => checkMember(td, impl, declared, effect)
+                      case _ => die
+                    case S(WhenInhabited(_, declared)) => checkMember(td, impl, declared, Bot)
+                    case _ => unsupportedStatement(td)
+          case td @ TermDefinition(k = Fun, body = None) if ctx.env.contains(td.sym) => ()
+          case field: TermDefinition if field.k.isInstanceOf[syntax.Val] =>
+            // Elaboration also generates a field for each constructor
+            // parameter. Its type and value come directly from the binding.
+            if !generated(field) then
+              field.body.foreach: value =>
+                ctx.env.get(field.sym) match
+                  case S(WhenInhabited(_, declared)) => evaluateChecked(value, declared)
+                  case _ => ctx.env.update(field.sym, evaluate(value))
+          case cls: ClassDef => ctx.constructors(cls.sym)()
+          case _: (ModuleOrObjectDef | Import | SetConfig) => ()
+          // A reference to an abstract type, such as the type that a pattern
+          // matches, denotes an opaque nominal type. The declaration itself
+          // needs no checking.
+          case semantics.TypeDef(rhs = N) => ()
+          case stat => unsupportedStatement(stat)
+      if pending.nonEmpty then ctx.evaluation.fresh:
+        val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
+        if inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
+        inferred.foreach((fn, ty) => fn.publish(ty, outer))
+  end checkBlock
+
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
@@ -1348,6 +1414,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         WhenInhabited.always(ctx.prim.recovery)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
       case ModuleFunction(signature) => WhenInhabited.always(signature.toType)
+      case sel @ ModuleMember(_) if sel.resolvedSym.flatMap(_.asTrm).flatMap(_.defn).isDefined =>
+        reference(sel.resolvedSym.get.asTrm.get.defn.get.sym)
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
       case sel @ NewSel(prefix, _, N) if prefix.withoutCaptures.isInstanceOf[SelfRef] && sel.resolvedSym.isDefined =>
@@ -1356,78 +1424,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case sym => reference(sym)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
-        def isField(td: TermDefinition): Bool =
-          td.k.isInstanceOf[syntax.Val] && td.owner.exists(_.isInstanceOf[ClassSymbol])
-        def goStats(stats: Ls[Statement]): Unit = stats match
-          case Nil => ()
-          case (term: Term) :: stats =>
-            evaluate(term)
-            goStats(stats)
-          case LetDecl(sym, _) :: DefineVar(sym2, rhs) :: stats =>
-            require(sym2 is sym)
-            val value = evaluate(rhs)
-            ctx.env.update(sym, value)
-            goStats(stats)
-          // Only the definition of an async or generator function carries the
-          // annotation: a separate signature is another statement of the block.
-          case (td: TermDefinition) :: stats if resultWrapper(td).nonEmpty =>
-            td.resultWrapperAnnotation.foreach(unsupportedResultWrapper(td, _))
-            goStats(stats)
-          case (td @ TermDefinition(k = Fun, params = ps :: Nil, body = S(body))) :: stats =>
-            fundef(td, Term.Lam(ps, body)(td.writtenType.filter(_ => td.flags.hasResultAnnotation)))
-            goStats(stats)
-          case (td @ TermDefinition(k = Fun, params = Nil, body = S(body))) :: stats =>
-            fundef(td, body)  // * may be a case expressions
-            goStats(stats)
-          case (td @ TermDefinition(k = Fun, body = None)) :: stats if ctx.env.contains(td.sym) =>
-            goStats(stats)
-          case (field: TermDefinition) :: stats if isField(field) =>
-            // Elaboration also generates a field for each constructor
-            // parameter. Its type and value come directly from the binding.
-            if !field.tsym.decl.exists(_.isInstanceOf[Param]) then
-              field.body.foreach: value =>
-                ctx.env.get(field.sym) match
-                  case S(WhenInhabited(_, declared)) => evaluateChecked(value, declared)
-                  case _ => ctx.env.update(field.sym, evaluate(value))
-            goStats(stats)
-          case (clsDef: ClassDef) :: stats =>
-            ctx.constructors(clsDef.sym)()
-            goStats(stats)
-          case (modDef: ModuleOrObjectDef) :: stats =>
-            // typeNames.add(modDef.sym.nme)
-            goStats(stats)
-          case (_: Import) :: stats =>
-            goStats(stats) // TODO:
-          case (_: SetConfig) :: stats =>
-            goStats(stats)
-          // A reference to an abstract type, such as the type that a pattern
-          // matches, denotes an opaque nominal type. The declaration itself
-          // needs no checking.
-          case semantics.TypeDef(rhs = N) :: stats =>
-            goStats(stats)
-          case stat :: stats =>
-            unsupportedStatement(stat)
-            goStats(stats)
-        // Mutually recursive bodies share the types of their separate signatures.
-        stats.foreach:
-          case cls: ClassDef =>
-            ctx.constructors(cls.sym) = () => checkClass(cls)
-          // The signature of an async or generator function types the payload
-          // of its body. No use of the function may read it as the call's type.
-          case td: TermDefinition if resultWrapper(td).nonEmpty =>
-            ctx += td.sym -> ctx.prim.recovery
-          case td @ TermDefinition(k = Fun, body = None) =>
-            memberSignature(td).foreach(sig => ctx += td.sym -> sig.toType)
-          case field: TermDefinition if isField(field) =>
-            memberSignature(field).foreach(sig => ctx += field.sym -> sig.toType)
-          case td @ TermDefinition(k = Fun, body = S(body)) =>
-            memberSignature(td).foreach: sig =>
-              if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
-                val arrow = PolyFunType(Nil, sig.toType, freshVar(body, "eff"), FunctionParams.fixed(0))
-                ctx.env.update(td.sym, new Getter(arrow))
-              else if sig.inputs.isEmpty then ctx += td.sym -> sig.toType
-          case _ => ()
-        goStats(stats)
+        checkBlock(stats)
         synthesize(res)
       case Term.IfLike(_, IfLikeForm.ReturningIf, split) => typeSplit(split.getExpandedSplit, N)
       case other => WhenInhabited.always(typeTerm(other))
