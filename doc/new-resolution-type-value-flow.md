@@ -267,9 +267,17 @@ marks filter both operations, so another activation cannot constrain the binding
 inferred values and explicit bindings independently of their exporters. Repeated
 bindings and constraints deduplicate in these hosts and in the relation graph.
 
-Tuple fields and separate parameter signatures likewise keep their bound pairs
-in their interface data. Reading a field or entering a callback publishes only
-its output type; constraining a field or parameter selects its input type.
+An immutable tuple exposes `Array[out E]`. Its output tracks the union of its
+fields as values arrive, and its input is `Nothing`. A mutable array literal
+has a separate invariant element parameter that also receives writes.
+
+A tuple type spread projects the source array's output bound before constructing
+the field. In `[...Array[in L out U]]` each copied position behaves like a fixed
+field of type `U`, both when read and when constraining a supplied element.
+Keeping `U` symbolic preserves later substitutions. For example, a spread of
+`Array[out (Child -> Int)]` gives a supplied callback a `Child` parameter even
+though the source array accepts no writes. A variadic parameter declared directly
+as an array retains both bounds of that array.
 
 ### Iteration and synthesized applications
 
@@ -302,9 +310,10 @@ signature until observation also lets an empty slice supply its methods
 without waiting for a first element. The [slice tests](../hkmc2/shared/src/test/mlscript/slop/CompiledTupleSpreads.mls)
 cover both uses.
 
-Arrays use this same protocol through the prelude's symbol-keyed method. Direct
-Array element-bound observation remains useful for array patterns and rest
-constraints, where the operation describes Array storage rather than iteration.
+The built-in `Array[T]` iterator yields `T`. For that exact nominal interface
+the resolver feeds the shared spread operand directly from the element's output
+bound. Other receivers can supply their own iterator. Array patterns and rest
+constraints also read the declared element bound directly.
 The `appliedTypes` table interns synthesized applications by constructor symbol
 and contextual arguments, sharing the mechanism for `Array[T]` and `Awaited[T]`.
 It reifies symbolic argument references before observation; caching their current

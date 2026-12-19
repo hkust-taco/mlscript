@@ -708,6 +708,24 @@ class TypeRelationTest extends AnyFunSuite:
       assert(host.currentShapes.size == 1)
     assert(h.state.allocatedTypeInstanceCount == substitutions.size)
 
+  // Resolution does not report concrete write mismatches. Observe both sides
+  // of the Array interface as field values arrive, which a worksheet cannot do.
+  test("the Array interface of an immutable tuple exposes late elements only on output"):
+    import io.PlatformPath.given
+    val h = new Harness
+    import h.given
+    val cctx = summon[CompilerCtx]
+    val resolver = Elaborator(h.trace, TestFolders.mainTestDir(os.pwd), cctx.getPrelude(cctx.paths.preludeFile).ctx)
+    val (symbol, field) = h.parameter("T")
+    val tuple = TupleShape(Term.UnitVal(), TupleShape.TypedField(TypeArgument.invariant(field), Nil) :: Nil)(resolver)
+    val element = resolver.arrayElementType(tuple.arrayParent).get
+    val inputs = h.observe(ContextualType(element.input, Nil))
+    val outputs = h.observe(ContextualType(element.output, Nil))
+    val value = IntroShape(Term.UnitVal(), N)
+    resolver.publishParameter(symbol, value)
+    assert(outputs.toList == value :: Nil)
+    assert(inputs.isEmpty)
+
   test("intersection inputs propagate independently and reuse their subscriptions"):
     // Diff tests cover inferred interfaces. This also checks that one intersection
     // component can propagate before the other has any candidates, and that replay
