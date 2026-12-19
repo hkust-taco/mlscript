@@ -6342,12 +6342,16 @@ class NewResolver:
         // cross arbitrarily many spreads without using up the budget.
         val pathBits = 6
         val maxPaths = 1 << pathBits
-        // Give the summary the same bound on the product of its choices.
-        // Up to two bits distinguish empty, singleton, pair and general
-        // operands. The last choice always accepts arbitrary lengths.
-        def summaryArities: Int =
-          val spreads = elements.count(_.isInstanceOf[Spd])
-          (1 << (pathBits / spreads).min(2)) - 1
+        // Reserve one summary for arbitrary lengths. A sole spread forwards
+        // its operand without adding fields or multiplying alternatives, so
+        // it can use the whole remaining budget for distinct fixed lengths.
+        // A growing recursive tuple can fill every length it distinguishes.
+        // Limit other spreads to at most two bits each and six bits in total.
+        def summaryArities: Int = elements match
+          case (_: Spd) :: Nil => maxPaths - 1
+          case _ =>
+            val spreads = elements.count(_.isInstanceOf[Spd])
+            (1 << (pathBits / spreads).min(2)) - 1
         def expand(elems: Ls[Elem], reversed: Ls[TupleShape.Element], prefix: TypeSubstitution, arities: Opt[Int])
             (using ResolutionContext): Unit = elems match
           case Nil =>
@@ -6366,21 +6370,19 @@ class NewResolver:
           case Spd(_, term, _) :: rest =>
             val spreadKey = new Object
             val joined = arities.isDefined
-            val fixed = arities match
-              case N => Vector.empty
-              case S(count) => Vector.tabulate(count)(joinedSpread(term, _, lexicalBinders(tuple)))
+            val fixedLengths = arities.getOrElse(0)
             def observe(sh: ShapeObserver.Value)(using ResolutionContext): Unit =
               val owner = rctx.withInstances(producer)
               // Callbacks copied into an importing activation can be the
               // first users of its local path count.
               def paths: Int = rctx.state.aggregateProducers.getOrElseUpdate(tuple, 1)(using owner)
               if !joined && paths > maxPaths then return
-              val inputs = rctx.state.spreadInputs.getOrElseUpdate(spreadKey, mutable.Set.empty)(using owner)
+              val inputs = owner.spreadInputsOf(spreadKey)
               // Exact prefixes constrain subsequent activations. A summary
               // subscribes once across all compatible activations, keeping
               // the substitution on each field observation.
               def fresh(value: TermShape): Bool =
-                inputs.add(ShapeIdentity.key(if joined then value else activated(value)))
+                inputs.seen.add(ShapeIdentity.key(if joined then value else activated(value)))
               def extend(operand: TupleShape.Spread, fork: Bool): Unit =
                 def next(instances: TypeSubstitution): Unit =
                   rctx.state.runMatchOrSpread(() => expand(rest, operand :: reversed, instances, arities)(using owner))
@@ -6397,8 +6399,13 @@ class NewResolver:
                     // inputs, even if the final spread has yet to produce one.
                     else rctx.state.runMatchOrSpread(() => expand(elements, Nil, producer, S(summaryArities))(using owner))
               sh match
-                case Marked(shape: TupleShape, marks) if joined && !shape.layout.variable && shape.layout.known < fixed.size =>
-                  val (operand, slots) = fixed(shape.layout.known)
+                case Marked(shape: TupleShape, marks)
+                    if fixedLengths > 0 && !shape.layout.variable && shape.layout.known < fixedLengths =>
+                  // Building every length up front would allocate quadratically
+                  // many slots even when all alternatives have the same length.
+                  val size = shape.layout.known
+                  val (operand, slots) = inputs.fixed(size):
+                    joinedSpread(term, size, lexicalBinders(tuple)(using owner))(using owner)
                   val fields = shape.layout.fields
                   slots.foreach(slot => joinSpreadField(slot, fields.next(), marks))
                   if fresh(operand) then extend(TupleShape.Spread(operand, NoMarks), fork = false)
@@ -6413,7 +6420,7 @@ class NewResolver:
                   // never reaches this branch: it waits for a shape notification.
                   // A widened candidate records both keys but extends this
                   // prefix only once. Test for a fork before recording either.
-                  val fork = inputs.nonEmpty
+                  val fork = inputs.seen.nonEmpty
                   if fresh(sh) then
                     if shape.provenance.containsSpread(shape.source, marks) then
                       val spread = TupleShape.unknown(shape.source)(this)
@@ -6425,7 +6432,7 @@ class NewResolver:
                 case Marked(_: DynShape, marks) if !joined =>
                   if fresh(sh) then
                     val spread = TupleShape(term, TupleShape.Unknown(term, TupleShape.ValueField(DynShape(), Nil)) :: Nil)(this)
-                    extend(TupleShape.Spread(spread, marks), fork = inputs.size > 1)
+                    extend(TupleShape.Spread(spread, marks), fork = inputs.seen.size > 1)
                 case shape =>
                   // Iterables, pattern feedback and over-budget spreads
                   // contribute an unknown number of elements.
@@ -6441,7 +6448,7 @@ class NewResolver:
                   // layout depends on the prefix chosen by earlier spreads.
                   // Each activation observes it under its own substitution,
                   // as for NewResolverState.tuplePatternFields.
-                  val observed = rctx.state.spreadInputs.getOrElseUpdate((flow, rctx.instances), mutable.Set.empty)
+                  val observed = rctx.spreadInputsOf((flow, rctx.instances)).seen
                   if observed.add(ShapeIdentity.key(shape)) then shape match
                     case Marked(candidate: TupleShape, marks) =>
                       // A recursive pattern can alternate tuple producers at each
@@ -6457,7 +6464,7 @@ class NewResolver:
                     case Marked(_: DynShape, _) => flow.elements.publish(TypeShape.Inferred(shape))
                     case _ => listenIterableElements(shape, flow)
                   if fresh(flow.operand) then
-                    extend(TupleShape.Spread(flow.operand, NoMarks), fork = inputs.size > 1)
+                    extend(TupleShape.Spread(flow.operand, NoMarks), fork = inputs.seen.size > 1)
             listenTerm(term): value =>
               if compatibleActivations(prefix, rctx.instances) then value match
                 // A known layout supplies every position directly. Expanding
@@ -6475,7 +6482,7 @@ class NewResolver:
           case (site @ RcdSpread(term)) :: rest =>
             val spreadKey = new Object
             listenTermViews(term): shape =>
-              if rctx.state.spreadInputs.getOrElseUpdate(spreadKey, mutable.Set.empty).add(ShapeIdentity.key(shape)) then shape match
+              if rctx.spreadInputsOf(spreadKey).seen.add(ShapeIdentity.key(shape)) then shape match
                 case Marked(shape: RecordShape, marks) =>
                   // Bound recursive record producers just as for tuple spreads.
                   // Keep surrounding explicit fields even when the spread widens.

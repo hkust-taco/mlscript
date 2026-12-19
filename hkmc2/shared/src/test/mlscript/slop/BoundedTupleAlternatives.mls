@@ -56,23 +56,50 @@ spliced(1, 2).0.rank + spliced(1, 2).3.rank
 //│ = 5
 
 // The argument tuple receives 64 exact layouts and a summary from spliced.
-// Its own summary joins the four fields, so both classes reach first.
-:!js
-:e
+// Its sole spread preserves each of the four positions when it widens.
+:expect 5
 #lang(strictResolution: true)
 private fun ends(first, second, third, fourth) = first.rank + fourth.rank
 ends(...spliced(1, 2))
+//│ = 5
+
+// A sole spread keeps the first position of both lengths regardless of
+// which branch supplies the shorter tuple.
+:expect [7, 1]
+#lang(strictResolution: true)
+private fun firstRank(first, ...tail) = first.rank
+private fun forward(i: Int, j: Int) = {
+  let short = [Key(7), new Value, new Value]
+  let a = if i == 1 then short else spliced(i, j)
+  let b = if i == 1 then spliced(i, j) else short
+  [firstRank(...a), firstRank(...b)]
+}
+forward(1, 2)
+//│ = [7, 1]
+
+// A later layout of the same length can change the first position.
+// Strict resolution must see Marker as well as Key, but never Value.
+:!js
+:e
+#lang(strictResolution: true)
+private fun lateRank(first, ...tail) = first.rank
+private fun late(i: Int, j: Int) = {
+  let xs = if i < 9 then spliced(i, j) else [new Marker, new Value, Key(0), new Value]
+  lateRank(...xs)
+}
+late(9, 0)
 //│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
-//│ ║  l.+2: 	private fun ends(first, second, third, fourth) = first.rank + fourth.rank
-//│ ║        	                                                 ^^^^^^^^^^
-//│ ╟── target: function 'rank' in class 'Value'
-//│ ║  l.XX: 	class Value { fun rank = 4 }
-//│ ║        	                  ^^^^
+//│ ║  l.+2: 	private fun lateRank(first, ...tail) = first.rank
+//│ ║        	                                       ^^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'Marker'
+//│ ║  l.XX: 	class Marker { fun rank = 1 }
+//│ ║        	                   ^^^^
 //│ ╟── target: value 'rank' in overloaded function and class 'Key'
 //│ ║  l.XX: 	class Key(val rank: Int)
 //│ ╙──      	              ^^^^
 
-// A fixed prefix keeps its position, but the spread again joins Key and Value.
+// A fixed prefix can grow the tuple on each recursive step. The tighter
+// length bound for such literals joins Key and Value within this spread.
 :e
 #lang(strictResolution: true)
 private fun tagged(i: Int, j: Int) = {
@@ -90,18 +117,17 @@ tagged(1, 2)
 //│ ║  l.XX: 	class Key(val rank: Int)
 //│ ╙──      	              ^^^^
 
-// Declaring the result layout preserves positions across both uses.
+// A declared result layout preserves the positions even with a prefix.
 :js
-:expect [5, 5]
+:expect 5
 #lang(strictResolution: true)
 private fun typedSpliced(i: Int, j: Int): [Key, Value, Key, Value] = spliced(i, j)
-private fun readEnds(first, second, third, fourth) = first.rank + fourth.rank
 private fun typedTagged(i: Int, j: Int) = {
   let xs = [0, ...typedSpliced(i, j)]
   xs.1.rank + xs.4.rank
 }
-[readEnds(...typedSpliced(1, 2)), typedTagged(1, 2)]
-//│ = [5, 5]
+typedTagged(1, 2)
+//│ = 5
 
 // An operator level can pass its result through every intermediate pattern.
 // Resolving the exported definitions must finish before a call is known.

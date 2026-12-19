@@ -2,6 +2,7 @@ package hkmc2
 package semantics
 
 import scala.collection.mutable
+import scala.collection.immutable.IntMap
 import hkmc2.utils.*, shorthands.*
 import hkmc2.Message.MessageContext
 import Term.*
@@ -67,6 +68,26 @@ object NewResolverState:
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       assert(value != null, "Resolver cache values must be non-null")
       entries.getOrElseUpdate(context, mutable.HashMap.empty)(key) = value
+
+  /** Inputs observed by a spread and the positional summaries it has needed.
+    * A copied listener inherits the same slot identities for existing lengths.
+    * New lengths belong to the consumer that first observes them.
+    */
+  private[hkmc2] final class SpreadInputs:
+    val seen = mutable.Set.empty[ShapeIdentity.Key]
+    private var layouts = IntMap.empty[(TupleShape, Ls[TypeResolution])]
+    def copy(): SpreadInputs =
+      val result = new SpreadInputs
+      result.seen ++= seen
+      result.layouts = layouts
+      result
+
+    def fixed(size: Int)(make: => (TupleShape, Ls[TypeResolution])): (TupleShape, Ls[TypeResolution]) =
+      layouts.getOrElse(size, {
+        val result = make
+        layouts = layouts.updated(size, result)
+        result
+      })
 
   /** Facts about one tuple in a consuming graph. Resolve each component only
     * on demand. In particular, a positional match needs no Array element union
@@ -229,8 +250,8 @@ final class NewResolverState(val owner: Elaborator.State):
   val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
     new Cache(_.membersCache, identity)
   // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
-  val spreadInputs: Cache[Object, mutable.Set[ShapeIdentity.Key]] =
-    new Cache(_.spreadInputs, _.clone())
+  private[semantics] val spreadInputs: Cache[Object, NewResolverState.SpreadInputs] =
+    new Cache(_.spreadInputs, _.copy())
   // * The `FlowSymbol`s are currently used to uniquely identify terms
   val appShapes: Cache[(ShapeIdentity.Key, FlowSymbol), AppShape] =
     new Cache(_.appShapes, identity)
@@ -980,6 +1001,8 @@ final class ResolutionContext private[semantics] (
     canonical(site, _.operatorResults, (site, cls))(make)
   def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
+  private[hkmc2] def spreadInputsOf(key: Object): NewResolverState.SpreadInputs =
+    state.spreadInputs.getOrElseUpdate(key, new NewResolverState.SpreadInputs)
   def typeParameter(symbol: VarSymbol): TypeShape.Parameter =
     val values = symbol.inferenceHost
     val bindings = canonical(symbol, _.typeArgumentBindings, symbol)(new Host[TypeArgumentBinding]:
