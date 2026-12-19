@@ -1,0 +1,163 @@
+:.
+
+// A required trailing parameter takes the final argument even for an empty rest.
+:js
+:expect [[[], 1], [[1, 2], 3]]
+fun foo(...xs, y) = [xs, y]
+[foo(1), foo(1, 2, 3)]
+//│ = [[[], 1], [[1, 2], 3]]
+//│ Signature of foo: ['xs, 'y] -> (...Array['xs], 'y) -> [Array['xs], 'y]
+//│ Type: [[Array['xs], 1], [Array['xs1], 3]]
+//│ Where:
+//│   2 <: 'xs1
+//│   1 <: 'xs1
+
+// Reserve the tail before filling the optional parameter or collecting the middle.
+:js
+:expect [[null, [], "end"], [true, [1, 2], "end"]]
+fun parts(flag?: Bool, ...xs: Array[Int], last: Str) = [flag, xs, last]
+[parts("end"), parts(true, 1, 2, "end")]
+//│ = [[null, [], "end"], [true, [1, 2], "end"]]
+//│ Signature of parts: (Bool?, ...Array[Int], Str) -> [Bool | null, Array[Int], Str]
+//│ Type: [[Bool | null, Array[Int], Str], [Bool | null, Array[Int], Str]]
+
+:e
+parts(null, 1, 2.5, "end")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	parts(null, 1, 2.5, "end")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [null, 1, 2.5, "end"]  <:  [Bool | null, Int, Int, Str]
+//│ ╙── because: cannot constrain  2.5  <:  Int
+//│ Type: [Bool | null, Array[Int], Str]
+
+:e
+parts(true, 1, 2)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+1: 	parts(true, 1, 2)
+//│ ╙──      	               ^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	parts(true, 1, 2)
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [true, 1, 2]  <:  [Bool | null, Int, Str]
+//│ ╙── because: cannot constrain  2  <:  Str
+//│ Type: [Bool | null, Array[Int], Str]
+
+declare module Rows {
+  fun first[A](x: A, ...xs: Array[A]): A
+  fun count: (...Array[Int]) ->{Str} Int
+  fun ending(...xs: Array[Int], y: Str): Bool
+}
+
+[Rows.ending("end"), Rows.ending(1, 2, "end")]
+//│ Type: [Bool, Bool]
+
+:e
+Rows.ending(1, 2.5, "end")
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Rows.ending(1, 2.5, "end")
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [1, 2.5, "end"]  <:  [Int, Int, Str]
+//│ ╙── because: cannot constrain  2.5  <:  Int
+//│ Type: Bool
+
+fun counted(f: () ->{Bool} Int) = Rows.count(1, f())
+//│ Signature of counted: (() ->{Bool} Int) ->{Bool | Str} Int
+
+// An empty rest never requires a value of its element type.
+:js
+:expect 42
+fun empty(...xs: Array[Nothing]) = 42
+empty()
+//│ = 42
+//│ Signature of empty: (...Array[⊥]) -> 42
+//│ Type: 42
+
+// A variadic function cannot promise to ignore surplus arguments,
+// even if its current body does not read the rest array.
+:e
+:js
+:expect 42
+fun answer(...xs: Array[Int]) = 42
+fun two(f: (Int, Int) -> Int) = f(1, 2)
+two(answer)
+//│ = 42
+//│ Signature of answer: (...Array[Int]) -> 42
+//│ Signature of two: ((Int, Int) -> Int) -> Int
+//│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Int]) -> 42 as (Int, Int) -> Int. Its rest parameter would collect surplus arguments.
+//│ ║  l.+3: 	two(answer)
+//│ ╙──      	    ^^^^^^
+//│ Type: Int
+
+// An explicit adapter forwards only the two promised arguments.
+:js
+:expect 42
+two((x, y) => answer(x, y))
+//│ = 42
+//│ Type: Int
+
+// The signature names a rest array and the implementation receives that array.
+:js
+:expect [1, 2]
+fun collect: (...Array[Int], Bool) -> Array[Int]
+fun collect(...xs, flag) = xs
+collect(1, 2, false)
+//│ = [1, 2]
+//│ Type: Array[Int]
+
+// A spread can be empty. Fixed fields must cover every required position.
+fun forward(xs: Array[Int]) = Rows.ending(...xs, "end")
+//│ Signature of forward: (Array[Int]) -> Bool
+
+fun combine(f: () ->{Bool} Array[Int], xs: Array[Int]) = Rows.count(...f(), 1, ...xs)
+//│ Signature of combine: (() ->{Bool} Array[Int], Array[Int]) ->{Bool | Str} Int
+
+:e
+fun tooFew(xs: Array[Int]) = Rows.ending(...xs)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot determine the length of this spread.
+//│ ║  l.+1: 	fun tooFew(xs: Array[Int]) = Rows.ending(...xs)
+//│ ╙──      	                                            ^^
+//│ Signature of tooFew: (Array[Int]) -> ‹error›
+
+:e
+fun wrongElements(xs: Array[Num]) = Rows.ending(...xs, "end")
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[out Int]
+//│ ║  l.+1: 	fun wrongElements(xs: Array[Num]) = Rows.ending(...xs, "end")
+//│ ║        	                                                   ^^
+//│ ╟── because: cannot constrain  Array[Num]  <:  Array[out Int]
+//│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of wrongElements: (Array[Num]) -> Bool
+
+// Depending on the spread length the first fixed field may fill either slot.
+:e
+fun shifts(xs: Array[Str]) = Rows.ending("end", ...xs)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	fun shifts(xs: Array[Str]) = Rows.ending("end", ...xs)
+//│ ║        	                                         ^^^^^
+//│ ╙── because: cannot constrain  "end"  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[out Int & Str]
+//│ ║  l.+1: 	fun shifts(xs: Array[Str]) = Rows.ending("end", ...xs)
+//│ ║        	                                                   ^^
+//│ ╟── because: cannot constrain  Array[Str]  <:  Array[out Int & Str]
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of shifts: (Array[Str]) -> Bool
+
+[Rows.first(1), Rows.first(1, 2, 3)]
+//│ Type: [1, 3 | 2 | 1]
+
+fun applyMany(f: (...Array[Int]) -> Int) = f(1, 2)
+applyMany(answer)
+//│ Signature of applyMany: ((...Array[Int]) -> Int) -> Int
+//│ Type: Int
+
+:e
+applyMany((x: Int) => x)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	applyMany((x: Int) => x)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	applyMany((x: Int) => x)
+//│ ║        	          ^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.XX: 	fun applyMany(f: (...Array[Int]) -> Int) = f(1, 2)
+//│ ╙──      	                 ^^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›

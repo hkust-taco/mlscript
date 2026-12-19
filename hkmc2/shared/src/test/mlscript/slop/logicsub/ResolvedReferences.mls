@@ -38,7 +38,7 @@ fun missingField(f: () ->{Str} Int) = [f()].'a
 //│ ╔══[COMPILATION ERROR] Type error in dynamic selection
 //│ ║  l.+1: 	fun missingField(f: () ->{Str} Int) = [f()].'a
 //│ ║        	                                      ^^^^^^^^
-//│ ╙── because: cannot constrain  Object & {0: Int}  <:  Object & {a: 'tmp}
+//│ ╙── because: cannot constrain  [Int]  <:  Object & {a: 'tmp}
 //│ Signature of missingField: (() ->{Str} Int) ->{Str} ⊥
 
 // A failed tuple projection evaluates its receiver before recovering.
@@ -56,4 +56,4 @@ fun missing(f: () ->{Str} Int) = [f()].1
 class Any()
 class Nothing()
 fun shadow(a: Any, b: Nothing) = [a, b]
-//│ Signature of shadow: (Any, Nothing) -> Object & {0: Any, 1: Nothing}
+//│ Signature of shadow: (Any, Nothing) -> [Any, Nothing]

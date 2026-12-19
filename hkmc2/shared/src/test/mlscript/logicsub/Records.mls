@@ -37,7 +37,7 @@ let rcd = { foo: 1, bar: "..." }
 
 // :fixme The fields should retain the types of 1 and "...".
 [rcd.foo, rcd.bar]
-//│ Type: Object & {0: ‹error›, 1: ‹error›}
+//│ Type: [‹error›, ‹error›]
 
 // TODO: IntLit as label?
 :fixme

@@ -12,7 +12,7 @@ fun readShared(v: Left | Wide) = v.shared
 [readShared(new Wide("a")), readShared(new Left(1))]
 //│ = ["a", 1]
 //│ Signature of readShared: (Left | Wide) -> Str | Int
-//│ Type: Object & {0: Str | Int, 1: Str | Int}
+//│ Type: [Str | Int, Str | Int]
 
 // The receiver must be an instance of one of the declaring classes.
 class Other(val shared: Bool)

@@ -41,12 +41,12 @@ fun unionField(x: Int | Str) = [x] as Nothing
 //│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type ⊥
 //│ ║  l.+1: 	fun unionField(x: Int | Str) = [x] as Nothing
 //│ ║        	                               ^^^
-//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int | Str]  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type ⊥
 //│ ║  l.+1: 	fun unionField(x: Int | Str) = [x] as Nothing
 //│ ║        	                               ^^^
-//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int | Str]  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  ⊥
 //│ Signature of unionField: (Int | Str) -> ⊥
 
@@ -72,7 +72,7 @@ effectful as (Int -> Int)
 //│ ║  l.+1: 	effectful as (Int -> Int)
 //│ ║        	^^^^^^^^^
 //│ ╟── because: cannot constrain  (Int) ->{Str} Int  <:  (Int) -> Int
-//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
 //│ Type: (Int) -> Int
 
@@ -87,7 +87,7 @@ correlated(1, 1)
 //│ ║  l.+1: 	correlated(1, 1)
 //│ ║        	^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Str, Int) -> 2) & ((Int, Str) -> 1)  <:  (1, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: 1}  <:  Array & {0: Str, 1: Int} | Array & {0: Int, 1: Str}
+//│ ╟── because: cannot constrain  [1, 1]  <:  [Str, Int] | [Int, Str]
 //│ ╙── because: cannot constrain  1  <:  Str
 //│ Type: ⊥
 
@@ -117,7 +117,7 @@ eitherField(false, false)
 //│ ║  l.+1: 	eitherField(false, false)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((¬Int, Str) -> 2) & ((Int, ⊤) -> 1)  <:  (false, false) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: false, 1: false}  <:  Array & {0: ¬Int, 1: Str} | Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  [false, false]  <:  [¬Int, Str] | [Int, ⊤]
 //│ ╟── because: cannot constrain  false  <:  Str
 //│ ╙── because: cannot constrain  false  <:  Int
 //│ Type: ⊥
@@ -138,7 +138,7 @@ unknownFunction as (Int -> Str)
 //│ ║  l.+1: 	unknownFunction as (Int -> Str)
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Function  <:  (Int) -> Str
-//│ ╙── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╙── because: cannot constrain  [Int]  <:  ⊥
 //│ Type: (Int) -> Str
 
 // Chaining known calls must preserve the identity signature at any depth.
@@ -241,7 +241,7 @@ x => [x as Int, x as Str]
 //│ ╟── This function body is unreachable.
 //│ ║  l.+1: 	x => [x as Int, x as Str]
 //│ ╙──      	     ^^^^^^^^^^^^^^^^^^^^
-//│ Type: (⊥) -> Object & {0: Int, 1: Str}
+//│ Type: (⊥) -> [Int, Str]
 
 // An empty specialization is valid and cannot retroactively make the definition dead.
 fun guardedIdentity(x) = x
@@ -270,7 +270,7 @@ demand(0, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	demand(0, "s")
 //│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 0, 1: "s"}  <:  Array & {0: 'gate, 1: 'observed}
+//│ ╟── because: cannot constrain  [0, "s"]  <:  ['gate, 'observed]
 //│ ╟── because: cannot constrain  "s"  <:  'observed
 //│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: Int
@@ -300,7 +300,7 @@ demandBoth(1, 2, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	demandBoth(1, 2, "s")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: 2, 2: "s"}  <:  Array & {0: 'x, 1: 'y, 2: 'value}
+//│ ╟── because: cannot constrain  [1, 2, "s"]  <:  ['x, 'y, 'value]
 //│ ╟── because: cannot constrain  "s"  <:  'value
 //│ ╙── because: cannot constrain  "s"  <:  Int
 //│ Type: Int
@@ -365,7 +365,7 @@ fun distinctGuards(tag, flag) =
 //│           1 <: 'x
 
 [distinctGuards("s", 0), distinctGuards(false, 0)]
-//│ Type: Object & {0: 1, 1: Str}
+//│ Type: [1, Str]
 
 // Both alternatives force their guards. Together these exclude every flag.
 :w
@@ -395,14 +395,14 @@ fun excludePair(tag, flag) =
 //│   'tag >:< Str => 'flag <: ¬Int
 
 [excludePair("s", false), excludePair(false, 0)]
-//│ Type: Object & {0: "ok", 1: "ok"}
+//│ Type: ["ok", "ok"]
 
 :e
 excludePair("s", 0)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	excludePair("s", 0)
 //│ ║        	^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: "s", 1: 0}  <:  Array & {0: 'tag, 1: 'flag}
+//│ ╟── because: cannot constrain  ["s", 0]  <:  ['tag, 'flag]
 //│ ╟── because: cannot constrain  0  <:  'flag
 //│ ╙── because: cannot constrain  0  <:  ¬Int
 //│ Type: ⊥
@@ -430,7 +430,7 @@ fun outsideUnion(tag) =
 //│   'tag >:< Str => () <: 'res
 
 [outsideUnion(0)(true), outsideUnion("s")(true)]
-//│ Type: Object & {0: true, 1: 1 | true}
+//│ Type: [true, 1 | true]
 
 :e
 outsideUnion(false)
@@ -464,7 +464,7 @@ fun insideSingleton(tag) =
 //│       1 <: 'x
 
 [insideSingleton(2)(true), insideSingleton(false)(true)]
-//│ Type: Object & {0: 1 | true, 1: true}
+//│ Type: [1 | true, true]
 
 :e
 insideSingleton(1)
@@ -488,14 +488,14 @@ fun redundantCheck(tag, value) =
 //│   'tag >:< Int => 'value <: Str
 
 [redundantCheck(2, "s"), redundantCheck(false, true)]
-//│ Type: Object & {0: (), 1: ()}
+//│ Type: [(), ()]
 
 :e
 redundantCheck(2, true)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	redundantCheck(2, true)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 2, 1: true}  <:  Array & {0: 'tag, 1: 'value}
+//│ ╟── because: cannot constrain  [2, true]  <:  ['tag, 'value]
 //│ ╟── because: cannot constrain  true  <:  'value
 //│ ╙── because: cannot constrain  true  <:  Str
 
@@ -527,7 +527,7 @@ conditionalSeed(1, "s")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	conditionalSeed(1, "s")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "s"}  <:  Array & {0: 'tag, 1: 'gate}
+//│ ╟── because: cannot constrain  [1, "s"]  <:  ['tag, 'gate]
 //│ ╟── because: cannot constrain  "s"  <:  'gate
 //│ ╟── because: cannot constrain  "s"  <:  ¬Str
 //│ ╟── because: cannot constrain  'x  <:  'res
@@ -555,14 +555,14 @@ fun equivalentGuards(tag, value) =
 //│   'tag <: Int | Str ∨ 'value <: Bool | Str
 
 [equivalentGuards(false, true), equivalentGuards(0, 1)]
-//│ Type: Object & {0: (), 1: ()}
+//│ Type: [(), ()]
 
 :e
 equivalentGuards(false, 1)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	equivalentGuards(false, 1)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: false, 1: 1}  <:  Array & {0: 'tag, 1: 'value}
+//│ ╟── because: cannot constrain  [false, 1]  <:  ['tag, 'value]
 //│ ╟── because: cannot constrain  1  <:  'value
 //│ ╙── because: cannot constrain  1  <:  Bool | Str
 
@@ -584,7 +584,7 @@ fun nestedImplication(tag, gate) =
 //│       1 <: 'x
 
 [nestedImplication(1, false)(true), nestedImplication(2, "s")(true)]
-//│ Type: Object & {0: true, 1: 1 | true}
+//│ Type: [true, 1 | true]
 
 // Each returned forall captures its own outer argument, including in its bounds.
 class InvariantWitness[T]()

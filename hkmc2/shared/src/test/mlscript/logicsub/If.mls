@@ -155,12 +155,12 @@ foo(1, "")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	foo(1, "")
 //│ ║        	^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: ""}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [1, ""]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  ""  <:  'y
 //│ ╟── because: cannot constrain  ""  <:  ⊥
 //│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  'r1
 //│ ╟── because: cannot constrain  ('x1, 'y1, 'r) ->{'eff} 'res  <:  ('y2 & Str, 'x2 & Int, 'r1) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'y2 & Str, 1: 'x2 & Int, 2: 'r1}  <:  Array & {0: 'x1, 1: 'y1, 2: 'r}
+//│ ╟── because: cannot constrain  ['y2 & Str, 'x2 & Int, 'r1]  <:  ['x1, 'y1, 'r]
 //│ ╟── because: cannot constrain  Str & 'y2  <:  ⊥
 //│ ╟── because: cannot constrain  'y2  <:  ¬Str
 //│ ╟── because: cannot constrain  ""  <:  ¬Str

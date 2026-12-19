@@ -92,18 +92,11 @@ forward(true)
 //│ Type: Bool
 
 
-:fixme
+// Tuple fields distinguish the overloads at runtime.
 fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
-//│ ╙──      	              ^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun idIIBB: (([Int, Int]) -> Int) & (([Bool, Bool]) -> Bool)
-//│ ╙──      	                                      ^^^^^^^^^^^^
 
-// The invalid parameter annotations above already account for the error.
 idIIBB([1, 2])
-//│ Type: ‹error›
+//│ Type: Int
 
 class Pair[out A, out B](fst: A, snd: B)
 
@@ -277,7 +270,7 @@ let x = cons(1, cons(true, nil())) in
 //│ ║  l.+2: 	  map(cons(x, x))(idIB)
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ((Bool) -> Bool) & ((Int) -> Int)  <:  ('A) -> 'B
-//│ ╟── because: cannot constrain  Array & {0: 'A}  <:  Array & {0: Bool} | Array & {0: Int}
+//│ ╟── because: cannot constrain  ['A]  <:  [Bool] | [Int]
 //│ ╟── because: cannot constrain  'A  <:  Bool | Int
 //│ ╙── because: cannot constrain  Ls['A1]  <:  Bool | Int
 //│ Type: Ls['B]
@@ -318,7 +311,7 @@ private fun selfApply(f) = (let g = x => f(x(x)) in g) as [A] -> A -> A
 //│ ║  l.+1: 	private fun selfApply(f) = (let g = x => f(x(x)) in g) as [A] -> A -> A
 //│ ║        	                                    ^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x) ->{'eff | 'eff1} 'app  <:  (A) -> A
-//│ ╟── because: cannot constrain  Array & {0: A}  <:  Array & {0: 'x}
+//│ ╟── because: cannot constrain  [A]  <:  ['x]
 //│ ╟── because: cannot constrain  A  <:  'x
 //│ ╙── because: cannot constrain  A  <:  ('x) ->{'eff} 'app1
 //│ Signature of selfApply: ((⊥) -> ⊥) -> [outer, 'A1] -> ('A1) -> 'A1
