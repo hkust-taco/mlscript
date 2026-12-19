@@ -17,6 +17,21 @@ pattern Parse = Sum as Parse | _
 if [1, "+", "(", "x", ")"] is Parse([_, _, n]) then n
 //│ = 1
 
+// Even and Odd each prepend a Link to the other's result. Joining the
+// elements of the recursive spreads keeps both classes for the last field,
+// so the selection has a known shape and dispatches on the runtime value.
+class Link { fun depth = 1 }
+class End { fun depth = 0 }
+pattern Even =
+  | [] => [new End]
+  | [_, ..Odd as tail] => [new Link, ..tail]
+pattern Odd =
+  | [_, ..Even as tail] => [new Link, ..tail]
+
+:expect 0
+if [0, 0, 0, 0] is Even([_, _, _, _, last]) then last.depth
+//│ = 0
+
 // Both calls to Wrap reach the same internal use of Prefix. Neither
 // pattern calls back into the other, so the second field is a Header.
 :expect 0
@@ -28,6 +43,41 @@ private pattern Wrap = [..Prefix as result] => [..result]
 private pattern Twice = Wrap >> Wrap
 if [Item(5)] is Twice as xs then xs.1.number
 //│ = 0
+
+// Each pattern of the cycle prepends its own class, and the input has four
+// elements, so the second field of the result comes from Second. The fourth
+// step calls First again. Joining the elements of that recursive spread
+// offers the classes of all three patterns for every field after the first.
+:fixme
+:expect 2
+#lang(strictResolution: true)
+class One { fun rank = 1 }
+class Two { fun rank = 2 }
+class Three { fun rank = 3 }
+private pattern First =
+  | [] => []
+  | [_, ..Second as tail] => [new One, ..tail]
+private pattern Second =
+  | [] => []
+  | [_, ..Third as tail] => [new Two, ..tail]
+private pattern Third =
+  | [] => []
+  | [_, ..First as tail] => [new Three, ..tail]
+if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+14: 	if [0, 0, 0, 0] is First([_, second, _, _]) then second.rank
+//│ ║         	                                                 ^^^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'One'
+//│ ║  l.+2: 	class One { fun rank = 1 }
+//│ ║        	                ^^^^
+//│ ╟── target: function 'rank' in class 'Three'
+//│ ║  l.+4: 	class Three { fun rank = 3 }
+//│ ║        	                  ^^^^
+//│ ╟── target: function 'rank' in class 'Two'
+//│ ║  l.+3: 	class Two { fun rank = 2 }
+//│ ╙──      	                ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
 
 // The path from Sum through Bracket and Group back to Sum has three
 // distinct sites. An importer also needs the exporting unit's call graph.
