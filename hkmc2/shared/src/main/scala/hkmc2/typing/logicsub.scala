@@ -196,25 +196,31 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def annotatedBody(lam: Term.Lam): Term =
     lam.declaredResult.fold(lam.body)(sign => Term.Asc(lam.body, sign))
 
-  /** A member header can introduce binders outside the syntax of its type. */
-  private def memberType(td: TermDefinition, sign: Term)(using ctx: InfCtx, cc: CCtx): InfType =
-    def declared(using InfCtx): InfType =
-      val header = td.signatureHeader
-      val result = typeType(sign)
-      if header.fullSignature.isDefined then result else
-        header.params.foldRight(result): (ps, ret) =>
+  /** The public type of a member, with the binders and parameter lists
+    * written outside the type expression. A separate signature supplies
+    * the whole type, even if the implementation also has annotations. */
+  private final case class MemberSignature(header: TermDefinition, inputs: Ls[ParamList], result: Term):
+    def toType(using ctx: InfCtx, cc: CCtx): InfType =
+      def declared(using InfCtx): InfType =
+        inputs.foldRight(typeType(result)): (ps, ret) =>
           ps match
             case PlainParamList(params) =>
               val args = params.map: p =>
                 p.sign.fold[InfType](error(msg"Missing parameter type in declaration." -> p.toLoc :: Nil, N))(typeType)
               PolyFunType(args, ret, Bot)
             case _ => error(msg"Unsupported parameter list in declaration." -> ps.toLoc :: Nil, N)
-    td.signatureHeader.typeParamSymbols match
-      case Nil => declared
-      case params =>
-        val outer = freshOuter(td.sym)
-        ctx.nestWithOuter(outer).givenIn:
-          genPolyType(params.map(QuantVar(_, N, N)), outer, declared)
+      header.typeParamSymbols match
+        case Nil => declared
+        case params =>
+          val outer = freshOuter(header.sym)
+          ctx.nestWithOuter(outer).givenIn:
+            genPolyType(params.map(QuantVar(_, N, N)), outer, declared)
+
+  private def memberSignature(td: TermDefinition): Opt[MemberSignature] =
+    val header = td.signatureHeader
+    header.fullSignature match
+      case S(sign) => S(MemberSignature(header, Nil, sign))
+      case N => header.writtenType.map(MemberSignature(header, header.params, _))
 
   /** Explicit type parameters stand for arbitrary types while checking the
     * definition. An inferred member abstracts over them when it closes. */
@@ -245,7 +251,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val sym = td.sym
       val signature = td.fullSignature match
         case S(_) => ctx.get(sym).collect { case w: WhenInhabited[InfType] => w.value }
-        case N if td.params.isEmpty => td.sign.map(memberType(td, _))
+        case N if td.params.isEmpty => memberSignature(td).map(_.toType)
         case N => N
       signature match
       case S(sigTy) =>
@@ -1042,13 +1048,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * As for a declaration without a body, an inline header supplies the
     * parameter and result types and implies a pure call. */
   private object ModuleFunction:
-    // Each arrow that memberType builds from a parameter list has fixed arity.
-    private def hasFixedParameterTypes(header: TermDefinition): Bool =
-      header.params.forall:
-        case PlainParamList(params) => params.forall(p => p.sign.isDefined && !p.flags.opt)
-        case _ => false
-
-    def unapply(sel: NewSel): Opt[(TermDefinition, Term)] = sel.prefix.withoutCaptures match
+    def unapply(sel: NewSel): Opt[MemberSignature] = sel.prefix.withoutCaptures match
       case ref: MemberRef if sel.cls.isEmpty && sel.keyAccess.isEmpty && !sel.hasDynamicTarget =>
         for
           owner <- ref.resolvedSym.flatMap(_.asMod)
@@ -1057,9 +1057,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           td <- member.defn
           if (owner.getState isnt Elaborator.State) || Inheritance.isExternal(td)
           if td.k === Fun && td.publicParams.nonEmpty && td.resultWrapperAnnotation.isEmpty
-          sign <- td.sign
-          if td.fullSignature.isDefined || hasFixedParameterTypes(td.signatureHeader)
-        yield td -> sign
+          signature <- memberSignature(td)
+          if signature.inputs.forall:
+            case PlainParamList(params) => params.forall(p => p.sign.isDefined && !p.flags.opt)
+            case _ => false
+        yield signature
       case _ => N
 
   /** The module that a selection directly reads a member from. The checker
@@ -1143,7 +1145,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
-      case ModuleFunction(td, sign) => WhenInhabited.always(memberType(td, sign))
+      case ModuleFunction(signature) => WhenInhabited.always(signature.toType)
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
       case sel @ NewSel(prefix, _, N) if prefix.withoutCaptures.isInstanceOf[SelfRef] && sel.resolvedSym.isDefined =>
@@ -1212,16 +1214,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // of its body. No use of the function may read it as the call's type.
           case td: TermDefinition if resultWrapper(td).nonEmpty =>
             ctx += td.sym -> ctx.prim.recovery
-          case td @ TermDefinition(k = Fun, writtenType = S(sig), body = None) =>
-            ctx += td.sym -> memberType(td, sig)
+          case td @ TermDefinition(k = Fun, body = None) =>
+            memberSignature(td).foreach(sig => ctx += td.sym -> sig.toType)
           case field: TermDefinition if isField(field) =>
-            field.sign.foreach(sign => ctx += field.sym -> memberType(field, sign))
+            memberSignature(field).foreach(sig => ctx += field.sym -> sig.toType)
           case td @ TermDefinition(k = Fun, body = S(body)) =>
-            if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
-              td.sign.foreach: sign =>
-                val arrow = PolyFunType(Nil, memberType(td, sign), freshVar(body, "eff"))
+            memberSignature(td).foreach: sig =>
+              if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
+                val arrow = PolyFunType(Nil, sig.toType, freshVar(body, "eff"))
                 ctx.env.update(td.sym, new Getter(arrow))
-            else td.fullSignature.foreach(sig => ctx += td.sym -> memberType(td, sig))
+              else if sig.inputs.isEmpty then ctx += td.sym -> sig.toType
           case _ => ()
         goStats(stats)
         synthesize(res)

@@ -27,9 +27,16 @@ declare module Operations {
   fun optional(x?: Int): Bool
   fun identity[A](x: A): A
   fun lookup(x: Int): (Int ->{Str} Bool)
+  fun separate: Int ->{Str} Num
+  fun separate(x: Any): Int = 1
 }
 fun use(x: Int) = Operations.read(x)
 //│ Signature of use: (Int) ->{Str} Bool
+
+// Callers see the separate signature, including its effect. The implementation
+// accepts a wider domain and gives a more precise result.
+fun fromSeparate(x) = Operations.separate(x)
+//│ Signature of fromSeparate: (Int) ->{Str} Num
 
 // An inline header supplies both the domain and result of the selected function.
 fun check(x) = Operations.accepts(x)
