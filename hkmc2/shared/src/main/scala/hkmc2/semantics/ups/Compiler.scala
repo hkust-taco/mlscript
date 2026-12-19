@@ -16,7 +16,7 @@ import collection.mutable.{Queue, Map as MutMap}, collection.immutable.{Set, Map
 
 /** The compiler for pattern definitions. It compiles instantiated patterns into
   * a few matcher functions. Each matcher function matches a set of patterns
-  * and returns a record that contains the results of each pattern.
+  * and returns their results together, sharing the tests on each field.
   */
 class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import Compiler.*, tl.*
@@ -26,13 +26,19 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     * its output and each exported binding as a nullary function. Selecting
     * a label decides the match without requesting any of these values.
     */
-  private final case class MatcherResult(symbol: VarSymbol, labels: Set[Label]):
-    /** Read the result for one label from this matcher result, abstracting over
-      * the singleton direct-return optimization.
-      */
+  private final case class MatcherResult(symbol: VarSymbol, labels: Set[Label])(using ResultMode):
+    private val packed = labels.sizeCompare(1) > 0 && packable(labels.iterator)
+
+    /** Read the result for one label, forcing an ordered test on demand. */
     def select(label: Label): Term =
-      val value = if labels.sizeCompare(1) === 0 then symbol.safeRef else entry(symbol.safeRef, label.asFieldName)
-      if orderedLabels(label) then force(value) else value
+      if packed then
+        val bit = 1 << label
+        // Remainder by twice the bit value discards every higher bit.
+        val low = app(State.builtinOpsMap("%").safeRef, tup(fld(symbol.safeRef), fld(int(bit * 2))), "low bits")
+        app(State.builtinOpsMap(">=").safeRef, tup(fld(low), fld(int(bit))), "label matched")
+      else
+        val value = if labels.sizeCompare(1) === 0 then symbol.safeRef else entry(symbol.safeRef, label.asFieldName)
+        if orderedLabels(label) then force(value) else value
     /** Produce the default failure value for this matcher result with the same
       * shape that a successful submatcher call would have produced.
       */
@@ -40,7 +46,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       def failure(label: Label): Term =
         val empty = bool(false)
         if orderedLabels(label) then thunk(empty) else empty
-      if labels.sizeCompare(1) === 0 then failure(labels.head)
+      if packed then int(0)
+      else if labels.sizeCompare(1) === 0 then failure(labels.head)
       else Rcd(true, labels.toList.sorted.map: label =>
         RcdField(str(label.asFieldName), failure(label)))
 
@@ -53,6 +60,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       val call = app(matcher.safeRef, tup(fld(input.safeRef)), "result")
       if labels.sizeCompare(1) === 0 && orderedLabels(labels.head) then delayed(call) else call
   
+  // Eager Boolean labels can share one integer. Use the label itself as
+  // the bit index so readers need no remapping table. The modulus for
+  // the highest bit must fit a positive Int. Ordered tests need thunks.
+  private def packable(labels: Iterator[Label])(using ResultMode): Bool =
+    isMatchOnly && labels.forall(l => l < 30 && !orderedLabels(l))
+
   private def bool(value: Bool): Term = Term.Lit(BoolLit(value))
   
   private def isMatchOnly(using mode: ResultMode): Bool = mode is ResultMode.MatchOnly
@@ -231,7 +244,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val (bindings, subScrutinees) =
       matchTuples(patterns.iterator.flatMap((_, p) => p.tuples), scrutinee, namedBindings, named, knownFields)
     // For each pattern, we compile a split and bind the result to a variable.
-    // The variable will be a field of the output record.
+    // An eager predicate contributes its own bit or zero to a packed result.
+    val packed = patterns.tail.nonEmpty && packable(patterns.iterator.map(_._1))
     val z = (bindings, Nil: Ls[(Label, Term)])
     val (statements, resultTerms) = patterns.foldLeft(z):
       case ((stmts, results), (label, pattern)) =>
@@ -241,22 +255,23 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           // Only exported aliases require a wrapper. These records and the
           // multi-label records never escape into user code, so avoid freezing them.
           makeConsequent = (output, bindings) => Split.Else:
-            if isMatchOnly then bool(true)
+            if packed then int(1 << label)
+            else if isMatchOnly then bool(true)
             else if !bindingLabels(label) then output.use
             else Rcd(true, RcdField(str("output"), output.use) ::
               RcdField(str("bindings"), bindings.use) :: Nil),
-          alternative = Split.Else(bool(false)))
+          alternative = Split.Else(if packed then int(0) else bool(false)))
         val test = if patterns.tail.nonEmpty && orderedLabels(label) then delayed(SynthIf(split)) else SynthIf(split)
         (DefineVar(symbol, test)(N) :: LetDecl(symbol, Nil)(N) :: stmts, (label, symbol.safeRef) :: results)
     // Materialize the matcher's final return value. Singleton matchers return
-    // their only field directly; multi-label matchers still return a record.
+    // their only field directly. In a packed result each bit occurs once.
     val resultTerm = resultTerms match
       case (_, term) :: Nil => term
+      case terms if packed => terms.iterator.map(_._2).reduceLeft: (a, b) =>
+        app(State.builtinOpsMap("+").safeRef, tup(fld(a), fld(b)), "matched labels")
       case terms => Rcd(true, terms.reverseIterator.map: (label, term) =>
           RcdField(str(label.asFieldName), term)
         .toList)
-    // Lastly, we return the matcher result, directly for singleton matchers
-    // and as a record otherwise.
     Blk(statements.reverse, resultTerm)
   
   import Pattern.*
@@ -639,7 +654,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           alias => RcdField(str(alias.name), suspendInput(scrutinee))
         makeConsequent(suspendInput(scrutinee), makeBindings(bindings))
     // The never case should always fail.
-    case Or(Nil) => (_, _) => Split.Else(bool(false))
+    case Or(Nil) => (_, alternative) => alternative
     // The disjunction case should check the result from each pattern in order.
     case Or(patterns) =>
       // Make those functions first so that symbols are allocated top-down.

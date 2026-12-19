@@ -31,3 +31,18 @@ pattern First = 0 => 1 | 0 => 2
 :expect false
 0 is (@compile First) as 2
 //│ = false
+
+// A single field can satisfy several predicates. Its sibling decides
+// which of their results the caller needs, in a different order in each arm.
+pattern Select =
+  | [1, 0]
+  | [Int, 1]
+  | [Num, 2]
+  | [Str, 3]
+
+fun accepts(xs) = xs is @compile Select
+
+:expect [true, true, true, false, false, true, false, false]
+[accepts([1, 0]), accepts([1, 1]), accepts([1, 2]), accepts([2, 0]),
+  accepts([2.5, 1]), accepts(["x", 3]), accepts([1, 3]), accepts([1])]
+//│ = [true, true, true, false, false, true, false, false]

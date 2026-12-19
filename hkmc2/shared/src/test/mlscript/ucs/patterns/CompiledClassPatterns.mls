@@ -111,28 +111,30 @@ case @compile (Box(0) | Box(1)) then 1
 //│ let lambda;
 //│ @private
 //│ define lambda as fun lambda⁴(caseScrut) {
-//│   let matchSuccess, inlinedVal, value, result1$, result2$;
+//│   let matchSuccess, inlinedVal, value, result1$, result2$, tmp, tmp1;
 //│   match caseScrut
 //│     Box⁰ =>
 //│       let inlinedVal1;
 //│       set value = caseScrut.value⁰;
 //│       match value
 //│         0 =>
-//│           set inlinedVal1 = mut { "p_1": true, "p_2": false };
+//│           set inlinedVal1 = 2;
 //│           end
 //│         1 =>
-//│           set inlinedVal1 = mut { "p_1": false, "p_2": true };
+//│           set inlinedVal1 = 4;
 //│           end
 //│         else
-//│           set inlinedVal1 = mut { "p_1": false, "p_2": false };
+//│           set inlinedVal1 = 0;
 //│           end
-//│       set result1$ = inlinedVal1.p_1⁰;
+//│       set tmp = %⁰(inlinedVal1, 4);
+//│       set result1$ = >=⁰(tmp, 2);
 //│       match result1$
 //│         true =>
 //│           set inlinedVal = true;
 //│           end
 //│         else
-//│           set result2$ = inlinedVal1.p_2⁰;
+//│           set tmp1 = %⁰(inlinedVal1, 8);
+//│           set result2$ = >=⁰(tmp1, 4);
 //│           match result2$
 //│             true =>
 //│               set inlinedVal = true;
