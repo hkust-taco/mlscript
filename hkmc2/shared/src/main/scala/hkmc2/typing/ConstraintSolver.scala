@@ -25,7 +25,17 @@ final class Cache:
   def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
     if forced.add(scope -> suffix) then scope.discharge(suffix)
 
-case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])(using Scope):
+case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType],
+    missing: Opt[MissingType])(using Scope):
+  /** Record the source of the current input before normalization. A new
+    * comparison starts its own evidence, so a failed guard or a different
+    * argument of the same call cannot lend its location to the error. */
+  def enter(input: Type, normalized: (Type, Type))(using KCtx): CCtx =
+    val nested = nest(normalized)
+    input match
+      case m: MissingType => nested.copy(missing = S(m))
+      case _ if missing.nonEmpty => nested.copy(missing = N)
+      case _ => nested
   def err(using ctx: KCtx)(using TL, Raise) = 
     given CCtx = this
     ctx.err(parents, origin, exp)
@@ -38,7 +48,7 @@ case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[
     )
 object CCtx:
   inline def init(origin: Term, exp: Opt[InfType])(using Scope) =
-    CCtx(new Cache, Nil, origin, exp)
+    CCtx(new Cache, Nil, origin, exp, N)
 
 object ConstraintSolver:
   private def log(msg: => Any)(using tl: TL) = tl.log(msg, false)
@@ -305,7 +315,13 @@ object ConstraintSolver:
         val c = rest.toDnf // always cache the normal form to avoid unexpected cache misses
         log(s"New bound: ${v.showDbg} :> ${c.showDbg}")
         cctx.nest(c -> v.toDnf) givenIn:
-          ctx.addlb(c, v)
+          // A later upper bound can fail after this comparison has ended.
+          // Keep the declaration on the inferred lower bound, while the
+          // normalized pair above remains the solver's visit key.
+          val lower = cctx.missing match
+            case S(m) if c == Disj.top => m
+            case _ => c
+          ctx.addlb(lower, v)
       case Conj(NF.Inter(xs @ (first :: rest)), excluded, N, N, _, _) if rest.exists(_.sym != first.sym) =>
         // Each nominal factor holds on the same value. Combine their views at
         // the requested declaration before comparing slots. A constraint on
@@ -402,7 +418,7 @@ object ConstraintSolver:
     val p = lhs.toDnf -> rhs.toDnf
     if cctx.cached(p) then log(s"Cached!")
     else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
-      cctx.nest(p) givenIn:
+      cctx.enter(lhs, p) givenIn:
         (lhs & ~rhs).toDnf.cs.foreach: c =>
           if c.ps.isEmpty && c.ns.isEmpty then constrainConj(c)
           else constrainRigid(c, Set.empty, Set.empty)
@@ -415,7 +431,7 @@ object ConstraintSolver:
       val p = lhs.toDnf -> rhs
       if cctx.cached(p) then log(s"Cached!")
       else tl.trace(s"CONSTRAINT ${lhs.showDbg} <: ${rhs.showDbg}"):
-        cctx.nest(p) givenIn:
+        cctx.enter(lhs, p) givenIn:
           val choices = lhs.toBasic match
             case x: ClassLikeType if x.refinement.nonEmpty => recordAlternatives(x, alternatives)
             case _ => None

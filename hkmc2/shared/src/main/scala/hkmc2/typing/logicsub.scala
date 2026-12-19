@@ -220,13 +220,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private final case class MemberSignature(header: TermDefinition, inputs: Ls[ParamList], result: Opt[Term]):
     def toType(using ctx: InfCtx, cc: CCtx): InfType =
       def declared(using InfCtx): InfType =
-        // No body is available for inference at the use site. Missing inputs
-        // accept any value, and a missing result promises only Any.
-        def annotation(t: Opt[Term]): InfType = t.fold[InfType](Top)(typeType)
-        inputs.foldRight(annotation(result)): (ps, ret) =>
+        // A missing annotation promises only Any. Retain its slot on the
+        // public header across instantiation and calls through a value.
+        val resultType = result.fold[InfType](new MissingType(header, N))(typeType)
+        inputs.foldRight(resultType): (ps, ret) =>
           val args = ps.allParams.map: p =>
-            if ps.variadic.exists(_.param is p) then p.sign.fold[InfType](Top)(s => restElement(typeType(s), p))
-            else annotation(p.sign)
+            p.sign match
+              case N => new MissingType(header, S(p))
+              case S(s) if ps.variadic.exists(_.param is p) => restElement(typeType(s), p)
+              case S(s) => typeType(s)
           PolyFunType(args, ret, Bot, TupleArity(ps))
       header.typeParamSymbols match
         case Nil => declared

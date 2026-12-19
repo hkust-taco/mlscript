@@ -226,7 +226,7 @@ class InfCtx(
        :: parents.reverse.map((lhs, rhs) =>
          val (x, y) = PrettyPrinter.displayBound(lhs, rhs)
          msg"because: cannot constrain  ${x.show}  <:  ${y.show}" -> N
-       )
+       ) ::: summon[CCtx].missing.toList.map(_.diagnostic)
      ))
   // TODO
   def ubs(s: InfVarSymbol): Ls[Type] = varSt.getOrElseUpdate(s, new InfVarState).upperBounds.iterator.map(_.y).toList

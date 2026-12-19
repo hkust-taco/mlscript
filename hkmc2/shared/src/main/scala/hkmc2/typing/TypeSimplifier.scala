@@ -119,7 +119,8 @@ private[logicsub] object TypeSimplifier:
         case Bot => Top
         case Neg(v) => v
         case v => Neg(v)
-      case t => super.apply(pol)(t)
+      case Top if t.isInstanceOf[MissingType] => t // Preserve the declaration behind a missing type.
+      case other => super.apply(pol)(other)
     def body(t: InfType): InfType = t match
       case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, apply(true), body(w.value))
       case t: Type => apply(true)(t)

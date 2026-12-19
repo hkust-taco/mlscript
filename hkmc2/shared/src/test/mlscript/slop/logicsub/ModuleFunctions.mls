@@ -26,6 +26,8 @@ declare module Operations {
   fun incomplete(x): Bool
   fun partial(x: Int, y): Bool
   fun noResult(x: Int)
+  fun explicit(x: Int): Any
+  fun generic[A](x: A)
   fun untyped(x)
   fun optional(x?: Int): Bool
   fun required(x: Int | null): Bool
@@ -87,8 +89,77 @@ Operations.noResult(1) as Int
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+1: 	Operations.noResult(1) as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Int
+
+// Inference and instantiation preserve the declaration that omitted a result.
+:e
+noResult(1) as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	noResult(1) as Str
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Str
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Str
+
+:e
+Operations.identity(Operations.noResult(1)) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.identity(Operations.noResult(1)) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Int
+
+:e
+Operations.generic("ok") as Bool
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Bool
+//│ ║  l.+1: 	Operations.generic("ok") as Bool
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Bool
+//│ ╟── Function 'generic' has no result type annotation.
+//│ ║  l.XX: 	  fun generic[A](x: A)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Bool
+
+// An explicit Any makes exactly the same promise and needs no annotation note.
+:e
+Operations.explicit(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.explicit(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Type: Int
+
+// Only the argument that fails its check can explain an error.
+:e
+Operations.partial(Operations.explicit(1), Operations.noResult(1))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.partial(Operations.explicit(1), Operations.noResult(1))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: ⊤, 1: ⊤}  <:  Array & {0: Int, 1: ⊤}
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Bool
+
+:e
+Operations.partial(Operations.noResult(1), Operations.explicit(1))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.partial(Operations.noResult(1), Operations.explicit(1))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array & {0: ⊤, 1: ⊤}  <:  Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Bool
 
 // Neither a parameter nor a result type is available.
 :e

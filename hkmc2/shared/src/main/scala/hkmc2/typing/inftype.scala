@@ -288,10 +288,10 @@ sealed abstract class Type extends InfType with TypeArg:
     _dnf
 
   def |(that: Type): Type = this match
-    case Top => Top
+    case Top => this
     case Bot => that
     case _ => that match
-      case Top => Top
+      case Top => that
       case Bot => this
       case Union(l, r) => this | l | r
       case _ => if this === that then this else Union(this, that)
@@ -317,7 +317,27 @@ sealed abstract class BasicType extends Type:
   lazy val toBasic = this
 final case class InfVar(vlvl: Int, sym: InfVarSymbol, isSkolem: Bool) extends BasicType
 object Bot extends BasicType
-object Top extends BasicType
+object Top extends BasicType with UniversalType
+
+/** Explicit Any and all absent annotations denote the same universal type.
+  * Even inside a record or a conditional constraint, the source location must
+  * never distinguish solver keys. Only a diagnostic inspects the declaration. */
+private[logicsub] sealed trait UniversalType:
+  final override def equals(other: Any): Bool = other.isInstanceOf[UniversalType]
+  final override def hashCode: Int = classOf[UniversalType].hashCode
+
+/** The unannotated parameter or result of a signature used without its body.
+  * A missing result has no parameter. Keep the public header even when a
+  * separate definition supplies an implementation with richer annotations. */
+private[logicsub] final class MissingType(val header: TermDefinition, val parameter: Opt[Param])
+    extends TypeExt with UniversalType:
+  lazy val toBasic: BasicType = Top
+  def diagnostic: Message -> Opt[Loc] =
+    import Message.MessageContext
+    parameter match
+      case S(p) => msg"Parameter '${p.sym.nme}' of '${header.sym.nme}' has no type annotation." -> p.toLoc
+      case N => msg"Function '${header.sym.nme}' has no result type annotation." -> header.headerLoc
+
 case class Union(lhs: Type, rhs: Type) extends BasicType
 case class Inter(lhs: Type, rhs: Type) extends BasicType
 object Inter:
