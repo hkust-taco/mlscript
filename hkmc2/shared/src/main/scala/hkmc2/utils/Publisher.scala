@@ -47,6 +47,8 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
       if keys.add(portableKey(value)) then ordered += value
   override def size: Int = ordered.size
   override def knownSize: Int = ordered.size
+  /** The sole candidate, if there is exactly one at the time of the query. */
+  private[hkmc2] def single: Opt[A] = if ordered.size == 1 then S(ordered(0)) else N
   /** The candidates present when iteration starts. */
   def snapshot: Iterator[A] =
     val limit = ordered.size
@@ -90,7 +92,9 @@ object Publisher:
     // Even unused syntax owns a host. Reserving the default 16 slots in each
     // buffer wastes space across a cached unit. Most hosts have at most two
     // listeners, and interface exposure usually needs at most one observer.
-    val listeners = new ArrayBuffer[ShapeListener[A]](2)
+    // Pass both arguments to the graph adapter at once. A curried adapter
+    // allocates an intermediate closure for every delivery on Scala.js.
+    val listeners = new ArrayBuffer[(A, ResolutionContext) => Unit](2)
     val shapes: Candidates[A] = Candidates(key)
     // Pass-local observers never become part of a copied inference graph.
     private val observers = new ArrayBuffer[ShapeListener[A]](1)
@@ -106,21 +110,21 @@ object Publisher:
       // listener's original registration graph when this host is re-exported.
       val origin = owner
       listeners.foreach: listener =>
-        result.listeners += (shape => (current: ResolutionContext) ?=>
-          listener(shape)(using if origin == null then current else current.inGraph(origin.context)))
+        result.listeners += ((shape, current) =>
+          listener(shape, if origin == null then current else current.inGraph(origin.context)))
       result.shapes.copyFrom(shapes)
       result
 
     def publish(shape: A)(using state: ResolutionContext): Unit =
       val data = state.local(this)
       if data.shapes.add(shape) then data.notify(shape)
-    def notify(shape: A)(using ResolutionContext): Unit =
+    def notify(shape: A)(using current: ResolutionContext): Unit =
       // Appended listeners receive this candidate through replay.
       val count = listeners.size
       val observerCount = observers.size
       var i = 0
       while i < count do
-        listeners(i)(shape)
+        listeners(i)(shape, current)
         i += 1
       i = 0
       while i < observerCount do
@@ -128,7 +132,7 @@ object Publisher:
         i += 1
     def addListener(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
       origin.local(this).listeners +=
-        (shape => (current: ResolutionContext) ?=> listener(shape)(using current.inGraph(origin)))
+        ((shape, current) => listener(shape)(using current.inGraph(origin)))
     def replay(listener: ShapeListener[A])(using state: ResolutionContext): Unit =
       val candidates = state.local(this).shapes
       // Apply the contextual listener, rather than discard a contextual thunk.
@@ -148,7 +152,7 @@ trait Publisher[A](using key: CandidateKey[A]):
     if originalData.owner == null && !foreignSymbol then originalData.owner = state
     originalData
 
-  private[hkmc2] def shapeListeners: ArrayBuffer[ShapeListener[A]] = originalData.listeners
+  private[hkmc2] def shapeListeners: ArrayBuffer[(A, ResolutionContext) => Unit] = originalData.listeners
   private[hkmc2] def inferenceHost(using state: ResolutionContext): Publisher.Data[A] = state.data(this)
   private[hkmc2] def addShapeListener(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
     inferenceHost.addListener(listener)
@@ -162,8 +166,7 @@ trait Publisher[A](using key: CandidateKey[A]):
 
 trait Host[A](using CandidateKey[A]) extends Publisher[A]:
   private[hkmc2] def subscribeToShapes(listener: ShapeListener[A])(using ResolutionContext): Unit =
-    addShapeListener(listener)
-    replayShapes(listener)
+    inferenceHost.subscribe(listener)
   private[hkmc2] def replayShapes(listener: ShapeListener[A])(using ResolutionContext): Unit =
     inferenceHost.replay(listener)
   def showDbg(using DebugPrinter): Str

@@ -15,7 +15,9 @@ object NewResolverState:
     * its exporter. Allocate a namespace only when it receives an entry.
     */
   final class Cache[K, V](select: NewResolverState => Cache[K, V], copy: V => V):
-    private val entries = mutable.Map.empty[ResolutionContext, mutable.Map[K, V]]
+    // Concrete HashMap calls let Scala.js inline the by-name default on
+    // each lookup. The abstract Map calls allocate a thunk even on hits.
+    private val entries = mutable.HashMap.empty[ResolutionContext, mutable.HashMap[K, V]]
     // Null is only a lookup miss; stored values are non-null (including None).
     // Keep hits allocation-free despite looking up both a context and a key.
     private def own(key: K)(using context: ResolutionContext): V | Null =
@@ -64,7 +66,7 @@ object NewResolverState:
     def update(key: K, value: V)(using context: ResolutionContext): Unit =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       assert(value != null, "Resolver cache values must be non-null")
-      entries.getOrElseUpdate(context, mutable.Map.empty)(key) = value
+      entries.getOrElseUpdate(context, mutable.HashMap.empty)(key) = value
 
   /** Facts about one tuple in a consuming graph. Resolve each component only
     * on demand. In particular, a positional match needs no Array element union
@@ -113,8 +115,56 @@ object NewResolverState:
       result.slice = slice
       result
 
+  /** Named pattern calls visible in one inference graph. A use is recursive
+    * exactly when its callee can call back into its enclosing pattern.
+    * Keep the site because other uses of the same callee can be unrelated.
+    */
+  private[semantics] final class PatternCalls:
+    private type Edge = (ResolutionBoundary, FlowSymbol)
+    private var calls = Map.empty[ResolutionBoundary, Set[Edge]]
+    def copy(): PatternCalls =
+      val result = new PatternCalls
+      result.calls = calls
+      result
+    private def outgoing(caller: ResolutionBoundary): Set[Edge] = calls.getOrElse(caller, Set.empty)
+    // Resolve components only along paths reached by a spread. Each queried
+    // node and its edges cost one visit until another call adds a target.
+    // An importer shares the immutable edges but owns its traversal state.
+    private final class Components extends SccAnalysis.NoopHandling[ResolutionBoundary]
+        with SccAnalysis.Caching[ResolutionBoundary]:
+      val recursive = mutable.Set.empty[Edge]
+      protected def successors(node: ResolutionBoundary): Iterator[ResolutionBoundary] =
+        outgoing(node).iterator.map(_._1)
+      override protected def handleScc(group: Ls[ResolutionBoundary], id: Int): Unit =
+        super.handleScc(group, id)
+        val members = group.toSet
+        group.foreach: caller =>
+          outgoing(caller).foreach: edge =>
+            if members(edge._1) then recursive += edge
+    private var components: Opt[Components] = N
+    def record(caller: ResolutionBoundary, callee: ResolutionBoundary, site: FlowSymbol): Unit =
+      val previous = outgoing(caller)
+      val next = previous + ((callee, site))
+      if next ne previous then
+        calls = calls.updated(caller, next)
+        // A newly resolved reference can close a cycle after a negative query.
+        components = N
+    def isRecursive(callee: ResolutionBoundary, site: FlowSymbol, other: ResolutionBoundary): Bool =
+      val edge = (callee, site)
+      // The opposite endpoint may be the callee itself when an input
+      // carries the result of another use of that same pattern.
+      if other != callee && !outgoing(other)(edge) then false
+      else if outgoing(callee)(edge) then true
+      else
+        val index = components.getOrElse:
+          val index = new Components
+          components = S(index)
+          index
+        index.query(callee)
+        index.recursive(edge)
+
   final class Seen[A](select: NewResolverState => Seen[A]):
-    private val entries = mutable.Map.empty[ResolutionContext, mutable.Set[A]]
+    private val entries = mutable.HashMap.empty[ResolutionContext, mutable.Set[A]]
     def apply(value: A)(using context: ResolutionContext): Bool =
       assert(this eq select(context.state), "A resolver table must belong to the current consumer")
       val scope = entries.getOrElse(context, null)
@@ -129,7 +179,7 @@ object NewResolverState:
   * they never allocate another resolver state or another set of memo tables.
   */
 final class NewResolverState(val owner: Elaborator.State):
-  import NewResolverState.{Cache, Seen, TupleFacts}
+  import NewResolverState.{Cache, PatternCalls, Seen, TupleFacts}
 
   private[hkmc2] val resolvedValues = new ResolvedValues
   private[semantics] val memberResults = mutable.Map.empty[TermSymbol, MemberResults]
@@ -376,12 +426,12 @@ final class NewResolverState(val owner: Elaborator.State):
   // A result host supplies all successful matches to the same destination
   // and activation. Replaying it per input would pair every prefix with every suffix.
   private[semantics] val patternSubscriptions:
-      Seen[(Pattern.Transform | DefinedPatternShape, FlowSymbol | TempSymbol, TypeSubstitution)] =
+      Seen[(Pattern.Transform | DefinedPatternShape | RebuiltOutput[Term], FlowSymbol | TempSymbol, TypeSubstitution)] =
     new Seen(_.patternSubscriptions)
-  // A pattern use captures the definition that it names exactly when it occurs
-  // inside that definition. See NewResolver.recursivePatternSpread.
-  private[semantics] val recursivePatternSites: Seen[(ResolutionBoundary, FlowSymbol)] =
-    new Seen(_.recursivePatternSites)
+  // One call graph per resolution context, copied on first use like the
+  // hosts of the resolved constructors that supply its edges.
+  private[semantics] val patternCalls: Cache[Unit, PatternCalls] =
+    new Cache(_.patternCalls, _.copy())
   // Several spreads can share a layout, including an empty layout whose
   // dependency graph has exponentially more paths than nodes.
   private[semantics] val tupleSpreadDependencies: Cache[(TupleProvenance, ResolutionBoundary), Bool] =
@@ -498,6 +548,7 @@ final class ResolutionContext private[semantics] (
     * context or changes either endpoint's originating graph.
     */
   def withInstances(substitution: TypeSubstitution): ResolutionContext =
+    if substitution eq instances then return this
     val base = contextBase.getOrElse(this)
     val canonical = TypeSubstitution.canonical(substitution)
     if canonical.isEmpty then base
@@ -533,7 +584,8 @@ final class ResolutionContext private[semantics] (
   // Views share the consumer's host copies, but consult the source's bindings and
   // memoized nodes individually. Creating a view never traverses a source map.
   private[hkmc2] def inGraph(graph: ResolutionContext): ResolutionContext =
-    rebase(graph.contextBase.getOrElse(graph), state).withInstances(instances)
+    if graph eq this then this
+    else rebase(graph.contextBase.getOrElse(graph), state).withInstances(instances)
   private def rebase(graph: ResolutionContext, destination: NewResolverState): ResolutionContext =
     // A callback registered in this consuming unit already names its graph.
     // Sending it through the current import view would create X(Y(X(...)))
@@ -1246,13 +1298,13 @@ private[semantics] final class MemberResults extends Host[MemberResult]:
 private[semantics] final class TermShapeHost extends Host[TermShape]:
   def showDbg(using DebugPrinter): Str = "instance views"
   def publish(shape: TermShape)(using ResolutionContext): Unit =
-    if currentShapes.add(shape) then notifyShapeListeners(shape)
+    inferenceHost.publish(shape)
   def listen(listener: ResolutionContext.Listener)(using ResolutionContext): Unit =
     subscribeToShapes(listener)
 
 private[semantics] final class TypeDependencyHost extends Host[Set[VarSymbol]]:
   def showDbg(using DebugPrinter): Str = "type dependencies"
   def publish(binders: Set[VarSymbol])(using ResolutionContext): Unit =
-    if currentShapes.add(binders) then notifyShapeListeners(binders)
+    inferenceHost.publish(binders)
   def listen(listener: ShapeListener[Set[VarSymbol]])(using ResolutionContext): Unit =
     subscribeToShapes(listener)

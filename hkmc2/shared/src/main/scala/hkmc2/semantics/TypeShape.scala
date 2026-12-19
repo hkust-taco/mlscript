@@ -204,7 +204,7 @@ final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[L
   def hasErrors: Bool = reported
   def showDbg(using DebugPrinter): Str = s"type of ${source.showDbg}"
   def publish(shape: TypeShape)(using ResolutionContext): Unit =
-    if currentShapes.add(shape) then notifyShapeListeners(shape)
+    inferenceHost.publish(shape)
   def listen(listener: ShapeListener[TypeShape])(using ResolutionContext): Unit =
     subscribeToShapes(listener)
   def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !reported then

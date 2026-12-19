@@ -127,22 +127,20 @@ private[semantics] object TupleLayout:
       // required tail. An invalid call can also have too few arguments.
       val right = known - arity.trailing
       val left = arity.leading.min(right).max(0)
-      val first = fields
-      var i = 0
-      while i < left do
-        fieldAt(i, first.next())
-        i += 1
-      if arity.hasRest then
-        var j = right.max(arity.leadingRequired)
-        var tail = if j < leading then prefix.drop(j) else Nil
-        while j < known do
-          val value = if j < leading then
+      def assignRange(start: Int, end: Int, offset: Int): Unit =
+        var tail = if start < leading then prefix.drop(start) else Nil
+        var i = start
+        while i < end do
+          val value = if i < leading then
             val next = tail.head
             tail = tail.tail
             next
-          else span.at(j - leading)
-          fieldAt(arity.leading + 1 + j - right, value)
-          j += 1
+          else span.at(i - leading)
+          fieldAt(i + offset, value)
+          i += 1
+      assignRange(0, left, 0)
+      if arity.hasRest then
+        assignRange(right.max(arity.leadingRequired), known, arity.leading + 1 - right)
         if right <= left then restAt(Linear(Nil))
         else if right <= leading then restAt(Linear(prefix.slice(left, right)))
         else restAt(Exact(prefix.drop(left), span.copy(
