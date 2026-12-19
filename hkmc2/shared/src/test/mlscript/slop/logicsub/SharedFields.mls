@@ -1,8 +1,9 @@
 :.
 
 // Classes can declare fields of the same name separately. A selection from a
-// receiver of several such classes reads one of these fields, and its type is
-// the union of their types.
+// receiver of several such classes reads the field of the class of the receiver.
+// Its type is the union of the types of the fields of the classes that the
+// receiver can be an instance of.
 
 :js
 :expect ["a", 1]
@@ -11,8 +12,8 @@ class Wide(val shared: Str)
 fun readShared(v: Left | Wide) = v.shared
 [readShared(new Wide("a")), readShared(new Left(1))]
 //│ = ["a", 1]
-//│ Signature of readShared: (Left | Wide) -> Str | Int
-//│ Type: Object & {0: Str | Int, 1: Str | Int}
+//│ Signature of readShared: (Left | Wide) -> Int | Str
+//│ Type: Object & {0: Int | Str, 1: Int | Str}
 
 // The receiver must be an instance of one of the declaring classes.
 class Other(val shared: Bool)
@@ -23,21 +24,101 @@ readShared(new Other(true))
 //│ ║  l.+1: 	readShared(new Other(true))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Other  <:  Left | Wide
-//│ Type: Str | Int
+//│ Type: Int | Str
 
 // Each class bounds its own type arguments.
 class Box[A](val content: A)
 class Pair[A, B](val content: A, val other: B)
 fun contentOf(v: Box[Int] | Pair[Str, Bool]) = v.content
 fun sameContent[A](v: Box[A] | Pair[A, Int]) = v.content
-//│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Str | Int
+//│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Int | Str
 //│ Signature of sameContent: [A] -> (Box[A] | Pair[A, Int]) -> A
 
 // An inherited field belongs to the class that declares it.
 class Child() extends Left(1)
 fun inheritedShared(v: Child | Wide) = v.shared
-//│ Signature of inheritedShared: (Child | Wide) -> Str | Int
+//│ Signature of inheritedShared: (Child | Wide) -> Int | Str
 
-// TODO: A branch that excludes a class keeps the type of its field in the union.
+// A branch that tests the class of the receiver excludes the fields of the
+// other classes.
+:js
+:expect [1, 0, "no", "a"]
 fun narrowed(v: Left | Wide) = if v is Left then v.shared else 0
-//│ Signature of narrowed: (Left | Wide) -> Int | Str
+fun remaining(v: Left | Wide) = if v is Left then "no" else v.shared
+[narrowed(new Left(1)), narrowed(new Wide("a")), remaining(new Left(1)), remaining(new Wide("a"))]
+//│ = [1, 0, "no", "a"]
+//│ Signature of narrowed: (Left | Wide) -> Int
+//│ Signature of remaining: (Left | Wide) -> Str
+//│ Type: Object & {0: Int, 1: Int, 2: Str, 3: Str}
+
+fun narrowedChild(v: Child | Wide) = if v is Child then v.shared else 0
+fun narrowedContent(v: Box[Int] | Pair[Str, Bool]) = if v is Box then v.content else 0
+//│ Signature of narrowedChild: (Child | Wide) -> Int
+//│ Signature of narrowedContent: (Box[Int] | Pair[Str, Bool]) -> Int
+
+// A test on another value keeps the classes that can reach the branch.
+:js
+:expect [1, 0, 1, true]
+class Third(val shared: Bool)
+fun guarded(v: Left | Wide | Third, b: Bool) = if
+  v is Left and b then 0
+  v is Wide then 1
+  else v.shared
+[guarded(new Left(1), false), guarded(new Left(1), true), guarded(new Wide("a"), true), guarded(new Third(true), true)]
+//│ = [1, 0, 1, true]
+//│ Signature of guarded: (Left | Wide | Third, Bool) -> Bool | Int | 1 | 0
+//│ Type: Object & {0: Bool | Int | 1 | 0, 1: Bool | Int | 1 | 0, 2: Bool | Int | 1 | 0, 3: Bool | Int | 1 | 0}
+
+// A function with an inferred parameter type reads the field of the class of
+// each argument.
+:js
+:expect [1, "a"]
+fun perArgument() = {
+  fun read(v) = v.shared
+  [read(new Left(1)), read(new Wide("a"))]
+}
+perArgument()
+//│ = [1, "a"]
+//│ Signature of read: ['v, 'tmp] -> ('v) -> 'tmp
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'v >:< Wide => Str <: 'tmp
+//│   'v <: Wide | Left
+//│ Signature of perArgument: () -> Object & {0: Int, 1: Str}
+//│ Type: Object & {0: Int, 1: Str}
+
+fun narrowedArgument() = {
+  fun read(v) = if v is Left then v.shared else 0
+  [read(new Left(1)), read(new Wide("a"))]
+}
+//│ Signature of read: ['v, 'res] -> ('v) -> 'res
+//│ Where:
+//│   'v <: Left ∨ 0 <: 'res
+//│   'v >:< Left => Int <: 'res
+//│ Signature of narrowedArgument: () -> Object & {0: Int, 1: 0}
+
+// A nested function can read the field of a value that an enclosing function
+// receives.
+:js
+:expect [1, "a"]
+fun perEnclosingArgument() = {
+  fun enclosing(v) = {
+    fun read() = v.shared
+    read()
+  }
+  [enclosing(new Left(1)), enclosing(new Wide("a"))]
+}
+perEnclosingArgument()
+//│ = [1, "a"]
+//│ Signature of read: ['tmp] -> () -> 'tmp
+//│ Where:
+//│   'v >:< Wide => Str <: 'tmp
+//│   'v <: Wide | Left
+//│   'v >:< Left => Int <: 'tmp
+//│ Signature of enclosing: ['v, 'tmp] -> ('v) -> 'tmp
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'v >:< Wide => Str <: 'tmp
+//│   'v <: Wide | Left
+//│ Signature of perEnclosingArgument: () -> Object & {0: Int, 1: Str}
+//│ Type: Object & {0: Int, 1: Str}
