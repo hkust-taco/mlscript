@@ -359,6 +359,56 @@ the raw signature. `underGuard` shows the corresponding result staying
 conditional when the call occurs inside another arm.
 [Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
 
+## Generalizing recursive definitions across levels
+
+The resolver identifies the declarations that each reference or selection
+can reach. `DefinitionGroups` uses these targets as dependencies and adds an
+edge from each strict initializer to the preceding one. A module contributes
+its definitions directly to the surrounding graph. A class or object has
+its own graph for the body, so a dependency on its members from outside
+also depends on its constructor. `SccAnalysis.sccsFrom` visits the strongly
+connected components in dependency order. Within each component the checker
+visits bodies in source order.
+
+For each component the checker installs provisional bindings before checking
+the first body. Sibling functions have private parameter environments at the
+same level. Their recursive references share monomorphic variables until
+every body has contributed its constraints. A complete written signature
+can supply a polymorphic type even during recursion. A literal lambda bound
+by an immutable `val` can generalize with its sibling methods. An initializer
+that runs a call must retain that call's effects and result in the enclosing
+scope. In a mixed cycle, the call uses input slots at that scope's level.
+
+Suppose `Left.run` calls `Right.run` and the second method calls the first.
+Both constructors belong to one component. Each method has its own inner
+scope, even though the two scopes have the same numeric level. A recursive
+selection uses a placeholder in the common enclosing component. To link
+that placeholder, the checker opens the selected method, checks the receiver
+parameters, and extrudes the resulting obligations into the common scope.
+A call inside a further nested definition carries its obligations in the
+intervening schemes until use. Lexical calls between sibling methods use
+their shared bindings directly. Top-level modules also share a level.
+An object needs its own receiver because a subclass or another construction
+can run the object body again.
+
+For `class Box(val x)`, a constructor call chooses a fresh input type and
+stores it in the result's field refinement. Thus `new Box(1).x` has type
+`1` and `Box` takes no written type arguments. A method scheme can mention
+the same input, so selecting the method opens its class-level variables
+against the receiver's refinements before a call opens its method-level
+variables. Widening to `Box` forgets the argument. Only unconditional bounds
+that the constructor establishes in terms of the written class parameters
+remain available. For example, if a class checks `val checked: A = x`,
+reading `x` through an instance with argument `out Int` guarantees `Int`.
+
+Recursive constructions check their arguments against a fresh copy of the
+inferred input requirements. Otherwise a method that constructs `new Box(1)`
+would add `1` to the possible values of its own receiver's `x`. Public fields
+use structural labels. Private fields use declaration identity so a parent
+and a child can each store a different value named `x`.
+
+[Dependency analysis](../hkmc2/shared/src/main/scala/hkmc2/typing/DefinitionGroups.scala) · [Recursive groups](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveGroups.mls) · [Cross-level calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LevelExtrusion.mls) · [Inferred members](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Generic fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/GenericFields.mls)
+
 ## Solving under a shared guard
 
 At generalization and when displaying an inferred type, the simplifier takes
