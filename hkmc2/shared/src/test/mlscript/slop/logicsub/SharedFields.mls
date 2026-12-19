@@ -49,7 +49,7 @@ fun remaining(v: Left | Wide) = if v is Left then "no" else v.shared
 //│ = [1, 0, "no", "a"]
 //│ Signature of narrowed: (Left | Wide) -> Int
 //│ Signature of remaining: (Left | Wide) -> Str
-//│ Type: Object & {0: Int, 1: Int, 2: Str, 3: Str}
+//│ Type: [Int, Int, Str, Str]
 
 fun narrowedChild(v: Child | Wide) = if v is Child then v.shared else 0
 fun narrowedContent(v: Box[Int] | Pair[Str, Bool]) = if v is Box then v.content else 0
@@ -67,7 +67,7 @@ fun guarded(v: Left | Wide | Third, b: Bool) = if
 [guarded(new Left(1), false), guarded(new Left(1), true), guarded(new Wide("a"), true), guarded(new Third(true), true)]
 //│ = [1, 0, 1, true]
 //│ Signature of guarded: (Left | Wide | Third, Bool) -> Bool | Int | 1 | 0
-//│ Type: Object & {0: Bool | Int | 1 | 0, 1: Bool | Int | 1 | 0, 2: Bool | Int | 1 | 0, 3: Bool | Int | 1 | 0}
+//│ Type: [Bool | Int | 1 | 0, Bool | Int | 1 | 0, Bool | Int | 1 | 0, Bool | Int | 1 | 0]
 
 // A function with an inferred parameter type reads the field of the class of
 // each argument.
@@ -84,8 +84,8 @@ perArgument()
 //│   'v >:< Left => Int <: 'tmp
 //│   'v >:< Wide => Str <: 'tmp
 //│   'v <: Wide | Left
-//│ Signature of perArgument: () -> Object & {0: Int, 1: Str}
-//│ Type: Object & {0: Int, 1: Str}
+//│ Signature of perArgument: () -> [Int, Str]
+//│ Type: [Int, Str]
 
 fun narrowedArgument() = {
   fun read(v) = if v is Left then v.shared else 0
@@ -95,7 +95,7 @@ fun narrowedArgument() = {
 //│ Where:
 //│   'v <: Left ∨ 0 <: 'res
 //│   'v >:< Left => Int <: 'res
-//│ Signature of narrowedArgument: () -> Object & {0: Int, 1: 0}
+//│ Signature of narrowedArgument: () -> [Int, 0]
 
 // A nested function can read the field of a value that an enclosing function
 // receives.
@@ -120,8 +120,8 @@ perEnclosingArgument()
 //│   'v >:< Left => Int <: 'tmp
 //│   'v >:< Wide => Str <: 'tmp
 //│   'v <: Wide | Left
-//│ Signature of perEnclosingArgument: () -> Object & {0: Int, 1: Str}
-//│ Type: Object & {0: Int, 1: Str}
+//│ Signature of perEnclosingArgument: () -> [Int, Str]
+//│ Type: [Int, Str]
 
 // A function that uses the field at the type of one class accepts the instances
 // of that class alone. The call that passes an instance of another class is the
@@ -159,7 +159,7 @@ fun usedInBranch() = {
 //│ Where:
 //│   'v <: Left ∨ 0 <: 'res
 //│   'v >:< Left => Int <: 'res
-//│ Signature of usedInBranch: () -> Object & {0: Int, 1: 0}
+//│ Signature of usedInBranch: () -> [Int, 0]
 
 // A class test can leave one declaration even when the selection resolves to
 // several. Keep the callback's polymorphic parameter and open a selected
@@ -176,8 +176,8 @@ fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
 [applyIdentity(new Apply(f => f(3))), reuseIdentity(new Identity(x => x))]
 //│ = [3, [1, "ok"]]
 //│ Signature of applyIdentity: (Apply | Identity) -> Int
-//│ Signature of reuseIdentity: (Apply | Identity) -> Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}
-//│ Type: Object & {0: Int, 1: Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}}
+//│ Signature of reuseIdentity: (Apply | Identity) -> [Int, Str] | [0, "skip"]
+//│ Type: [Int, [Int, Str] | [0, "skip"]]
 
 // All owners give the field the same type. A true flag short-circuits
 // the call for both annotated and inferred receivers.
@@ -191,7 +191,7 @@ fun inferredFlag() = {
   [read(new Ready(true)), read(new Done(true))]
 }
 //│ Signature of read: (Done | Ready) -> true
-//│ Signature of inferredFlag: () -> Object & {0: true, 1: true}
+//│ Signature of inferredFlag: () -> [true, true]
 
 :w
 fun branch(v: Ready | Done) = if v.ok then 1 else 0
