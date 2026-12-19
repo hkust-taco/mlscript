@@ -1360,11 +1360,15 @@ class BlockSimplifier
             else
               val selectedCounts = selected.groupMapReduce(_.index)(_ => 1)(_ + _)
               val originalConsumerRetained = unknownCount === 1
-              val wouldDuplicate = selected.exists: selected =>
+              val cannotCopy = selected.exists: selected =>
+                // SymbolRefresher can only copy definitions whose Scoped
+                // binder travels with the arm. A lambda in a non-tail
+                // expression can have its binder outside the entire match.
                 selectedCounts(selected.index) + (if originalConsumerRetained then 1 else 0) > 1
-                  && selected.body.size > cfg.inlineThreshold
+                  && (selected.body.size > cfg.inlineThreshold ||
+                    selected.body.definedVars.exists(_.isInstanceOf[BlockMemberSymbol]))
               
-              if wouldDuplicate then m
+              if cannotCopy then m
               else
                 registerChange(s"case-of-case on ${target.showDbg}")
                 val usedOriginals = MutSet.empty[Int]

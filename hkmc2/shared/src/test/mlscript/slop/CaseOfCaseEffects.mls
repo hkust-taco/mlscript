@@ -34,3 +34,17 @@ fun initialize(start) =
 :expect 2
 initialize(0)
 //│ = 2
+
+
+// Lowering scopes the lambda names around both matches. Specializing
+// the second match for 0 would copy a definition without its binder.
+:checkIR
+:inlineThreshold 100
+:expect [0, true, false]
+fun pick(x) = {
+  let tag = if x is 0 then true else x
+  let output = if tag is true then [() => x] else [() => false]
+  output
+}
+[pick(0).0(), pick(true).0(), pick(1).0()]
+//│ = [0, true, false]

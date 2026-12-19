@@ -128,6 +128,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           terms(source.term) = target.term
         bindMethod(s.unapply, fresh.unapply)
         bindMethod(s.unapplyStringPrefix, fresh.unapplyStringPrefix)
+        // prepare reads every registered signature. Erasure skips the deferred
+        // methods for patterns that always return their input.
+        if summon[Erasure].deferredOutputs(s) then
+          bindMethod(s.unapply.deferred, fresh.unapply.deferred)
+          bindMethod(s.unapplyStringPrefix.deferred, fresh.unapplyStringPrefix.deferred)
         fresh
     temporaries.getOrElseUpdate(s.thisProxy, copy.thisProxy)
 

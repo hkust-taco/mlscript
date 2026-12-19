@@ -193,7 +193,7 @@ object Split:
             case _ => lastWords("A simple split scrutinee must refer to a local binding")
           lazy val alternative = go(tail)
           val makeConsequent: MakeConsequent = (output, bindings) =>
-            SplitCompiler.bindReferenced(bindings, referenced, SymbolSubst.Id, go(consequent))
+            compiler.bindReferenced(bindings, referenced, SymbolSubst.Id, go(consequent))
           // Elaboration places the variables of `pattern` in the scope of `consequent`. A branch that uses
           // a variable of a pattern argument there is dropped, like a branch whose pattern is erroneous:
           // its split would refer to a variable that has no binding.

@@ -126,13 +126,13 @@ case @compile (Box(0) | Box(1)) then 1
 //│         else
 //│           set inlinedVal1 = { "p_1": false, "p_2": false };
 //│           end
-//│       set result1$ = inlinedVal1.p_1﹖;
+//│       set result1$ = inlinedVal1.p_1⁰;
 //│       match result1$
 //│         true =>
 //│           set inlinedVal = true;
 //│           end
 //│         else
-//│           set result2$ = inlinedVal1.p_2﹖;
+//│           set result2$ = inlinedVal1.p_2⁰;
 //│           match result2$
 //│             true =>
 //│               set inlinedVal = true;

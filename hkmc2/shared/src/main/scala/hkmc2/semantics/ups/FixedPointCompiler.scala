@@ -754,7 +754,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
           Split.Let(resultSym, callMatcher(stepMatcher, focusSymbol.safeRef, "step result"),
             Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
               perform(
-                setStmt(focusSymbol, outputSym.safeRef),
+                setStmt(focusSymbol, force(outputSym.safeRef)),
                 setStmt(phaseSymbol, int((index + 1) % size)))
             // The step failed: record this phase and exit (no phase matches
             // `size`, which makes the `while` form exit).
@@ -769,7 +769,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
           val success = postMatcherOpt match
             case S((postMatcher, _)) =>
               callMatcher(postMatcher, focusSymbol.safeRef, "post-processed result")
-            case N => makeMatchSuccess(focusSymbol.safeRef)
+            case N => makeMatchSuccess(thunk(focusSymbol.safeRef))
           Branch(failPhaseSymbol.safeRef, intPattern(index), Split.Else(success)) ~: rest)
 
     val matcherDefinitions =
@@ -790,9 +790,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * variables, and the `find`/`up` transition split executed in a loop. */
   private def assemble(redexPattern: Pat, classes: Ls[ClassInfo], post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     // The redex matcher runs in `Full` mode: on success it returns
-    // `MatchSuccess(contractum, bindings)` where the output is the rewritten
-    // subterm. Side conditions only need Booleans (`MatchOnly`), even
-    // when a guard inside one of them needs local bindings.
+    // `MatchSuccess(contractum, bindings)`. Force the output when the
+    // next step needs the rewritten subterm. Side conditions only need
+    // Booleans (`MatchOnly`), even when a guard needs local bindings.
     val redexCompiler = new Compiler
     val (redexMatcher, redexImpls) = redexCompiler.buildMatcher(redexPattern, ResultMode.Full)
     val sideCompiler = new Compiler
@@ -869,7 +869,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       val outputSym = TempSymbol(N, initErasedType = N, "contractum")
       Split.Let(resultSym, callMatcher(redexMatcher, scrutinee, "redex match"),
         Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
-          onSuccess(outputSym)) ~: onFailure)
+          tempLet("rewritten", force(outputSym.safeRef))(onSuccess)) ~: onFailure)
 
     // ---- `find` mode: search the focus downwards for a redex ----
     // The focus is exhausted: switch to `up` mode to re-examine the parent.
@@ -1000,7 +1000,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     val success = postMatcherOpt match
       case S((postMatcher, _)) =>
         callMatcher(postMatcher, resultSymbol.safeRef, "post-processed result")
-      case N => makeMatchSuccess(resultSymbol.safeRef)
+      case N => makeMatchSuccess(thunk(resultSymbol.safeRef))
     val result = Term.SynthIf(
       if requireProgress then
         Branch(progressedSymbol.safeRef, Split.Else(success)) ~:
