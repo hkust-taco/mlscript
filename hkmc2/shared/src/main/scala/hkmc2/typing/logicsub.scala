@@ -537,13 +537,46 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p, N)
       case _ => SubOr(InfCtx.tupTy(as), params, N)
 
-  /** Reports the first spread among the arguments of a call or instantiation,
-    * if any. A spread supplies a number of arguments that the checker does
-    * not track, so it cannot match the arguments with parameters. */
-  private def unsupportedSpread(args: Ls[Elem])(using InfCtx): Opt[Spd] =
+  /** Expand eager literal spreads shared by tuple values and argument lists.
+    * Walking the syntax keeps each operand at its source location and avoids
+    * evaluating a nested tuple once for its length and again for its elements. */
+  private def tupleElements(fields: Ls[Elem]): Ls[Elem] =
+    if !fields.exists(_.isInstanceOf[Spd]) then fields else
+      val result = List.newBuilder[Elem]
+      def append(elems: Ls[Elem]): Unit = elems.foreach:
+        case Spd(SpreadKind.Eager, Term.Tup(inner), _) => append(inner)
+        case elem => result += elem
+      append(fields)
+      result.result()
+
+  /** Evaluate a tuple from left to right, retaining the condition under which
+    * each value exists. A matching positional row fixes callback arities.
+    * The caller can then check the entire row under a single guard. */
+  private def evaluateTuple(fields: Ls[Elem], expected: Opt[Type])
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): Ls[Argument] =
+    def element(field: Elem, expected: Type): Argument =
+      val arg = evaluate(field.term)
+      Argument(field.term, arg.domain, tryMkMono(arg.value, field, expected))
+    expected match
+      case S(row: ClassLikeType) if row.sym === ctx.prim.arrSym && row.refinement.lengthCompare(fields) == 0 =>
+        fields.lazyZip(row.refinement).map((f, slot) => element(f, slot._2))
+      case _ => fields.map(element(_, Top))
+
+  /** Check a known tuple position by position when the expected type must
+    * guide inference, including for arguments with quantified types.
+    * A position without a usable type still evaluates its operand. */
+  private def checkTuple[A](fields: Ls[Elem], positions: Ls[A])(expected: (A, Elem) => Opt[InfType])
+      (using InfCtx, CCtx, Scope): Unit =
+    require(fields.lengthCompare(positions) == 0)
+    fields.lazyZip(positions).foreach: (field, position) =>
+      expected(position, field) match
+        case S(tpe) => evaluateChecked(field.term, tpe)
+        case N => evaluate(field.term)
+
+  private def unknownSpread(args: Ls[Elem])(using InfCtx): Opt[Spd] =
     val spread = args.collectFirst { case spd: Spd => spd }
     spread.foreach: spd =>
-      error(msg"The logic-subtyping checker does not support spread arguments." -> spd.toLoc :: Nil, N)
+      error(msg"The logic-subtyping checker cannot determine the length of this spread." -> spd.toLoc :: Nil, N)
     spread
 
   /** Check a direct Boolean operation. Only the path where the left operand
@@ -582,22 +615,22 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val target = t match
       case Term.App(fun, _) => fun
       case _ => t // Implicit getter call
-    val fields = rhs.map(_.term)
+    val fields = tupleElements(rhs)
     // Without parameter types to check the arguments against, the call
     // still evaluates them. They can independently report errors, raise
     // effects or stop.
     def unchecked: Value =
       flow.returned(lhs, target)
-      fields.foreach(evaluate)
+      fields.foreach(field => evaluate(field.term))
       WhenInhabited.always(ctx.prim.recovery)
-    if failedResolution(t) || unsupportedSpread(rhs).isDefined then return unchecked
+    if failedResolution(t) || unknownSpread(fields).isDefined then return unchecked
     // Passing a Boolean operator as a value produces an ordinary strict
     // function. Only direct applications short-circuit during lowering.
-    (target, fields) match
+    (target, rhs) match
       case (SimpleRef(op: BuiltinSymbol), left :: right :: Nil) if op === Elaborator.State.andSymbol =>
-        return shortCircuit(left, right, true, t)
+        return shortCircuit(left.term, right.term, true, t)
       case (SimpleRef(op: BuiltinSymbol), left :: right :: Nil) if op === Elaborator.State.orSymbol =>
-        return shortCircuit(left, right, false, t)
+        return shortCircuit(left.term, right.term, false, t)
       case _ => ()
     val (opened, fresh) = lhs.value match
       case p: PolyType =>
@@ -623,7 +656,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // A polymorphic parameter or an optional callback needs bidirectional checking.
       case PolyFunType(params, ret, eff, _) if params.exists(mono(_).isEmpty) =>
         flow.returned(lhs, target)
-        fields.lazyZip(params).foreach((arg, p) => evaluateChecked(arg, p))
+        checkTuple(fields, params)((tpe, _) => S(tpe))
         flow.emit(WhenInhabited.always(eff))
         WhenInhabited.result(flow.reach, ret)
       case _ =>
@@ -638,14 +671,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // Keep the sequential guards on the operand computations themselves.
         val (args, stopped) = flow.scoped:
           flow.returned(lhs, target)
-          def argument(f: Term, expected: Type): Argument =
-            val arg = evaluate(f)
-            Argument(f, arg.domain, tryMkMono(arg.value, f, expected))
-          val args = arrow match
-            case Some(KnownArrow(row: ClassLikeType, _, _)) if row.sym === ctx.prim.arrSym &&
-                row.refinement.lengthCompare(fields) == 0 =>
-              fields.lazyZip(row.refinement).map((f, slot) => argument(f, slot._2))
-            case _ => fields.map(argument(_, Top))
+          val args = evaluateTuple(fields, arrow.map(_.params))
           args -> flow.dead
         if stopped then WhenInhabited.always(Bot) else
           arrow match
@@ -796,15 +822,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     cls.classHead.resolvedSym.flatMap(_.asCls).flatMap(_.defn) match
       case S(clsDfn) =>
         val params = clsDfn.paramsOpt.fold(Nil)(_.params)
-        def check(elems: Ls[Elem]): InfType =
-          if unsupportedSpread(elems).isDefined then unchecked(ctx.prim.recovery)
-          else if elems.length != params.length then
-            val n = params.length
+        val arity = clsDfn.paramsOpt.fold(TupleArity.fixed(0))(TupleArity.apply)
+        def check(raw: Ls[Elem]): InfType =
+          val elems = tupleElements(raw)
+          if unknownSpread(elems).isDefined then unchecked(ctx.prim.recovery)
+          else if !arity.accepts(elems.length) || args.isEmpty && params.nonEmpty then
             val problem = if args.isEmpty then
               msg"The logic-subtyping checker does not support partial application of a constructor."
             else msg"This constructor call supplies ${elems.length} ${"argument".pluralized(elems.length)}."
             unchecked(error(problem -> t.toLoc ::
-              msg"The constructor of '${clsDfn.sym.nme}' expects $n ${"argument".pluralized(n)}." ->
+              msg"The constructor of '${clsDfn.sym.nme}' expects ${arity.describe}." ->
                 clsDfn.ctorLoc.orElse(clsDfn.headerLoc) :: Nil, N))
           else construct(clsDfn, cls, params, elems)
         args match
@@ -846,14 +873,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case f: PolyFunType => f
       case _ => die
     require(fn.args.length === params.length)
-    argsList.lazyZip(params).lazyZip(fn.args).foreach: (elem, param, expected) =>
-      if param.sign.isDefined then evaluateChecked(elem.term, expected)
+    // The arity check permits dropping only omitted optional parameters.
+    val positions = params.iterator.zip(fn.args.iterator).take(argsList.length).toList
+    checkTuple(argsList, positions): (position, elem) =>
+      val (param, expected) = position
+      if param.sign.isDefined then S(expected)
       else
         // Uses in the body can constrain an unannotated parameter, but
         // they do not supply a declared type for checking its argument.
         error(msg"The logic-subtyping checker requires a type annotation for this class parameter." ->
           param.toLoc :: msg"It cannot check this argument against the parameter otherwise." -> elem.term.toLoc :: Nil, N)
-        evaluate(elem.term)
+        N
     ctx.evaluation.emit(WhenInhabited.always(fn.eff))
     fn.ret
 
@@ -1396,20 +1426,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         else projectedFields(sel) match
           case Nil => unsupportedSelection()
           case fields => projectFields(sel, receiver, fields)
-      case Term.Tup(fields) => fields.collectFirst { case spd: Spd => spd } match // TODO tup type
-        // A spread shifts the indices of the elements after it by a number
-        // that the checker does not track.
-        case S(spd) =>
-          val recovery =
-            error(msg"The logic-subtyping checker does not support spreads in tuple literals." -> spd.toLoc :: Nil, N)
-          fields.foreach(f => evaluate(f.term))
-          recovery
-        case N =>
-          val fs = fields.zipWithIndex.collect:
-            case (f: Fld, i) =>
-              val value = evaluate(f.term)
-              (Tree.Ident(i.toString): Tree.Ident, tryMkMono(value.value, f, Top))
-          InfCtx.refinedObj(fs)
+      case Term.Tup(fields) =>
+        val elems = tupleElements(fields)
+        if unknownSpread(elems).isDefined then
+          elems.foreach(f => evaluate(f.term))
+          ctx.prim.recovery
+        else
+          val values = evaluateTuple(elems, N)
+          val fs = values.iterator.zipWithIndex.map: (value, i) =>
+            (Tree.Ident(i.toString): Tree.Ident, value.value)
+          InfCtx.refinedObj(fs.toList)
       case lam @ Lam(PlainParamList(params), _) =>
         given InfCtx = ctx.nest
         inferLambda(lam, params, bindParams(params))

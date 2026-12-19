@@ -52,10 +52,22 @@ fun curried(f: () ->{Str} Int) = new Curried(1)(f())
 
 :e
 fun spread(f: () ->{Str} Int) = new Count(...[f()])
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type 1
 //│ ║  l.+1: 	fun spread(f: () ->{Str} Int) = new Count(...[f()])
-//│ ╙──      	                                             ^^^^^
-//│ Signature of spread: (() ->{Str} Int) ->{Str} ‹error›
+//│ ║        	                                              ^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of spread: (() ->{Str} Int) ->{Str} Count
+
+// A constructor can omit an optional field or take it from a literal spread.
+:js
+:expect [null, 42]
+class Optional(val n?: Int)
+[(new Optional()).n, (new Optional(...[42])).n]
+//│ = [null, 42]
+//│ Type: Object & {0: Int | null, 1: Int | null}
+
+fun spreadOne(f: () ->{Str} 1) = new Count(...[f()])
+//│ Signature of spreadOne: (() ->{Str} 1) ->{Str} Count
 
 // Construction performs the strict statements of the class body.
 fun eff: () ->{Str} Int

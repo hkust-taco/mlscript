@@ -58,24 +58,23 @@ fun isZero(z) = if z is Zero then 1 else 2
 //│ ╙──      	^^^^^^^^^^^^^^^^
 //│ Signature of isZero: (⊤) -> 2 | 1
 
-// A spread supplies a number of elements that the checker does not track.
-// The checker still evaluates the operands of the call or tuple.
+// A literal spread has fixed positions and retains the effects of its operands.
 fun takesTwo(a: Int, b: Int) = a
 //│ Signature of takesTwo: (Int, Int) -> Int
 
-:e
 fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
-//│ ║  l.+1: 	fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
-//│ ╙──      	                                                    ^^^^^^^^
-//│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} ‹error›
+//│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} Int
 
-:e
 fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spreads in tuple literals.
-//│ ║  l.+1: 	fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
-//│ ╙──      	                                                ^^^
-//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} ‹error›
+//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} Object & {0: Int, 1: 1}
+
+// An unknown length cannot satisfy a fixed arity for every possible array.
+:e
+fun spreadUnknown(f: () ->{Str} Array[Int]) = takesTwo(...f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot determine the length of this spread.
+//│ ║  l.+1: 	fun spreadUnknown(f: () ->{Str} Array[Int]) = takesTwo(...f())
+//│ ╙──      	                                                          ^^^
+//│ Signature of spreadUnknown: (() ->{Str} Array[Int]) ->{Str} ‹error›
 
 :e
 fun spreadParameter(f: (...Int) -> Int) = f
