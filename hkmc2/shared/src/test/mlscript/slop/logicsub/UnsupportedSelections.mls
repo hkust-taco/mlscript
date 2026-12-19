@@ -38,21 +38,20 @@ fun readBodyField(e: Entry) = e.twice
 //│ ╙──      	      ^^^^^
 //│ Signature of readBodyField: (Entry) -> ‹error›
 
-// The class of the receiver decides which of the declarations the selection reads.
+// Every class of the receiver must declare a field that the checker can project.
 class Left(val shared: Int)
-class Right(val shared: Int)
+class Right(val item: Int) with
+  fun shared = item
+//│ Signature of shared: Int
 
 :e
 fun readShared(v: Left | Right) = v.shared
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support a selection that resolves to several declarations.
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a method.
 //│ ║  l.+1: 	fun readShared(v: Left | Right) = v.shared
 //│ ║        	                                  ^^^^^^^^
-//│ ╟── The selection resolves to this declaration of 'shared'.
-//│ ║  l.XX: 	class Left(val shared: Int)
-//│ ║        	               ^^^^^^
-//│ ╟── The selection resolves to this declaration of 'shared'.
-//│ ║  l.XX: 	class Right(val shared: Int)
-//│ ╙──      	                ^^^^^^
+//│ ╟── Method 'shared' is declared here.
+//│ ║  l.XX: 	  fun shared = item
+//│ ╙──      	      ^^^^^^
 //│ Signature of readShared: (Left | Right) -> ‹error›
 
 // The checker could soundly read the field through the class that declares it.

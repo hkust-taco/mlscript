@@ -702,20 +702,56 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     case _ => Map.empty
 
 
-  /** Project a constructor field using fresh bounds for the receiver's
-    * class arguments. Both an ordinary selection and an explicit projection
-    * can resolve to the same field declaration. */
-  private def projectField(sel: NewSel, receiver: Value, owner: ClassDef, sign: Term)
+  /** The declaring class and the type annotation of a field that the checker
+    * can project from an instance: a class parameter with a type annotation. */
+  private def projectableField(declaration: DefinitionSymbol[?]): Opt[(ClassDef, Term)] = declaration match
+    case field: TermSymbol => (field.owner, field.decl) match
+      case (S(cls: ClassSymbol), S(Param(sign = S(sign)))) => cls.defn.map(_ -> sign)
+      case _ => N
+    case _ => N
+
+  /** The fields that a selection reads, when the checker can project each of
+    * them from the receiver (see projectableField), and otherwise none. A
+    * receiver whose classes declare the field separately gives the selection
+    * several declarations. An explicit projection must name the class that
+    * declares its field. */
+  private def projectedFields(sel: NewSel): Ls[(ClassDef, Term)] =
+    if sel.isErroneous || sel.tupleIndex.nonEmpty || sel.hasAmbiguousClass then Nil
+    else
+      val declarations = sel.resolvedTargets.distinct
+      val fields = declarations.flatMap(projectableField)
+      if fields.lengthCompare(declarations) =/= 0 then Nil
+      else sel.cls match
+        case S(qualifier) => fields match
+          case (owner, _) :: Nil if qualifier.resolvedSym.contains(owner.sym) => fields
+          case _ => Nil
+        case N => fields
+
+  /** Project constructor fields using fresh bounds for the class arguments of
+    * the receiver. Both an ordinary selection and an explicit projection can
+    * resolve to the same field declaration. `fields` lists the declaring class
+    * and the type annotation of each field that the selection can read, and
+    * must not be empty: the receiver must be an instance of one of these
+    * classes, and the result is the union of the types of their fields. */
+  private def projectFields(sel: NewSel, receiver: Value, fields: Ls[(ClassDef, Term)])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     val ty = observe(receiver, sel.prefix)
-    val bindings = Map.newBuilder[LocalSymbol, TypeArg]
-    val args = owner.tparams.map: param =>
-      val arg = freshWildcard(param.sym)
-      bindings += param.sym -> arg
-      arg
-    val required = ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N)
-    constrain(tryMkMono(ty, sel.prefix), required)
-    typeAndSubstType(sign, pol = true)(using new TypeBindings(bindings.result()))
+    val views = fields.map: (owner, _) =>
+      val bindings = Map.newBuilder[LocalSymbol, TypeArg]
+      val args = owner.tparams.map: param =>
+        val arg = freshWildcard(param.sym)
+        bindings += param.sym -> arg
+        arg
+      ClassLikeType(ctx.prim.classTag(owner.sym), args, Nil, args.map(_ => false), N) ->
+        new TypeBindings(bindings.result())
+    // The solver compares each class of the receiver with the view that has
+    // its tag, which bounds the arguments of that view alone.
+    constrain(tryMkMono(ty, sel.prefix), views.iterator.map(_._1).reduceLeft[Type](_ | _))
+    // Both lists have one entry per field.
+    fields.lazyZip(views).map((field, view) => typeAndSubstType(field._2, pol = true)(using view._2)) match
+      // A single field keeps a polymorphic type.
+      case single :: Nil => single
+      case types => types.iterator.map(tryMkMono(_, sel)).reduceLeft[Type](_ | _)
 
   /** Types the instantiation `t` of the class `cls` with the argument lists
     * `args`. A class without a parameter list takes no arguments. */
@@ -1045,8 +1081,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     untyped(kind, sym, ref)
 
   /** Explains why the checker cannot type a selection from a value. When the
-    * selection resolved to declarations that the checker lacks support for, the
-    * explanation states the unsupported property and locates the declarations. */
+    * selection resolved to a declaration that the checker lacks support for,
+    * the explanation states the unsupported property and locates the first
+    * such declaration. */
   private def selectionLimitation(sel: NewSel): Ls[Message -> Opt[Loc]] =
     def unsupported(what: Str) = msg"The logic-subtyping checker does not support $what." -> sel.toLoc
     def declared(kind: Str, member: TermSymbol) =
@@ -1056,30 +1093,28 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // and an ambiguous projection class does not identify one.
     if sel.hasDynamicTarget || sel.keyAccess.nonEmpty || sel.tupleIndex.nonEmpty || sel.hasAmbiguousClass then
       unexplained
-    else sel.resolvedTargets.distinct match
-      case (member: TermSymbol) :: Nil => (member.owner, member.decl) match
-        // The checker projects an annotated field, unless the selection
-        // names a class other than the one that declares the field.
-        case (S(owner: ClassSymbol), S(Param(sign = S(_)))) =>
-          if sel.cls.exists(!_.resolvedSym.contains(owner)) then
-            unsupported("projecting a field through a class that inherits it") ::
-              msg"Field '${member.nme}' is declared in class '${owner.nme}'." -> member.toLoc :: Nil
-          else unexplained
-        case (S(_: ClassSymbol), S(_: Param)) =>
-          unsupported("selecting a field without a type annotation") :: declared("field", member) :: Nil
-        case (S(_: ClassSymbol), _) if member.k is Fun =>
-          unsupported("selecting a method") :: declared("method", member) :: Nil
-        case (S(_: ClassSymbol), _) =>
-          unsupported("selecting a field declared in a class body") :: declared("field", member) :: Nil
-        case _ => unexplained
-      // Resolution accepts a receiver whose classes declare the member
-      // separately. The checker only types a selection of one declaration.
-      case declarations @ (_ :: _ :: _) =>
-        unsupported("a selection that resolves to several declarations") ::
-          // Cite the declarations in source order.
-          declarations.sortBy(_.toLoc.fold(0)(_.spanStart)).map: declaration =>
-            msg"The selection resolves to this declaration of '${sel.id.name}'." -> declaration.toLoc
-      case _ => unexplained
+    else
+      val declarations = sel.resolvedTargets.distinct
+      declarations.find(projectableField(_).isEmpty) match
+        case S(member: TermSymbol) => (member.owner, member.decl) match
+          case (S(_: ClassSymbol), S(Param(sign = N))) =>
+            unsupported("selecting a field without a type annotation") :: declared("field", member) :: Nil
+          case (S(_: ClassSymbol), S(_: Param)) => unexplained
+          case (S(_: ClassSymbol), _) if member.k is Fun =>
+            unsupported("selecting a method") :: declared("method", member) :: Nil
+          case (S(_: ClassSymbol), _) =>
+            unsupported("selecting a field declared in a class body") :: declared("field", member) :: Nil
+          case _ => unexplained
+        case S(_) => unexplained
+        // The checker projects these fields, unless the selection names a
+        // class other than the one that declares its field.
+        case N => declarations match
+          case (member: TermSymbol) :: Nil => member.owner match
+            case S(owner: ClassSymbol) if sel.cls.exists(!_.resolvedSym.contains(owner)) =>
+              unsupported("projecting a field through a class that inherits it") ::
+                msg"Field '${member.nme}' is declared in class '${owner.nme}'." -> member.toLoc :: Nil
+            case _ => unexplained
+          case _ => unexplained
 
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
@@ -1323,13 +1358,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // Tuple indices and structural selections have no nominal owner.
           // An uncalled function may have no receiver candidates at all.
           structural(sel.prefix, sel.id, receiver)
-        else sel.resolvedSym match
-          case S(field: TermSymbol) if sel.tupleIndex.isEmpty =>
-            (field.owner, field.decl) match
-              case (S(cls: ClassSymbol), S(Param(sign = S(sign)))) if sel.cls.forall(_.resolvedSym.contains(cls)) =>
-                projectField(sel, receiver, cls.defn.get, sign)
-              case _ => unsupportedSelection()
-          case _ => unsupportedSelection()
+        else projectedFields(sel) match
+          case Nil => unsupportedSelection()
+          case fields => projectFields(sel, receiver, fields)
       case Term.Tup(fields) => fields.collectFirst { case spd: Spd => spd } match // TODO tup type
         // A spread shifts the indices of the elements after it by a number
         // that the checker does not track.
