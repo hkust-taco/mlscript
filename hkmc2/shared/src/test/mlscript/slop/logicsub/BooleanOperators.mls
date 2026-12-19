@@ -26,6 +26,28 @@ fun strict(stop: () ->{Str} Nothing) = both(false, stop())
 //│ Signature of conditional: (Bool, () ->{Str} ⊥) ->{Str} false
 //│ Signature of strict: (() ->{Str} ⊥) ->{Str} ⊥
 
+// A disjunction runs its second operand when the first is false. A nested
+// operation contributes the result of its own skipped path.
+fun conditionalOr(b: Bool, stop: () ->{Str} Nothing) = b || stop()
+fun nested(a: Bool, b: Bool, stop: () ->{Str} Nothing) = a && (b || stop())
+//│ Signature of conditionalOr: (Bool, () ->{Str} ⊥) ->{Str} true
+//│ Signature of nested: (Bool, Bool, () ->{Str} ⊥) ->{Str} Bool
+
+// The statement after a conditional stop runs on the path that skipped it.
+fun continues(b: Bool, stop: () ->{Str} Nothing) =
+  b && stop()
+  1
+//│ Signature of continues: (Bool, () ->{Str} ⊥) ->{Str} 1
+
+// A parenthesized operator applied to both operands also skips the second one.
+:js
+:expect false
+fun diverge(): Bool = diverge()
+(&&)(false, diverge())
+//│ = false
+//│ Signature of diverge: () -> Bool
+//│ Type: false
+
 // The condition on the effect survives generalization and instantiation.
 fun maybeStop(b, stop: () ->{Str} Nothing) = b && stop()
 //│ Signature of maybeStop: ['b, 'eff] -> ('b, () ->{Str} ⊥) ->{'eff} 'b & false

@@ -200,6 +200,23 @@ fun mixed(a: BigInt, b: Num) = a * b
 //│ = [42, "ok"]
 //│ Type: Object & {0: 42, 1: "ok"}
 
+// Integer arithmetic keeps the type Int, although a result beyond the largest
+// finite number is Infinity, which is not an Int at run time. The checker admits
+// this soundness hole: it considers the branch taken by this call unreachable.
+:js
+:w
+:expect "other"
+fun square(x: Int) = x * x
+fun classify(x: Int) = if x is Int then "integer" else "other"
+classify(square(square(square(square(square(square(1000000)))))))
+//│ = "other"
+//│ Signature of square: (Int) -> Int
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+2: 	fun classify(x: Int) = if x is Int then "integer" else "other"
+//│ ╙──      	                                                       ^^^^^^^
+//│ Signature of classify: (Int) -> "integer"
+//│ Type: "integer"
+
 // A local declaration has its own signature, even for a primitive name.
 :js
 :expect false
