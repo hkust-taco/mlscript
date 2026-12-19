@@ -148,13 +148,13 @@ type Binding = WhenInhabited[InfType] | Getter
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 
 /** The receiver parameters left free by the member schemes of a class.
-  * Written parameters have both input and output bounds. An inferred
-  * immutable field supplies only a read bound. */
+  * Written parameters and anonymous captures have both input and output
+  * bounds. An inferred immutable field supplies only a read bound. */
 private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
-  val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard]
+  val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard],
+  val members: HashMap[TermSymbol, MemberType]
 ):
-  val members = HashMap.empty[TermSymbol, MemberType]
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
   val explicit = parameters.toSet
@@ -239,7 +239,7 @@ class InfCtx(
     constructors.get(sym).orElse(parent.flatMap(_.constructor(sym)))
   private[logicsub] lazy val receivers = HashMap.empty[BaseTypeSymbol, Receiver]
   private[logicsub] def receiver(sym: BaseTypeSymbol): Opt[Receiver] =
-    receivers.get(sym).orElse(parent.flatMap(_.receiver(sym)))
+    receivers.get(sym).orElse(parent.fold(prim.anonymous.get(sym))(_.receiver(sym)))
 
   /** Guards a typing obligation at the point where evaluation requires it.
     * Recursive solver propagation carries that guard in the clause itself. */
@@ -308,6 +308,10 @@ class InfCtx(
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   private[logicsub] lazy val inheritance = new InheritanceCheck(this)
   private val tags = HashMap.empty[TypeSymbol, NominalTag]
+  // An anonymous class has no enclosing declaration at which to publish
+  // its members. Its tag and closed member schemes follow the instance
+  // across lexical scopes, for the lifetime of this checking run.
+  private[logicsub] val anonymous = HashMap.empty[BaseTypeSymbol, Receiver]
   val builtins = ctx.builtins
   /** An interned tag shares the resolved parent chain across occurrences. */
   def classTag(sym: TypeSymbol): NominalTag = tags.getOrElseUpdate(sym, new NominalTag(sym, this))

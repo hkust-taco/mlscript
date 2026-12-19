@@ -69,7 +69,9 @@ final case class LiteralTag(sym: LitSymbol, parent: Opt[NominalTag]) extends Cls
 /** A declaration's runtime tag. Parent identity comes from the resolved class
   * header. The source application supplies its type arguments. */
 final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
-  def nme = sym.nme
+  private[logicsub] def anonymous = sym.asClsOrMod.flatMap(prim.anonymous.get)
+  private[logicsub] lazy val parentArity = parent.flatMap(_.definition).fold(0)(_.tparams.length)
+  def nme = if anonymous.isDefined then s"new ${parent.fold("Object")(_.nme)}" else sym.nme
   private[logicsub] lazy val definition = sym.defn.collect { case cls: ClassLikeDef => cls }
   private lazy val header = sym match
     case cls: BaseTypeSymbol => cls.irClassHeader.map(_.parent).getOrElse:
@@ -105,6 +107,9 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
     val params = base.definition.toList.flatMap(_.tparams)
     if params.isEmpty then Nil
     else if expansionError.isDefined then params.map(_ => prim.recovery)
+    // An anonymous subclass carries the actual parent application, including
+    // inferred arguments and arguments that refer to outer type parameters.
+    else if anonymous.isDefined then args.take(params.length).padTo(params.length, Wildcard.empty)
     else
       val slots = definition.toList.flatMap(_.tparams)
       // Omitted arguments have unrestricted bounds. Synthetic function slots

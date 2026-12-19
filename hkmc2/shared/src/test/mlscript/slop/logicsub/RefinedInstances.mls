@@ -1,0 +1,313 @@
+:.
+
+:js
+class Base {
+  fun id(x) = x
+}
+//│ Signature of id: ['x] -> ('x) -> 'x
+
+:js
+:expect [1, 2, "a"]
+let first = new Base { val value = 1 }
+let second = (new Base with { fun read() = 2 })
+[first.value, second.read(), new Base {}.id('a)]
+//│ = [1, 2, "a"]
+//│ first = $anon { value: 1 }
+//│ second = $anon
+//│ Signature of read: () -> 2
+//│ Type: [1, 2, "a"]
+
+:js
+:expect [[1, "b", true], [1, "b", 2]]
+class Pair(val a)(val b)
+let pair = new Pair(1)('b) {
+  val copy = this.b
+  fun values(x) = [this.a, copy, x]
+}
+[pair.values(true), pair.values(2)]
+//│ = [[1, "b", true], [1, "b", 2]]
+//│ pair = $anon { a: 1, b: "b", copy: "b" }
+//│ Signature of values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app
+//│ Where:
+//│   'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│   'this1 <: ⊥ ∨
+//│       'this1 <: Pair & {a: 'a}
+//│       ⊤ <: 'reach1
+//│       'a <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach1 <: ⊥ ∨
+//│       'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ⊤ <: 'reach3
+//│       'this1 <: Pair & {b: 'b}
+//│   ⊤ <: 'reach2
+//│ Type: [[1, "b", true], [1, "b", 2]]
+
+:e
+pair.values(true) as [Int, Int, Bool]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type [Int, Int, Bool]
+//│ ║  l.+1: 	pair.values(true) as [Int, Int, Bool]
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  [Int, Int, Bool]
+//│ ╟── because: cannot constrain  ['a, 'b, 'x]  <:  [Int, Int, Bool]
+//│ ╟── because: cannot constrain  'a  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'b  <:  ⊥
+//│ ╟── because: cannot constrain  "b"  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  true  <:  ⊥
+//│ ╟── because: cannot constrain  'b  <:  Int
+//│ ╙── because: cannot constrain  "b"  <:  Int
+//│ Type: [Int, Int, Bool]
+
+// Captures belong to the returned instance. The method's own argument
+// can vary between calls on the very same instance.
+:js
+:expect [[1, true], ["s", 2], 1]
+fun make(x) = new Base {
+  val item = x
+  fun read() = item
+  fun add(y) = [x, y]
+}
+let one = make(1)
+[one.add(true), make('s).add(2), one.read()]
+//│ = [[1, true], ["s", 2], 1]
+//│ one = $anon { item: 1 }
+//│ Signature of read: () -> 'x
+//│ Signature of add: ['y] -> ('y) -> ['x, 'y]
+//│ Signature of make: ['x] -> ('x) -> new Base & {item: 'x}
+//│ Type: [[1, true], ["s", 2], 1]
+
+:e
+make('s).read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	make('s).read() as Int
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+:e
+make('s).item as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	make('s).item as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+fun earlier(x) = new Base {
+  fun invoke() = later(x)
+}
+fun later(x) = x
+[earlier(1).invoke() as Int, earlier('s).invoke() as Str]
+//│ Signature of later: ['x] -> ('x) -> 'x
+//│ Signature of invoke: () -> 'x
+//│ Signature of earlier: ['x] -> ('x) -> new Base
+//│ Type: [Int, Str]
+
+class Generic[A](val value: A)
+new Generic[Int](1) { fun read() = this.value }.read() as Int
+//│ Signature of read: ['app] -> () -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│ Type: Int
+
+:e
+new Generic[Int]('bad) {}
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	new Generic[Int]('bad) {}
+//│ ║        	                 ^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: new Generic[Int]
+
+:e
+new Generic(1) {}.value as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Generic(1) {}.value as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+fun tick: () ->{Str} Int
+
+:e
+fun pure: () -> Base
+fun pure() = new Base { val effect = tick() }
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type () -> Base
+//│ ║  l.+2: 	fun pure() = new Base { val effect = tick() }
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+fun selfTest(x) = new Base {
+  fun self() = this
+  fun value() = x
+}
+selfTest(1).self().value() as Int
+//│ Signature of self: () -> 'this1
+//│ Signature of value: () -> 'x
+//│ Signature of selfTest: ['x, 'this1] -> ('x) -> new Base
+//│ Where:
+//│   new Base <: 'this1
+//│ Type: Int
+
+:e
+selfTest('bad).self().value() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	selfTest('bad).self().value() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'this1  <:  ⊥
+//│ ╟── because: cannot constrain  new Base  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Abstract members receive a concrete implementation on this instance.
+:js
+:expect "done"
+abstract class Abstract {
+  fun value(): Str
+}
+new Abstract { fun value() = 'done }.value()
+//│ = "done"
+//│ Signature of value: () -> "done"
+//│ Type: "done"
+
+:e
+new Abstract { fun value() = 1 } as Abstract
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+1: 	new Abstract { fun value() = 1 } as Abstract
+//│ ╙──      	                             ^
+//│ Signature of value: () -> 1
+//│ Type: Abstract
+
+:js
+:expect [1, true]
+class Parent(val a: Int) {
+  open fun value(): [Int, Bool] = [a, false]
+}
+new Parent(1) { override fun value() = [this.a, true] }.value()
+//│ = [1, true]
+//│ Signature of value: () -> [Int, Bool]
+//│ Signature of value: ['app] -> () -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨
+//│       [Int, true] <: 'app
+//│       'this1 <: Parent
+//│ Type: [Int, true]
+
+:js
+:expect 0
+fun counted(x) = new Base {
+  fun left(y) = if y is true then right(false) else x
+  fun right(y) = if y is true then left(false) else x
+}
+counted(0).left(true)
+//│ = 0
+//│ Signature of left: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res
+//│ Where:
+//│   'y <: true ∨ 'x <: 'res
+//│   'y >:< true =>
+//│       'eff1 <: 'eff
+//│       'res1 <: 'res
+//│       false <: 'y1
+//│   'y1 <: true ∨ 'x <: 'res1
+//│   'y1 >:< true =>
+//│       'eff <: 'eff1
+//│       'res <: 'res1
+//│       false <: 'y
+//│ Signature of right: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res
+//│ Where:
+//│   'y <: true ∨ 'x <: 'res
+//│   'y >:< true =>
+//│       'eff1 <: 'eff
+//│       'res1 <: 'res
+//│       false <: 'y1
+//│   'y1 <: true ∨ 'x <: 'res1
+//│   'y1 >:< true =>
+//│       'eff <: 'eff1
+//│       'res <: 'res1
+//│       false <: 'y
+//│ Signature of counted: ['x] -> ('x) -> new Base
+//│ Type: 0
+
+:e
+counted('s).right(false) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	counted('s).right(false) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+fun capture[A](x: A) = new Generic[A](x) {
+  fun pair(y: A) = [this.value, y]
+}
+capture(1).pair(2)
+//│ Signature of pair: ['app, 'A] -> (A1) -> 'app
+//│ Where:
+//│   'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
+//│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
+//│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A]
+//│ Where:
+//│   new Generic[A] <: 'this1
+//│ Type: [2 | 1, 2 | 1]
+
+:e
+capture(1).pair(1) as [Str, Str]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type [Str, Str]
+//│ ║  l.+1: 	capture(1).pair(1) as [Str, Str]
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  [Str, Str]
+//│ ╟── because: cannot constrain  ['A, 'A1]  <:  [Str, Str]
+//│ ╟── because: cannot constrain  'A  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'A1  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: [Str, Str]
+
+// Construction runs the initializer. The getter runs on selection.
+fun laterEffect: () ->{Bool} Str
+fun effects() = new Base {
+  val eager = tick()
+  fun delayed = laterEffect()
+}
+fun force() = effects().delayed
+//│ Signature of delayed: Str
+//│ Signature of effects: () ->{Str} new Base & {eager: Int}
+//│ Signature of force: () ->{Str | Bool} Str
+
+:e
+fun check() = new Pair(1) { val extra = 42 }
+//│ ╔══[COMPILATION ERROR] Extending a partially applied class is not supported
+//│ ║  l.+1: 	fun check() = new Pair(1) { val extra = 42 }
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of check: () -> ‹error›
+
+:js
+:expect 3
+new Object() { val v = 3 }.v
+//│ = 3
+//│ Type: 3
+
+:js
+:expect 2
+open object O {
+  fun one() = 1
+}
+new O { fun two() = 2 }.two()
+//│ = 2
+//│ Signature of one: () -> 1
+//│ Signature of two: () -> 2
+//│ Type: 2
+
+:js
+:expect 4
+(new with { fun four() = 4 }).four()
+//│ = 4
+//│ Signature of four: () -> 4
+//│ Type: 4

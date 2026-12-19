@@ -89,9 +89,10 @@ private[logicsub] object DefinitionGroups:
           case sel: NewSel =>
             sel.resolvedTargets.foreach(use)
             visit(sel.prefix)
-          case New(cls, args, _) =>
+          case New(cls, args, refinement) =>
             cls.classHead.resolvedSym.flatMap(_.asClsOrMod).foreach(use)
             args.foreach(visit)
+            refinement.foreach((_, body) => visit(body.blk))
           case td: TermDefinition => td.body.foreach(visit)
           case cls: ClassLikeDef =>
             cls.ext.foreach(visit)

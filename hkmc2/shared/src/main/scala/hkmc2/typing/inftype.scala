@@ -268,10 +268,13 @@ sealed abstract class Type extends InfType with TypeArg:
             out ++= showArrow(args, ret.show, eff)
         case TupleType(fields) =>
           fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
-        case ClassLikeType(sym = name, args = args, refinement = fields) =>
+        case ClassLikeType(sym = name, args = slots, refinement = fields) =>
           // A refinement prints as an intersection, including under negation.
           group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):
             out ++= name.nme
+            val args = name match
+              case tag: NominalTag if tag.anonymous.isDefined => slots.take(tag.parentArity)
+              case _ => slots
             val unknown = Wildcard.empty
             val visibleCount = args.lastIndexWhere(_ != unknown) + 1
             if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
