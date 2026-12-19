@@ -1489,6 +1489,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         ctx.evaluation.fresh:
           val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
           completed.foreach((cls, _) => cls.linkMembers())
+          if recursive && completed.nonEmpty then
+            val calls = completed.iterator.flatMap(_._1.recursiveInputs).toSet
+            completed.foreach((cls, _) => cls.linkInputs(calls))
           if strict || classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
           inferred.foreach((fn, ty) => fn.publish(ty, outer))
           completed.foreach((cls, fn) => cls.publish(fn))
@@ -1595,16 +1598,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private val recursiveEffect = freshVar(TempSymbol(S(body), N, "eff"), "")(using shared)
     private val sharedInputs = if shared.lvl === local.lvl then inputs else
       inputs.map((label, v) => label -> sharedInput(v, shared))
-    // A recursive construction checks its arguments against the shared
-    // domain, but its result describes this call's fields. Equating the
-    // two makes a fresh instance inherit the calling receiver's input.
+    // A recursive call can supply a constant unrelated to the current
+    // instance. Keep its arguments out of the receiver's lower bounds.
+    val recursiveInputs = inputs.map((_, v) => freshVar(v.sym, "")(using shared))
     private val provisional =
       val slots = inputs.map((label, v) => label -> freshVar(v.sym, ""))
       val aliases = inputs.lazyZip(slots).map((input, slot) => input._2 -> slot._2).toMap
       val domain = types.map:
         case v: InfVar => aliases.getOrElse(v, v)
         case other => other
-      val bounds = slots.lazyZip(sharedInputs).map((slot, param) => SubOr(slot._2, param._2, N))
+      val bounds = slots.lazyZip(recursiveInputs).map((slot, param) => SubOr(slot._2, param, N))
       val fn = PolyFunType(domain, instance.copy(refinement = slots), recursiveEffect, params)
       PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
     private val receiver = new Receiver(explicit, inputs, sharedInputs, cls.tparams.map(p => freshWildcard(p.sym)(using shared)))
@@ -1627,6 +1630,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           else WhenInhabited.always(value)
         })
       case _ => ()
+
+    /** Check recursive constructions against a fresh copy of the domain
+      * inferred from the body. All constructors in this component share
+      * the recursive call sites, including links to a constructor whose
+      * input requirements have yet to be installed. */
+    def linkInputs(calls: Set[InfVar]): Unit =
+      if inputs.nonEmpty then
+        val variables = quantify(Top, Nil, receiver.roots, calls ++ receiver.explicit)
+        val (_, names) = openScheme(PolyType(variables, N, Nil, Top), N)
+        receiver.roots.lazyZip(recursiveInputs).foreach: (param, supplied) =>
+          constrain(supplied, names(param.sym))
 
     /** Relate every selected member to the type used by its cousins.
       * Open the nested method in a fresh scope and transfer its bounds

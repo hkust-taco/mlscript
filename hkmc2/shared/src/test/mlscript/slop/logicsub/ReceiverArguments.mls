@@ -1,0 +1,70 @@
+:.
+
+class Again(val x) {
+  fun fresh() = new Again(1)
+}
+[new Again('ok).x as Str, new Again('ok).fresh().x as Int]
+//│ Signature of fresh: () ->{'eff} Again & {x: 1}
+//│ Where:
+//│   1 <: 'x
+//│ Type: [Str, Int]
+
+:e
+new Again('ok).fresh().x as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Again('ok).fresh().x as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "ok"  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+// A recursive construction must satisfy the constraint learned in the body.
+class Bounded(val x) {
+  fun replace(y) = new Bounded(y)
+  val checked: Int = x
+}
+new Bounded(1).replace(2).x as Int
+//│ Signature of replace: ['y] -> ('y) ->{'eff} Bounded & {x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│ Type: Int
+
+:e
+new Bounded(1).replace('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Bounded(1).replace('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  'y
+//│ ╟── because: cannot constrain  "bad"  <:  'x1
+//│ ╟── because: cannot constrain  "bad"  <:  'x2
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: 'app
+//│ Where:
+//│   Bounded & {x: 'y} <: 'app
+//│   "bad" <: 'y
+//│   'y <: 'x1
+//│   "bad" <: 'x1
+//│   'x1 <: 'x2
+//│   "bad" <: 'x2
+//│   'x2 <: Int
+
+:e
+class Bad(val x) {
+  fun wrong() = new Bad('bad)
+  val checked: Int = x
+}
+//│ Signature of wrong: () ->{'eff} Bad & {x: "bad"}
+//│ Where:
+//│   "bad" <: 'x
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+2: 	  fun wrong() = new Bad('bad)
+//│ ║        	                ^^^^^^^^^^^^^
+//│ ║  l.+3: 	  val checked: Int = x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  'x1
+//│ ╟── because: cannot constrain  "bad"  <:  'x1
+//│ ╙── because: cannot constrain  "bad"  <:  Int
