@@ -156,7 +156,46 @@ private[logicsub] final class Receiver(
 ):
   val members = HashMap.empty[TermSymbol, MemberType]
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
-  val guarantees = HashMap.empty[Tree.Ident, Type]
+  private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
+  private val checked = scala.collection.mutable.HashSet.empty[SubOr]
+
+  /** Collect the unconditional requirements a constructor enforces on each
+    * input. Only bounds expressible with the written parameters survive
+    * widening to the nominal class. */
+  def recordGuarantees()(using ctx: InfCtx): Unit =
+    val explicit = parameters.toSet
+    def expressible(t: Type): Bool =
+      object Check extends TypeTraverser:
+        var valid = true
+        override protected def invariant(pol: Bool, ty: Type): Unit = apply(pol)(ty)
+        override def apply(pol: Bool)(ty: Type): Unit = if valid then ty.toBasic match
+          case v: InfVar => valid = explicit(v)
+          case _ => super.apply(pol)(ty)
+      Check.apply(true)(t)
+      Check.valid
+    inputs.foreach: (label, v) =>
+      val uppers = ctx.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator).collect:
+        case c @ SubOr(_, upper, N) if upper.lvl === 0 || expressible(upper) =>
+          checked += c
+          upper
+      guarantees(label) = uppers.foldLeft[Type](Top)(_ & _)
+
+  /** Construction has already checked these bounds. Replaying an input
+    * requirement such as x <: A on a read through C[out Int] would require
+    * x <: Nothing, even though the receiver guarantees x <: Int. */
+  def established(c: SubOr): Bool = checked(c)
+
+  def guarantee(label: Tree.Ident, args: Ls[TypeArg]): Opt[Type] =
+    guarantees.get(label).map: bound =>
+      if bound.lvl === 0 then bound else
+        // Tag tests can erase all of a class's arguments.
+        val actual = args.padTo(parameters.length, Wildcard.empty)
+        require(actual.lengthCompare(parameters) === 0)
+        val bindings = parameters.lazyZip(actual).toMap
+        object Read extends VariableMap(polarized = true):
+          protected def variable(v: InfVar, pol: Bool): Type =
+            if pol then bindings(v).posPart else bindings(v).negPart
+        Read.apply(true)(bound)
 
 /** The provisional type available while inferring a recursive component.
   * Only a binding read by one of the bodies needs to tie its inferred

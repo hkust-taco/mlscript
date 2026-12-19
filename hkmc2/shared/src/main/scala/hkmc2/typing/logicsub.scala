@@ -389,26 +389,32 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     .toMap
     val map = enclosing ++ fresh.iterator.map((v, copy) => v.sym -> copy)
     val rename = SchemeRenaming(map, level + 1, positive)
-    copyBounds(p.tvs, fresh, rename, N)
+    copyBounds(p.tvs, fresh, rename, N, N)
     PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body, true)) -> fresh
 
   /** Copies live scheme bounds onto fresh variables, preserving their order.
     * An open instance registers its guarded bounds in the caller's scope.
     * A frozen scheme keeps private entries until a caller opens it. */
-  private def copyBounds(tvs: Ls[InfVar], fresh: InfVar => InfVar, rename: SchemeRenaming, active: Opt[ConstraintScope])
+  private def copyBounds(tvs: Ls[InfVar], fresh: InfVar => InfVar, rename: SchemeRenaming,
+      active: Opt[ConstraintScope], receiver: Opt[Receiver])
       (using ctx: InfCtx, cc: CCtx): Unit =
     tvs.foreach: v =>
       ctx.varSt.get(v.sym).foreach: st =>
         val ns = new InfVarState
         ctx.varSt += fresh(v).sym -> ns
-        st.upperBounds.reverseIterator.foreach: c =>
+        st.upperBounds.reverseIterator.filterNot(c => receiver.exists(_.established(c))).foreach: c =>
           val bound = rename(c)
           active match
             case S(scope) => scope.store(bound, ns.upperBounds)
             case N => ns.upperBounds.prepend(bound)
         ns.lowerBounds = st.lowerBounds.map(rename(true))
 
-  private def openScheme(x: PolyType, captures: Map[InfVarSymbol, TypeArg])(using ctx: InfCtx, cctx: CCtx) =
+  private def openScheme(x: PolyType, projection: Opt[(Receiver, Ls[Wildcard])])(using ctx: InfCtx, cctx: CCtx) =
+    val captures = projection match
+      case S((info, args)) =>
+        require(info.parameters.lengthCompare(args) === 0)
+        info.parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
+      case N => Map.empty[InfVarSymbol, TypeArg]
     val PolyType(tvs, outer, xbds, body) = x
     val map = tvs.iterator.map(v =>
       val nv = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
@@ -421,12 +427,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // lets a complement of the rigid variable enter an inferred lower bound.
     val bindings = outer.fold[Map[InfVarSymbol, Type]](map)(v => map.updated(v.sym, ctx.outRegAcc))
     val rename = SchemeRenaming(captures ++ bindings, ctx.lvl + 1, positive = true)
-    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
+    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope), projection.map(_._1))
     // TODO bound scheme
     xbds.foreach(k => ctx.demand(rename(k)))
     (rename.body(body, true), map)
 
-  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, Map.empty)._1
+  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, N)._1
 
   private def skolemize(x: PolyType, outerBinding: Opt[(InfVarSymbol, InfVar)], names: Ls[VarSymbol])(using ctx: InfCtx, cctx: CCtx) =
     val PolyType(tvs, outer, xbds, body) = x
@@ -440,7 +446,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if names.length === tvs.length then names.lazyZip(tvs).foreach((name, v) => ctx += name -> map(v.sym))
       else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil, N)
     val rename = SchemeRenaming(map, ctx.lvl + 1, positive = true)
-    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
+    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope), N)
     // xbds.foreach(k => ctx.constrain(rename(k)))
     rename.body(body, true)
 
@@ -688,7 +694,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ => ()
     val (opened, fresh) = lhs.value match
       case p: PolyType =>
-        val (body, renaming) = openScheme(p, Map.empty)
+        val (body, renaming) = openScheme(p, N)
         val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
           st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
         (body, if free then p.tvs.iterator.map(v => renaming(v.sym)).toSet else Set.empty[InfVar])
@@ -884,9 +890,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
             case N =>
               val member = info.members(field.member)
-              require(info.parameters.lengthCompare(args) == 0)
-              val captures = info.parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
-              val (value, names) = openScheme(member.scheme, captures)
+              val (value, names) = openScheme(member.scheme, S(info -> args))
               val inputs = info.inputs.map((label, v) => label -> names(v.sym))
               def read(): InfType =
                 if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
@@ -990,7 +994,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case N =>
         argsList.foreach(arg => evaluate(arg.term))
         return error(msg"Constructor type unavailable for ${clsDfn.sym.nme}." -> cls.toLoc :: Nil, N)
-    val (body, names) = openScheme(scheme, Map.empty)
+    val (body, names) = openScheme(scheme, N)
     // A parent can specify the class arguments independently of the
     // value arguments, including a parameter used only in the effect.
     // Generalization puts the explicit binders before any inferred ones.
@@ -1561,7 +1565,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val fn = PolyFunType(domain, instance.copy(refinement = slots), recursiveEffect, params)
       PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
     private val receiver = new Receiver(explicit, inputs, sharedInputs, cls.tparams.map(p => freshWildcard(p.sym)(using shared)))
-    inputs.foreach((label, _) => receiver.guarantees(label) = Top)
     enclosing.receivers(symbol) = receiver
     enclosing.constructors(symbol) = provisional
     local += symbol -> instance
@@ -1638,10 +1641,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // Include the input roots even when the member type mentions only the
       // other endpoint, and reopen them with the receiver's refinements.
       val roots = inputs.map(_._2)
-      inputs.foreach: (label, v) =>
-        val guaranteed = local.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator).collect:
-          case SubOr(_, upper, N) if upper.lvl === 0 => upper
-        receiver.guarantees(label) = guaranteed.foldLeft[Type](Top)(_ & _)
+      receiver.recordGuarantees()
       body.stats.foreach:
         case td: TermDefinition =>
           local.get(td.sym).foreach: binding =>

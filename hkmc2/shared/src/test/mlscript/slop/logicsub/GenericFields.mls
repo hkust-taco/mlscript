@@ -1,0 +1,41 @@
+:.
+
+class Bounded[A](val x) {
+  val check: A = x
+  fun get() = x
+}
+fun bound(b: Bounded[Int]) = b.get() as Int
+//│ Signature of get: () -> 'x
+//│ Where:
+//│   'x <: A
+//│ Signature of bound: (Bounded[Int]) -> Int
+
+fun read(b: Bounded[out Int]) = b.x as Int
+//│ Signature of read: (Bounded[out Int]) -> Int
+
+:e
+fun bad(b: Bounded[Str]) = b.get() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	fun bad(b: Bounded[Str]) = b.get() as Int
+//│ ║        	                           ^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of bad: (Bounded[Str]) -> Int
+
+fun viaMethod(b: Bounded[out Int]) = b.get() as Int
+//│ Signature of viaMethod: (Bounded[out Int]) -> Int
+
+:e
+fun cannotRead(b: Bounded[in Int]) = b.x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	fun cannotRead(b: Bounded[in Int]) = b.x as Int
+//│ ║        	                                     ^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Signature of cannotRead: (Bounded[in Int]) -> Int
+
+class Pair[A](val x) {
+  val check: [A, Bool] = x
+}
+fun pair(p: Pair[Str]) = p.x as [Str, Bool]
+//│ Signature of pair: (Pair[Str]) -> [Str, Bool]
