@@ -1,0 +1,233 @@
+NOTE: This document was written by Codex Astra and has not been deeply reviewed;
+it is not meant to be official documentation and
+is in fact likely to contain parts that are unintelligible to readers who lack sufficient context.
+
+
+# Compilation profiles and fingerprinted options
+
+This design lets a JavaScript application and a Wasm application import the
+same `Counter.mls` without either build overwriting the other's output. It
+also lets two JavaScript applications use that library with different
+effect handler instrumentation or optimization presets.
+
+**Within one program, every chain of source imports leading to a given file
+must reach the same compilation unit and runtime module instance.** The compiler
+needs one set of symbols for the file. The running program needs one set of
+classes, one copy of mutable module state and one execution of the initializer.
+
+Today [`CompilerCtx`](../hkmc2/shared/src/main/scala/hkmc2/CompilerCtx.scala)
+fixes a root configuration for the entire session and caches units by source
+path. [Source imports](../hkmc2/shared/src/main/scala/hkmc2/semantics/Importer.scala)
+check the backend after requesting the imported unit. Under this proposal,
+the root selects a **compilation profile** before requesting any of its
+dependencies. Every source import passes that same profile on to its own
+dependencies. Different roots in the same session can share a profile.
+
+
+## What goes in a profile?
+
+The fingerprinted options are the small set of choices that can require
+distinct builds of unchanged source in the same session. Some enforce a
+common calling convention. Others let a root request a particular build of
+its libraries even when the alternatives could safely link together.
+
+| Fingerprinted option | Rule for source imports |
+| --- | --- |
+| Binary compatibility version | Check that the file's language supports the requested binary interface. |
+| Backend | Inherit JS or Wasm. An explicit target constrains the file to that backend. |
+| Instrumentation | Inherit the root's choice of ordinary compilation, effect handlers for all definitions, or handlers with stack safety. |
+| First-class function representation (`funcToCls`) | Use the same representation throughout the program. |
+| Optimization preset | Start each file with the root's preset. The file may override it locally. |
+
+### Language versions
+
+Each file's `#lang` determines how to interpret its source. During the 0.x
+series a patch release can play the role of a minor
+release. For example, [0.3.2 changes underscore and application syntax](../hkmc2/shared/src/main/scala/hkmc2/Config.scala)
+relative to 0.3.1. A 0.3.2 importer must preserve the meaning of a library
+written for 0.3.1. Keep the exact version for elaboration and validation,
+including the distinction between a numbered patch and `x`. Initially use
+major and minor for binary compatibility. Give a release a distinct
+compatibility version if it changes the binary interface.
+
+### Calls across files
+
+Consider a library function that computes `f() + 1`. If the callback `f`
+suspends, the library function must resume at the addition. It needs
+instrumentation even if the library never defines a handler. Stack safety
+likewise requires checks in the intervening frames.
+The [function-to-class transformation](../hkmc2/shared/src/main/scala/hkmc2/codegen/FirstClassFunctionTransformer.scala)
+also changes how a library invokes a callback, from a direct call to a call
+through a member of the function object.
+
+The stack limit can stay outside the profile if the entry point supplies it
+at runtime. [Handler lowering](../hkmc2/shared/src/main/scala/hkmc2/codegen/HandlerLowering.scala)
+currently embeds the limit in calls to `runStackSafe`. If a root supplies a
+limit that changes generated dependency code, include it in the fingerprint
+for as long as that code embeds it.
+
+### Local choices
+
+Keep individual optimization settings, `noFreeze`, `checkCasts`,
+`sanityChecks` and language checking options local to each file. Tracing
+and compiler dumps stay outside the profile too. Distinguish these from
+instrumentation that emits runtime debugging information.
+
+Linking and [cross-unit inlining](cross-unit-inlining.md) have different
+requirements. A library can return mutable objects to a caller that normally
+freezes new objects. Moving the allocation into the caller would change its
+meaning, so keep the inliner's `noFreeze` check.
+
+
+## Selecting a build
+
+1. Compute a file's **standalone profile** from the session defaults and its
+   own top-level directives. A file compiled on its own defaults to JS when
+   no target is specified. Retain which options the file explicitly sets.
+   An omitted target and an explicit `#config(target: JS)` have different
+   meanings when a Wasm program imports the file.
+2. For a normal compilation request, use the root's standalone profile for
+   the entire source graph. Resolve each import relative to the importing
+   source, then request the resolved source under that profile. Aliases,
+   selected imports and namespace imports all use the same artifact.
+3. Check explicit constraints before using the dependency. A Wasm request
+   for a JS-only file, or an explicit opt-out from required handler
+   instrumentation, should produce a diagnostic at the import pointing to
+   the conflicting directive. Report conflicts even for unused imports.
+   Never silently fall back to another build.
+4. Derive the file's effective configuration from the session defaults,
+   the profile and the file's own directives. Use it consistently from
+   elaboration through emission. Pass the original profile unchanged to
+   dependencies. In particular, preserve the identity of the optimization
+   preset separately from the individual settings it initializes.
+
+### A diamond with different optimization settings
+
+Suppose `Main` uses the fast optimization preset (`Opt1`), `A` explicitly
+disables optimization (`Opt0`), and the other files specify no preset.
+
+```text
+         Main (Opt1)
+         /         \
+    A (Opt0)        B
+         \         /
+           Counter
+```
+
+Compiling `Main` gives `A` its requested `Opt0` and gives both `B` and
+`Counter` the root's `Opt1`. If `A` passed its local preset down, the two
+branches could load separate counters. The existing [Wasm diamond](../hkmc2/shared/src/test/mlscript-compile/wasm/modules/diamond/Main.mls)
+shows why sharing matters. Both branches increment one counter and must
+recognize `Counter.Cell` instances created by the other branch.
+
+Compiling `A` on its own gives both `A` and `Counter` the `Opt0` preset.
+Although `A` uses the same local settings in both builds, it imports a
+different `Counter` and may inline different code from it. This is why the
+cache key includes the inherited profile even for files that override the
+preset. A threshold such as `#config(inlining: 5)` only tunes the file that
+specifies it.
+
+
+## Output paths and loading
+
+Reserve the usual output beside each source for its standalone profile.
+Any request with that profile uses the same path, even if the first request
+comes through an import. Put other variants in one tree per profile, shared
+by all roots using it. Suppose `lib/Counter.mls` defaults to JS and `Opt1`.
+The following paths show the two builds of `A` and the variants of
+`Counter` they use, alongside builds for JS with handlers and for Wasm.
+
+```text
+A.mls
+A.mjs
+lib/Counter.mls
+lib/Counter.mjs
+.mls-build/
+  0.3_js_opt0/lib/Counter.mjs
+  0.3_js_opt1/A.mjs
+  0.3_js_handlers_opt1/lib/Counter.mjs
+  0.3_wasm_opt1/lib/Counter.mjs
+  0.3_wasm_opt1/lib/Counter.wat
+```
+
+The standalone `A.mjs` imports `./.mls-build/0.3_js_opt0/lib/Counter.mjs`.
+In the diamond, `.mls-build/0.3_js_opt1/A.mjs` imports `../../lib/Counter.mjs`.
+The Wasm loader also uses the `.mjs` extension, so separating only the WAT
+files would let a Wasm build overwrite the JS implementation.
+
+Let the [module resolver](../hkmc2/shared/src/main/scala/hkmc2/ModuleResolver.scala)
+choose deployment paths, including for relocated or read-only sources.
+The layout above illustrates the default. Encode the complete profile
+deterministically in the directory name, using a readable prefix and a
+stable digest if necessary. Check for collisions, including sources with
+the same relative path in different packages and reserved runtime outputs.
+
+Give each variant one canonical module URL. Record the chosen path on the
+compilation unit so ordinary imports, private imports introduced by inlining,
+Wasm loaders and output writers all agree. Compute emitted relative URLs
+from the deployed module's directory. Cross-file quotations also need this
+mapping when they resolve a reference relative to `import.meta.url`.
+
+Make a JS request emit its required source dependencies, as
+[Wasm compilation](wasm-modules.md) already does. Include namespace imports
+even when they introduce only a dynamic binding. A cache hit must restore
+missing outputs. A failed build must leave other profiles' outputs intact.
+Explicit `.mjs` and `.js` imports continue to name host modules. They do
+not request a variant of a similarly named MLscript source.
+
+
+## Compiler support files
+
+All units linked together must agree on the identity of Prelude and runtime
+symbols. In particular, an inlined body must refer to the same builtins as
+its caller. Keep compiler-supplied dependencies separate from ordinary
+source imports when selecting their builds.
+
+* Build [`RuntimeWasm.mls`](../hkmc2/shared/src/test/mlscript-compile/RuntimeWasm.mls)
+  once with its own JS configuration. Every generated Wasm loader imports
+  that same default `RuntimeWasm.mjs`. Application authors need no explicit
+  import. The loader passes the runtime and module paths, entry points,
+  dependencies and export descriptors as data. None of the proposed profile
+  options requires a different JS host library.
+* [`WatBuilder`](../hkmc2/shared/src/main/scala/hkmc2/codegen/wasm/text/WatBuilder.scala)
+  generates the system module `RuntimeWasm.wat`. It provides intrinsics, the Unit
+  singleton and the exception tag. The JS host caches its initialization
+  promise by canonical WAT URL. Keep one URL for the shared system module
+  while its interface and implementation agree across profiles. A future
+  incompatible system module can have its own URL without requiring a new
+  build of the JS host.
+
+
+## Cache ownership and validation
+
+Within a session, key each ordinary artifact by **(normalized source path,
+compilation profile)**. A session can keep one `CompilerCtx` per distinct
+profile and retain the existing per-path caches, locks and cycle detection
+inside each context. Share those contexts by profile value across roots.
+Keep the session's filesystem, resolver, compiler paths and defaults fixed.
+
+Initially give each variant its own elaboration state and optimized IR.
+Syntax trees retain symbols, and the inliner reads the latest definitions
+published on those symbols. [Resolution](../hkmc2/shared/src/main/scala/hkmc2/semantics/NewResolver.scala)
+also currently consults the backend when approximating built-in operator
+results. Removing that dependency is separate work.
+
+The profile selects which artifacts can coexist. Freshness checks decide
+whether a cached artifact remains valid. Preserve checks for the source,
+Prelude identity, transitive dependencies, import resolution decisions and
+deployed paths. Editing a local inlining threshold should invalidate the
+affected builds and their importers without creating a new profile directory.
+
+### Regression cases
+
+* Compile JS and Wasm roots against the same portable library in both orders.
+  Run both outputs, rebuild the library standalone and verify that all
+  callers continue to load the intended modules.
+* Exercise the diamond above with mutable state and nominal class checks.
+  Include a private reference exposed by cross-unit inlining.
+* Suspend and resume a callback across an unannotated library frame. Check
+  incompatible directives at the import and verify that an explicit JS host
+  import keeps its deployed path.
+* Exercise concurrent requests for equal and unequal profiles in the cache
+  tests. Check symbol sharing within a profile, isolation across profiles,
+  invalidation after dependency changes and restoration of deleted outputs.
