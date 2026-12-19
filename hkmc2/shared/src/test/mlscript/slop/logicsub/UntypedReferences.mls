@@ -21,31 +21,3 @@ Single.one
 //│ ║  l.+1: 	Single.one
 //│ ╙──      	^^^^^^
 //│ Type: ‹error›
-
-// The yield operator has no signature.
-:e
-@annotations.generator
-fun counted() =
-  yield 0
-  1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for operator 'yield'.
-//│ ║  l.+3: 	  yield 0
-//│ ╙──      	  ^^^^^
-//│ Signature of counted: () -> 1
-
-// FIXME: The checker types a call of a generator by the function's body, although
-// the call returns an iterator. It considers the branch taken by this call unreachable.
-:js
-:w
-:expect "other"
-@annotations.generator
-fun generated() = 1
-fun classify(x: Int) = if x is Int then "integer" else "other"
-classify(generated())
-//│ = "other"
-//│ Signature of generated: () -> 1
-//│ ╔══[WARNING] This expression is unreachable.
-//│ ║  l.+3: 	fun classify(x: Int) = if x is Int then "integer" else "other"
-//│ ╙──      	                                                       ^^^^^^^
-//│ Signature of classify: (Int) -> "integer"
-//│ Type: "integer"

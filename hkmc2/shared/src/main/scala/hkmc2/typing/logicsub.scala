@@ -1120,6 +1120,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             val value = evaluate(rhs)
             ctx.env.update(sym, value)
             goStats(stats)
+          // Only the definition of an async or generator function carries the
+          // annotation: a separate signature is another statement of the block.
+          case (td: TermDefinition) :: stats if resultWrapper(td).nonEmpty =>
+            td.resultWrapperAnnotation.foreach(unsupportedResultWrapper(td, _))
+            goStats(stats)
           case (td @ TermDefinition(k = Fun, params = ps :: Nil, body = S(body))) :: stats =>
             fundef(td, Term.Lam(ps, body)(td.writtenType.filter(_ => td.flags.hasResultAnnotation)))
             goStats(stats)
@@ -1159,6 +1164,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         stats.foreach:
           case cls: ClassDef =>
             ctx.constructors(cls.sym) = () => checkClass(cls)
+          // The signature of an async or generator function types the payload
+          // of its body. No use of the function may read it as the call's type.
+          case td: TermDefinition if resultWrapper(td).nonEmpty =>
+            ctx += td.sym -> ctx.prim.recovery
           case td @ TermDefinition(k = Fun, writtenType = S(sig), body = None) =>
             ctx += td.sym -> memberType(td, sig)
           case field: TermDefinition if isField(field) =>
@@ -1174,6 +1183,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         synthesize(res)
       case Term.IfLike(_, IfLikeForm.ReturningIf, split) => typeSplit(split.getExpandedSplit, N)
       case other => WhenInhabited.always(typeTerm(other))
+
+  /** The async or generator annotation of the function that a statement
+    * defines, or whose separate signature it declares. A call of such a
+    * function returns a promise or a generator object, whereas its body and
+    * its signature describe the payload of that object. */
+  private def resultWrapper(td: TermDefinition): Opt[Annot.Async | Annot.Generator] =
+    td.resultWrapperAnnotation.orElse(td.tsym.defn.flatMap(_.resultWrapperAnnotation))
+
+  /** Reports an async or generator function, which the checker rejects: it
+    * does not model the promise or the generator object that a call of the
+    * function returns. */
+  private def unsupportedResultWrapper(td: TermDefinition, wrapper: Annot.Async | Annot.Generator)
+      (using InfCtx): Unit =
+    val kind = wrapper match
+      case _: Annot.Async => "async"
+      case _: Annot.Generator => "generator"
+    error(msg"The logic-subtyping checker does not support $kind functions." -> td.headerLoc :: Nil, N)
+    ()
 
   /** Reports a block statement that the checker cannot type. The value that
     * it defines gets the recovery type, so that its uses raise no further
