@@ -66,9 +66,8 @@ cover both positions and nested joins.
 * [SplitCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/SplitCompiler.scala)
   passes outputs and bindings to success continuations. `LazyScrut.toLet`
   can omit construction of an unused result while generating a split.
-  This is a code generation decision. It cannot delay a call past a later
-  field test at runtime. In particular, a named pattern's `unapply` can
-  already have built its output before the caller sees `MatchSuccess`.
+  Named matches can also call a worker that returns a suspended output.
+  The public `unapply` forces that output before returning `MatchSuccess`.
 * [Instantiator](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/Instantiator.scala)
   memoizes a definition and its instantiated pattern arguments. This keeps
   recursive references finite. It does not cache a result for any runtime
@@ -77,9 +76,14 @@ cover both positions and nested joins.
   deduplicates patterns into labels and reuses a matcher function for a set
   of labels and a result mode. At runtime, a field matcher can return one result for several
   references to the same label on the same field. `MatchOnly` returns
-  success flags. `Full` also produces bindings and outputs. In full mode
-  building all field results before selecting an alternative can force
-  transformations that no selected path needs.
+  success flags. `Full` suspends bindings and outputs so computing field
+  results ahead of a choice cannot run an unchosen transformation. A
+  matcher without exported bindings returns the output thunk directly.
+  Small sets of eager Boolean results fit in one integer.
+* [FixedPointCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/FixedPointCompiler.scala)
+  consumes each winning step immediately. A simple step can return its
+  transformed value directly. A private failure marker keeps every user
+  value available as a result, including `false`, `null` and functions.
 
 Both matchers finish the inner choice before checking an enclosing guard.
 In `([x, _] | [_, x]) where x > 0` on `[0, 2]`, the first arm binds
@@ -129,7 +133,7 @@ rebuilds a `Cell` even for `Boxed(_)`. An enclosing pattern must use that
 result. Reusing the original enclosing object could restore a subclass
 of `Cell` or fields that the inner match dropped.
 
-* `SplitCompiler.preservesOriginalScrutinee` follows named definitions and
+* `PatternAnalysis.preservesOriginalScrutinee` follows named definitions and
   their arguments. When it enters a structure, its fields start with no
   assumptions about the enclosing definition's parameters. Arguments
   supplied within those fields can still establish preservation, as in
@@ -153,6 +157,16 @@ preservation flag on pattern objects or extra argument through forwarding
 calls. The cost is that even a wildcard argument can cause reconstruction
 and loss of fields.
 
+The JavaScript matcher can reuse an immutable data class instance after
+computing all the field outputs. It checks the exact prototype so that a
+subclass never replaces a reconstructed base instance. It uses `Object.is`
+for each field, which compares objects by reference and distinguishes the
+two signs of zero. This optimization applies to plain data classes with no
+additional initialization. It includes constructors of an algebraic data
+type when their base data class adds no state or initialization.
+The [rewrite tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternReuse.mls)
+check that a traversal can share entire unchanged branches.
+
 ### Possible type-level extension
 
 A future type for a pattern parameter could guarantee that every successful
@@ -164,15 +178,6 @@ current rule. Equal input and output types alone give no such guarantee.
 A transformation can return a different value of the same type. Comparing
 object identities after a match also cannot establish a guarantee about
 every successful input.
-
-The JavaScript matcher can reuse an immutable data class instance after
-computing all the field outputs. It checks the exact prototype so that a
-subclass never replaces a reconstructed base instance. It uses `Object.is`
-for each field, which compares objects by reference and distinguishes the
-two signs of zero. This optimization applies to plain data classes with no
-additional initialization. It includes constructors of an algebraic data
-type when their base data class adds no state or initialization. The [rewrite tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternReuse.mls)
-check that a traversal can share entire unchanged branches.
 
 ## Observing allocation sharing
 
@@ -215,10 +220,10 @@ are implementation-defined. Before mutation every cell must contain zero.
 
 The [evaluation tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternEffects.mls)
 use counters as instrumentation. Programs cannot rely on effects in
-transformations. The partial `Zero.apply` example exposes the compiled
-alternative bug without a counter. The `:fixme` cases distinguish premature
-evaluation by compiled field matchers from the earlier output that both
-implementations compute when a later field fails.
+transformations. The partial `Zero.apply` example detects premature
+evaluation without a counter. The `:fixme` cases cover extraction arguments
+that discard outputs. Forcing an entire extraction tuple can evaluate a
+component that no argument needs.
 
 The [tuple spread tests](../hkmc2/shared/src/test/mlscript/ups/examples/TupleSpread.mls)
 exercise another distinction. `matchComponents` gives the middle pattern
