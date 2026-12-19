@@ -45,6 +45,60 @@ more(9, 0)
 //│ ║  l.XX: 	class Key(val rank: Int)
 //│ ╙──      	              ^^^^
 
+// A literal that exceeds its budget keeps the layouts it has published and
+// adds a summary of all its operands. A selection from `spliced` finds one
+// class at each position, as in `read`.
+:js
+:expect 5
+#lang(strictResolution: true)
+private fun spliced(i: Int, j: Int) = [...pair(i), ...pair(j)]
+spliced(1, 2).0.rank + spliced(1, 2).3.rank
+//│ = 5
+
+// FIXME: Spreading that result into a call loses these positions. The
+// argument tuple receives the 64 exact layouts of `spliced` and its summary
+// through one spread. These 65 alternatives exceed the argument tuple's own
+// budget, although a single spread multiplies nothing. A summary separates
+// operands of at most two elements, so the argument tuple joins the four
+// fields of each layout, and each parameter of `ends` receives both classes.
+:fixme
+:expect 5
+#lang(strictResolution: true)
+private fun ends(first, second, third, fourth) = first.rank + fourth.rank
+ends(...spliced(1, 2))
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+2: 	private fun ends(first, second, third, fourth) = first.rank + fourth.rank
+//│ ║        	                                                 ^^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'Value'
+//│ ║  l.XX: 	class Value { fun rank = 4 }
+//│ ║        	                  ^^^^
+//│ ╟── target: value 'rank' in overloaded function and class 'Key'
+//│ ║  l.XX: 	class Key(val rank: Int)
+//│ ╙──      	              ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '5', got: 'undefined'
+
+// FIXME: A field before the spread loses the positions in the same way.
+:fixme
+:expect 5
+#lang(strictResolution: true)
+private fun tagged(i: Int, j: Int) = {
+  let xs = [0, ...spliced(i, j)]
+  xs.1.rank + xs.4.rank
+}
+tagged(1, 2)
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+4: 	  xs.1.rank + xs.4.rank
+//│ ║        	  ^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'Value'
+//│ ║  l.XX: 	class Value { fun rank = 4 }
+//│ ║        	                  ^^^^
+//│ ╟── target: value 'rank' in overloaded function and class 'Key'
+//│ ║  l.XX: 	class Key(val rank: Int)
+//│ ╙──      	              ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '5', got: 'undefined'
+
 // An operator level can pass its result through every intermediate pattern.
 // Resolving the exported definitions must finish before a call is known.
 :js
