@@ -14,7 +14,7 @@ final class PatternHelper(name: Str, val definition: Ctx ?=> Term)(using State)
     extends VarSymbol(Ident(name), mut = false):
   erasedType = N
 
-/** The keys for nested matcher calls and the cache constructors for shared
+/** The keys for nested matcher calls and the functions that suspend or cache
   * outputs. Each definition is closed and independent of the other helpers.
   */
 final class PatternHelpers(using State) extends TermSynthesizer:
@@ -26,6 +26,12 @@ final class PatternHelpers(using State) extends TermSynthesizer:
   private lazy val whole = symbol("matchPattern")
   private lazy val prefix = symbol("matchPrefix")
   def key(isPrefix: Bool): PatternHelper = if isPrefix then prefix else whole
+
+  /** Wrap an already evaluated input in a nullary function that returns it. */
+  lazy val suspendInput = PatternHelper("suspendPatternInput", {
+    val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
+    Term.erasedLambda(paramList(param(input)), thunk(input.safeRef), N)
+  })
 
   lazy val memoize = PatternHelper("memoizePattern", {
     val compute = VarSymbol(Ident("compute"), erasedType = N, mut = false)

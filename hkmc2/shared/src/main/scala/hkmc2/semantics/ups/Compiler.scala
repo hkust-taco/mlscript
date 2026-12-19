@@ -59,6 +59,11 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
   
   private def emptyMatchResult(reason: Str)(using mode: ResultMode): Term =
     if isMatchOnly then bool(false) else makeMatchFailure(str(reason))
+
+  // The matcher parameter already holds the input. Sharing the function that
+  // wraps it avoids lifting a separate copy of `() => input` at each success.
+  private def suspendInput(scrutinee: LocalVarSymbol): Term =
+    app(State.patternHelpers.suspendInput.safeRef, tup(fld(scrutinee.safeRef)), "suspend pattern input")
   
   private def nullifyEmptyBindings(bindings: Term): Term = bindings match
     case Rcd(false, Nil) => `null`
@@ -446,7 +451,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
                   .toList
                   makeBindings(spreads ::: currentBindings)
               makeConsequent(output, bindings)
-            if !rebuildNeeded then finish(thunk(scrutinee.safeRef))
+            if !rebuildNeeded then finish(suspendInput(scrutinee))
             else
               val output = delayed(rebuild(outputs.reverseIterator))
               // An alias and the match result must refer to the same rebuilt value.
@@ -595,8 +600,8 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
     case And(Nil) => (makeConsequent, _) =>
       if isMatchOnly then makeConsequent(scrutinee, rcd()) else
         val bindings = aliases.map:
-          alias => RcdField(str(alias.name), thunk(scrutinee.safeRef))
-        makeConsequent(thunk(scrutinee.safeRef), makeBindings(bindings))
+          alias => RcdField(str(alias.name), suspendInput(scrutinee))
+        makeConsequent(suspendInput(scrutinee), makeBindings(bindings))
     // The never case should always fail.
     case Or(Nil) => (_, _) => Split.Else(emptyMatchResult("never"))
     // The disjunction case should check the result from each pattern in order.
@@ -666,7 +671,7 @@ class Compiler(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, St
       (makeConsequent, alternative) =>
         val call = app(matcher.safeRef, tup(fld(scrutinee.safeRef)), "component test")
         tempLet("accepted", call): result =>
-          val output = if isMatchOnly then scrutinee.safeRef else thunk(scrutinee.safeRef)
+          val output = if isMatchOnly then scrutinee.safeRef else suspendInput(scrutinee)
           Branch(result.safeRef, makeConsequent(output, rcd())) ~: alternative
     case guarded: Guarded => completeGuard(guarded, scrutinee, aliases)
     case Extract(pattern, used, term) =>

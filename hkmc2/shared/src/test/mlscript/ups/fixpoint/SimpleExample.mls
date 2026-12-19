@@ -18,7 +18,7 @@ pattern Step =
 :soir
 pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let matchPattern, matchPrefix, memoizeTransform, lambda;
+//│ let matchPattern, matchPrefix, memoizeTransform, suspendPatternInput, lambda, suspendPatternInput1;
 //│ set matchPattern = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
 //│ set matchPrefix = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
 //│ define lambda as fun lambda¹(transform, bindings) {
@@ -42,10 +42,20 @@ pattern Steps = @compile (Step as Steps | _)
 //│   return lambda⁰
 //│ };
 //│ set memoizeTransform = lambda¹;
+//│ @private
+//│ define suspendPatternInput1 as fun suspendPatternInput⁰(input) {
+//│   let lambda1;
+//│   @private
+//│   define lambda1 as fun lambda²() {
+//│     return input
+//│   };
+//│   return lambda²
+//│ };
+//│ set suspendPatternInput = suspendPatternInput⁰;
 //│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
 //│     let output, inlinedVal, matcher0$, matcher1$, matcher2$, matcher3$, matcher4$, matcher__Lit$, mode, focus, stack, finalResult, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7;
-//│     define lambda1 as fun lambda⁴(input1) {
+//│     define lambda1 as fun lambda⁵(input1) {
 //│       let lhs, rhs, lhs1, rhs1, bindings, bindings1, transformResult, lambda8, lambda9;
 //│       match input1
 //│         Add⁰ =>
@@ -53,7 +63,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│           set rhs = input1.rhs⁰;
 //│           set lhs1 = matcher1$(lhs);
 //│           set rhs1 = matcher2$(rhs);
-//│           define lambda8 as fun lambda²(args) {
+//│           define lambda8 as fun lambda³(args) {
 //│             let a, b, c, tmp, tmp1, tmp2, tmp3, tmp4;
 //│             set a = args.a⁰();
 //│             set b = args.b⁰();
@@ -72,10 +82,10 @@ pattern Steps = @compile (Step as Steps | _)
 //│               match rhs1
 //│                 MatchSuccess⁰ =>
 //│                   set bindings1 = rhs1.bindings⁰;
-//│                   define lambda9 as fun lambda³() {
+//│                   define lambda9 as fun lambda⁴() {
 //│                     return { ...bindings, ...bindings1 }
 //│                   };
-//│                   set transformResult = memoizeTransform(lambda², lambda³);
+//│                   set transformResult = memoizeTransform(lambda³, lambda⁴);
 //│                   return new runtime⁰.MatchSuccess⁰(transformResult, null)
 //│                 else
 //│                   return new runtime⁰.MatchFailure⁰("topmost")
@@ -87,9 +97,9 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher0$ = lambda⁴;
+//│     set matcher0$ = lambda⁵;
 //│     define lambda2 as fun lambda⁶(input1) {
-//│       let value, value1, bindings, lambda8;
+//│       let value, value1, bindings, tmp;
 //│       match input1
 //│         Lit¹ =>
 //│           set value = input1.value⁰;
@@ -97,10 +107,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│           match value1
 //│             MatchSuccess⁰ =>
 //│               set bindings = value1.bindings⁰;
-//│               define lambda8 as fun lambda⁵() {
-//│                 return input1
-//│               };
-//│               return new runtime⁰.MatchSuccess⁰(lambda⁵, bindings)
+//│               set tmp = suspendPatternInput(input1);
+//│               return new runtime⁰.MatchSuccess⁰(tmp, bindings)
 //│             else
 //│               return new runtime⁰.MatchFailure⁰("topmost")
 //│           end
@@ -109,8 +117,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│       end
 //│     };
 //│     set matcher1$ = lambda⁶;
-//│     define lambda3 as fun lambda⁸(input1) {
-//│       let value, value1, bindings, lambda8;
+//│     define lambda3 as fun lambda⁷(input1) {
+//│       let value, value1, bindings, tmp;
 //│       match input1
 //│         Lit¹ =>
 //│           set value = input1.value⁰;
@@ -118,10 +126,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│           match value1
 //│             MatchSuccess⁰ =>
 //│               set bindings = value1.bindings⁰;
-//│               define lambda8 as fun lambda⁷() {
-//│                 return input1
-//│               };
-//│               return new runtime⁰.MatchSuccess⁰(lambda⁷, bindings)
+//│               set tmp = suspendPatternInput(input1);
+//│               return new runtime⁰.MatchSuccess⁰(tmp, bindings)
 //│             else
 //│               return new runtime⁰.MatchFailure⁰("topmost")
 //│           end
@@ -129,32 +135,24 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return new runtime⁰.MatchFailure⁰("never")
 //│       end
 //│     };
-//│     set matcher2$ = lambda⁸;
-//│     define lambda4 as fun lambda¹¹(input1) {
-//│       let lambda8, lambda9, tmp;
-//│       define lambda8 as fun lambda⁹() {
-//│         return input1
-//│       };
-//│       define lambda9 as fun lambda¹⁰() {
-//│         return input1
-//│       };
-//│       set tmp = { "a": lambda¹⁰ };
-//│       return new runtime⁰.MatchSuccess⁰(lambda⁹, tmp)
+//│     set matcher2$ = lambda⁷;
+//│     define lambda4 as fun lambda⁸(input1) {
+//│       let tmp, tmp1, tmp2;
+//│       set tmp = suspendPatternInput(input1);
+//│       set tmp1 = suspendPatternInput(input1);
+//│       set tmp2 = { "a": tmp1 };
+//│       return new runtime⁰.MatchSuccess⁰(tmp, tmp2)
 //│     };
-//│     set matcher3$ = lambda¹¹;
-//│     define lambda5 as fun lambda¹⁴(input1) {
-//│       let lambda8, lambda9, tmp;
-//│       define lambda8 as fun lambda¹²() {
-//│         return input1
-//│       };
-//│       define lambda9 as fun lambda¹³() {
-//│         return input1
-//│       };
-//│       set tmp = { "b": lambda¹³ };
-//│       return new runtime⁰.MatchSuccess⁰(lambda¹², tmp)
+//│     set matcher3$ = lambda⁸;
+//│     define lambda5 as fun lambda⁹(input1) {
+//│       let tmp, tmp1, tmp2;
+//│       set tmp = suspendPatternInput(input1);
+//│       set tmp1 = suspendPatternInput(input1);
+//│       set tmp2 = { "b": tmp1 };
+//│       return new runtime⁰.MatchSuccess⁰(tmp, tmp2)
 //│     };
-//│     set matcher4$ = lambda¹⁴;
-//│     define lambda6 as fun lambda¹⁵(input1) {
+//│     set matcher4$ = lambda⁹;
+//│     define lambda6 as fun lambda¹⁰(input1) {
 //│       match input1
 //│         Lit¹ =>
 //│           return true
@@ -162,7 +160,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│           return false
 //│       end
 //│     };
-//│     set matcher__Lit$ = lambda¹⁵;
+//│     set matcher__Lit$ = lambda¹⁰;
 //│     set mode = 0;
 //│     set focus = input;
 //│     set stack = null;
@@ -279,10 +277,10 @@ pattern Steps = @compile (Step as Steps | _)
 //│         else
 //│           end
 //│       end
-//│     define lambda7 as fun lambda¹⁶() {
+//│     define lambda7 as fun lambda¹¹() {
 //│       return finalResult
 //│     };
-//│     set inlinedVal = new runtime⁰.MatchSuccess⁰(lambda¹⁶, null);
+//│     set inlinedVal = new runtime⁰.MatchSuccess⁰(lambda¹¹, null);
 //│     match inlinedVal
 //│       MatchSuccess⁰ =>
 //│         set output = inlinedVal.output⁰;
@@ -320,17 +318,17 @@ pattern Steps = @compile (Step as Steps | _)
 //│                 set tmp = [output1, remaining];
 //│                 return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│               else
-//│                 define lambda1 as fun lambda¹⁷() {
+//│                 define lambda1 as fun lambda¹²() {
 //│                   return input
 //│                 };
-//│                 set tmp1 = [lambda¹⁷, ""];
+//│                 set tmp1 = [lambda¹², ""];
 //│                 return new runtime⁰.MatchSuccess⁰(tmp1, null)
 //│             end
 //│           else
-//│             define lambda2 as fun lambda¹⁸() {
+//│             define lambda2 as fun lambda¹³() {
 //│               return input
 //│             };
-//│             set tmp2 = [lambda¹⁸, ""];
+//│             set tmp2 = [lambda¹³, ""];
 //│             return new runtime⁰.MatchSuccess⁰(tmp2, null)
 //│         end
 //│       else
