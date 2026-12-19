@@ -8,7 +8,7 @@ Finds the PR of the run with the GitHub API (needs GH_TOKEN), then writes, in th
 `gh-pages` branch of mlscript-perf:
 
     pr/<PR>/runs.json           the results of every measured commit of the PR
-    pr/<PR>/<commit>/           the dashboard of this run: the latest hkmc2 history, then the PR's
+    pr/<PR>/<commit>/           the dashboard of this run: the tested base's history, then the PR's
                                 runs up to this one; it stays as it is after later runs
     pr/<PR>/                    the same dashboard, updated by every run of the PR
 
@@ -28,6 +28,7 @@ import itertools
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -52,6 +53,8 @@ RANGE = re.compile(r"[0-9.]{1,20} \.\. [0-9.]{1,20}")
 def validate(results):
     """Checks that `results` (from compare.load_results) has the shape bench.py writes, with names,
     units and ranges that are safe to show in Markdown and HTML, and drops any other field."""
+    if not isinstance(results, dict):
+        raise ValueError("Expected an object with time and memory measurements")
     clean = {}
     for kind in ("time", "memory"):
         benches = results.get(kind)
@@ -77,6 +80,29 @@ def validate(results):
 
 
 SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def comparison_history(results_dir, run, pages):
+    """Return the tested base SHA and any measurements available for it.
+    The PR may have been retargeted since checkout, and the dashboard may have advanced."""
+    path = Path(results_dir, "pr-base.json")
+    if not path.exists():
+        # An older worker or a failed comparison can leave only the head results.
+        return None, None
+    record = json.loads(path.read_text())
+    if not isinstance(record, dict) or not isinstance(record.get("sha"), str) or not SHA.fullmatch(record["sha"]):
+        raise ValueError("pr-base.json: expected a full base commit SHA")
+    sha = record["sha"]
+    if "results" in record:
+        # Construct links from the workflow event. Never use URLs from a PR artifact.
+        repo = run["repository"]["full_name"]
+        commit = {"id": sha, "url": f"https://github.com/{repo}/commit/{sha}",
+                  "timestamp": run["created_at"], "message": "PR base measured in this run"}
+        return sha, compare.measured_history(commit, validate(record["results"]))
+    data_js = Path(pages, "dev", "bench", "data.js")
+    if data_js.exists():
+        return sha, compare.history_at(compare.parse_data(data_js.read_text()), sha)
+    return sha, None
 
 
 def validate_confirmation(confirmation):
@@ -245,29 +271,49 @@ def metric_row(bench, old, change, marked):
             f"{change:+.1%}{compare.mark(change, marked)} |")
 
 
-def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url):
+def base_warning(tested, target, repo):
+    """Warn when the PR targets a different commit at publication, even without baseline measurements."""
+    if not tested or tested == target["sha"]:
+        return ""
+    ref, tip = target["ref"], target["sha"]
+    # Git allows backticks in branch names. Keep the whole ref inside one Markdown code span.
+    fence = "`" * (1 + max(map(len, re.findall(r"`+", ref)), default=0))
+    branch = f"{fence} {ref} {fence}" if "`" in ref else f"`{ref}`"
+    url = f"https://github.com/{repo}/commit"
+    return (f"> [!WARNING]\n> **The PR base changed.** This run used [`{tested[:8]}`]({url}/{tested}). "
+            f"At publication, {branch} pointed to [`{tip[:8]}`]({url}/{tip}).")
+
+
+def comment(results, base, base_commit, ranges, confirmation, commit, page_url, run_url, warning):
     """A short Markdown summary of the run, linking its page. `ranges` are the noise ranges of the
     metrics on hkmc2 (see compare.noise_ranges), and `confirmation` is the validated output of
     perf/confirm.py, or None."""
     lines = [comment_heading(commit), ""]
+    if warning:
+        lines += [warning, ""]
     if not base_commit:
-        lines.append("No `hkmc2` results are available to compare with yet.")
+        lines.append("Measurements for the tested PR base are unavailable. No comparison was made.")
     else:
+        measured = base_commit.get("measured")
+        base_label = "PR base" if measured else "hkmc2"
+        target = "the PR base" if measured else "`hkmc2`"
         means = compare.geomean_changes(results, base)
         parts = [f"{label} {means[kind]:+.1%}" for kind, label in (("time", "times"), ("memory", "memory"))
                  if means[kind] is not None]
-        lines.append(f"Compared with `hkmc2` at [`{base_commit['id'][:8]}`]({base_commit['url']}).")
+        lines.append(f"Compared with {target} at [`{base_commit['id'][:8]}`]({base_commit['url']}).")
+        if measured:
+            lines.append("The runner measured this base in the same job. No historical noise range applies.")
         if parts:
             lines.append(f"Geometric means excluding {compare.EXCLUSIONS} — " + ", ".join(parts) + ". Lower is better.")
         changes = list(compare.changes(results, base, ranges))
         big = sorted((c for c in changes if c[3]), key=lambda c: -abs(c[2]))
         lines.append("")
-        criterion = f"by more than {compare.THRESHOLD:.0%} and beyond its range over the last {compare.NOISE_WINDOW} `hkmc2` commits"
+        criterion = compare.criterion(base_commit)
         if not big:
             lines.append(f"No metric changed {criterion}.")
         else:
             shown = big[:compare.MAX_FLAGS]
-            # The re-measurements apply to this baseline only: a newer hkmc2 baseline may have been published since.
+            # Rechecks only apply to the same base commit as the initial comparison.
             samples = {}
             if confirmation and confirmation["base"] == base_commit["id"]:
                 samples = {m["name"]: m for m in confirmation["metrics"]}
@@ -280,18 +326,18 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                     again[b["name"]] = compare.remeasured(metric, change)
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
-            header = ["", "| Metric | hkmc2 | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
+            header = ["", f"| Metric | {base_label} | This PR | Change | Measured again |", "|---|---:|---:|---:|---:|"]
             if again:
                 reproduced = sum(1 for _, confirmed in again.values() if confirmed)
                 which = "It was" if len(big) == 1 else "All were" if len(again) == len(big) else \
                     f"The {len(again)} largest were" if len(again) == len(shown) else f"{len(again)} of them were"
                 early = any(samples[name].get("stopped_early") for name in again)
                 times = "" if early else f" {confirmation['rounds']} times"
-                lines += ["", f"{which} measured again{times}, alternating with `hkmc2` in the same job. "
+                lines += ["", f"{which} measured again{times}, alternating with {target} in the same job. "
                           f"{reproduced} of {len(again)} reproduced the change."]
                 lines += header
             else:
-                lines += ["", "| Metric | hkmc2 | This PR | Change |", "|---|---:|---:|---:|"]
+                lines += ["", f"| Metric | {base_label} | This PR | Change |", "|---|---:|---:|---:|"]
             for bench, old, change, _ in shown:
                 if bench["name"] in again:
                     ab, confirmed = again[bench["name"]]
@@ -324,13 +370,10 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
     return "\n".join(lines) + "\n"
 
 
-def write_report(pages, out, results, confirmation, run, pr, commit):
-    """Write the PR pages, comment and summary against the history in this gh-pages checkout."""
-    data_js = os.path.join(pages, "dev", "bench", "data.js")
-    history = None
-    if os.path.exists(data_js):
-        with open(data_js) as f:
-            history = compare.parse_data(f.read())
+def write_report(pages, out, results, confirmation, run, pr, commit, results_dir):
+    """Write the PR pages, comment and summary against the tested base."""
+    tested, history = comparison_history(results_dir, run, pages)
+    warning = base_warning(tested, pr["base"], run["repository"]["full_name"])
     base, base_commit = compare.baseline(history)
     ranges = compare.noise_ranges(history, base_commit)
 
@@ -348,6 +391,8 @@ def write_report(pages, out, results, confirmation, run, pr, commit):
         json.dump(runs, f, separators=(",", ":"), ensure_ascii=False)
 
     data = pr_data(history, runs, pr, base_commit, ranges)
+    if warning:
+        data["pr"]["baseChange"] = {"tested": tested, "ref": pr["base"]["ref"], "tip": pr["base"]["sha"]}
     run_dir = commit["id"][:8]
     write_page(os.path.join(pr_dir, run_dir), data)
     write_page(pr_dir, data)
@@ -357,10 +402,12 @@ def write_report(pages, out, results, confirmation, run, pr, commit):
     with open(os.path.join(out, "pr"), "w") as f:
         f.write(str(pr["number"]))
     with open(os.path.join(out, "comment.md"), "w") as f:
-        f.write(comment(results, base, base_commit, ranges, confirmation, commit, page_url, run["html_url"]))
+        f.write(comment(results, base, base_commit, ranges, confirmation, commit, page_url, run["html_url"], warning))
     with open(os.path.join(out, "summary.md"), "w") as f:
-        f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n"
-                + compare.table(results, base, base_commit, ranges))
+        f.write(f"### Performance of PR #{pr['number']} at `{commit['id'][:8]}`\n\n[Dashboard of this run]({page_url})\n\n")
+        if warning:
+            f.write(warning + "\n\n")
+        f.write(compare.table(results, base, base_commit, ranges))
 
 
 def main():
@@ -390,7 +437,9 @@ def main():
             time.sleep(attempt * 5)
             subprocess.run([*git, "fetch", "origin", "refs/heads/gh-pages"], check=True)
             subprocess.run([*git, "checkout", "--detach", "FETCH_HEAD"], check=True)
-        write_report(args.pages, args.out, results, confirmation, run, pr, commit)
+            # The target branch can advance or change during a publication retry.
+            pr = api(f"/repos/{repo}/pulls/{pr['number']}")
+        write_report(args.pages, args.out, results, confirmation, run, pr, commit, args.results)
         if not args.publish:
             return
         subprocess.run([*git, "add", "pr"], check=True)

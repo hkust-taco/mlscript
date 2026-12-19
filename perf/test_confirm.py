@@ -327,6 +327,54 @@ class FlaggedTests(unittest.TestCase):
         self.assertIn("speedup", flags)
 
 
+class PRBaselineTests(unittest.TestCase):
+    SHA = "a" * 40
+    TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
+    MEMORY = {"name": "nofib / compile / JS retained heap", "unit": "MB", "value": 344}
+
+    def test_unavailable_baseline_preserves_the_tested_commit_for_the_warning(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(confirm, "build_base", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                confirm.pr_baseline(None, self.SHA, "base", tmp)
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
+
+    def test_pins_published_base_even_without_flags(self):
+        results = {"time": [self.TIME], "memory": [self.MEMORY]}
+        base, latest = {"id": self.SHA}, {"id": "b" * 40}
+        data = {"entries": {"Time": [{"commit": base, "benches": results["time"]},
+                                     {"commit": latest, "benches": [dict(self.TIME, value=38)]}],
+                            "Memory": [{"commit": c, "benches": results["memory"]} for c in (base, latest)]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build:
+            confirm.main()
+            build.assert_not_called()
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
+            self.assertFalse(Path(tmp, "confirm.json").exists())
+
+    def test_partial_base_is_measured_once_and_reused_for_confirmation(self):
+        results = {"time": [dict(self.TIME, value=60)], "memory": [self.MEMORY]}
+        partial = {"commit": {"id": self.SHA}, "benches": results["time"]}
+        data = {"entries": {"Time": [partial], "Memory": []}}
+        measured = bench.Results()
+        measured.time, measured.memory = [self.TIME], [self.MEMORY]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA, "--base-dir", "base"]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build, \
+                patch.object(bench, "measure", return_value=measured) as measure, \
+                patch.object(confirm, "measure_again", return_value=[]) as recheck:
+            confirm.main()
+            build.assert_called_once_with(self.SHA, "base", scala_js=True)
+            measure.assert_called_once_with(build.return_value, bench.iterations(False))
+            self.assertEqual(recheck.call_args.args[0], [self.TIME["name"]])
+            self.assertIs(recheck.call_args.args[2]["base"], build.return_value)
+            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()),
+                             {"sha": self.SHA, "results": {"time": measured.time, "memory": measured.memory}})
+            self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], self.SHA)
+
+
 class PushRecheckTests(unittest.TestCase):
     HEAD = "a" * 40
 

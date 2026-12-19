@@ -114,9 +114,8 @@ const informational = n => /RSS|(?:^| \/ )compile \/ JVM (?:warm|allocated)$/.te
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
 const data = window.BENCHMARK_DATA;
-// On the page of a PR (written by perf/pr_page.py), the data holds the latest hkmc2 commits, then
-// the measured commits of the PR, whose entries are marked with `pr: true`; `data.pr` describes the
-// PR. The PR's commits come last, are drawn dashed, and are compared with the recorded hkmc2 baseline.
+// A PR page starts with history through the tested base, or a single base point if the
+// worker measured it locally. The PR's commits come last and are drawn dashed.
 const PR = data && data.pr;
 
 // One row per commit, in order: {commit, pr, values: {name: {value, unit, range, extra}}}.
@@ -210,7 +209,8 @@ function render() {
   // baseline, even when the selected number of commits hides it from the chart.
   const last = rows[rows.length - 1], first = rows[0];
   const prev = PR ? hk.find(r => r.commit.id === PR.base) : rows[rows.length - 2];
-  const prevLabel = PR ? 'vs hkmc2' : 'vs previous';
+  const baseLabel = prev?.commit.measured ? 'PR base' : 'hkmc2';
+  const prevLabel = PR ? 'vs ' + baseLabel : 'vs previous';
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
   const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
@@ -224,10 +224,15 @@ function render() {
 
   $('meta').innerHTML = (PR
     ? `<a href="${esc(PR.url)}">${esc(PR.title)}</a> · this run: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}` +
-      (prev ? ` · compared with hkmc2 at <a href="${esc(prev.commit.url)}">${esc(short(prev.commit))}</a>` : ' · no hkmc2 results to compare with') +
+      (prev ? ` · compared with ${baseLabel} at <a href="${esc(prev.commit.url)}">${esc(short(prev.commit))}</a>` : ' · no measurements for the tested PR base') +
       ` · <a href="${esc(PR.home)}">hkmc2 dashboard</a>`
     : `Latest: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}`) +
     ` · ${esc(new Date(last.commit.timestamp).toLocaleString())} · ${rows.length} of ${all.length} commits shown`;
+  if (PR?.baseChange) {
+    const {tested, ref, tip} = PR.baseChange;
+    $('meta').innerHTML += `<br><strong class="worse">⚠ The PR base changed.</strong> This run used <code>${esc(tested.slice(0, 8))}</code>. ` +
+      `At publication, <code>${esc(ref)}</code> pointed to <code>${esc(tip.slice(0, 8))}</code>.`;
+  }
 
   // —— Summary ——
   const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
@@ -273,7 +278,7 @@ function render() {
   const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
   $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>
-    <h2 id="changes">${PR ? 'Biggest changes from hkmc2' : 'Biggest changes at the latest commit'}</h2>
+    <h2 id="changes">${PR ? (prev ? 'Biggest changes from ' + baseLabel : 'Measurements') : 'Biggest changes at the latest commit'}</h2>
     <div class="scroll"><table>${head}${changes.slice(0, 6).map(tr).join('')}</table></div>
     <details><summary>All ${changes.length} metrics</summary><div class="scroll"><table>${head}${changes.slice(6).map(tr).join('')}</table></div></details>`;
 
