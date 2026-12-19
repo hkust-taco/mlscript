@@ -122,3 +122,41 @@ perEnclosingArgument()
 //│   'v <: Wide | Left
 //│ Signature of perEnclosingArgument: () -> Object & {0: Int, 1: Str}
 //│ Type: Object & {0: Int, 1: Str}
+
+// A function that uses the field at the type of one class accepts the instances
+// of that class alone. The call that passes an instance of another class is the
+// error.
+:e
+fun usedAtOneType() = {
+  fun use(x: Int) = x
+  fun read(v) = use(v.shared)
+  [read(new Left(1)), read(new Wide("a"))]
+}
+//│ Signature of use: (Int) -> Int
+//│ Signature of read: ['v, 'tmp, 'app] -> ('v) -> 'app
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'tmp <: ⊥ ∨ Int <: 'app
+//│   'tmp <: Int
+//│   'v <: Left
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	  [read(new Left(1)), read(new Wide("a"))]
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  Wide  <:  'v
+//│ ╙── because: cannot constrain  Wide  <:  Left
+//│ Signature of usedAtOneType: () -> ⊥
+
+// The use can be in the branch of its class.
+fun usedInBranch() = {
+  fun use(x: Int) = x
+  fun read(v) = if v is Left then use(v.shared) else 0
+  [read(new Left(1)), read(new Wide("a"))]
+}
+//│ Signature of use: (Int) -> Int
+//│ Signature of read: ['v, 'res] -> ('v) -> 'res
+//│ Where:
+//│   'v <: Left ∨ 0 <: 'res
+//│   'v >:< Left => Int <: 'res
+//│ Signature of usedInBranch: () -> Object & {0: Int, 1: 0}
