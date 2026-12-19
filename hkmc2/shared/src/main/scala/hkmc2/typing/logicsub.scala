@@ -794,6 +794,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // cannot rely on the current bounds of an inference variable.
         val first = reads.head._2
         if reads.tail.forall(_._2 === first) then return first
+        // For a union of nominal instances, the tag tests above already
+        // exclude the other owners. No variable or required component can
+        // make an alternative disappear at a later call. Expose the union
+        // so a pattern test can recognize facts shared by different fields.
+        val fixedClasses = instance.disjuncts.forall:
+          case c @ ClassLikeType(sym = _: NominalTag) => !c.strictComponents.hasNext
+          case _ => false
+        if fixedClasses then return reads.iterator.map(_._2).reduceLeft[Type](_ | _)
         // The selection reads the field of the class of the receiver. Each
         // field type flows to the result under the guard "the receiver is no
         // instance of the class, or the field type is below the result". A

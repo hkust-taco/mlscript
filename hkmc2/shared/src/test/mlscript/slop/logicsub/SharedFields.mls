@@ -12,8 +12,8 @@ class Wide(val shared: Str)
 fun readShared(v: Left | Wide) = v.shared
 [readShared(new Wide("a")), readShared(new Left(1))]
 //│ = ["a", 1]
-//│ Signature of readShared: (Left | Wide) -> Int | Str
-//│ Type: Object & {0: Int | Str, 1: Int | Str}
+//│ Signature of readShared: (Left | Wide) -> Str | Int
+//│ Type: Object & {0: Str | Int, 1: Str | Int}
 
 // The receiver must be an instance of one of the declaring classes.
 class Other(val shared: Bool)
@@ -24,20 +24,20 @@ readShared(new Other(true))
 //│ ║  l.+1: 	readShared(new Other(true))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Other  <:  Left | Wide
-//│ Type: Int | Str
+//│ Type: Str | Int
 
 // Each class bounds its own type arguments.
 class Box[A](val content: A)
 class Pair[A, B](val content: A, val other: B)
 fun contentOf(v: Box[Int] | Pair[Str, Bool]) = v.content
 fun sameContent[A](v: Box[A] | Pair[A, Int]) = v.content
-//│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Int | Str
+//│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Str | Int
 //│ Signature of sameContent: [A] -> (Box[A] | Pair[A, Int]) -> A
 
 // An inherited field belongs to the class that declares it.
 class Child() extends Left(1)
 fun inheritedShared(v: Child | Wide) = v.shared
-//│ Signature of inheritedShared: (Child | Wide) -> Int | Str
+//│ Signature of inheritedShared: (Child | Wide) -> Str | Int
 
 // A branch that tests the class of the receiver excludes the fields of the
 // other classes.
@@ -210,3 +210,16 @@ fun stop(v: First | Second) = [v.value, 2 as 1]
 //│ ║  l.+1: 	fun stop(v: First | Second) = [v.value, 2 as 1]
 //│ ╙──      	                                        ^^^^^^
 //│ Signature of stop: (First | Second) -> ⊥
+
+// Both declarations, including the inherited one, guarantee an integer.
+// The test must see their union to rule out the else branch.
+class Even(val n: 2)
+class Odd(val n: 1)
+class One() extends Odd(1)
+
+:w
+fun number(v: Even | One) = if v.n is Int then 1 else 0
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun number(v: Even | One) = if v.n is Int then 1 else 0
+//│ ╙──      	                                                      ^
+//│ Signature of number: (Even | One) -> 1
