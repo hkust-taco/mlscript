@@ -113,17 +113,9 @@ fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), 
 //│ ╙──      	                                                                                ^^^^^^^
 //│ Signature of stopped: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
-// Omitting the argument list is partial application. Only LogicSub rejects
-// it, so the diagnostic needs both the use and the constructor declaration.
-:e
+// Omitting the argument list returns the constructor function.
 fun noArguments() = new One
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support partial application of a constructor.
-//│ ║  l.+1: 	fun noArguments() = new One
-//│ ║        	                    ^^^^^^^
-//│ ╟── The constructor of 'One' expects 1 argument.
-//│ ║  l.XX: 	class One(val n: Int)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
-//│ Signature of noArguments: () -> ‹error›
+//│ Signature of noArguments: () -> (Int) -> One
 
 // A returned function can reach the arrow solver through its tuple type.
 :e

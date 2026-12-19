@@ -32,15 +32,11 @@ class Unannotated(x)
 fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
 //│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated & {Unannotated#x: Int}
 
-// Only the first parameter list of a class gives parameter types.
+// The second argument list contributes its own evaluation effect.
 class Curried(val a: Int)(val b: Int)
 
-:e
 fun curried(f: () ->{Str} Int) = new Curried(1)(f())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this object instantiation.
-//│ ║  l.+1: 	fun curried(f: () ->{Str} Int) = new Curried(1)(f())
-//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^^^
-//│ Signature of curried: (() ->{Str} Int) ->{Str} ‹error›
+//│ Signature of curried: (() ->{Str} Int) ->{Str} Curried
 
 :e
 fun spread(f: () ->{Str} Int) = new Count(...[f()])

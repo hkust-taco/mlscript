@@ -990,78 +990,78 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           else ctx.demand(SubOr(instance, ~pattern, S(read :: Nil)))
         result
 
-  /** Types the instantiation `t` of the class `cls` with the argument lists
-    * `args`. A class without a parameter list takes no arguments. */
+  /** Fix the written type parameters of a constructor while leaving its
+    * inferred inputs polymorphic. A parent can specify a type argument
+    * independently of the value arguments, even one used only in an effect. */
+  private def constructorType(cls: Term, declaration: ClassLikeDef, scheme: PolyType)
+      (using ctx: InfCtx, cc: CCtx): InfType =
+    val specialized = cls.withoutCaptures match
+      case Term.TyApp(_, written) =>
+        if written.lengthCompare(declaration.tparams) =/= 0 then
+          return typeArgumentError(cls, declaration, written.length)
+        // Generalization puts the explicit binders before the inferred ones.
+        val (explicit, inferred) = scheme.tvs.splitAt(written.length)
+        require(explicit.lengthCompare(written) === 0)
+        val names = explicit.lazyZip(written).map((v, t) => v.sym -> typeMonoType(t)).toMap
+        copyScheme(scheme.copy(tvs = inferred), names, ctx.lvl + 1, positive = true)._1
+      case _ => scheme
+    specialized match
+      case PolyType(Nil, N, Nil, body) => body
+      case p => p
+
+  /** Check the supplied lists in evaluation order. Each list consumes one
+    * arrow. Stopping before the final arrow returns a constructor function
+    * whose call will evaluate the rest of the construction. */
   private def newobj(t: Term, cls: Term, args: Ls[Term])(using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
-    // The arguments of an instantiation that the checker cannot check are
-    // still evaluated. They can independently report errors, raise effects
-    // or stop.
-    def unchecked(recovery: Type): Type =
-      args.foreach:
+    // Unchecked operands can independently report errors, raise effects or
+    // stop. Earlier lists have already contributed their effects.
+    def unchecked(remaining: Ls[Term], recovery: Type): Type =
+      remaining.foreach:
         case Term.Tup(elems) => elems.foreach(arg => evaluate(arg.term))
         case term => evaluate(term)
       recovery
     if failedResolution(t) || failedResolution(cls) || failedResolution(cls.classHead) then
-      return unchecked(ctx.prim.recovery)
-    cls.classHead.resolvedSym.flatMap(_.asClsOrMod).flatMap(_.defn) match
-      case S(clsDfn: (ClassDef | ModuleOrObjectDef)) =>
-        val params = clsDfn.paramsOpt.fold(Nil)(_.params)
-        val arity = clsDfn.paramsOpt.fold(TupleArity.fixed(0))(TupleArity.apply)
-        def check(raw: Ls[Elem]): InfType =
-          val elems = tupleElements(raw)
-          if unknownSpread(elems).isDefined then unchecked(ctx.prim.recovery)
-          else if !arity.accepts(elems.length) || args.isEmpty && params.nonEmpty then
-            val problem = if args.isEmpty then
-              msg"The logic-subtyping checker does not support partial application of a constructor."
-            else msg"This constructor call supplies ${elems.length} ${"argument".pluralized(elems.length)}."
-            unchecked(error(problem -> t.toLoc ::
-              msg"The constructor of '${clsDfn.sym.nme}' expects ${arity.describe}." ->
-                clsDfn.sym.asCls.flatMap(_.defn).flatMap(_.ctorLoc).orElse(clsDfn.headerLoc) :: Nil, N))
-          else construct(clsDfn, cls, params, elems)
-        args match
-          case Nil => check(Nil)
-          case Term.Tup(elems) :: Nil => check(elems)
-          // Only the first parameter list of a class gives parameter types.
-          case _ => unchecked(
-            error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N))
-      case _ => unchecked(error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
+      return unchecked(args, ctx.prim.recovery)
+    val symbol = cls.classHead.resolvedSym.flatMap(_.asClsOrMod)
+    val declaration = symbol.flatMap(_.defn) match
+      case S(d: (ClassDef | ModuleOrObjectDef)) => d
+      case _ => return unchecked(args, error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
+    val constructor = symbol.flatMap(ctx.constructor) match
+      case S(scheme) => constructorType(cls, declaration, scheme)
+      case N => return unchecked(args, error(msg"Constructor type unavailable for ${declaration.sym.nme}." -> cls.toLoc :: Nil, N))
 
-  /** A constructor's parameters, result and latent effect use one instance
-    * of the class signature. The body runs only after all arguments return. */
-  private def construct(clsDfn: ClassDef | ModuleOrObjectDef, cls: Term, params: Ls[Param], argsList: Ls[Elem])
-      (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
-    // Elaboration rejects spread parameters in class parameter lists.
-    require(clsDfn.paramsOpt.forall(_.variadic.isEmpty))
-    val scheme = ctx.constructor(clsDfn.sym.asClsOrMod.get) match
-      case S(p) => p
-      case N =>
-        argsList.foreach(arg => evaluate(arg.term))
-        return error(msg"Constructor type unavailable for ${clsDfn.sym.nme}." -> cls.toLoc :: Nil, N)
-    val (body, names) = openScheme(scheme, N)
-    // A parent can specify the class arguments independently of the
-    // value arguments, including a parameter used only in the effect.
-    // Generalization puts the explicit binders before any inferred ones.
-    cls.withoutCaptures match
-      case Term.TyApp(_, written) =>
-        if written.length != clsDfn.tparams.length then
-          typeArgumentError(cls, clsDfn, written.length)
-        else
-          require(scheme.tvs.length >= written.length)
-          scheme.tvs.take(written.length).lazyZip(written).foreach: (v, t) =>
-            val actual = typeMonoType(t)
-            val slot = names(v.sym)
-            constrain(actual, slot)
-            constrain(slot, actual)
-      case _ => ()
-    val fn = body match
-      case f: PolyFunType => f
-      case _ => die
-    require(fn.args.length === params.length)
-    // The arity check permits dropping only omitted optional parameters.
-    val positions = params.iterator.zip(fn.args.iterator).take(argsList.length).toList
-    checkTuple(argsList, positions)((position, _) => S(position._2))
-    ctx.evaluation.emit(WhenInhabited.always(fn.eff))
-    fn.ret
+    def applyList(callee: InfType, raw: Ls[Elem], remaining: Ls[Term]): InfType =
+      val elems = tupleElements(raw)
+      if unknownSpread(elems).isDefined then return unchecked(remaining, ctx.prim.recovery)
+      val opened = callee match
+        case p: PolyType => instantiate(p)
+        case other => other
+      opened match
+        case fn: PolyFunType => fn.atArity(elems.length) match
+          case S(view) =>
+            checkTuple(elems, view.args)((expected, _) => S(expected))
+            ctx.evaluation.emit(WhenInhabited.always(view.eff))
+            view.ret
+          case N =>
+            val site = declaration.sym.asCls.flatMap(_.defn).flatMap(_.ctorLoc).orElse(declaration.headerLoc)
+            unchecked(remaining, error(
+              msg"This constructor call supplies ${elems.length} ${"argument".pluralized(elems.length)}." -> t.toLoc ::
+              msg"The constructor of '${declaration.sym.nme}' expects ${fn.arity.describe}." -> site :: Nil, N))
+        case ty if ty === ctx.prim.recovery => unchecked(remaining, ctx.prim.recovery)
+        case _ => unchecked(remaining, error(msg"Too many argument lists for constructor '${declaration.sym.nme}'." -> t.toLoc :: Nil, N))
+
+    @tailrec def consume(callee: InfType, remaining: Ls[Term]): InfType = remaining match
+      case Nil => callee
+      case Term.Tup(fields) :: rest =>
+        val result = applyList(callee, fields, remaining)
+        if result === ctx.prim.recovery then result else consume(result, rest)
+      case _ => unchecked(remaining, error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N))
+
+    // A class with no parameter lists permits both new C and new C().
+    // A written empty parameter list, on the other hand, requires a call.
+    if args.isEmpty && declaration.paramsOpt.isEmpty && declaration.auxParams.isEmpty then
+      applyList(constructor, Nil, Nil)
+    else consume(constructor, args)
 
   private def typeSplit
       (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
@@ -1327,10 +1327,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * use the same provisional or completed scheme as an explicit construction.
     * Only lexical references and module paths can omit receiver evaluation. */
   private object ConstructorFunction:
-    def unapply(ref: Term)(using ctx: InfCtx): Opt[PolyType] = ref match
-      case _: MemberRef | ModuleMember(_) | NewSel(_: SelfRef, _, N) => ref.resolvedSym match
-        case S(ctor: ClassCtorSymbol) if ctor.associatedCls.defn.exists(_.auxParams.isEmpty) =>
-          ctx.constructor(ctor.associatedCls)
+    def unapply(ref: Term)(using ctx: InfCtx, cc: CCtx): Opt[InfType] = ref.classHead match
+      case _: MemberRef | ModuleMember(_) | NewSel(_: SelfRef, _, N) => ref.classHead.resolvedSym match
+        case S(ctor: ClassCtorSymbol) =>
+          for
+            declaration <- ctor.associatedCls.defn
+            scheme <- ctx.constructor(ctor.associatedCls)
+          yield constructorType(ref, declaration, scheme)
         case _ => N
       case _ => N
 
@@ -1576,13 +1579,27 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private given cc: CCtx = CCtx.init(body, N)
     private given local: InfCtx = group.nest
     private val explicit = rigidParameters(cls.tparams.map(_.sym))
-    private def bindFields(ps: ParamList): Ls[InfType] =
+    private val lists = cls.paramsOpt.toList ::: cls.auxParams
+    private val parameterLists = lists.map: ps =>
+      // Elaboration rejects spread parameters in constructor headers.
+      require(ps.variadic.isEmpty)
       val types = bindParams(ps)
       ps.allParams.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
-      types
-    private val types = cls.paramsOpt.fold(List.empty[InfType])(bindFields)
-    private val params = cls.paramsOpt.fold(FunctionParams.fixed(0))(FunctionParams.apply)
-    cls.auxParams.foreach(bindFields)
+      types -> FunctionParams(ps)
+
+    /** The final call runs the class body. All earlier calls capture their
+      * arguments and return the function for the next list. */
+    private def signature(result: InfType, effect: Type, aliases: Map[InfVar, InfVar]): PolyFunType =
+      def arrows(remaining: Ls[(Ls[InfType], FunctionParams)]): PolyFunType = remaining match
+        case Nil => PolyFunType(Nil, result, effect, FunctionParams.fixed(0))
+        case (types, params) :: rest =>
+          val domain = if aliases.isEmpty then types else types.map:
+            case v: InfVar => aliases.getOrElse(v, v)
+            case other => other
+          if rest.isEmpty then PolyFunType(domain, result, effect, params)
+          else PolyFunType(domain, arrows(rest), Bot, params)
+      arrows(parameterLists)
+
     private val symbol = cls.sym.asClsOrMod.get
     private val tag = local.prim.classTag(symbol)
     tag.expansionError.foreach(messages => raise(ErrorReport(messages)))
@@ -1590,8 +1607,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // A parameter without an annotation has a different type for each
     // construction. Refinements carry that choice without changing the
     // number or the variance of the written type arguments.
-    private val inputs = cls.paramsOpt.toList.flatMap: ps =>
-      ps.allParams.lazyZip(types).collect:
+    private val inputs = lists.lazyZip(parameterLists).flatMap: (ps, list) =>
+      ps.allParams.lazyZip(list._1).collect:
         case (p, v: InfVar) if p.sign.isEmpty =>
           p.fldSym.flatMap(_.asTrm).fold[FieldLabel](p.sym.id)(FieldLabel.of) -> v
     private val instance = ClassLikeType(tag, explicit, inputs, explicit.map(_ => false), N)
@@ -1604,11 +1621,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private val provisional =
       val slots = inputs.map((label, v) => label -> freshVar(v.sym, ""))
       val aliases = inputs.lazyZip(slots).map((input, slot) => input._2 -> slot._2).toMap
-      val domain = types.map:
-        case v: InfVar => aliases.getOrElse(v, v)
-        case other => other
       val bounds = slots.lazyZip(recursiveInputs).map((slot, param) => SubOr(slot._2, param, N))
-      val fn = PolyFunType(domain, instance.copy(refinement = slots), recursiveEffect, params)
+      val fn = signature(instance.copy(refinement = slots), recursiveEffect, aliases)
       PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
     private val receiver = new Receiver(explicit, inputs, sharedInputs, cls.tparams.map(p => freshWildcard(p.sym)(using shared)))
     enclosing.receivers(symbol) = receiver
@@ -1671,7 +1685,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       receiver.pending.clear()
 
     def infer(): PolyFunType =
-      val live = CallDomain.of(params.arity.requiredInputs(types).flatMap(mono))
+      val live = CallDomain.of(parameterLists.iterator.flatMap((types, params) => params.arity.requiredInputs(types).flatMap(mono)))
       val flow = local.evaluation
       val (result, effects) = flow.isolated(live):
         val inherited = cls.ext.toList.flatMap: parent =>
@@ -1691,10 +1705,46 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         WhenInhabited.result(flow.reach, instance.copy(refinement = inherited ::: inputs ::: inferred))
       val effect = observeEffects(effects, live, body)
       constrain(effect, recursiveEffect)
-      PolyFunType(types, result, effect, params)
+      signature(result, effect, Map.empty)
+
+    /** Quantify each variable at the first list that needs it. Reusing a
+      * partial constructor must preserve earlier arguments while giving
+      * each later call fresh inputs and a fresh result. Follow bounds too,
+      * since an earlier argument can constrain a variable in a later list. */
+    private def staged(scheme: PolyType): PolyType =
+      if lists.sizeIs <= 1 || scheme.tvs.isEmpty then return scheme
+      val variables = scheme.tvs.toSet
+      val stages = HashMap.empty[InfVar, Int]
+      object Collect extends BoundTraverser:
+        var index = 0
+        override def visitVariable(v: InfVar): Unit =
+          if variables(v) then
+            stages(v) = index
+            super.visitVariable(v)
+        @tailrec def scan(t: InfType): Unit = t match
+          case PolyFunType(args, next: PolyFunType, _, _) =>
+            args.foreach(visitType)
+            index += 1
+            scan(next)
+          case _ => ()
+      // Written arguments belong to the class, even when their first
+      // occurrence is in a later parameter or in the latent effect.
+      scheme.tvs.iterator.take(explicit.length).foreach(Collect.visitType)
+      scheme.xbds.foreach(Collect.visitBound)
+      Collect.scan(scheme.body)
+      val groups = scheme.tvs.groupBy(v => stages.getOrElse(v, Collect.index))
+      def nested(t: InfType, index: Int): InfType = t match
+        case fn @ PolyFunType(ret = next: PolyFunType) =>
+          val result = nested(next, index + 1)
+          val body = groups.get(index + 1) match
+            case S(vs) => PolyType(vs, N, Nil, result)
+            case N => result
+          fn.copy(ret = body)
+        case _ => t
+      scheme.copy(tvs = groups.getOrElse(0, Nil), body = nested(scheme.body, 0))
 
     def publish(fn: PolyFunType): Unit =
-      val scheme = generalize(fn, N, explicit).scheme
+      val scheme = staged(generalize(fn, N, explicit).scheme)
       enclosing.constructors(symbol) = scheme
       receiver.recordGuarantees()
       body.stats.foreach:
