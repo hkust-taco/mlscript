@@ -1072,11 +1072,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case (S(_: ClassSymbol), _) =>
           unsupported("selecting a field declared in a class body") :: declared("field", member) :: Nil
         case _ => unexplained
-      case candidates @ (_ :: _ :: _) =>
-        unsupported("selecting a member that has several possible declarations") ::
+      // Resolution accepts a receiver whose classes declare the member
+      // separately. The checker only types a selection of one declaration.
+      case declarations @ (_ :: _ :: _) =>
+        unsupported("a selection that resolves to several declarations") ::
           // Cite the declarations in source order.
-          candidates.sortBy(_.toLoc.fold(0)(_.spanStart)).map: candidate =>
-            msg"Member '${sel.id.name}' may be declared here." -> candidate.toLoc
+          declarations.sortBy(_.toLoc.fold(0)(_.spanStart)).map: declaration =>
+            msg"The selection resolves to this declaration of '${sel.id.name}'." -> declaration.toLoc
       case _ => unexplained
 
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
