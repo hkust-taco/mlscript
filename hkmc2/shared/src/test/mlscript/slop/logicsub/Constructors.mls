@@ -30,7 +30,7 @@ fun box() = new Box
 class Unannotated(x)
 
 fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
-//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated & {x: Int}
+//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated & {Unannotated#x: Int}
 
 // Only the first parameter list of a class gives parameter types.
 class Curried(val a: Int)(val b: Int)
@@ -191,8 +191,8 @@ class Concrete(g: () ->{Bool} Int) extends Run[Bool](g)
 fun parent(g: () ->{Bool} Int) = new Concrete(g)
 //│ Signature of parent: (() ->{Bool} Int) ->{Bool} Concrete & {x: Int}
 
-// The constructor of Second finishes inference before First. Its effect
-// must keep the link to First until both constructors have been checked.
+// The effect of Second must keep the link to First until both
+// constructors have been checked, regardless of their source order.
 class First() {
   let before = eff()
   let second = new Second()

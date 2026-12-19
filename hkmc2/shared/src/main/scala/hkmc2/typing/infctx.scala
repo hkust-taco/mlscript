@@ -151,8 +151,8 @@ private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
   * Written parameters have both input and output bounds. An inferred
   * immutable field supplies only a read bound. */
 private[logicsub] final class Receiver(
-  val parameters: Ls[InfVar], val inputs: Ls[(Tree.Ident, InfVar)],
-  val recursiveInputs: Ls[(Tree.Ident, InfVar)], val recursiveArgs: Ls[Wildcard]
+  val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
+  val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard]
 ):
   val members = HashMap.empty[TermSymbol, MemberType]
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
@@ -186,9 +186,9 @@ private[logicsub] final class Receiver(
     * x <: Nothing, even though the receiver guarantees x <: Int. */
   def established(c: SubOr): Bool = checked(c)
 
-  def hasInput(label: Tree.Ident): Bool = guarantees.contains(label)
+  def hasInput(label: FieldLabel): Bool = guarantees.contains(label)
 
-  def guarantee(label: Tree.Ident, args: Ls[TypeArg]): Opt[Type] =
+  def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[Type] =
     guarantees.get(label).map: bound =>
       if bound.lvl === 0 then bound else
         // Tag tests can erase all of a class's arguments.
@@ -425,11 +425,13 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
 /** The positional fields of an exact tuple in index order. Partial array
   * refinements can arise during solving and must retain their field labels. */
 private[logicsub] object TupleType:
-  def unapply(t: Type)(using ctx: KCtx): Opt[Ls[(Tree.Ident, Type)]] = t match
-    case ClassLikeType(sym = a, args = Nil, refinement = (label, ClassLikeType(sym = tag: LiteralTag)) :: fields)
+  def unapply(t: Type)(using ctx: KCtx): Opt[Ls[(FieldLabel, Type)]] = t match
+    case ClassLikeType(sym = a, args = Nil, refinement = (label: Tree.Ident, ClassLikeType(sym = tag: LiteralTag)) :: fields)
         if a === ctx.prim.arrSym && label.name === "length" =>
       tag.sym.lit match
-        case IntLit(n) if n == fields.length && fields.iterator.zipWithIndex.forall((f, i) => f._1.name === i.toString) =>
+        case IntLit(n) if n == fields.length && fields.iterator.zipWithIndex.forall((f, i) => f._1 match
+            case id: Tree.Ident => id.name === i.toString
+            case _ => false) =>
           S(fields)
         case _ => N
     case _ => N

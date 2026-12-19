@@ -276,7 +276,7 @@ sealed abstract class Type extends InfType with TypeArg:
             val visibleCount = args.lastIndexWhere(_ != unknown) + 1
             if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
             if fields.nonEmpty then
-              out ++= fields.iterator.map((l, ty) => s"${l.name}: ${ty.show}").mkString(" & {", ", ", "}")
+              out ++= fields.iterator.map((l, ty) => s"${FieldLabel.display(l)}: ${ty.show}").mkString(" & {", ", ", "}")
         case v: InfVar =>
           if !v.isSkolem then out += '\''
           out ++= scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.sym.hint))
@@ -287,7 +287,7 @@ sealed abstract class Type extends InfType with TypeArg:
   def showDbg: Str = toBasic match
     case ClassLikeType(name, targs, refinement, _,_) =>
       val cls = if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.showDbg).mkString(", ")}]"
-      val r = refinement.map { case (l,t) => s"${l.name}: ${t.showDbg}" }.mkString(", ")
+      val r = refinement.map { case (l,t) => s"${FieldLabel.display(l)}: ${t.showDbg}" }.mkString(", ")
       cls ++ (if refinement.isEmpty then "" else s" & {$r}")
     case v @ InfVar(lvl, sym, isSkolem) =>
       val name = if sym.hint.isEmpty then s"${sym.nme}" else s"${sym.nme}(${sym.hint})"
@@ -406,16 +406,27 @@ object Inter:
     case (Neg(a: ClassLikeType), b: ClassLikeType) if a.sym.isDisjointFrom(b.sym) => b
     case _ => new Inter(lhs, rhs)
 case class Neg(t: Type) extends BasicType
+
+/** Public fields share a structural label. A private field belongs to its
+  * declaration, even when a subclass uses the same parameter name. */
+type FieldLabel = Tree.Ident | TermSymbol
+
+object FieldLabel:
+  def of(member: TermSymbol): FieldLabel = if member.isPrivate then member else member.id
+  def display(label: FieldLabel): Str = label match
+    case id: Tree.Ident => id.name
+    case member: TermSymbol => member.owner.fold(member.nme)(owner => s"${owner.nme}#${member.nme}")
+
 case class ClassLikeType(
   sym: ClsTag, args: Ls[TypeArg],
-  refinement: Ls[(Tree.Ident, Type)],
+  refinement: Ls[(FieldLabel, Type)],
   congr: Ls[Bool], ov: Opt[Overload]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
 
   /** A nominal annotation forgets the construction's field refinements.
     * Each instance satisfies the unconditional bounds required by its class. */
-  def field(label: Tree.Ident)(using ctx: KCtx): Opt[Type] = fieldsByLabel.get(label).orElse:
+  def field(label: FieldLabel)(using ctx: KCtx): Opt[Type] = fieldsByLabel.get(label).orElse:
     sym match
       case n: NominalTag => n.sym.asClsOrMod.flatMap(ctx.receiver).flatMap(_.guarantee(label, args))
       case _ => N

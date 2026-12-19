@@ -867,7 +867,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case member: TermSymbol => member.owner match
         case S(owner: BaseTypeSymbol) => member.decl match
           case S(Param(sign = sign @ S(_))) => S(Projection(owner, member, sign))
-          case S(_: Param) if ctx.receiver(owner).exists(_.hasInput(member.id)) => S(Projection(owner, member, N))
+          case S(_: Param) if ctx.receiver(owner).exists(_.hasInput(FieldLabel.of(member))) => S(Projection(owner, member, N))
           case _ if ctx.receiver(owner).exists(r => r.members.contains(member) || r.pending.contains(member)) =>
             S(Projection(owner, member, N))
           case _ => N
@@ -915,7 +915,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // Reading a constructor field on a second instance must select
           // that instance's slot, including during recursive construction.
           val result = freshVar(field.member, "")
-          base.copy(refinement = (field.member.id -> result) :: Nil) -> (() => result)
+          base.copy(refinement = (FieldLabel.of(field.member) -> result) :: Nil) -> (() => result)
         case N =>
           val info = ctx.receiver(owner).get
           val available = info.members.get(field.member).orElse:
@@ -1589,7 +1589,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // number or the variance of the written type arguments.
     private val inputs = cls.paramsOpt.toList.flatMap: ps =>
       ps.allParams.lazyZip(types).collect:
-        case (p, v: InfVar) if p.sign.isEmpty => p.sym.id -> v
+        case (p, v: InfVar) if p.sign.isEmpty =>
+          p.fldSym.flatMap(_.asTrm).fold[FieldLabel](p.sym.id)(FieldLabel.of) -> v
     private val instance = ClassLikeType(tag, explicit, inputs, explicit.map(_ => false), N)
     private val recursiveEffect = freshVar(TempSymbol(S(body), N, "eff"), "")(using shared)
     private val sharedInputs = if shared.lvl === local.lvl then inputs else
@@ -1671,7 +1672,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case td: TermDefinition if td.k === ImmutVal && td.sign.isEmpty && !generated(td) => td
         val inferred = fields.flatMap: td =>
           local.get(td.sym).toList.flatMap:
-            case WhenInhabited(_, value) => mono(value).map(td.tsym.id -> _)
+            case WhenInhabited(_, value) => mono(value).map(FieldLabel.of(td.tsym) -> _)
             case _: Getter => N
         WhenInhabited.result(flow.reach, instance.copy(refinement = inherited ::: inputs ::: inferred))
       val effect = observeEffects(effects, live, body)

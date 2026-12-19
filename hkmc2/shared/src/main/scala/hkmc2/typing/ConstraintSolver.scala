@@ -122,7 +122,7 @@ object ConstraintSolver:
   private def recordAlternatives(x: ClassLikeType, alternatives: Ls[Type])
       (using ctx: KCtx, cctx: CCtx): Opt[Ls[SubOr]] =
     if x.args.nonEmpty then return None
-    val matches = mutable.LinkedHashMap.empty[Tree.Ident, Type]
+    val matches = mutable.LinkedHashMap.empty[FieldLabel, Type]
     val rows = alternatives.iterator
     while rows.hasNext do rows.next().toBasic match
       case y: ClassLikeType if x.sym.isDisjointFrom(y.sym) => ()
