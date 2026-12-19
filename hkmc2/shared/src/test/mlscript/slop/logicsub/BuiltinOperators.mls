@@ -9,7 +9,7 @@
 :expect [3, 3.5, 3.5, 4, "ab"]
 [1 + 2, 1 + 2.5, 2.5 + 1, 1.5 + 2.5, 'a + 'b]
 //│ = [3, 3.5, 3.5, 4, "ab"]
-//│ Type: Object & {0: Int, 1: Num, 2: Num, 3: Num, 4: Str}
+//│ Type: [Int, Num, Num, Num, Str]
 
 fun addNumbers(x: Num, y: Num) = x + y
 fun addIntegers(x: Int, y: Int) = x + y
@@ -25,14 +25,14 @@ fun append(x: Str, y: Str) = x + y
 //│ ║  l.+1: 	1 + 'x
 //│ ║        	^^^^^^
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  [1, "x"]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╟── because: cannot constrain  "x"  <:  ⊥
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	1 + 'x
 //│ ║        	^^^^^^
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "x"}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  [1, "x"]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  "x"  <:  ⊥
 //│ Type: ⊥
 
@@ -42,13 +42,13 @@ fun append(x: Str, y: Str) = x + y
 //│ ║  l.+1: 	'x + 1
 //│ ║        	^^^^^^
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ["x", 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  "x"  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	'x + 1
 //│ ║        	^^^^^^
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: "x", 1: 1}  <:  Array & {0: Str, 1: Str} | Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ["x", 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╟── because: cannot constrain  "x"  <:  ⊥
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ Type: ⊥
@@ -114,14 +114,14 @@ fun combine(x, y) = x + y
 :expect [3, 3.5, "ab"]
 [combine(1, 2), combine(1.5, 2), combine('a, 'b)]
 //│ = [3, 3.5, "ab"]
-//│ Type: Object & {0: Int, 1: Num, 2: Str}
+//│ Type: [Int, Num, Str]
 
 :e
 combine(1, 'a)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	combine(1, 'a)
 //│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [1, "a"]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  "a"  <:  'y
 //│ ╟── because: cannot constrain  "a"  <:  Num | BigInt
 //│ ╟── because: cannot constrain  'x  <:  Str
@@ -130,7 +130,7 @@ combine(1, 'a)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	combine(1, 'a)
 //│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [1, "a"]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  "a"  <:  'y
 //│ ╟── because: cannot constrain  "a"  <:  Num | BigInt
 //│ ╟── because: cannot constrain  ¬Num & ¬Str & 'x | Int & 'x  <:  ⊥
@@ -139,7 +139,7 @@ combine(1, 'a)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	combine(1, 'a)
 //│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: "a"}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [1, "a"]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  "a"  <:  'y
 //│ ╟── because: cannot constrain  "a"  <:  Num
 //│ ╟── because: cannot constrain  'x  <:  BigInt | Str
@@ -155,12 +155,12 @@ let plus = (+)
 [plus(40, 2), plus('a, 'b), (-)(2), (+.)(2), 1 +. 0.5, 3 - 1, 2 *. 3, 3 /. 2, 3 % 2]
 //│ = [42, "ab", -2, 2, 1.5, 2, 6, 1.5, 1]
 //│ plus = fun plus
-//│ Type: Object & {0: Int, 1: Str, 2: Int, 3: Int, 4: Num, 5: Int, 6: Int, 7: Num, 8: Num}
+//│ Type: [Int, Str, Int, Int, Num, Int, Int, Num, Num]
 
 fun negate(n: Num) = -n
 fun large(a: BigInt, b: BigInt) = [a + b, a - b, a * b, a / b, a % b, -a, a < b]
 //│ Signature of negate: (Num) -> Num
-//│ Signature of large: (BigInt, BigInt) -> Object & {0: BigInt, 1: BigInt, 2: BigInt, 3: BigInt, 4: BigInt, 5: BigInt, 6: Bool}
+//│ Signature of large: (BigInt, BigInt) -> [BigInt, BigInt, BigInt, BigInt, BigInt, BigInt, Bool]
 
 :js
 :expect -3
@@ -176,13 +176,13 @@ fun mixed(a: BigInt, b: Num) = a * b
 //│ ║  l.+1: 	fun mixed(a: BigInt, b: Num) = a * b
 //│ ║        	                               ^^^^^
 //│ ╟── because: cannot constrain  ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (BigInt, Num) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: BigInt, 1: Num}  <:  Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  [BigInt, Num]  <:  [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  BigInt  <:  ⊥
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	fun mixed(a: BigInt, b: Num) = a * b
 //│ ║        	                               ^^^^^
 //│ ╟── because: cannot constrain  ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (BigInt, Num) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: BigInt, 1: Num}  <:  Array & {0: BigInt, 1: BigInt} | Array & {0: Int, 1: Num & ¬Int} | Array & {0: Num & ¬Int, 1: Num} | Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  [BigInt, Num]  <:  [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╟── because: cannot constrain  BigInt  <:  ⊥
 //│ ╙── because: cannot constrain  Num & ¬Num | Int  <:  ⊥
 //│ Signature of mixed: (BigInt, Num) -> ⊥
@@ -191,14 +191,14 @@ fun mixed(a: BigInt, b: Num) = a * b
 :expect [true, true, false, true, false, true, true, "number"]
 [1 < 2.5, 'a <= 'b, 2 > 3, 1 >= 1, 1 === 'x, 1 !== 'x, not false, typeof(42)]
 //│ = [true, true, false, true, false, true, true, "number"]
-//│ Type: Object & {0: Bool, 1: Bool, 2: Bool, 3: Bool, 4: Bool, 5: Bool, 6: Bool, 7: Str}
+//│ Type: [Bool, Bool, Bool, Bool, Bool, Bool, Bool, Str]
 
 // Each use instantiates the result type of sequencing independently.
 :js
 :expect [42, "ok"]
 [(;)(true, 42), (;)(0, 'ok)]
 //│ = [42, "ok"]
-//│ Type: Object & {0: 42, 1: "ok"}
+//│ Type: [42, "ok"]
 
 // Integer arithmetic keeps the type Int, although a result beyond the largest
 // finite number is Infinity, which is not an Int at run time. The checker admits

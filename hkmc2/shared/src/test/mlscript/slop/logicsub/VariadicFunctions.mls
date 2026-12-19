@@ -6,8 +6,8 @@
 fun foo(...xs, y) = [xs, y]
 [foo(1), foo(1, 2, 3)]
 //│ = [[[], 1], [[1, 2], 3]]
-//│ Signature of foo: ['xs, 'y] -> (...Array['xs], 'y) -> Object & {0: Array['xs], 1: 'y}
-//│ Type: Object & {0: Object & {0: Array['xs], 1: 1}, 1: Object & {0: Array['xs1], 1: 3}}
+//│ Signature of foo: ['xs, 'y] -> (...Array['xs], 'y) -> [Array['xs], 'y]
+//│ Type: [[Array['xs], 1], [Array['xs1], 3]]
 //│ Where:
 //│   2 <: 'xs1
 //│   1 <: 'xs1
@@ -18,17 +18,17 @@ fun foo(...xs, y) = [xs, y]
 fun parts(flag?: Bool, ...xs: Array[Int], last: Str) = [flag, xs, last]
 [parts("end"), parts(true, 1, 2, "end")]
 //│ = [[null, [], "end"], [true, [1, 2], "end"]]
-//│ Signature of parts: (Bool?, ...Array[Int], Str) -> Object & {0: Bool | null, 1: Array[Int], 2: Str}
-//│ Type: Object & {0: Object & {0: Bool | null, 1: Array[Int], 2: Str}, 1: Object & {0: Bool | null, 1: Array[Int], 2: Str}}
+//│ Signature of parts: (Bool?, ...Array[Int], Str) -> [Bool | null, Array[Int], Str]
+//│ Type: [[Bool | null, Array[Int], Str], [Bool | null, Array[Int], Str]]
 
 :e
 parts(null, 1, 2.5, "end")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	parts(null, 1, 2.5, "end")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: null, 1: 1, 2: 2.5, 3: "end"}  <:  Array & {0: Bool | null, 1: Int, 2: Int, 3: Str}
+//│ ╟── because: cannot constrain  [null, 1, 2.5, "end"]  <:  [Bool | null, Int, Int, Str]
 //│ ╙── because: cannot constrain  2.5  <:  Int
-//│ Type: Object & {0: Bool | null, 1: Array[Int], 2: Str}
+//│ Type: [Bool | null, Array[Int], Str]
 
 :e
 parts(true, 1, 2)
@@ -38,9 +38,9 @@ parts(true, 1, 2)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	parts(true, 1, 2)
 //│ ║        	^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: 1, 2: 2}  <:  Array & {0: Bool | null, 1: Int, 2: Str}
+//│ ╟── because: cannot constrain  [true, 1, 2]  <:  [Bool | null, Int, Str]
 //│ ╙── because: cannot constrain  2  <:  Str
-//│ Type: Object & {0: Bool | null, 1: Array[Int], 2: Str}
+//│ Type: [Bool | null, Array[Int], Str]
 
 declare module Rows {
   fun first[A](x: A, ...xs: Array[A]): A
@@ -49,14 +49,14 @@ declare module Rows {
 }
 
 [Rows.ending("end"), Rows.ending(1, 2, "end")]
-//│ Type: Object & {0: Bool, 1: Bool}
+//│ Type: [Bool, Bool]
 
 :e
 Rows.ending(1, 2.5, "end")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Rows.ending(1, 2.5, "end")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: 2.5, 2: "end"}  <:  Array & {0: Int, 1: Int, 2: Str}
+//│ ╟── because: cannot constrain  [1, 2.5, "end"]  <:  [Int, Int, Str]
 //│ ╙── because: cannot constrain  2.5  <:  Int
 //│ Type: Bool
 
@@ -130,7 +130,7 @@ fun shifts(xs: Array[Str]) = Rows.ending("end", ...xs)
 //│ Signature of shifts: (Array[Str]) -> Bool
 
 [Rows.first(1), Rows.first(1, 2, 3)]
-//│ Type: Object & {0: 1, 1: 3 | 2 | 1}
+//│ Type: [1, 3 | 2 | 1]
 
 fun applyMany(f: (...Array[Int]) -> Int) = f(1, 2)
 applyMany(answer)

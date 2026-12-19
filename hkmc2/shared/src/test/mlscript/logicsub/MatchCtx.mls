@@ -159,7 +159,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║  l.+1: 	callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
-//│ ╟── because: cannot constrain  Array & {0: (Int, Int) -> Int, 1: Int | Str, 2: Int | Str}  <:  Array & {0: 'f, 1: 'x, 2: 'y}
+//│ ╟── because: cannot constrain  [(Int, Int) -> Int, Int | Str, Int | Str]  <:  ['f, 'x, 'y]
 //│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
@@ -168,7 +168,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  'f  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
 //│ ╟── because: cannot constrain  (Int, Int) -> Int  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ['x & Str, 'y & ¬Int]  <:  [Int, Int]
 //│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
@@ -182,7 +182,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║  l.+1: 	callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
-//│ ╟── because: cannot constrain  Array & {0: (Int, Int) -> Int, 1: Int | Str, 2: Int | Str}  <:  Array & {0: 'f, 1: 'x, 2: 'y}
+//│ ╟── because: cannot constrain  [(Int, Int) -> Int, Int | Str, Int | Str]  <:  ['f, 'x, 'y]
 //│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
@@ -191,7 +191,7 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  'f  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
 //│ ╟── because: cannot constrain  (Int, Int) -> Int  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  Array & {0: 'x & Str, 1: 'y & ¬Int}  <:  Array & {0: Int, 1: Int}
+//│ ╟── because: cannot constrain  ['x & Str, 'y & ¬Int]  <:  [Int, Int]
 //│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
@@ -253,7 +253,7 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║  l.+1: 	throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int
-//│ ╟── because: cannot constrain  Array & {0: Int | Str, 1: Int | Str}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [Int | Str, Int | Str]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y
@@ -271,7 +271,7 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║  l.+1: 	throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int
-//│ ╟── because: cannot constrain  Array & {0: Int | Str, 1: Int | Str}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [Int | Str, Int | Str]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╟── because: cannot constrain  Int | Str  <:  'y
 //│ ╟── because: cannot constrain  Str  <:  'y

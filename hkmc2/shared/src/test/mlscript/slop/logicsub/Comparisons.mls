@@ -42,7 +42,7 @@ fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
 //│ ║  l.+1: 	fun restrictLive(f: (Any, Str) -> Int) = f as ((Bool, Int) -> Int)
 //│ ║        	                                         ^
 //│ ╟── because: cannot constrain  (⊤, Str) -> Int  <:  (Bool, Int) -> Int
-//│ ╟── because: cannot constrain  Array & {0: Bool, 1: Int}  <:  Array & {0: ⊤, 1: Str}
+//│ ╟── because: cannot constrain  [Bool, Int]  <:  [⊤, Str]
 //│ ╙── because: cannot constrain  Int  <:  Str
 //│ Signature of restrictLive: ((⊤, Str) -> Int) -> (Bool, Int) -> Int
 
@@ -73,7 +73,7 @@ forwardFields(1, 0)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	forwardFields(1, 0)
 //│ ║        	^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 1, 1: 0}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [1, 0]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  0  <:  'y
 //│ ╟── because: cannot constrain  0  <:  ⊥
 //│ ╟── because: cannot constrain  'y  <:  Str

@@ -5,7 +5,7 @@
 :expect [true, false, false, true]
 [[1] == [1], [1] != [1], 1 == 'x, Predef.nequals(1, 'x)]
 //│ = [true, false, false, true]
-//│ Type: Object & {0: Bool, 1: Bool, 2: Bool, 3: Bool}
+//│ Type: [Bool, Bool, Bool, Bool]
 
 fun equal(a, b) = a == b
 fun different(a, b) = a != b
@@ -58,7 +58,7 @@ Operations.accepts(2.5)
 
 // Bind the header's type parameter afresh at each call.
 [Operations.identity(1), Operations.identity("ok")]
-//│ Type: Object & {0: 1, 1: "ok"}
+//│ Type: [1, "ok"]
 
 // The arrow in the result annotation describes the returned function.
 fun lookup(x: Int) = Operations.lookup(x)
@@ -78,7 +78,7 @@ Operations.partial(2.5, "ok")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Operations.partial(2.5, "ok")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 2.5, 1: "ok"}  <:  Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  [2.5, "ok"]  <:  [Int, ⊤]
 //│ ╙── because: cannot constrain  2.5  <:  Int
 //│ Type: Bool
 
@@ -108,7 +108,7 @@ Operations.optional
 //│ Type: (Int?) -> Bool
 
 [Operations.optional(), Operations.optional(null), Operations.optional(1)]
-//│ Type: Object & {0: Bool, 1: Bool, 2: Bool}
+//│ Type: [Bool, Bool, Bool]
 
 :e
 Operations.optional(2.5)
@@ -132,14 +132,14 @@ Operations.required()
 // A generic function value retains the whole range of accepted arities.
 let f = Operations.optionalSuffix
 [f(1), f(2, 0), f("three", null, true)]
-//│ Type: Object & {0: 1, 1: 2, 2: "three"}
+//│ Type: [1, 2, "three"]
 
 :e
 Operations.optionalSuffix(0, 2.5)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Operations.optionalSuffix(0, 2.5)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 0, 1: 2.5}  <:  Array & {0: 'A, 1: Int | null}
+//│ ╟── because: cannot constrain  [0, 2.5]  <:  ['A, Int | null]
 //│ ╙── because: cannot constrain  2.5  <:  Int | null
 //│ Type: 0
 
@@ -154,9 +154,9 @@ fun invoke(f: (Int?) -> (Int | null)) = [f(), f(1)]
 fun get(x?: Int) = x
 invoke(get)
 //│ = [null, 1]
-//│ Signature of invoke: ((Int?) -> Int | null) -> Object & {0: Int | null, 1: Int | null}
+//│ Signature of invoke: ((Int?) -> Int | null) -> [Int | null, Int | null]
 //│ Signature of get: (Int?) -> Int | null
-//│ Type: Object & {0: Int | null, 1: Int | null}
+//│ Type: [Int | null, Int | null]
 
 // A caller can use either arity of the same optional function.
 fun zero(f: () -> Bool) = f()
@@ -164,7 +164,7 @@ fun one(f: Int -> Bool) = f(1)
 [zero(Operations.optional), one(Operations.optional)]
 //│ Signature of zero: (() -> Bool) -> Bool
 //│ Signature of one: ((Int) -> Bool) -> Bool
-//│ Type: Object & {0: Bool, 1: Bool}
+//│ Type: [Bool, Bool]
 
 // An unannotated optional parameter must also account for null.
 :js

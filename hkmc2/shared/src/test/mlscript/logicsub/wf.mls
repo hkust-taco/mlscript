@@ -153,7 +153,7 @@ wf(1)
 //│ ║  l.+1: 	wf(1)
 //│ ║        	^^^^^
 //│ ╟── because: cannot constrain  ((Str) -> Str) & ((Bool) -> Bool | Int)  <:  (1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: 1}  <:  Array & {0: Str} | Array & {0: Bool}
+//│ ╟── because: cannot constrain  [1]  <:  [Str] | [Bool]
 //│ ╙── because: cannot constrain  1  <:  Str | Bool
 //│ Type: ⊥
 

@@ -159,7 +159,7 @@ lift((x: Int) => 'wrong)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  (Int) -> "wrong"  <:  'f
 //│ ╟── because: cannot constrain  (Int) -> "wrong"  <:  (Int) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╟── because: cannot constrain  "wrong"  <:  'app
 //│ ╙── because: cannot constrain  "wrong"  <:  Int
 //│ Type: (Int) -> Int
@@ -173,7 +173,7 @@ lift(effectful)
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  (Int) ->{Bool} Int  <:  'f
 //│ ╟── because: cannot constrain  (Int) ->{Bool} Int  <:  (Int) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╟── because: cannot constrain  Bool  <:  'eff
 //│ ╙── because: cannot constrain  Bool  <:  ⊥
 //│ Type: (Int) -> Int
@@ -193,7 +193,7 @@ guarded(true, intToken)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guarded(true, intToken)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: Token[Int]}  <:  Array & {0: 'flag, 1: 'x}
+//│ ╟── because: cannot constrain  [true, Token[Int]]  <:  ['flag, 'x]
 //│ ╟── because: cannot constrain  Token[Int]  <:  'x
 //│ ╟── because: cannot constrain  Token[Int]  <:  Token[⊥]
 //│ ╙── because: cannot constrain  Int  <:  ⊥
@@ -214,10 +214,10 @@ compose((x: Int) => x, (y: Str) => y)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	compose((x: Int) => x, (y: Str) => y)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: (Int) -> Int, 1: (Str) -> Str}  <:  Array & {0: 'f, 1: 'g}
+//│ ╟── because: cannot constrain  [(Int) -> Int, (Str) -> Str]  <:  ['f, 'g]
 //│ ╟── because: cannot constrain  (Str) -> Str  <:  'g
 //│ ╟── because: cannot constrain  (Str) -> Str  <:  ('app) ->{'eff} 'app1
-//│ ╟── because: cannot constrain  Array & {0: 'app}  <:  Array & {0: Str}
+//│ ╟── because: cannot constrain  ['app]  <:  [Str]
 //│ ╟── because: cannot constrain  'app  <:  Str
 //│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: (Int) -> Str

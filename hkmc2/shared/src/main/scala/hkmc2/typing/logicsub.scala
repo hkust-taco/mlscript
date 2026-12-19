@@ -71,12 +71,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val view = if ft.arity.fixed then ft else
         val n = arrow(expected) match
           case S(callback) => callback.arity.leading
-          // The solver compares an argument tuple with a parameter tuple field
-          // by field, so a fixed arrow also accepts calls with more arguments.
-          // A function without a rest parameter ignores them. A rest parameter
-          // collects them at its element type, which no fixed arrow can check:
-          // `[f].0(1, 2)` would type check against the view `() -> R` of
-          // `f: (...Array[Str]) -> R`.
+          // No single tuple length represents all the calls a rest parameter
+          // accepts. Picking the minimum would lose every nonempty rest.
           case N if ft.arity.hasRest => return error(
             msg"The logic-subtyping checker cannot use a variadic function of type ${ft.show} without an expected function type." ->
               sc.toLoc :: Nil, N)
@@ -146,6 +142,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 val fs = ts.map(_ => false) // TODO
                 ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N)
+        case Term.Tup(fields) =>
+          val elems = tupleElements(fields)
+          if unknownSpread(elems).isDefined then ctx.prim.recovery
+          else InfCtx.tupTy(elems.map(e => mono(e.term, pol)))
         case FunTy(Term.Tup(params), ret, eff) =>
           val (leading, rest) = params.span(_.isInstanceOf[Fld])
           val flags = leading.collect { case field: Fld => field.flags }
@@ -557,8 +557,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private case class KnownArrow(params: Type, result: InfType, effect: Type):
     def accepts(as: Ls[Type])(using ctx: InfCtx): SubOr = (as, params) match
-      case (a :: Nil, ClassLikeType(sym = arr, args = Nil, refinement = (label, p) :: Nil))
-          if arr === ctx.prim.arrSym && label.name === "0" => SubOr(a, p, N)
+      case (a :: Nil, TupleType((_, p) :: Nil)) => SubOr(a, p, N)
       case _ => SubOr(InfCtx.tupTy(as), params, N)
 
   /** Expand eager literal spreads shared by tuple values and argument lists.
@@ -582,8 +581,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val arg = evaluate(field.term)
       Argument(field.term, arg.domain, tryMkMono(arg.value, field, expected))
     expected match
-      case S(row: ClassLikeType) if row.sym === ctx.prim.arrSym && row.refinement.lengthCompare(fields) == 0 =>
-        fields.lazyZip(row.refinement).map((f, slot) => element(f, slot._2))
+      case S(TupleType(slots)) if slots.lengthCompare(fields) == 0 =>
+        fields.lazyZip(slots).map((f, slot) => element(f, slot._2))
       case _ => fields.map(element(_, Top))
 
   /** Check a known tuple position by position when the expected type must
@@ -806,8 +805,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * result fields share a compound argument without unfolding it. */
   private def strictParameters(arrow: KnownArrow, fresh: Set[InfVar], arity: Int)
       (using ctx: InfCtx): Map[Int, InfVar] = (arrow.params, arrow.result) match
-    case (row: ClassLikeType, result: Type) if fresh.nonEmpty && row.sym === ctx.prim.arrSym &&
-        row.refinement.length === arity =>
+    case (TupleType(fields), result: Type) if fresh.nonEmpty && fields.length === arity =>
       val choices = HashMap.empty[InfVar, Int]
       val blocked = HashSet.empty[InfVar]
       object Scan extends TypeTraverser:
@@ -818,8 +816,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           t.toBasic match
             case v: InfVar => if !pol then blocked += v
             case _ => super.apply(pol)(t)
-      row.refinement.iterator.zipWithIndex.foreach:
-        case ((label, v: InfVar), i) if fresh(v) && label.name === i.toString =>
+      fields.iterator.zipWithIndex.foreach:
+        case ((_, v: InfVar), i) if fresh(v) =>
           if choices.contains(v) then blocked += v else choices += v -> i
         case ((_, other), _) =>
           Scan(false)(other)
@@ -864,6 +862,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def projectFields(sel: NewSel, receiver: Value, fields: Ls[(ClassDef, Term)])
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
     val ty = observe(receiver, sel.prefix)
+    // The Array declaration gives length the upper bound Int. A tuple
+    // carries the more precise singleton for the same field.
+    ty match
+      case row: ClassLikeType if row.sym === ctx.prim.arrSym && sel.id.name === "length" =>
+        row.fieldsByLabel.get(sel.id) match
+          case S(length) => return length
+          case N => ()
+      case _ => ()
     val views = fields.map: (owner, _) =>
       val bindings = Map.newBuilder[LocalSymbol, TypeArg]
       val args = owner.tparams.map: param =>
@@ -1076,9 +1082,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def arrow(t: InfType)(using ctx: InfCtx): Opt[PolyFunType] = t match
     case f: PolyFunType => S(f)
     case ClassLikeType(sym = f, refinement = Nil,
-        args = Wildcard(params: ClassLikeType, Top) :: Wildcard(Bot, result) :: Wildcard(Bot, effect) :: Nil)
-        if f === ctx.prim.fnSym && params.sym === ctx.prim.arrSym =>
-      S(PolyFunType(params.refinement.values.toList, result, effect, TupleArity.fixed(params.refinement.length)))
+        args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, result) :: Wildcard(Bot, effect) :: Nil)
+        if f === ctx.prim.fnSym =>
+      S(PolyFunType(fields.values.toList, result, effect, TupleArity.fixed(fields.length)))
     case _ => N
 
   /** Checks whether a value of the supplied type meets the expected type.
@@ -1535,9 +1541,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           ctx.prim.recovery
         else
           val values = evaluateTuple(elems, N)
-          val fs = values.iterator.zipWithIndex.map: (value, i) =>
-            (Tree.Ident(i.toString): Tree.Ident, value.value)
-          InfCtx.refinedObj(fs.toList)
+          InfCtx.tupTy(values.map(_.value))
       case lam @ Lam(ps, _) if !ps.flags.ctx =>
         given InfCtx = ctx.nest
         inferLambda(lam, bindParams(ps))

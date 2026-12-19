@@ -26,7 +26,7 @@ fun independent() = {
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+4: 	  pair(broken, 3)
 //│ ║        	  ^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: ‹error›, 1: 3}  <:  Array & {0: 1, 1: 2}
+//│ ╟── because: cannot constrain  [‹error›, 3]  <:  [1, 2]
 //│ ╙── because: cannot constrain  3  <:  2
 //│ Signature of independent: () -> Int
 

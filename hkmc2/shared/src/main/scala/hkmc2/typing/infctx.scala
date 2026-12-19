@@ -301,14 +301,18 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
     val w = Ls(Wildcard.in(u), Wildcard.out(ret), Wildcard.out(eff))
     val i = Ls(true, false, false)
     ClassLikeType(fnSym, w, Nil, i, S(0))
-  // def arrayTy(elem: Type)(using ctx: InfCtx) = ClassLikeType(arrSym, Ls(elem), Nil, Nil)
-  def tupTy(e: Ls[Type]): ClassLikeType =
-    // val refine = (Tree.Ident("size"): Tree.Ident, litTy(IntLit(e.length))) :: e.zipWithIndex.map:
-    //   case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
-    // ClassLikeType(arrSym, Ls(e.foldLeft[Type](Bot)(_ | _)), refine, Ls(true), N)
-    val refine = e.zipWithIndex.map:
+  // Keep the length first so extracting the positional fields shares the list.
+  // Reuse the singleton types across all calls of the same arity.
+  private val tupleLengths = HashMap.empty[Int, ClassLikeType]
+  private val lengthLabel: Tree.Ident = Tree.Ident("length")
+  /** The exact array type of a tuple. The length distinguishes prefixes from
+    * complete tuples even in overload discriminators and structural bounds. */
+  def tupTy(elems: Ls[Type]): ClassLikeType =
+    val size = elems.length
+    val length = tupleLengths.getOrElseUpdate(size, InfCtx.mkTag(litTag(IntLit(size))))
+    val fields = elems.zipWithIndex.map:
       case (elemTy, idx) => (Tree.Ident(idx.toString): Tree.Ident, elemTy)
-    ClassLikeType(arrSym, Nil, refine, Nil, N)
+    ClassLikeType(arrSym, Nil, (lengthLabel -> length) :: fields, Nil, N)
   // A literal beyond the binary64 range denotes an infinity, which no finite
   // literal represents. Literals of the same sign share the first one seen.
   private val infinities = HashMap.empty[Bool, syntax.Literal]
@@ -344,6 +348,18 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
       case _: DecLit => S(builtins.Num)
       case _: UnitLit => N
     LiteralTag(LitSymbol(value), base.map(classTag))
+
+/** The positional fields of an exact tuple in index order. Partial array
+  * refinements can arise during solving and must retain their field labels. */
+private[logicsub] object TupleType:
+  def unapply(t: Type)(using ctx: InfCtx): Opt[Ls[(Tree.Ident, Type)]] = t match
+    case ClassLikeType(sym = a, args = Nil, refinement = (label, ClassLikeType(sym = tag: LiteralTag)) :: fields)
+        if a === ctx.prim.arrSym && label.name === "length" =>
+      tag.sym.lit match
+        case IntLit(n) if n == fields.length && fields.iterator.zipWithIndex.forall((f, i) => f._1.name === i.toString) =>
+          S(fields)
+        case _ => N
+    case _ => N
 
 object InfCtx:
   def init(using st: Elaborator.State, ctx: Elaborator.Ctx, tl: TL, cfg: Config): InfCtx =

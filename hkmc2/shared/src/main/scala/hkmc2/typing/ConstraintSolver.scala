@@ -192,8 +192,7 @@ object ConstraintSolver:
     * serve directly as the domains in the arrow rule. */
   private[logicsub] def guardedComponents(c: SubOr, facts: StructuralFacts)(using ctx: InfCtx): Ls[SubOr] =
     def unary(fn: ClassLikeType): Opt[Type] = fn.args.head.negPart.toBasic match
-      case ClassLikeType(sym = a, args = Nil, refinement = (label, in) :: Nil)
-          if a === ctx.prim.arrSym && label.name === "0" => Some(in)
+      case TupleType((_, in) :: Nil) => Some(in)
       case _ => None
     if c.cs.isDefined then return c :: Nil
     if facts.below(c.x, c.y) then return Nil

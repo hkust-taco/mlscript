@@ -202,12 +202,12 @@ sealed abstract class Type extends InfType with TypeArg:
         // Arrow notation expresses the input's lower bound and the result's and
         // effect's upper bounds. Other intervals need explicit Function arguments.
         case ClassLikeType(sym = f, refinement = Nil,
-            args = Wildcard(ClassLikeType(sym = a, args = Nil, refinement = fields), Top) ::
-              Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
-            if f === summon[InfCtx].prim.fnSym && a === summon[InfCtx].prim.arrSym &&
-              fields.iterator.zipWithIndex.forall((field, i) => field._1.name === i.toString) =>
+            args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+            if f === summon[InfCtx].prim.fnSym =>
           group(TypePrecedence.Arrow):
             out ++= showArrow(fields.iterator.map(_._2.show), ret.show, eff)
+        case TupleType(fields) =>
+          fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
         case ClassLikeType(sym = name, args = args, refinement = fields) =>
           // A refinement prints as an intersection, including under negation.
           group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):

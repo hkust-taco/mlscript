@@ -1,0 +1,103 @@
+:.
+
+// The exact length survives a literal spread, including empty tuples.
+:js
+:expect [0, 1, 2]
+[[].'length, [1].'length, [...[1], 'a].'length]
+//│ = [0, 1, 2]
+//│ Type: [0, 1, 2]
+
+:js
+:expect [42, "ok"]
+fun pair(x: [Int, Str]): [Int, Str] = x
+pair([42, 'ok])
+//│ = [42, "ok"]
+//│ Signature of pair: ([Int, Str]) -> [Int, Str]
+//│ Type: [Int, Str]
+
+:e
+pair([42, 'ok, true])
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	pair([42, 'ok, true])
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [42, "ok", true]  <:  [Int, Str]
+//│ ╙── because: cannot constrain  3  <:  2
+//│ Type: [Int, Str]
+
+:e
+[1, 2] as [Int]
+//│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type [Int]
+//│ ║  l.+1: 	[1, 2] as [Int]
+//│ ║        	^^^^^^
+//│ ╟── because: cannot constrain  [1, 2]  <:  [Int]
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: [Int]
+
+// Overloads with a common prefix can be distinguished by tuple length.
+fun byLength: (([]) -> 0) & (([Int]) -> 1) & (([Int, Str]) -> 2)
+[byLength([]), byLength([1]), byLength([1, 'a])]
+//│ Type: [0, 1, 2]
+
+:e
+byLength([1, true])
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	byLength([1, true])
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  (([Int, Str]) -> 2) & (([Int]) -> 1) & (([]) -> 0)  <:  ([1, true]) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [[1, true]]  <:  [[Int, Str]] | [[Int]] | [[]]
+//│ ╟── because: cannot constrain  [1, true]  <:  [Int, Str] | [Int] | []
+//│ ╟── because: cannot constrain  true  <:  Str
+//│ ╙── because: cannot constrain  2  <:  1 | 0
+//│ Type: ⊥
+
+// The solver can separate these domains. Resolution checks a call
+// against each conjunct, including those with a different arity.
+fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
+
+:fixme
+[byArity(), byArity(1), byArity(1, 'a)]
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	[byArity(), byArity(1), byArity(1, 'a)]
+//│ ║        	 ^^^^^^^^^
+//│ ╟── Function with a declared signature expected 1 argument, but got 0
+//│ ║  l.XX: 	fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
+//│ ╙──      	                          ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	[byArity(), byArity(1), byArity(1, 'a)]
+//│ ║        	            ^^^^^^^^^^
+//│ ╟── Function with a declared signature expected 0 arguments, but got 1
+//│ ║  l.XX: 	fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
+//│ ╙──      	              ^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	[byArity(), byArity(1), byArity(1, 'a)]
+//│ ║        	                        ^^^^^^^^^^^^^^
+//│ ╟── Function with a declared signature expected 0 arguments, but got 2
+//│ ║  l.XX: 	fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
+//│ ╙──      	              ^^^^^^^
+//│ Type: [‹error›, ‹error›, ‹error›]
+
+// A longer argument list cannot satisfy a fixed domain by width subtyping.
+:e
+fun requireBoth(f: Int -> Int) = f as ((Int, Int) -> Int)
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	fun requireBoth(f: Int -> Int) = f as ((Int, Int) -> Int)
+//│ ║        	                                 ^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	fun requireBoth(f: Int -> Int) = f as ((Int, Int) -> Int)
+//│ ║        	                   ^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	fun requireBoth(f: Int -> Int) = f as ((Int, Int) -> Int)
+//│ ╙──      	                                       ^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type (Int, Int) -> Int
+//│ ║  l.+1: 	fun requireBoth(f: Int -> Int) = f as ((Int, Int) -> Int)
+//│ ║        	                                 ^
+//│ ╟── because: cannot constrain  (Int) -> Int  <:  (Int, Int) -> Int
+//│ ╟── because: cannot constrain  [Int, Int]  <:  [Int]
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Signature of requireBoth: ((Int) -> Int) -> (Int, Int) -> Int
+
+:js
+:expect 2
+[1, 2].length
+//│ = 2
+//│ Type: 2
