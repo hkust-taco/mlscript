@@ -396,6 +396,11 @@ final class NewResolverState(val owner: Elaborator.State):
     new Cache(_.quantifiedTypes, identity)
   val instantiatedCallables: Cache[(ShapeIdentity.Key, FlowSymbol, Ls[Marks]), CallableTypeShape] =
     new Cache(_.instantiatedCallables, identity)
+  // Argument layouts can arrive incrementally, including in a consumer of a copied graph.
+  // Install each matching arrow's result flow once per call and caller activation.
+  private[semantics] val overloadInputs:
+      Cache[(ShapeIdentity.Key, FlowSymbol, TypeSubstitution), ShapeListener[(TupleShape, Marks)]] =
+    new Cache(_.overloadInputs, identity)
   val contextualSymbols: Cache[(CoreSymShape, TypeSubstitution), ContextualSymShape] =
     new Cache(_.contextualSymbols, identity)
   val inferredInstantiations: Seen[(AnyDefinitionSymbol, FlowSymbol, TypeSubstitution, Ls[Marks])] =

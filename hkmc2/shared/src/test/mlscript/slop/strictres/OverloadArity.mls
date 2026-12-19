@@ -1,0 +1,129 @@
+:.
+
+// Each call exposes only the result of the matching arrow.
+type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+
+:expect ["0.0", "ONE", "2.0"]
+private fun byArity: ByArity
+fun byArity(...xs) = if xs.length == 1 then 'one else xs.length
+[byArity().toFixed(1), byArity(1).toUpperCase(), byArity(1, 'a).toFixed(1)]
+//│ = ["0.0", "ONE", "2.0"]
+
+// A droppable parameter still occupies a position at the call site.
+// No overload accepts a single argument. Cite both declarations in one error.
+:e
+private fun gap(f: (() -> Int) & ((Int, drop Str) -> Str)) = f(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun gap(f: (() -> Int) & ((Int, drop Str) -> Str)) = f(1)
+//│ ║        	                                                             ^^^^
+//│ ╟── No overload accepts 1 argument.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun gap(f: (() -> Int) & ((Int, drop Str) -> Str)) = f(1)
+//│ ║        	                    ^^^^^^^^^
+//│ ╟── This overload expects 2 arguments.
+//│ ║  l.+1: 	private fun gap(f: (() -> Int) & ((Int, drop Str) -> Str)) = f(1)
+//│ ╙──      	                                  ^^^^^^^^^^^^^^^^^^^^^^
+
+// A union can denote a function that only accepts two arguments.
+:e
+private fun either(f: (Int -> Int) | ((Int, Str) -> Str)) = f(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun either(f: (Int -> Int) | ((Int, Str) -> Str)) = f(1)
+//│ ║        	                                                            ^^^^
+//│ ╟── Function with a declared signature expected 2 arguments, but got 1
+//│ ║  l.+1: 	private fun either(f: (Int -> Int) | ((Int, Str) -> Str)) = f(1)
+//│ ╙──      	                                      ^^^^^^^^^^^^^^^^^
+
+// An optional parameter can be omitted. A rest parameter reserves the last
+// argument for the required trailing parameter.
+type Flexible = ((Int?) -> Str) & ((Int, ...Array[Int], Int) -> Int)
+private fun flexible(f: Flexible) =
+  [f().length, f(1).length, f(1, 2).toFixed(1), f(1, 2, 3).toFixed(1)]
+
+// Both arrows accept one argument. Eager resolution must see both results.
+:e
+private fun overlap(f: (Int -> Str) & ((Int, Int?) -> Int)) =
+  [f(1).length, f(1).toFixed(1)]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	  [f(1).length, f(1).toFixed(1)]
+//│ ║        	   ^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'length'
+//│ ║  l.+1: 	private fun overlap(f: (Int -> Str) & ((Int, Int?) -> Int)) =
+//│ ╙──      	                                                      ^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	  [f(1).length, f(1).toFixed(1)]
+//│ ║        	                ^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.+1: 	private fun overlap(f: (Int -> Str) & ((Int, Int?) -> Int)) =
+//│ ╙──      	                               ^^^
+
+// An overloaded generic function infers a fresh result for each call.
+type IdentityOrEmpty = ([A] -> (A -> A)) & (() -> Str)
+private fun generic(f: IdentityOrEmpty) =
+  [f(1).toFixed(1), f('a).toUpperCase(), f().toUpperCase()]
+
+// Check the next argument list against the result of the applicable arrow.
+private fun curried(f: (Int -> (() -> Int)) & (() -> (Str -> Str))) =
+  [f(1)().toFixed(1), f()('a).toUpperCase()]
+
+// Each tuple length from a spread must reach its own matching overload.
+private fun spread(f: ByArity, xs: [] | [Int]) = f(...xs)
+
+// Accepting one spread alternative cannot hide a gap for another.
+:e
+private fun spreadGap(f: (() -> Int) & ((Int, Str) -> Str), xs: [] | [Int]) = f(...xs)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun spreadGap(f: (() -> Int) & ((Int, Str) -> Str), xs: [] | [Int]) = f(...xs)
+//│ ║        	                                                                              ^^^^^^^^
+//│ ╟── No overload accepts 1 argument.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun spreadGap(f: (() -> Int) & ((Int, Str) -> Str), xs: [] | [Int]) = f(...xs)
+//│ ║        	                          ^^^^^^^^^
+//│ ╟── This overload expects 2 arguments.
+//│ ║  l.+1: 	private fun spreadGap(f: (() -> Int) & ((Int, Str) -> Str), xs: [] | [Int]) = f(...xs)
+//│ ╙──      	                                        ^^^^^^^^^^^^^^^^^
+
+private fun fixed(f: ByArity) = f(...[1]).toUpperCase()
+
+// An unknown spread may supply more arguments but cannot remove fixed ones.
+private fun unknown(f: ByArity, xs: Array[Str]) = f(1, 'a, ...xs).toFixed(1)
+
+// With one fixed argument the spread can supply zero or one more.
+// Either result can reach the selection, but the nullary arrow cannot.
+:e
+private fun uncertain(f: (() -> Bool) & (Int -> Str) & ((Int, Str) -> Int), xs: Array[Str]) = {
+  let result = f(1, ...xs)
+  [result.length, result.toFixed(1)]
+}
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  [result.length, result.toFixed(1)]
+//│ ║        	   ^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'length'
+//│ ║  l.+1: 	private fun uncertain(f: (() -> Bool) & (Int -> Str) & ((Int, Str) -> Int), xs: Array[Str]) = {
+//│ ╙──      	                                                                      ^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  [result.length, result.toFixed(1)]
+//│ ║        	                  ^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.+1: 	private fun uncertain(f: (() -> Bool) & (Int -> Str) & ((Int, Str) -> Int), xs: Array[Str]) = {
+//│ ╙──      	                                                ^^^
+
+// Both argument layouts constrain the same generic arrow. Eager checking
+// observes both inferred results, even when the second layout arrives later.
+:e
+private fun inferBoth(f: ([A] -> ((A, Int?) -> A)) & (() -> Bool), xs: [Str] | [Int, Int]) = {
+  let result = f(...xs)
+  [result.length, result.toFixed(1)]
+}
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  [result.length, result.toFixed(1)]
+//│ ║        	   ^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'length'
+//│ ║  l.+1: 	private fun inferBoth(f: ([A] -> ((A, Int?) -> A)) & (() -> Bool), xs: [Str] | [Int, Int]) = {
+//│ ╙──      	                                                                                ^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+3: 	  [result.length, result.toFixed(1)]
+//│ ║        	                  ^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.+1: 	private fun inferBoth(f: ([A] -> ((A, Int?) -> A)) & (() -> Bool), xs: [Str] | [Int, Int]) = {
+//│ ╙──      	                                                                        ^^^
