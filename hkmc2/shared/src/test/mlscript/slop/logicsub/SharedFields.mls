@@ -1,0 +1,43 @@
+:.
+
+// Classes can declare fields of the same name separately. A selection from a
+// receiver of several such classes reads one of these fields, and its type is
+// the union of their types.
+
+:js
+:expect ["a", 1]
+class Left(val shared: Int)
+class Wide(val shared: Str)
+fun readShared(v: Left | Wide) = v.shared
+[readShared(new Wide("a")), readShared(new Left(1))]
+//│ = ["a", 1]
+//│ Signature of readShared: (Left | Wide) -> Str | Int
+//│ Type: Object & {0: Str | Int, 1: Str | Int}
+
+// The receiver must be an instance of one of the declaring classes.
+class Other(val shared: Bool)
+
+:e
+readShared(new Other(true))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	readShared(new Other(true))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Other  <:  Left | Wide
+//│ Type: Str | Int
+
+// Each class bounds its own type arguments.
+class Box[A](val content: A)
+class Pair[A, B](val content: A, val other: B)
+fun contentOf(v: Box[Int] | Pair[Str, Bool]) = v.content
+fun sameContent[A](v: Box[A] | Pair[A, Int]) = v.content
+//│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Str | Int
+//│ Signature of sameContent: [A] -> (Box[A] | Pair[A, Int]) -> A
+
+// An inherited field belongs to the class that declares it.
+class Child() extends Left(1)
+fun inheritedShared(v: Child | Wide) = v.shared
+//│ Signature of inheritedShared: (Child | Wide) -> Str | Int
+
+// TODO: A branch that excludes a class keeps the type of its field in the union.
+fun narrowed(v: Left | Wide) = if v is Left then v.shared else 0
+//│ Signature of narrowed: (Left | Wide) -> Int | Str

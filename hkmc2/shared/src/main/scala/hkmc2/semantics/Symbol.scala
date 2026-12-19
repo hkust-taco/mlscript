@@ -360,8 +360,8 @@ final class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPu
   
   // * A basic approximation of builtin operator types
   lazy val signature : semantics.flow.Producer =
-    import typing.Type
-    import typing.Type.*
+    import legacy.Type
+    import legacy.Type.*
     val typ = arity.paramCount match
       case S(count) => Fun(args = Tup.mk(List.fill(count)(Top)*), ret = Top, eff = N)
       case N => Bot

@@ -125,11 +125,33 @@ case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: 
     s"[${(lst ::: extra).mkString(", ")}] -> $rendered"
   def showDbg = s"[${(outer.toList ++ tvs).map(_.showDbg).mkString(", ")}] -> ${body.showDbg}"
 
-case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type) extends InfType:
+/** A function with a required prefix and an optional suffix. Elaboration
+  * includes null in each optional parameter type. The minimum arity records
+  * which parameters callers may omit, since a required type can admit null too. */
+case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, minArity: Int) extends InfType:
+  val maxArity = args.length
+  require(minArity >= 0 && minArity <= maxArity)
   lazy val lvl = (ret :: eff :: args).iterator.map(_.lvl).max
+  /** The fixed arrow for a call with n arguments. The omitted suffix
+    * receives null at function entry and has no argument expressions. */
+  def atArity(n: Int): Opt[PolyFunType] =
+    if n < minArity || n > maxArity then N
+    else if minArity == maxArity then S(this)
+    else S(copy(args = if n == maxArity then args else args.take(n), minArity = n))
+  private[logicsub] def renderArgs(render: InfType => Str): Iterator[Str] =
+    if minArity == maxArity then args.iterator.map(render) else
+      args.iterator.zipWithIndex.map: (arg, i) =>
+        if i < minArity then render(arg) else
+          // The optional marker already includes the null added by elaboration.
+          val base = arg match
+            case Union(t, ClassLikeType(sym = tag: LiteralTag)) if tag.sym.lit == Tree.UnitLit(true) => t
+            case t => t
+          base match
+            case _: InfVar | Top | Bot | ClassLikeType(args = Nil, refinement = Nil) => s"${render(base)}?"
+            case _ => s"(${render(base)})?"
   def show(using Scope, InfCtx, Raise) =
-    showArrow(args.iterator.map(_.show), ret.show, eff)
-  def showDbg = s"(${args.map(_.showDbg).mkString(", ")}) ->{${eff.showDbg}} ${ret.showDbg}"
+    showArrow(renderArgs(_.show), ret.show, eff)
+  def showDbg = s"(${renderArgs(_.showDbg).mkString(", ")}) ->{${eff.showDbg}} ${ret.showDbg}"
 
 private[logicsub] def showArrow(args: Iterator[Str], ret: => Str, eff: Type)(using Scope, InfCtx, Raise): Str =
   val params = args.mkString("(", ", ", ")")

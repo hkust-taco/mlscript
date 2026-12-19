@@ -141,7 +141,7 @@ object PrettyPrinter:
         val local: Aliases = mutable.LinkedHashMap.empty
         val result = render(p.body, local)
         (result, local.valuesIterator.toList)
-      case PolyFunType(args, ret, eff) => showArrow(args.iterator.map(render(_, aliases)), render(ret, aliases), eff)
+      case f: PolyFunType => showArrow(f.renderArgs(render(_, aliases)), render(f.ret, aliases), f.eff)
       case t: Type => t.show
     val text = render(body, mutable.LinkedHashMap.empty)
     (text, clauses.result())

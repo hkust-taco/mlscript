@@ -29,11 +29,11 @@ fun test(x, y) = if
 test
 //│ Normalized:
 //│ >  ‹if|while›
-//│ >    x is Tru and
-//│ >      y is Tru then tru⁰
-//│ >      y is Fls then fls⁰
-//│ >    x is Fls then fls⁰
-//│ >    y is Fls then fls⁰
+//│ >    x is member:Tru⁰^term:test⁰ and
+//│ >      y is member:Tru⁰^term:test⁰ then tru⁰^term:test⁰
+//│ >      y is member:Fls⁰^term:test⁰ then fls⁰^term:test⁰
+//│ >    x is member:Fls⁰^term:test⁰ then fls⁰^term:test⁰
+//│ >    y is member:Fls⁰^term:test⁰ then fls⁰^term:test⁰
 //│ = fun test
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+3: 	  x is Tru and y is Tru then tru

@@ -69,7 +69,7 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
         // An inherited parameter is a variable in the declaration even if
         // both of its endpoints happen to be concrete at this use site.
         val atoms = atom match
-          case Term.Ref(_: VarSymbol) | Term.SimpleRef(_: VarSymbol) => Vector(Variable)
+          case Term.SimpleRef(_: VarSymbol) => Vector(Variable)
           case _ => summary(t.posPart)
         if failedDomain(t.posPart) then prim.recovery -> Vector.empty else t -> atoms
     loop(root)._1

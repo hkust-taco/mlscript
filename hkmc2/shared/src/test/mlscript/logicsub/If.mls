@@ -75,7 +75,7 @@ f(1, "")
 f(1, sib)
 //│ Type: "" | 1
 
-fun foorec(x, y, r) = if
+private fun foorec(x, y, r) = if
   x is Int and y is Int then x + y
   x is Str then neg(y)
   y is Str then r(y, x, r)

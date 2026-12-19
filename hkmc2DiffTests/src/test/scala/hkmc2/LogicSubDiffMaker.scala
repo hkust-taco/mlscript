@@ -4,6 +4,7 @@ import hkmc2.utils.*, shorthands.*
 
 import hkmc2.semantics.*
 import hkmc2.typing.*
+import Message.MessageContext
 import utils.Scope
 
 
@@ -19,7 +20,11 @@ abstract class LogicSubDiffMaker extends WasmDiffMaker:
   override def processTerm(trm: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
     super.processTerm(trm, imports)
     Config.extractConfigFromStats(trm).givenIn:
-      if summon[Config].language.typeCheck.isDefined then
+      val language = config.language
+      if language.typeCheck.isDefined && !language.useNewResolution then
+        val site = trm.stats.collectFirst { case directive: SetConfig => directive }.flatMap(_.toLoc).orElse(trm.toLoc)
+        raise(ErrorReport(msg"Logic subtyping requires the new resolver. Set 'useNewResolution' to true." -> site :: Nil))
+      else if language.typeCheck.isDefined then
         given Scope = Scope.empty(Scope.Cfg.default)
         // Each block has its own diagnostic expectations. Only the inference
         // context carries definitions and bounds from earlier blocks.
