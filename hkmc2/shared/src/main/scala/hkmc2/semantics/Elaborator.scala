@@ -2742,6 +2742,24 @@ extends Importer:
     MutVal -> Mod,
   )
   
+  /** A pattern matches one value. A tuple input occupies one parameter,
+    * as in `([Int, Str]) -> Str`. */
+  private def patternSignature(tree: Tree)(using Ctx): Opt[PatternDef.Signature] =
+    term(tree, Tpe) match
+      case arrow @ Term.FunTy(domain, result, _) =>
+        registerSignature(arrow)
+        domain match
+          case Term.Tup((field: Fld) :: Nil) if !field.flags.opt && !field.flags.droppable =>
+            S(PatternDef.Signature(field.term, result))
+          case _: Term.Tup =>
+            raise(ErrorReport(msg"A pattern signature must have exactly one required input." -> domain.toLoc :: Nil))
+            N
+          case input => S(PatternDef.Signature(input, result))
+      case _: Term.Error => N
+      case _ =>
+        raise(ErrorReport(msg"Expected a pattern signature of the form 'Input -> Output'." -> tree.toLoc :: Nil))
+        N
+
   /** The method `apply` of the object of pattern `patSym`, a definition with pattern parameters,
     * which uses the pattern as a partial function (see `PatternDef.applyMethod`). Its parameters
     * are a pattern object for each parameter in `patternParams`, followed by the value to match.
@@ -3554,6 +3572,7 @@ extends Importer:
             val (patternParams, extractionParams) = allParams.partition(_.flags.pat)
             log(dbg"`${patSym.nme}`'s pattern parameters: ${patternParams.map(_.showDbg).mkString("[", ", ", "]")}")
             log(dbg"`${patSym.nme}`'s extraction parameters: ${extractionParams.map(_.showDbg).mkString("[", ", ", "]")}")
+            val signature = if newResolution then td.annotatedResultType.flatMap(patternSignature) else N
             // Empty pattern body is considered as wildcard patterns.
             val rhs = td.rhs.getOrElse:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
@@ -3582,7 +3601,11 @@ extends Importer:
             // The methods of any other definition also take pattern objects, so it has its own `apply`.
             val (ext, applyMethod) =
               if patternParams.isEmpty then
-                (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
+                val parent = Tree.Trm(runtimeMemberRef(State.patternClsSymbol))
+                val base = signature match
+                  case S(sig) => Tree.TyApp(parent, Tree.Trm(sig.input) :: Tree.Trm(sig.output) :: Nil)
+                  case N => parent
+                (parentOf(S(base)), N)
               else (N, S:
                 patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
             // The name of the pattern is also the type of the values that it matches (see
@@ -3600,7 +3623,7 @@ extends Importer:
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, signature, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd

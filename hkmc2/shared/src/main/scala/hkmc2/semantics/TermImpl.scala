@@ -289,7 +289,13 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       // Parent constructor arguments and the guards and transformations of a named pattern
       // can reference the same enclosing locals as the class body.
       val header = cls match
-        case pat: PatternDef => pat.parameters.iterator.flatMap(_.subTerms) ++ pat.pattern.subTerms
+        case pat: PatternDef =>
+          // The parent of a pattern object already visits both arguments of Runtime.Pattern.
+          val params = pat.parameters.iterator.flatMap(_.subTerms)
+          val inputs = pat.signature match
+            case S(sig) if !pat.isPatternObject => params ++ Vector.double(sig.input, sig.output)
+            case _ => params
+          inputs ++ pat.pattern.subTerms
         case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
       (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>

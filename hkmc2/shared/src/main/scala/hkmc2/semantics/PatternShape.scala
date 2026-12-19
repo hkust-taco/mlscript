@@ -106,8 +106,9 @@ final class RebuiltOutput[+T <: Term](val term: T, val slots: Vector[TempSymbol]
   * (see `NewResolver.checkPatternDefinition`).
   *
   * @param input receives the inputs of the patterns that name the definition
-  * @param extraction the term that projects declared extraction parameters, if any.
-  *   Otherwise the host publishes each match result with the site whose input reached it.
+  * @param extraction the projection of extraction parameters for a definition without
+  *   a signature. Otherwise the host publishes the declared output for all sites or
+  *   the inferred results at the sites whose inputs produced them.
   * @param objectInput the input of unknown shape for operations on the pattern object whose
   *   arguments resolution cannot follow
   */

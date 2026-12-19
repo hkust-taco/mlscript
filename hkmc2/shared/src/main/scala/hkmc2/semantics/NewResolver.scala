@@ -3488,16 +3488,19 @@ class NewResolver:
           def matchExtraction(value: TermShape, subPattern: Pattern)(using ResolutionContext): Unit =
             definedPatternResult(use, value)(matchShapePat(_, subPattern, N)(_ => ()))
           for subPatterns <- extractions do rctx.patternResultsOf(use.defn.sym) match
-            case S(results) => use.defn.extractionParams match
-              // The single sub-pattern matches the output of a definition without parameters.
-              case Nil => subPatterns.foreach: subPattern =>
-                listenPatternResult(results, use.marks)(matchExtraction(_, subPattern))
-              case parameters =>
-                // PatternDef.useArguments accepts as many sub-patterns as there are extraction parameters.
-                parameters.lazyZip(subPatterns).foreach: (parameter, subPattern) =>
-                  // The elaborator reports an extraction parameter that the pattern does not bind.
-                  use.defn.pattern.variables.varMap.get(parameter.sym.name).foreach: binding =>
-                    listenValueHost(binding.symbol)(matchExtraction(_, subPattern))
+            case S(results) if results.extraction.isEmpty =>
+              // A single sub-pattern matches the whole output. Several extractions
+              // unpack the declared output tuple in parameter order.
+              val output = subPatterns match
+                case single :: Nil => single
+                case fields => Pattern.Tuple(fields, N)
+              listenPatternResult(results, use.marks)(matchExtraction(_, output))
+            case S(_) =>
+              // PatternDef.useArguments accepts as many sub-patterns as there are extraction parameters.
+              use.defn.extractionParams.lazyZip(subPatterns).foreach: (parameter, subPattern) =>
+                // The elaborator reports an extraction parameter that the pattern does not bind.
+                use.defn.pattern.variables.varMap.get(parameter.sym.name).foreach: binding =>
+                  listenValueHost(binding.symbol)(matchExtraction(_, subPattern))
             case N => subPatterns.foreach(matchShapePat(unknownOutput(res), _, N)(_ => ()))
         case _ => ()
     def valuePattern(sh: ShapeObserver.Value)(using ResolutionContext): Unit = shapeParts(sh).value match
@@ -3541,10 +3544,13 @@ class NewResolver:
     * definition, like the body of a function applied to this input. `binders` are the type
     * parameters in scope at the definition.
     *
+    * A signature gives the body its input type and each successful use its output type.
+    * Without a signature, the resolver infers results from individual matches.
+    *
     * The definition is a resolution boundary (see `OuterCtx.resolutionBoundary`). A pattern that
     * names it sends its input into the definition and receives the values that the definition
     * returns for this input, without those that it returns for the inputs of other patterns (see
-    * `PatternResults` and `DefinedPatternShape`). A definition also receives an input of unknown
+    * `PatternResults` and `DefinedPatternShape`). An unannotated definition also receives an input of unknown
     * shape where values reach it without a pattern naming it: from other compilation units if
     * the definition is exposed (see `exposePatternInput`), and through the methods of its object
     * if the operation has no known input (see `admitObjectInput`).
@@ -3568,10 +3574,32 @@ class NewResolver:
     // The definition returns what `ups.SplitCompiler.compilePattern` makes its `unapply` method
     // return: the output of the pattern, the value of a single extraction parameter, or a tuple
     // of the values of several extraction parameters.
-    definition.extractionParams match
-      case Nil =>
-        val results = PatternResults(input, N, objectInput)
-        rctx.recordPatternResults(definition.sym, results)
+    val projection = definition.extractionParams match
+      case Nil => N
+      case sole :: Nil => S(extraction(sole))
+      case parameters =>
+        val tuple = new Tup(parameters.map(parameter => PlainFld(extraction(parameter))))(syntax.Tree.DummyTup)
+          .withLocOf(definition.pattern)
+        rctx.recordLexicalBinders(tuple, binders)
+        S(tuple)
+    val results = PatternResults(input, if definition.signature.isDefined then N else projection, objectInput)
+    rctx.recordPatternResults(definition.sym, results)
+    definition.signature match
+      case S(sig) =>
+        // A signature cuts the recursive dependency in both directions. Resolve the body
+        // once on its declared input. Calls constrain that input and see only the declared
+        // result, even if the implementation returns its input unchanged.
+        listenTypeInstances(sig.output)(value => results.inferenceHost.publish(PatternReturn(N, activated(value))))
+        constrainBy(sig.input, sig.input)(listenValueHost(input))
+        listenTypeInstances(sig.input): value =>
+          projection match
+            case S(term) =>
+              matchShapePat(value, definition.pattern, N)(_ => ())
+              checkAscription(term, sig.output)
+            case N =>
+              constrainBy(sig.output, sig.output): receive =>
+                matchShapePat(value, definition.pattern, N)(patternValues(_, sig.output)(receive))
+      case N if projection.isEmpty =>
         // For a pure test the input carries its own entry marks. Its nominal
         // refinements also describe the interface of a successful match in
         // unreachable code (e.g. a Triangle tested against Circle | Square).
@@ -3582,15 +3610,7 @@ class NewResolver:
             case _ => lastWords("A pattern input must enter its definition")
           matchShapePat(value, definition.pattern, entry): output =>
             results.inferenceHost.publish(PatternReturn(entry, activated(output)))
-      case parameters =>
-        val output = parameters match
-          case sole :: Nil => extraction(sole)
-          case _ =>
-            val tuple = new Tup(parameters.map(parameter => PlainFld(extraction(parameter))))(syntax.Tree.DummyTup)
-              .withLocOf(definition.pattern)
-            rctx.recordLexicalBinders(tuple, binders)
-            tuple
-        rctx.recordPatternResults(definition.sym, PatternResults(input, S(output), objectInput))
+      case N =>
         onInput(matchShapePat(_, definition.pattern, N)(_ => ()))
 
   /** Admit the inputs of the exposed pattern definition `definition`, which other compilation
@@ -3619,7 +3639,7 @@ class NewResolver:
             path.via(patternParameterOutput(parameter))).enter(entry) match
           case output: TermShape => publishActivated(flow.externalOutputs, output)
           case NoShape => ()
-    rctx.patternResultsOf(definition.sym).foreach: results =>
+    if definition.signature.isEmpty then rctx.patternResultsOf(definition.sym).foreach: results =>
       val unknown = UnknownValueShape(reference, fromPublicInterface = true)(path.via(
         msg"Pattern '${definition.sym.nme}' accepts values of unknown shape." -> definition.headerLoc))
       unknown.enter(entry) match
@@ -3714,7 +3734,7 @@ class NewResolver:
   private def admitObjectInput(value: TermShape)(using ResolutionContext): Unit =
     shapeParts(value).value match
       case Marked(definition: DefnShape, _) => definition.defn match
-        case pattern: PatternDef if pattern.isPatternObject =>
+        case pattern: PatternDef if pattern.isPatternObject && pattern.signature.isEmpty =>
           // The input is the same in every activation that refers to the object.
           given ResolutionContext = rctx.withInstances(TypeSubstitution.empty)
           rctx.patternResultsOf(pattern.sym).foreach(results => publishActivated(results.input, results.objectInput))
