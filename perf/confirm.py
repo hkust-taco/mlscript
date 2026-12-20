@@ -242,7 +242,7 @@ def recheck_plan(results, data, *, regressions_only, confirmed):
 
 
 def compile_sizes(baseline, changed):
-    """Compile the current inputs of all changed workloads once with the baseline JVM.
+    """Compile the current inputs in one batch with the baseline JVM when possible.
     Stage sources separately so neither checkout's runtime benchmarks can pick up these outputs."""
     workloads = {app: bench.step_files(bench.ROOT, step, app) for step, app, _ in bench.steps()
                  if step is bench.jvm_warm and bench.size_name(app) in changed}
@@ -250,7 +250,20 @@ def compile_sizes(baseline, changed):
     support = ["hkmc2/shared/src/test/mlscript/decls/Prelude.mls", bench.RUNTIME]
     with tempfile.TemporaryDirectory() as root:
         copy_inputs(root, files + support)
-        bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
+        try:
+            bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
+        except SystemExit:
+            if len(workloads) < 2:
+                raise
+            # PerfCore can emit files even for modules that reported errors. Retry each
+            # workload in its own clean directory so only rejected workloads lose a count.
+            counts = {}
+            for app in workloads:
+                try:
+                    counts.update(compile_sizes(baseline, {bench.size_name(app)}))
+                except SystemExit as e:
+                    bench.log(f"::warning::Cannot compare JS size for {app}: {e}")
+            return counts
         measured = bench.Results()
         for app, sources in workloads.items():
             measured.js_output(root, app, sources)

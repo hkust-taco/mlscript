@@ -413,6 +413,27 @@ class PRBaselineTests(unittest.TestCase):
             self.assertEqual(Path(tmp, "shared.mjs").read_bytes(), b"1234")
             self.assertFalse(Path(tmp, "confirm.json").exists())
 
+    def test_a_rejected_module_cannot_hide_other_sizes_or_leave_partial_output(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), \
+                patch.object(bench, "APPS", {"good": "good.mls", "bad": "bad.mls"}):
+            for path in ("good.mls", "bad.mls", "hkmc2/shared/src/test/mlscript/decls/Prelude.mls", bench.RUNTIME):
+                Path(tmp, path).parent.mkdir(parents=True, exist_ok=True)
+                Path(tmp, path).touch()
+
+            def emit(checkout, cmd):
+                for source in cmd[3:]:
+                    output = Path(checkout.root, source).with_suffix(".mjs")
+                    self.assertFalse(output.exists())
+                    output.write_bytes(b"123")
+                if "bad.mls" in cmd:
+                    raise SystemExit("unsupported syntax")
+
+            with patch.object(bench.Checkout, "java", ["java"]), \
+                    patch.object(bench.Checkout, "measure", autospec=True, side_effect=emit) as compile_js:
+                sizes = confirm.compile_sizes(bench.Checkout(tmp), {bench.size_name(app) for app in bench.APPS})
+            self.assertEqual(compile_js.call_count, 3)
+            self.assertEqual({name: b["value"] for name, b in sizes.items()}, {bench.size_name("good"): 3})
+
     def test_unavailable_baseline_preserves_the_tested_commit_for_the_warning(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(confirm, "build_base", side_effect=SystemExit):
             with patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
