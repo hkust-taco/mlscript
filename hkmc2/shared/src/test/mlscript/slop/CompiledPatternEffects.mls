@@ -193,6 +193,14 @@ set calls = 0
 [retryNamed([[1, 1]]), calls]
 //│ = [true, 1]
 
+// The compiled call also crosses the second field's retry.
+fun retryCompiled(xs) = xs is [[@compile Forwarded, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retryCompiled([[1, 1]]), calls]
+//│ = [true, 1]
+
 pattern RetryArgument(pattern P) = [[P, ((1 => 0) | (1 => 1))] >> [2, 1]]
 
 :expect [true, 1]

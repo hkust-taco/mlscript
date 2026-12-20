@@ -1491,7 +1491,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * Steps consume their outputs immediately. Other callers can discard
     * the result, so pass the winning transformation back suspended.
     */
-  private[ups] def directMatcher(pattern: Pat, step: Bool): Opt[Compiler.Implementation] = pattern match
+  private[ups] def directMatcher(pattern: Pat, step: Bool, reusable: Bool): Opt[Compiler.Implementation] = pattern match
     case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
       // Keep head-only dispatch in the multi-matcher. It can specialize
       // literal branches against ranges without performing comparisons.
@@ -1501,7 +1501,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
           val failure = if step then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
           val split = makeMatchSplit(input.toScrut, body, true)(
-            (output, _) => Split.Else(if step then read(output) else suspend(output, reusable = true)),
+            (output, _) => Split.Else(if step then read(output) else suspend(output, reusable)),
             Split.Else(failure))
           (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
     case _ => N
@@ -1583,40 +1583,31 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
     //
-    // We must stay in `Full` mode when
-    // - the surrounding branch reads aliases bound inside the pattern;
-    // - the pattern explicitly matches extraction arguments, or when any
-    //   reachable instantiated pattern definition has extraction slots;
-    // - otherwise, if the use site needs an output, we only need `Full`
-    //   mode when a successful match does have transformations.
-    // 
-    // When the instantiated pattern is transform-free and thus preserves the
-    // original scrutinee as its output, `MatchOnly` is used and the caller can
-    // obtain the scrutinee directly.
-    val canReuseScrutineeOutput = synonym.preservesOriginalScrutinee(using context, summon[Raise])
+    // A transform-free match can supply the original input. Extraction
+    // arguments and aliases can require values even for a Boolean caller.
+    val needsValues = used.nonEmpty || hasExplicitExtractionMatches(scrutinee, pattern) ||
+      carriesExtractionSlots(context) ||
+      (outputNeeded && !synonym.preservesOriginalScrutinee(using context, summon[Raise]))
+    // Build the continuation before choosing the cache policy. Like a
+    // worker output, a compiled output can be read again on backtracking.
+    val consequent =
+      if needsValues then consequentWithBindings.getOrElse(makeConsequent(output, SeqMap.empty))
+      else consequentWithBindings.fold(makeConsequent(scrutinee, SeqMap.empty)):
+        Split.Let(outputSymbol, thunk(scrutinee()), _)
     val resultMode =
-      if used.nonEmpty || hasExplicitExtractionMatches(scrutinee, pattern) ||
-          carriesExtractionSlots(context)
-      then ResultMode.Full
-      else if outputNeeded && !canReuseScrutineeOutput then ResultMode.Full
-      else ResultMode.MatchOnly
-    // Initiate the compilation.
-    val direct = if resultMode is ResultMode.Full then directMatcher(synonym, step = false) else N
+      if !needsValues then ResultMode.MatchOnly
+      else if used.nonEmpty || output.needsCache(openFallbacks) then ResultMode.Full
+      else ResultMode.Once
+    val direct = if needsValues then directMatcher(synonym, step = false, reusable = resultMode is ResultMode.Full) else N
     val (matcherSymbol, implementations) = direct match
       case S(impl) => impl._1 -> (impl :: Nil)
       case N => (new Compiler(this)(using context)).buildMatcher(synonym, resultMode)
+    val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
     val innermostSplit = resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")
-        val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
-        // A branch built before choosing the matcher mode expects a suspended
-        // output even when it reads no variables. In this mode it returns the input.
-        val consequent = consequentWithBindings.fold(makeConsequent(scrutinee, SeqMap.empty)):
-          Split.Let(outputSymbol, thunk(scrutinee()), _)
         Split.Let(resultSymbol, resultTerm, Branch(resultSymbol.safeRef, consequent) ~: alternative)
-      case ResultMode.Full =>
-        val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
-        val consequent = consequentWithBindings.getOrElse(makeConsequent(output, SeqMap.empty))
+      case ResultMode.Full | ResultMode.Once =>
         tempLet("matchResult", resultTerm): result =>
           onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)
     implementations.iterator.foldRight(innermostSplit):

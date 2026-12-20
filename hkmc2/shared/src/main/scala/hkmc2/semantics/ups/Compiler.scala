@@ -70,6 +70,19 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   
   private def isMatchOnly(using mode: ResultMode): Bool = mode is ResultMode.MatchOnly
   
+  // Only reconstruction consumes a field's whole output. Count requests
+  // before deduplicating labels: both sides of Box(P) & Box(P) read P.
+  // An exported alias can also share the output with a guard or caller.
+  private def fieldMode(shared: Bool)(using mode: ResultMode): ResultMode =
+    if isMatchOnly then mode
+    else if shared then ResultMode.Full else ResultMode.Once
+
+  private def needsCache(aliases: Ls[VarSymbol])(using mode: ResultMode): Bool =
+    aliases.nonEmpty || (mode is ResultMode.Full)
+
+  private def suspendOutput(body: Term, aliases: Ls[VarSymbol])(using ResultMode): Term =
+    if needsCache(aliases) then delayed(body) else thunk(body)
+
   // The matcher parameter already holds the input. Sharing the function that
   // wraps it avoids lifting a separate copy of `() => input` at each success.
   private def suspendInput(scrutinee: LocalVarSymbol): Term =
@@ -230,7 +243,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       val subScrutinee = named(field)
       log(dbg"subPattern for field ${field.name}: ${
         subPatterns.iterator.map(_.showDbg).mkString("{", ", ", "}")}")
-      val subMatcherSymbol = buildMultiMatcher(subPatterns.iterator)
+      val subMatcherSymbol = buildMultiMatcher(subPatterns.iterator)(using fieldMode(subPatterns.tail.nonEmpty))
       val result = knownFields.get(field) match
         case S(fieldSymbol) => subScrutinee.matchField(subMatcherSymbol, fieldSymbol)
         case N =>
@@ -377,7 +390,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       bind(matches, SynthIf(Branch(scrutinee.safeRef, shape, Split.Else(bool(true))) ~: Split.Else(bool(false))))
       val columns = group.iterator.map(_.leading).toList.transpose
       val elements = columns.iterator.zipWithIndex.map: (patterns, index) =>
-        val matcher = buildMultiMatcher(patterns.iterator)
+        val matcher = buildMultiMatcher(patterns.iterator)(using fieldMode(patterns.tail.nonEmpty))
         val symbol = VarSymbol(Ident(s"element$index"), erasedType = N, mut = false)
         val element = MatcherResult(symbol, patterns.iterator.map(_.label).toSet)
         // Reading the element or running its transforms on a mismatched
@@ -410,9 +423,10 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val input = part match
       case TuplePart.Element(index) => callTupleGet(scrutinee.safeRef, index, s"tuple element $index")
       case TuplePart.Slice(kind, left, right) => callTupleSlice(scrutinee.safeRef, kind, left, right)
-    val matcher = buildMultiMatcher(Iterator.single(pattern))
+    val shared = results.spreadSlots.get(part -> pattern.label)
+    val matcher = buildMultiMatcher(Iterator.single(pattern))(using fieldMode(shared.nonEmpty))
     val call = app(matcher.safeRef, tup(fld(input)), "tuple component match")
-    results.spreadSlots.get(part -> pattern.label) match
+    shared match
       case N => call
       case S(slot) =>
         // Both success and failure are non-null in each result mode. Keep
@@ -469,7 +483,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               makeConsequent(output, bindings)
             if !rebuildNeeded then finish(suspendInput(scrutinee))
             else
-              val output = delayed(rebuild(outputs.reverseIterator))
+              val output = suspendOutput(rebuild(outputs.reverseIterator), aliases)
               // An alias and the match result must refer to the same rebuilt value.
               if aliases.isEmpty then finish(output)
               else tempLet("rebuilt", output)(finish)
@@ -693,7 +707,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
             // Here, we need to make a tuple of all output values of patterns.
             // Then we merge the bindings of all patterns.
             val outputSymbol = TempSymbol(N, initErasedType = N, "combinedOutput")
-            val outputTerm = delayed(tup(allOutputs.reverseIterator.map(output => force(output.use))))
+            val outputTerm = suspendOutput(tup(allOutputs.reverseIterator.map(output => force(output.use))), aliases)
             val bindingsSymbol = TempSymbol(N, initErasedType = N, "combinedBindings")
             // An outer alias captures the combined output. Passing it to
             // the conjuncts would give two bindings with the same name.
@@ -740,6 +754,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         val raw = TempSymbol(N, initErasedType = N, "argumentOutput")
         val success =
           if isMatchOnly then makeConsequent(scrutinee, rcd())
+          else if !needsCache(aliases) then makeConsequent(raw, rcd())
           else
             // The worker transfers its output to one consumer. A field
             // matcher can share it across labels and enclosing aliases.
@@ -771,7 +786,10 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               // can be shared by the output and aliases in outer patterns.
               val transform = transformSymbol.safeRef
               val result =
-                if used.nonEmpty then
+                if !needsCache(aliases) then
+                  if used.isEmpty then transform
+                  else thunk(app(transform, tup(fld(bindings.use)), "pattern transformation"))
+                else if used.nonEmpty then
                   app(State.patternHelpers.memoizeTransform.safeRef,
                     tup(fld(transform), fld(thunk(bindings.use))), "memoize pattern transformation")
                 else if term.isInstanceOf[Term.Lit] then transform
@@ -793,11 +811,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
 object Compiler:
   type Label = Int
 
-  /** A full matcher returns false or a suspended output, paired with
-    * suspended bindings when needed. A test returns a Boolean.
+  /** Full and Once return false or a suspended output, paired with suspended
+    * bindings when needed. In Once the caller consumes the output at most
+    * once. Aliases can share it in either mode. A test returns a Boolean.
     */
   enum ResultMode:
-    case Full, MatchOnly
+    case Full, Once, MatchOnly
   
   /** A multi-matcher implementation. */
   type Implementation = (LocalVarSymbol, ParamList, Term)

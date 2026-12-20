@@ -76,10 +76,12 @@ cover both positions and nested joins.
   deduplicates patterns into labels and reuses a matcher function for a set
   of labels and a result mode. At runtime, a field matcher can return one result for several
   references to the same label on the same field. `MatchOnly` returns
-  success flags. `Full` suspends bindings and outputs so computing field
-  results ahead of a choice cannot run an unchosen transformation. A
-  matcher without exported bindings returns the output thunk directly.
-  Small sets of eager Boolean results fit in one integer.
+  success flags. Small sets of eager Boolean results fit in one integer.
+  `Full` and `Once` suspend outputs so computing field results ahead of
+  a choice cannot run an unchosen transformation. `Once` omits the cache
+  when the caller requests the result at most once and no alias shares
+  it. A repeated request for the same field, as in `Box(P) & Box(P)`,
+  needs a shared result even after the compiler merges the two labels.
 * [FixedPointCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/FixedPointCompiler.scala)
   consumes each winning step immediately. A simple step can return its
   transformed value directly. A private failure marker keeps every user

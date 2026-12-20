@@ -690,10 +690,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
     * so force only its winning output, exactly once.
     */
   private class Step(pattern: Pat)(using Context):
-    private val direct = splitCompiler.directMatcher(pattern, step = true)
+    private val direct = splitCompiler.directMatcher(pattern, step = true, reusable = false)
     private val (matcher, definitions) = direct match
       case S(impl) => impl._1 -> (impl :: Nil)
-      case N => (new Compiler(splitCompiler)).buildMatcher(pattern, ResultMode.Full)
+      case N => (new Compiler(splitCompiler)).buildMatcher(pattern, ResultMode.Once)
     def implementations: Ls[Compiler.Implementation] = definitions
     def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
       tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
