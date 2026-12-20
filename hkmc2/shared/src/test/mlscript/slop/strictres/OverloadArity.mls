@@ -359,6 +359,19 @@ private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f
 //│ ║  l.+1: 	private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
 //│ ╙──      	                                                           ^^^^
 
+// A nominal component contributes its own members. Eager resolution
+// also tries to call it, even though the arrow accepts the argument.
+class Named(val name: Str)
+
+:e // TODO: allow?
+private fun withClass(f: (Int -> Str) & Named) = f(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun withClass(f: (Int -> Str) & Named) = f(1)
+//│ ║        	                                                 ^^^^
+//│ ╟── Value of type 'Named' cannot be called like a function.
+//│ ║  l.+1: 	private fun withClass(f: (Int -> Str) & Named) = f(1)
+//│ ╙──      	                                        ^^^^^
+
 // A type parameter next to an arrow is applied separately as well. It has no member interface,
 // and the call reports it as a value of unknown shape.
 :e // TODO: allow?
