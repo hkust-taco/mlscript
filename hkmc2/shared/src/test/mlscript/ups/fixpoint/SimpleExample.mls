@@ -39,17 +39,17 @@ pattern Steps = @compile (Step as Steps | _)
 //│       let lhs, rhs, transform, bindings, bindings1, matched1, matched2, lambda1;
 //│       match input1
 //│         Add⁰ =>
-//│           let inlinedVal, inlinedVal1, value, bindings2, tmp, tmp1, tmp2, value1, bindings3, tmp3, tmp4, tmp5;
+//│           let inlinedVal, inlinedVal1, value, tmp, tmp1, tmp2, tmp3, value1, tmp4, tmp5, tmp6, tmp7;
 //│           set lhs = input1.lhs⁰;
 //│           set rhs = input1.rhs⁰;
 //│           match lhs
 //│             Lit⁰ =>
 //│               set value1 = lhs.value⁰;
-//│               set tmp3 = @internalCall suspendPatternInput(value1);
-//│               set bindings3 = { "a": tmp3 };
 //│               set tmp4 = @internalCall suspendPatternInput(lhs);
-//│               set tmp5 = mut { "output": tmp4, "bindings": bindings3 };
-//│               set inlinedVal = tmp5;
+//│               set tmp5 = @internalCall suspendPatternInput(value1);
+//│               set tmp6 = { "a": tmp5 };
+//│               set tmp7 = mut { "output": tmp4, "bindings": tmp6 };
+//│               set inlinedVal = tmp7;
 //│               end
 //│             else
 //│               set inlinedVal = false;
@@ -57,26 +57,26 @@ pattern Steps = @compile (Step as Steps | _)
 //│           match rhs
 //│             Lit⁰ =>
 //│               set value = rhs.value⁰;
-//│               set tmp = @internalCall suspendPatternInput(value);
-//│               set bindings2 = { "b": tmp };
-//│               set tmp1 = @internalCall suspendPatternInput(rhs);
-//│               set tmp2 = mut { "output": tmp1, "bindings": bindings2 };
-//│               set inlinedVal1 = tmp2;
+//│               set tmp = @internalCall suspendPatternInput(rhs);
+//│               set tmp1 = @internalCall suspendPatternInput(value);
+//│               set tmp2 = { "b": tmp1 };
+//│               set tmp3 = mut { "output": tmp, "bindings": tmp2 };
+//│               set inlinedVal1 = tmp3;
 //│               end
 //│             else
 //│               set inlinedVal1 = false;
 //│               end
 //│           define lambda1 as fun lambda¹(args) {
-//│             let a, b, c, tmp6, tmp7, tmp8, tmp9, tmp10;
+//│             let a, b, c, tmp8, tmp9, tmp10, tmp11, tmp12;
 //│             set a = @internalCall args.a⁰();
 //│             set b = @internalCall args.b⁰();
 //│             set c = (+⁰(a, b) as! Int⁰);
-//│             set tmp6 = +⁰("reduce ", a);
-//│             set tmp7 = +⁰(tmp6, " + ");
-//│             set tmp8 = +⁰(tmp7, b);
-//│             set tmp9 = +⁰(tmp8, " = ");
-//│             set tmp10 = +⁰(tmp9, c);
-//│             do Predef⁰.print⁰(tmp10);
+//│             set tmp8 = +⁰("reduce ", a);
+//│             set tmp9 = +⁰(tmp8, " + ");
+//│             set tmp10 = +⁰(tmp9, b);
+//│             set tmp11 = +⁰(tmp10, " = ");
+//│             set tmp12 = +⁰(tmp11, c);
+//│             do Predef⁰.print⁰(tmp12);
 //│             return Lit¹(c)
 //│           };
 //│           set transform = lambda¹;
@@ -93,9 +93,9 @@ pattern Steps = @compile (Step as Steps | _)
 //│                   set bindings1 = inlinedVal1.bindings¹;
 //│                   @private
 //│                   define lambda2 as fun lambda²() {
-//│                     let tmp6;
-//│                     set tmp6 = { ...bindings, ...bindings1 };
-//│                     return @internalCall transform(tmp6)
+//│                     let tmp8;
+//│                     set tmp8 = { ...bindings, ...bindings1 };
+//│                     return @internalCall transform(tmp8)
 //│                   };
 //│                   return lambda²
 //│                 else

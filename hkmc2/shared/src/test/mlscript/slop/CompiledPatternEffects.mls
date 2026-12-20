@@ -372,3 +372,18 @@ fun lookup(t) = if t is @compile Find as value then [value, value] else 'missing
 set calls = 0
 [lookup(nested), lookup(Pair(false, false)), calls]
 //│ = [[2, 2], "missing", 1]
+
+// A one-argument transformation can consume the field's suspended value
+// directly. Rejecting its parent must skip both effects. Two reads of a
+// successful result must share the same allocation, even for a null field.
+pattern Tag = Pair(Counted as x, 0) => tracked([x])
+pattern Tags = [Tag as tag, 1] => [tag, tag]
+
+:expect [false, 0]
+set calls = 0
+[[Pair(null, 0), 0] is @compile Tags as [_, _], calls]
+//│ = [false, 0]
+
+:expect [[null], true, 2]
+if [Pair(null, 0), 1] is @compile Tags as [a, b] then [a, a === b, calls]
+//│ = [[null], true, 2]

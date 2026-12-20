@@ -503,8 +503,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   )(rebuild: Iterator[Term] => Term)(using ResultMode): MakeSplit =
     if isMatchOnly then testFields(scrutinee, fields)
     else
+      type Fields = Ls[RcdField | RcdSpread]
       val makeMakeSplit = fields.foldRight(
-        (outputs: Ls[Term], bindingsSymbols: Ls[TempSymbol]) =>
+        (outputs: Ls[Term], bindings: Fields) =>
           ((makeConsequent, alternative) =>
             log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
             def finish(output: Usable): Split =
@@ -512,17 +513,10 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                 alias => RcdField(str(alias.name), output.use)
               // Merge the field bindings with the aliases of the enclosing
               // value. A lone bindings record needs no copy when there are no aliases.
-              val bindings = bindingsSymbols match
-                case Nil => makeBindings(currentBindings)
-                case bindingsSymbol :: Nil =>
-                  if currentBindings.isEmpty then bindingsSymbol.safeRef
-                  else makeBindings(RcdSpread(bindingsSymbol.safeRef) :: currentBindings)
-                case _ =>
-                  val spreads = bindingsSymbols.reverseIterator.map:
-                    _.safeRef |> RcdSpread.apply
-                  .toList
-                  makeBindings(spreads ::: currentBindings)
-              makeConsequent(output, bindings)
+              val record = bindings match
+                case RcdSpread(value) :: Nil if currentBindings.isEmpty => value
+                case _ => makeBindings(bindings reverse_::: currentBindings)
+              makeConsequent(output, record)
             if !rebuildNeeded then finish(preservedInput(scrutinee))
             else
               val output = buildOutput(rebuild(outputs.reverseIterator), aliases)
@@ -536,10 +530,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           alias match
             case N => makeInnerSplit(values, bindings)
             case S(name) =>
-              val symbol = TempSymbol(N, initErasedType = N, "bindings")
-              val record = makeBindings(RcdField(str(name.name), preservedInput(input)) :: Nil)
-              val next = makeInnerSplit(values, symbol :: bindings)
-              (success, failure) => Split.Let(symbol, record, next(success, failure))
+              val field = RcdField(str(name.name), preservedInput(input))
+              makeInnerSplit(values, field :: bindings)
         case ((field, pattern), makeInnerSplit) =>
           val (matched, target) = selectedResult(field, pattern)
           val label = matched.label
@@ -547,11 +539,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
           // A lifted alias and reconstruction both consume the component's
           // whole output. Nested aliases arrive in the submatcher's bindings.
-          (outputFields: Ls[Term], bindingsSymbols: Ls[TempSymbol]) =>
+          (outputFields: Ls[Term], bindings: Fields) =>
             ((makeConsequent, alternative) =>
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
-                if pattern.symbols.isEmpty then bindingsSymbols else bindingsSymbol :: bindingsSymbols
+                if pattern.symbols.isEmpty then bindings
+                else if matched isnt pattern then
+                  RcdField(str(pattern.symbols.head.name), outputSymbol.safeRef) :: bindings
+                else RcdSpread(bindingsSymbol.safeRef) :: bindings
               val outputs =
                 if !rebuildNeeded then outputFields
                 else if eager then resultSymbol.safeRef :: outputFields
@@ -568,10 +563,6 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                 // Without a branch here, later fields must reach the fallback directly.
                 case m: MatcherResult if eager && m.present && pattern.isTotal => innerSplit ~~: alternative
                 case _ if eager => onEagerMatch(resultSymbol, innerSplit, alternative)
-                case _ if matched isnt pattern =>
-                  val binding = RcdField(str(pattern.symbols.head.name), outputSymbol.safeRef)
-                  onMatch(resultSymbol, outputSymbol, N,
-                    Split.Let(bindingsSymbol, makeBindings(binding :: Nil), innerSplit), alternative)
                 case _ => onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
                   innerSplit, alternative)
               Split.Let(resultSymbol, target, checked)): MakeSplit
@@ -682,6 +673,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         val exact = app(State.builtinOpsMap("===").safeRef, tup(fld(candidate), fld(sel(cls, "prototype"))), "exact class")
         val reuse = plainTest(exact, "exactClass")(Split.Else(input.safeRef))
         Blk(bindings, SynthIf(reuse ~~: Split.Else(construct(values.iterator.map(_.safeRef)))))
+
+  // A sole local alias already holds the suspended value. Forward it
+  // directly, preserving the lookup for records supplied by other matchers.
+  private def binding(record: Term, name: Str): Term = record match
+    case Rcd(_, RcdField(Term.Lit(StrLit(key)), value, _) :: Nil) if key == name => value
+    case _ => entry(record, name)
 
   private def completePattern(
       pattern: SpPat,
@@ -826,7 +823,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       // output. Forward it without forcing it or suspending it a second time.
       val inner = completePattern(pattern, scrutinee, subScrutinees, Nil)
       (makeConsequent, alternative) => inner(
-        (_, bindings) => tempLet("projected", entry(bindings.use, source.name)): result =>
+        (_, bindings) => tempLet("projected", binding(bindings.use, source.name)): result =>
           makeConsequent(result, makeBindings(aliases.map(a => RcdField(str(a.name), result.safeRef)))),
         alternative)
     case Extract(pattern, used, term) =>
@@ -840,9 +837,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         val params = if used.isEmpty then paramList() else paramList(param(bindingsSymbol))
         // The bindings record can contain more fields than the transformation
         // consumes. A declared extraction projects only its own parameters.
+        // With one input, the caller can pass its value directly. The
+        // memoizer can force the binding's own thunk on first demand.
+        val single = used match
+          case (source, _) :: Nil => S(source)
+          case _ => N
         val letBindings = used.flatMap: (symbol, termSymbol) =>
-          LetDecl(termSymbol, Nil)(N) ::
-          DefineVar(termSymbol, force(entry(bindingsSymbol.safeRef, symbol.name)))(N) :: Nil
+          val value = if single.isDefined then bindingsSymbol.safeRef else force(entry(bindingsSymbol.safeRef, symbol.name))
+          LetDecl(termSymbol, Nil)(N) :: DefineVar(termSymbol, value)(N) :: Nil
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         (makeConsequent, alternative) => Split.Let(
           sym = transformSymbol,
@@ -852,15 +854,18 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               // A literal is already a value. Every other transformation
               // can be shared by the output and aliases in outer patterns.
               val transform = transformSymbol.safeRef
+              def input(source: VarSymbol) = binding(bindings.use, source.name)
               val result =
-                if !needsCache(aliases) then
-                  if used.isEmpty then transform
-                  else thunk(internalCall(transform, tup(fld(bindings.use)), "pattern transformation"))
-                else if used.nonEmpty then
+                if used.isEmpty then
+                  if !needsCache(aliases) || term.isInstanceOf[Term.Lit] then transform
+                  else memoize(transform)
+                else if needsCache(aliases) then
+                  val arg = single.fold(thunk(bindings.use))(input)
                   internalCall(State.patternHelpers.memoizeTransform.safeRef,
-                    tup(fld(transform), fld(thunk(bindings.use))), "memoize pattern transformation")
-                else if term.isInstanceOf[Term.Lit] then transform
-                else memoize(transform)
+                    tup(fld(transform), fld(arg)), "memoize pattern transformation")
+                else
+                  val arg = single.fold(bindings.use)(source => force(input(source)))
+                  thunk(internalCall(transform, tup(fld(arg)), "pattern transformation"))
               val resultSymbol = TempSymbol(N, initErasedType = N, "transformResult")
               val currentBindings = makeBindings(aliases.map:
                 alias => RcdField(str(alias.name), resultSymbol.safeRef))

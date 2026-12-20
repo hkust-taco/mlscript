@@ -221,7 +221,7 @@ Infix("**", Literal(1), Literal(2)) is EvaluatedTerm
 fun evaluate(term) = if term is
   (@compile EvaluatedTerm) as v then Some(v)
   else None
-//│ Lines of IR: 3211
+//│ Lines of IR: 3116
 
 
 evaluate of Literal(1)
