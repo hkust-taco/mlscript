@@ -166,6 +166,24 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
     def check(p: SP) = PatternAnalysis.needsDirect(p, summon[codegen.Erasure].requiresDirectMatch, forwardingOnly = false)
     !explicit && (steps.exists(_.exists(check)) || rest.exists(check))
 
+  /** Find the method that will run an already validated machine, if any.
+    * Limit reuse to a local self-recursive definition with no opt-out.
+    * Its steps and trailing alternatives must also pass the checks for
+    * default compilation, which keeps annotations and respects opt-outs
+    * in dependencies. A match-site specialization can ignore those limits.
+    */
+  def reusableMethod(pattern: SP): Opt[(Term, PatternSymbol)] = pattern match
+    case SP.Constructor(target, _) if splitCompiler.newResolution =>
+      // Lowering can visit the call before the definition. The presence
+      // of a cached plan only proves that some specialization succeeded.
+      val default = FixedPointCompiler(splitCompiler, explicit = false)
+      target.resolvedSym.flatMap(_.asPat).filter: name =>
+        name.defn.exists: d =>
+          !d.naiveMatching && default.recognizeShape(d.pattern).exists:
+            (tail, steps, rest, _) => (tail is name) && !default.needsDirect(steps, rest)
+      .map(target -> _)
+    case _ => N
+
   /** Try to compile the given pattern into a fixed-point
     * machine. Two shapes are recognized:
     *

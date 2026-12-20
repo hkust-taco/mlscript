@@ -1551,7 +1551,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         // its own, and the definition itself has no extraction parameters.
         if pattern.isInstanceOf[SP.Chain] || pattern.isInstanceOf[SP.Composition] then
           warnOnDiscardedExtractionOutputs(pattern)
-        makeFixedPointMatchSplit(scrutinee, plan(compiler), outputPattern, outputNeeded)
+        val run = compiler.reusableMethod(pattern) match
+          case S((target, name)) => makeMatchPatternSplit(scrutinee, target, name, N)
+          case N => makeFixedPointMatchSplit(scrutinee, plan(compiler))
+        // The shorthand P(Q) matches Q against the machine's output and
+        // forwards Q's result. Keep this continuation at the match site.
+        outputPattern match
+          case N => run
+          case S(subPattern) => (makeConsequent, alternative) =>
+            run((output, _) => withInput(output): input =>
+              makeMatchSplit(input, subPattern, outputNeeded)(makeConsequent, Split.End),
+              alternative)
       case S(FixedPointCompiler.Outcome.Unsupported) =>
         makeMatchSplit(scrutinee, pattern, outputNeeded)
       case N if explicit => compilePatternImpl(scrutinee, pattern, outputNeeded)
@@ -1559,8 +1569,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
 
   /** Embed a compiled fixed-point machine at a match site: bind the machine
     * as a local function, call it on the scrutinee, and destructure the
-    * resulting suspended output. The optional `outputPattern` comes from the
-    * output-matching shorthand `x is P(Q) === x is P as Q`.
+    * resulting suspended output.
     *
     * A machine is only ever built when it fully implements the pattern (see
     * `FixedPointCompiler.unmatchedIntermediates`), so a failed run simply
@@ -1569,9 +1578,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * observable whenever a transformation has side effects. */
   private def makeFixedPointMatchSplit(
       scrutinee: Scrut,
-      build: => FixedPointCompiler.Machine,
-      outputPattern: Opt[SP],
-      outputNeeded: Bool
+      build: => FixedPointCompiler.Machine
   ): MakeSplit = (makeConsequent, alternative) =>
     val machine = build
     val matcherSymbol = TempSymbol(N, initErasedType = N, "fixedPointMatcher")
@@ -1581,10 +1588,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     Split.Let(matcherSymbol, Term.erasedLambda(machine.params, matcherBody, N),
       tempLet("fixedPointResult", callTerm): resultSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
-        val consequent = outputPattern match
-          case N => makeConsequent(Deferred(outputSymbol), SeqMap.empty)
-          case S(subPattern) => withInput(Deferred(outputSymbol)): input =>
-            makeMatchSplit(input, subPattern, outputNeeded)(makeConsequent, Split.End)
+        val consequent = makeConsequent(Deferred(outputSymbol), SeqMap.empty)
         onMatch(resultSymbol, outputSymbol.symbol, N, consequent, alternative))
 
   private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =

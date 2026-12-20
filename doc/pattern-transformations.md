@@ -92,6 +92,11 @@ cover both positions and nested joins.
   consumes each winning step immediately. A simple step can return its
   transformed value directly. A private failure marker keeps every user
   value available as a result, including `false`, `null` and functions.
+  At `@compile P(Q)`, a local self-recursive `P` can supply the machine
+  through its method when the definition meets the same compilation
+  requirements. The caller matches `Q` against the normal form and
+  returns the result of `Q`. An opt-out on `P` or one of its steps
+  keeps the explicit specialization at the call site.
 
 Both matchers finish the inner choice before checking an enclosing guard.
 In `([x, _] | [_, x]) where x > 0` on `[0, 2]`, the first arm binds
@@ -156,7 +161,7 @@ of `Cell` or fields that the inner match dropped.
 
 The new resolver enables compiled matching by default inside a named
 pattern's synthetic `unapply`. A top-level match calls that method unless
-it requests expansion with `@compile`. Use `@naiveMatching` on a definition
+it requests specialization with `@compile`. Use `@naiveMatching` on a definition
 to retain the ordinary matcher. Separate
 compilation means the generated method may receive a pattern object whose
 implementation its compiler has never seen. A decision at the definition
