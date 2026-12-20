@@ -14,7 +14,7 @@ def samples(sizes, batches, value):
 
 
 class PatternTests(unittest.TestCase):
-    def test_pattern_modes_on_older_compilers_differ_only_at_seven_match_sites(self):
+    def test_pattern_modes_on_older_compilers_differ_only_at_match_sites(self):
         with tempfile.TemporaryDirectory() as root:
             ordinary = patterns.prepare(root, "ordinary")
             compiled = patterns.prepare(root, "compiled")
@@ -24,12 +24,12 @@ class PatternTests(unittest.TestCase):
                 source = Path(root, annotated).read_text()
                 matches += source.count("@compile")
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
-            self.assertEqual(matches, 7)
+            self.assertEqual(matches, 9)
 
     def test_only_the_selected_implementation_contributes_to_compilation_time(self):
         with tempfile.TemporaryDirectory() as root:
             baseline = patterns.prepare(root, "recursive")
-            self.assertEqual(len(baseline), 5)
+            self.assertEqual(len(baseline), 7)
             for file in baseline:
                 functions = Path(root, file).read_text()
                 self.assertNotRegex(functions, r"(?m)^\s*pattern ")
@@ -58,9 +58,10 @@ class PatternTests(unittest.TestCase):
 
     def test_equal_weight_per_size_and_workload_after_batch_medians(self):
         process = samples(patterns.SHARED, 3, 1)
-        # One of 27 workload/size pairs is the geometric mean of 2^24 and 2^30.
-        process["32"]["flat"] = [1, 2**24, 2**32]
-        process["32"]["nested"] = [2**30, 2**32, 1]
+        # The two parser shapes together have the weight of one workload.
+        count = len(patterns.SHARED) * (len(patterns.OTHERS) + 1)
+        process["32"]["flat"] = [1, 2**(count - 3), 2**(count + 4)]
+        process["32"]["nested"] = [2**(count + 3), 2**(count + 4), 1]
         self.assertAlmostEqual(patterns.score(process, patterns.SHARED, 3), 2)
         del process["32"]["flat"]
         with self.assertRaises(ValueError):

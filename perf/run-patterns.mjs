@@ -12,6 +12,8 @@ const fusion = await load("Fusion");
 const parser = await load("ShiftReduce");
 const parity = await load("Parity");
 const rewrite = await load("Rewrite");
+const search = await load("Search");
+const files = await load("FilePlan");
 
 function checkItems(n, list) {
   for (let i = n - 1; i >= 0; --i) {
@@ -79,6 +81,61 @@ function checkRewrite(input, output) {
   }
 }
 
+// Balanced batches keep the call depth logarithmic in every implementation.
+// The CI sizes are powers of two. Give each leaf its own payload.
+function balanced(n, join, leaf, start = 0) {
+  if (n === 1) return leaf(start);
+  return join(balanced(n / 2, join, leaf, start), balanced(n / 2, join, leaf, start + n / 2));
+}
+
+// The backend must cover the outer filter and every nested document. Force
+// the planner to inspect the last document before it can rule out an index.
+function searchWorkload(n) {
+  const { Both, Either, Eq, Between, Nested, Exists, Not, Regex } = search;
+  const price = i => Between("price", i, i + 50);
+  const available = i => i % 2 ? Eq("warehouse", i) : Not(Exists("sold"));
+  const listing = i => Either(price(i), available(i));
+  const offer = i => Both(price(i), available(i));
+  const bitmap = balanced(n, Both, i => Nested("offers", i === n - 1
+    ? Both(listing(i), listing(i + 1)) : listing(i)));
+  const probes = balanced(n, Either, i => Nested("offers", i === n - 1
+    ? Either(offer(i), offer(i + 1)) : offer(i)));
+  const portable = balanced(n, Both, i => Nested("offers", offer(i)));
+  const mixed = Both(bitmap, probes);
+  const unsupported = Both(portable, Not(Regex("sku", "^used-")));
+  return [bitmap, probes, portable, mixed, unsupported];
+}
+
+function fileWorkload(n) {
+  const { Batch, Read, Write, Copy, Delete, Transaction, Parallel } = files;
+  const path = i => `assets/${i}.css`;
+  const reads = balanced(n, Batch, i => Parallel(Read(path(i))));
+  const deploy = balanced(n, Batch, i => {
+    const target = path(i);
+    switch (i % 4) {
+      case 0: return Transaction(Batch(Copy(target, target + ".old"), Delete(target)));
+      case 1: return Write(target, "body {}");
+      case 2: return Parallel(Read(target));
+      case 3: return Transaction(Delete(target));
+    }
+  });
+  const badCopy = Transaction(Parallel(Copy("tmp", path(n))));
+  const badDelete = Delete(path(n + 1));
+  // Two violations in opposite orders test both the selected path and reason.
+  return [reads, deploy, Batch(deploy, Batch(badCopy, badDelete)), Batch(reads, Batch(badDelete, badCopy))];
+}
+
+function checkSchedule(n, [reads, deploy, copy, del]) {
+  assert.equal(reads, "reads");
+  assert.equal(deploy, "commit");
+  assert.ok(copy instanceof files.Denied.class);
+  assert.equal(copy.path, `assets/${n}.css`);
+  assert.equal(copy.reason, "parallel");
+  assert.ok(del instanceof files.Denied.class);
+  assert.equal(del.path, `assets/${n + 1}.css`);
+  assert.equal(del.reason, "unlocked");
+}
+
 function measure(repetitions, run, check) {
   check(run());
   const samples = [];
@@ -99,6 +156,7 @@ for (const size of sizes) {
   // Amortize timer overhead on tiny inputs. Large inputs need only one invocation.
   const reps = Math.max(1, 2048 / n);
   const term = evaluator.input(n), list = fusion.input(n);
+  const queries = searchWorkload(n), plans = fileWorkload(n);
   const flat = tokens(n, false), nested = tokens(n, true);
   const odd = tree(n, true), even = tree(n, false);
   const normalize = edits => {
@@ -112,6 +170,9 @@ for (const size of sizes) {
   assert.equal(parity.odd(even), false);
   const checkInt = v => assert.equal(v, n);
   result[size] = {
+    search: measure(reps, () => queries.map(q => search.plan(q)),
+      results => assert.deepEqual(results, ["bitmap", "probes", "either", "scan", "scan"])),
+    files: measure(reps, () => plans.map(p => files.schedule(p)), results => checkSchedule(n, results)),
     unchanged: normalize(0),
     sparse: normalize(1),
     dense: normalize(n),

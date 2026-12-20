@@ -13,7 +13,8 @@ LARGE_MODES = ("recursive", "compiled")
 SHARED = ("4", "32", "256")
 LARGE = ("8192",)
 PARSERS = ("flat", "nested")
-OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance")
+OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files")
+MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1}
 CASES = OTHERS + PARSERS
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
@@ -31,7 +32,7 @@ def prepare(root, mode):
     # compilers already generate ordinary unapply and lack the opt-out.
     opt_out = mode == "ordinary" and prelude.exists() and "object naiveMatching" in prelude.read_text()
     files = []
-    for module, matches in (("Evaluator", 2), ("Fusion", 1), ("Parity", 1), ("ShiftReduce", 1), ("Rewrite", 2)):
+    for module, matches in MODULES.items():
         name = module + ".mls"
         source = (Path(__file__).resolve().parent.parent / SOURCES / name).read_text()
         # Keep types and input builders in every run, but only charge each

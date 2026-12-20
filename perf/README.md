@@ -119,9 +119,9 @@ entry points, so compilation times cover only the selected implementation and sh
 - **recursive** lifts the functions from `Recursive` into the enclosing module. They
   use direct recursion and constructor tests. The list traversal fuses map and filter,
   and the tree rewrite shares unchanged branches.
-- **ordinary** removes the seven match annotations and marks every pattern definition
+- **ordinary** removes the nine match annotations and marks every pattern definition
   with `@naiveMatching` on compilers that support it.
-- **compiled** keeps explicit `@compile` at all seven match sites.
+- **compiled** keeps explicit `@compile` at all nine match sites.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|
@@ -130,13 +130,25 @@ entry points, so compilation times cover only the selected implementation and sh
 | Tree parity | Two balanced trees of n leaves, with mutually recursive even and odd patterns | One match and one rejection |
 | Tree rewrites | n leaves with zero, one or n edits (unchanged, sparse, dense) | Each zero becomes one and other leaves keep their value |
 | Guarded tuples | n ordered pairs alternating between the two arms of a distance pattern | Individual absolute differences and their sum |
+| Search planning | Five queries over balanced filters of n nested documents, including a combination of two filters and an unsupported predicate | Bitmap index, range probes, either index or a scan |
+| File scheduling | Four plans built from batches of n operations, with transactions, parallel reads and two conflicting violations | Read-only or commit mode, or the first rejected path and reason |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
+
+The [search planner](../hkmc2Perf/bench/patterns/Search.mls) recognizes
+conjunctive and disjunctive normal forms at every document boundary. Each
+index must support the entire query. The recursive implementation tracks
+the enclosing Boolean operators and intersects the usable indexes as it
+returns. The [file scheduler](../hkmc2Perf/bench/patterns/FilePlan.mls)
+threads permissions down the tree and combines decisions in source order.
+Its patterns describe read-only batches and the first violation separately.
+The runner times each application on its whole set of inputs and checks
+every decision outside the timed loop.
 
 The parser carries its own stack. Each step inspects a bounded prefix of the stack and
 input, so ordinary matching already takes linear time. This complements workloads such
 as the evaluators, where ordinary matching can repeatedly traverse the same context.
 
-Each mode contributes a JVM compilation time for all five modules together (compilations
+Each mode contributes a JVM compilation time for all seven modules together (compilations
 41–50) and a JavaScript running time for sizes 4, 32 and 256. The chart for size
 8,192 compares recursive functions with compiled patterns. This bounds the cost of
 the superlinear ordinary matchers. All eight metrics participate in the usual
@@ -157,16 +169,36 @@ recursive time, so 2× means twice the time. The final column divides ordinary t
 compiled time to show the speedup from pattern compilation. `pattern_runs_us` in
 `raw.json` retains the individual batch measurements in microseconds per invocation.
 
+### Application measurements
+
+With the compiler at `7b6a07ef94` and Node 26.13.0, the local PR harness
+reported these median times in µs per set of queries or plans. The ordinary
+series stops at 256 for all workloads.
+
+| Application | Size | Recursive | Ordinary | Compiled |
+|---|---:|---:|---:|---:|
+| Search planning | 256 | 73.7 | 1,163.1 | 109.0 |
+| File scheduling | 256 | 29.6 | 96.4 | 33.8 |
+| Search planning | 8,192 | 2,473.3 | — | 3,558.8 |
+| File scheduling | 8,192 | 989.1 | — | 1,097.3 |
+
+The warm JVM took 142 ms for the seven recursive modules, 194 ms for
+ordinary patterns and 865 ms for compiled patterns. Code size grew most
+for file scheduling. That module emitted 5.9 KB of JavaScript for the
+recursive version, 33 KB for ordinary patterns and 535 KB for compiled
+patterns, including the named pattern definitions and the specialized
+match site.
+
 ### Matcher allocation experiments
 
 To time default `unapply`, replace `is @compile` with `is` at the benchmark
 match sites and leave the definitions unannotated. The dashboard keeps
 explicit `@compile` for comparisons with revisions that predate the default.
 
-The following local measurements used Node 26.13.0 on the same workloads
-and inputs as the dashboard. Each entry is the median of five fresh processes
-with ten warm-up batches and nine timed batches each. The three variants
-rotated between runs. The baseline used the compiler at
+The following local measurements used Node 26.13.0 on the five earlier
+modules, before adding search planning and file scheduling. Each entry is
+the median of five fresh processes with ten warm-up batches and nine timed
+batches each. The three variants rotated between runs. The baseline used the compiler at
 `c1348ea9c4` with the expanded benchmark suite. Times are in microseconds per
 invocation. Machine load and JavaScript engine versions affect the numbers.
 
