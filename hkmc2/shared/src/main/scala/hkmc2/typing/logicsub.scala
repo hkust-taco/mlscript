@@ -1965,7 +1965,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // explicit specialization and under the guard at the use site.
       val written = explicit.lazyZip(request.args).flatMap: (v, arg) =>
         SubOr(v, arg, N) :: SubOr(arg, v, N) :: Nil
-      val bounds = written ::: slots.lazyZip(request.inputs).map((slot, param) => SubOr(slot._2, param, N))
+      // A writable slot is also an output. Propagate the initializer
+      // and writes made by the constructor back to the returned location.
+      val bounds = written ::: slots.lazyZip(request.inputs).flatMap: (slot, param) =>
+        val forward = SubOr(slot._2, param, N)
+        if receiver.writable(slot._1) then forward :: SubOr(param, slot._2, N) :: Nil
+        else forward :: Nil
       val fn = signature(instance.copy(refinement = receiver.storage(slots)), recursiveEffect, aliases)
       PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
     enclosing.receivers(symbol) = receiver
@@ -2003,8 +2008,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // This is before publication. No constructor guarantees have
           // been discharged yet, so opening checks every input bound.
           val (_, names) = openScheme(domain, S(receiver -> request.args))
-          receiver.roots.lazyZip(request.inputs).foreach: (param, supplied) =>
-            constrain(supplied, names(param.sym))
+          inputs.lazyZip(request.inputs).foreach: (input, supplied) =>
+            val slot = names(input._2.sym)
+            constrain(supplied, slot)
+            if receiver.writable(input._1) then constrain(slot, supplied)
 
     /** Relate every selected member to the type used by its cousins.
       * Open the nested method in a fresh scope and transfer its bounds

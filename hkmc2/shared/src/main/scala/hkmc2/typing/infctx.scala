@@ -154,7 +154,7 @@ private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
   val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard],
-  val members: HashMap[TermSymbol, MemberType], writable: Set[FieldLabel]
+  val members: HashMap[TermSymbol, MemberType], val writable: Set[FieldLabel]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
