@@ -50,12 +50,14 @@ pattern Run: (Entry -> Str) -> Str = f => f(Entry("k"))
 if (item => item.name) is Run as text then text
 //│ = "k"
 
-// Each compiled copy must resolve the signature in its own lexical scope.
+// Both signatures must name the LocalEntry of their own compiled copy.
+// Label inherits apply from Runtime.Pattern. Forward defines its own apply.
 :expect ["l", "m"]
 pattern Local: Str -> Str = text =>
   class LocalEntry(val label: Str)
   pattern Label: LocalEntry -> Str = entry => entry.label
-  Label.apply(LocalEntry(text))
+  pattern Forward(pattern P): LocalEntry -> LocalEntry = P
+  Label.apply(Forward.apply(Identity, LocalEntry(text)))
 [Local.apply("l"), if "m" is @compile Local as label then label]
 //│ = ["l", "m"]
 
