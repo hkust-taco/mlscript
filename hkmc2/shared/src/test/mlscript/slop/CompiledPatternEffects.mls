@@ -314,3 +314,24 @@ pattern CheckedPair(first, second) = [Int as first, Partial as second]
 [1, 1] is CheckedPair(0, 0)
 //│ ═══[RUNTIME ERROR] Error: match error
 //│ ═══[RUNTIME ERROR] Expected: 'false', got: 'undefined'
+
+// Forward the suspended output through several recursive projections.
+// A rejected parent must not force it, and two readers must share it.
+pattern Find =
+  | Pair(Find as left, _) => left
+  | Pair(_, Find as right) => right
+  | (Int as n) => tracked(n)
+pattern Found = ((Find as x) as y) => [x, y]
+
+fun find(input) = if input is @compile [Found, 0] as [result, _] then result else false
+let nested = Pair(Pair(false, 2), 3)
+//│ nested = Pair(Pair(false, 2), 3)
+
+:expect [false, 0]
+set calls = 0
+[find([nested, 1]), calls]
+//│ = [false, 0]
+
+:expect [[2, 2], 1]
+[find([nested, 0]), calls]
+//│ = [[2, 2], 1]

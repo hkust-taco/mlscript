@@ -770,6 +770,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     case Extract(pattern, Nil, term: Term.Lit) if eager =>
       val inner = completePattern(pattern, scrutinee, subScrutinees, Nil)
       (makeConsequent, alternative) => inner((_, _) => makeConsequent(term.mkClone, rcd()), alternative)
+    case Extract(pattern, (source, parameter) :: Nil, Term.SimpleRef(target)) if !isMatchOnly && (target is parameter) =>
+      // In `P as x => x` the binding already holds a reusable suspended
+      // output. Forward it without forcing it or suspending it a second time.
+      val inner = completePattern(pattern, scrutinee, subScrutinees, Nil)
+      (makeConsequent, alternative) => inner(
+        (_, bindings) => tempLet("projected", entry(bindings.use, source.name)): result =>
+          makeConsequent(result, makeBindings(aliases.map(a => RcdField(str(a.name), result.safeRef)))),
+        alternative)
     case Extract(pattern, used, term) =>
       if isMatchOnly then
         completePattern(pattern, scrutinee, subScrutinees, Nil)
