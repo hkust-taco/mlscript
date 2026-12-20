@@ -1,5 +1,6 @@
 // node perf/run-patterns.mjs <module directory> <warmup batches> <measured batches> <sizes...>
-// Each invocation measures one matcher implementation in a fresh Node process.
+// Each invocation measures one implementation in a fresh Node process.
+// Check all three against the same expected values outside the timed batches.
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,6 +16,8 @@ const rewrite = await load("Rewrite");
 function checkItems(n, list) {
   for (let i = n - 1; i >= 0; --i) {
     if (i % 4 === 0) continue;
+    assert.ok(list instanceof fusion.Cons.class);
+    assert.ok(list.head instanceof fusion.Item.class);
     assert.equal(list.head.value, i % 4);
     list = list.tail;
   }
@@ -40,10 +43,14 @@ function tokens(n, nested) {
 
 function checkParse(n, nested, tree) {
   for (let i = 1; i < n; ++i) {
+    assert.ok(tree instanceof parser.Op.class);
     assert.equal(tree.op, "+");
-    assert.equal((nested ? tree.lhs : tree.rhs).name, identifier(nested ? i - 1 : n - i));
+    const leaf = nested ? tree.lhs : tree.rhs;
+    assert.ok(leaf instanceof parser.Id.class);
+    assert.equal(leaf.name, identifier(nested ? i - 1 : n - i));
     tree = nested ? tree.rhs : tree.lhs;
   }
+  assert.ok(tree instanceof parser.Id.class);
   assert.equal(tree.name, identifier(nested ? n - 1 : 0));
 }
 
@@ -63,8 +70,10 @@ function rewriteTree(n, edits) {
 
 function checkRewrite(input, output) {
   if (input instanceof rewrite.Leaf.class) {
+    assert.ok(output instanceof rewrite.Leaf.class);
     assert.equal(output.value, input.value || 1);
   } else {
+    assert.ok(output instanceof rewrite.Fork.class);
     checkRewrite(input.left, output.left);
     checkRewrite(input.right, output.right);
   }
@@ -97,6 +106,10 @@ for (const size of sizes) {
     return measure(reps, () => rewrite.normalize(t), out => checkRewrite(t, out));
   };
   const pairs = Array.from({ length: n }, (_, i) => i % 2 ? [i, i + 1] : [i + 1, i]);
+  // Check individual answers too. Errors can cancel out in a sum.
+  for (const pair of pairs) assert.equal(rewrite.distance(pair), Math.abs(pair[0] - pair[1]));
+  assert.equal(parity.odd(odd), true);
+  assert.equal(parity.odd(even), false);
   const checkInt = v => assert.equal(v, n);
   result[size] = {
     unchanged: normalize(0),

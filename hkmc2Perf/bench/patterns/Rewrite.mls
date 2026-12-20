@@ -6,6 +6,19 @@ module Rewrite {
   data class Fork(left, right)
   data class Leaf(value)
 
+  module Recursive {
+    fun normalize(t) = if t is
+      Leaf(0) then Leaf(1)
+      Leaf then t
+      Fork(l, r) then
+        let left = normalize(l)
+        let right = normalize(r)
+        if left === l and right === r then t else Fork(left, right)
+
+    fun distance(pair) = if pair is [x, y] then
+      if x < y then y - x else x - y
+  }
+
   // The fallback preserves every nonzero field. An edit to one leaf
   // only needs new nodes on the path from that leaf to the root.
   pattern Normalize = Fork(Normalize, Normalize) | Leaf(0 => 1 | _)

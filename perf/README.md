@@ -110,11 +110,18 @@ or execution runs for this fixture.
 
 ## Recursive patterns
 
-The Patterns charts compare ordinary matching with `@compile` on the same MLscript sources
-in [hkmc2Perf/bench/patterns](../hkmc2Perf/bench/patterns). The harness generates both
-variants from a single copy of each module. The ordinary
-variant removes the seven match annotations and marks every pattern definition
-with `@naiveMatching` on compilers that support it.
+The Patterns charts use hand-written recursive MLscript functions as the baseline
+for ordinary and compiled patterns. Each [benchmark module](../hkmc2Perf/bench/patterns)
+starts with shared data types and input builders, followed by a `Recursive` module
+and the pattern implementation. The harness stages three versions with the same
+entry points, so compilation times cover only the selected implementation and shared code.
+
+- **recursive** lifts the functions from `Recursive` into the enclosing module. They
+  use direct recursion and constructor tests. The list traversal fuses map and filter,
+  and the tree rewrite shares unchanged branches.
+- **ordinary** removes the seven match annotations and marks every pattern definition
+  with `@naiveMatching` on compilers that support it.
+- **compiled** keeps explicit `@compile` at all seven match sites.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|
@@ -122,7 +129,7 @@ with `@naiveMatching` on compilers that support it.
 | List fusion | Map increment and filter zero over n items | Every retained value in order and the end of the list |
 | Tree parity | Two balanced trees of n leaves, with mutually recursive even and odd patterns | One match and one rejection |
 | Tree rewrites | n leaves with zero, one or n edits (unchanged, sparse, dense) | Each zero becomes one and other leaves keep their value |
-| Guarded tuples | n ordered pairs alternating between the two arms of a distance pattern | Sum of absolute differences |
+| Guarded tuples | n ordered pairs alternating between the two arms of a distance pattern | Individual absolute differences and their sum |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
 
 The parser carries its own stack. Each step inspects a bounded prefix of the stack and
@@ -130,21 +137,25 @@ input, so ordinary matching already takes linear time. This complements workload
 as the evaluators, where ordinary matching can repeatedly traverse the same context.
 
 Each mode contributes a JVM compilation time for all five modules together (compilations
-41–50) and a JavaScript running time for sizes 4, 32 and 256. A fifth metric covers
-compiled execution at 8,192 only. This bounds the cost of the superlinear ordinary matchers
-and keeps the shared-size comparison symmetric. The five metrics participate in the usual
+41–50) and a JavaScript running time for sizes 4, 32 and 256. The chart for size
+8,192 compares recursive functions with compiled patterns. This bounds the cost of
+the superlinear ordinary matchers. All eight metrics participate in the usual
 regression checks. A runtime recheck compiles the needed modes once per revision and runs
 only the flagged groups.
 
-Each runtime metric uses three fresh Node processes. Input construction and result checks
-fall outside the timed batches. Each process warms up for ten batches and measures nine
+Each runtime metric uses three fresh Node processes. All implementations check the same
+expected outputs, including every list element and every node of the output trees.
+Input construction and result checks fall outside the timed batches.
+Each process warms up for ten batches and measures nine
 per case and size. The batch sizes are 512, 64, 8 and 1 invocations respectively.
 Within each process the score is the geometric mean of median times per invocation,
 giving equal weight to each size and to each workload, including each edit density.
 The flat and nested parser cases each receive half the parser weight. The dashboard shows
 the median of the three scores. The Actions job summary and `patterns.md` show the aggregate
-times and per-case breakdown. `pattern_runs_us` in `raw.json` retains the individual batch
-measurements in microseconds per invocation.
+times and per-case breakdown. Parenthesized ratios divide each pattern time by the
+recursive time, so 2× means twice the time. The final column divides ordinary time by
+compiled time to show the speedup from pattern compilation. `pattern_runs_us` in
+`raw.json` retains the individual batch measurements in microseconds per invocation.
 
 ### Matcher allocation experiments
 

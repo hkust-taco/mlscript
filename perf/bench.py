@@ -371,7 +371,8 @@ def steps():
     for mode in patterns.MODES:
         yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}"]
         yield run_patterns, mode, [patterns.run_name(mode, patterns.SHARED)]
-    yield run_large_patterns, "compiled", [patterns.run_name("compiled", patterns.LARGE)]
+        if mode in patterns.LARGE_MODES:
+            yield run_large_patterns, mode, [patterns.run_name(mode, patterns.LARGE)]
 
 
 def run_step(checkout, results, step, app, n):

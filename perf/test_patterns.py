@@ -14,9 +14,10 @@ def samples(sizes, batches, value):
 
 
 class PatternTests(unittest.TestCase):
-    def test_modes_differ_only_at_seven_match_sites(self):
+    def test_pattern_modes_on_older_compilers_differ_only_at_seven_match_sites(self):
         with tempfile.TemporaryDirectory() as root:
-            ordinary, compiled = (patterns.prepare(root, mode) for mode in patterns.MODES)
+            ordinary = patterns.prepare(root, "ordinary")
+            compiled = patterns.prepare(root, "compiled")
             self.assertEqual(len(ordinary), len(compiled))
             matches = 0
             for plain, annotated in zip(ordinary, compiled):
@@ -24,6 +25,23 @@ class PatternTests(unittest.TestCase):
                 matches += source.count("@compile")
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
             self.assertEqual(matches, 7)
+
+    def test_only_the_selected_implementation_contributes_to_compilation_time(self):
+        with tempfile.TemporaryDirectory() as root:
+            baseline = patterns.prepare(root, "recursive")
+            self.assertEqual(len(baseline), 5)
+            for file in baseline:
+                functions = Path(root, file).read_text()
+                self.assertNotRegex(functions, r"(?m)^\s*pattern ")
+                self.assertNotIn("@compile", functions)
+                self.assertNotIn("module Recursive", functions)
+            for mode in ("ordinary", "compiled"):
+                files = patterns.prepare(root, mode)
+                self.assertEqual([Path(f).name for f in files], [Path(f).name for f in baseline])
+                for file in files:
+                    source = Path(root, file).read_text()
+                    self.assertIn("  pattern ", source)
+                    self.assertNotIn("module Recursive", source)
 
     def test_ordinary_opts_out_of_compiled_unapply(self):
         with tempfile.TemporaryDirectory() as root:
@@ -48,7 +66,7 @@ class PatternTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             patterns.score(process, patterns.SHARED, 3)
 
-    def test_five_published_metrics_and_detailed_results(self):
+    def test_eight_published_metrics_and_detailed_results(self):
         checkout = Mock(java=["java"])
         n = dict(bench.iterations(False), jvm_warm_procs=1)
         results = bench.Results()
@@ -63,14 +81,20 @@ class PatternTests(unittest.TestCase):
                 self.assertEqual(results.samples[metrics[0]], list(range(41, 51)))
             else:
                 sizes = patterns.SHARED if step is bench.run_patterns else patterns.LARGE
-                checkout.measure.side_effect = [(0, 0, samples(sizes, n["pattern_run"], v)) for v in (1, 100, 2)]
+                scale = {"recursive": 1, "ordinary": 6, "compiled": 2}[mode]
+                checkout.measure.side_effect = [
+                    (0, 0, samples(sizes, n["pattern_run"], v * scale)) for v in (1, 100, 2)]
                 step(checkout, results, mode, [], n)
                 checkout.measure.side_effect = None
-                self.assertAlmostEqual(results.time[-1]["value"], 2)
+                self.assertAlmostEqual(results.time[-1]["value"], 2 * scale)
         published = pr_page.validate({"time": results.time, "memory": results.memory})
         self.assertEqual([b["name"] for b in published["time"]], names)
-        self.assertEqual(len(names), 5)
-        self.assertIn("| flat | 8192 | — | 2.000 | — |", patterns.report(results))
+        self.assertEqual(len(set(names)), 8)
+        self.assertNotIn(patterns.run_name("ordinary", patterns.LARGE), names)
+        report = patterns.report(results)
+        self.assertIn("| compile / JVM warm (40 warm-ups) | 45.500 ms |", report)
+        self.assertIn("| flat | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
+        self.assertIn("| flat | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
 
     def test_only_recheck_requested_group_and_prepare_js_once_per_revision(self):
         name = patterns.run_name("compiled", patterns.LARGE)
