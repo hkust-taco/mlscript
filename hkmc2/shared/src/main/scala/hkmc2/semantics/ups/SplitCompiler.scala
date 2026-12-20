@@ -1721,16 +1721,22 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             case _ => direct
           else direct
         case _ => direct
+    // Only the internal worker returns the suspended value. Its callers
+    // unpack the success immediately and the public adapter constructs its
+    // own frozen result. A failure can escape unchanged through that adapter.
+    def success(value: Term): Term =
+      val result = makeMatchSuccess(value)
+      if deferred then Term.Mut(result) else result
     val whole = scoped("ucs:translation"):
       methods(prefix = false, input => wholeMatcher(input)(
-        (output, bindings) => Split.Else(makeMatchSuccess(extractedOutput(output, bindings))),
+        (output, bindings) => Split.Else(success(extractedOutput(output, bindings))),
         failure))
     val prefix = scoped("ucs:cp"):
       // Whole-value translation already reported diagnostics on this pattern.
       given Raise = Function.const(())
       methods(prefix = true, input => makeStringPrefixMatchSplit(input, pattern)(
         (output, remaining, bindings) => Split.Else:
-          makeMatchSuccess(tup(fld(extractedOutput(output, bindings)), fld(remaining()))),
+          success(tup(fld(extractedOutput(output, bindings)), fld(remaining()))),
         failure))
     whole ::: prefix
 

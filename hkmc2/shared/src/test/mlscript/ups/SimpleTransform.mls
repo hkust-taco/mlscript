@@ -32,7 +32,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│           return @internalCall transform(arg$Pair$0$, arg$Pair$1$)
 //│         };
 //│         set transformResult = lambda¹;
-//│         return new runtime⁰.MatchSuccess⁰(transformResult, null)
+//│         return new mut runtime⁰.MatchSuccess⁰(transformResult, null)
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end

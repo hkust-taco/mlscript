@@ -149,3 +149,14 @@ pattern Mixed = Tagged(Int, 1) => false | Tagged(0 => 2, _)
 :expect [false, Tagged(2, 0)]
 [Mixed.apply(Tagged(0, 1)), Mixed.apply(Tagged(0, 0))]
 //│ = [false, Tagged(2, 0)]
+
+// Public successes and failures stay frozen even when a worker supplies
+// the transformed value and a prefix match also returns the suffix.
+pattern Letter = "a" => 1
+
+:expect [true, true, true, true]
+[globalThis.Object.isFrozen(Letter.unapply("a")),
+  globalThis.Object.isFrozen(Letter.unapply("b")),
+  globalThis.Object.isFrozen(Letter.unapplyStringPrefix("ab")),
+  globalThis.Object.isFrozen(Letter.unapplyStringPrefix("ba"))]
+//│ = [true, true, true, true]

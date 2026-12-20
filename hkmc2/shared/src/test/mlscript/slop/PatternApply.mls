@@ -44,7 +44,7 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│         lambda1 = (undefined, function () {
 //│           return transform(input)
 //│         });
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda1, null))
+//│         return new runtime.MatchSuccess.class(lambda1, null)
 //│       }
 //│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│     }
