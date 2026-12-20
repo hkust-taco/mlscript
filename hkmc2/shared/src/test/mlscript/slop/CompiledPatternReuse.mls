@@ -113,7 +113,7 @@ fun visit(t, f: dyn) = if t is @compile Rewrite as tree then f(tree)
 //│ let visit, matcher__Rewrite$1, noStep3;
 //│ matcher__Rewrite$1 = (undefined, function (input3) {
 //│   runtime.checkArgs("", 1, arguments.length);
-//│   let left1, right1, left2, right2, sameField, sameField1, exactClass, matched11, matched12, value2, sameField2, exactClass1, matched13, tmp30, tmp31;
+//│   let left1, right1, left2, right2, sameField, sameField1, exactClass, matched11, matched12, value2, sameField2, exactClass1, tmp30, tmp31;
 //│   if (input3 instanceof Fork1.class) {
 //│     left1 = input3.left;
 //│     right1 = input3.right;
@@ -151,21 +151,17 @@ fun visit(t, f: dyn) = if t is @compile Rewrite as tree then f(tree)
 //│     } else {
 //│       inlinedVal4 = value2;
 //│     }
-//│     matched13 = inlinedVal4 !== noStep3;
-//│     if (matched13 === true) {
-//│       sameField2 = globalThis.Object.is(value2, inlinedVal4) /* as!! Bool */;
-//│       if (sameField2 === true) {
-//│         tmp31 = globalThis.Object.getPrototypeOf(input3);
-//│       } else {
-//│         tmp31 = null;
-//│       }
-//│       exactClass1 = tmp31 === runtime.checkSelect(Leaf1.class.prototype, "prototype", Leaf1.class);
-//│       if (exactClass1 === true) {
-//│         return input3
-//│       }
-//│       return globalThis.Object.freeze(new Leaf1.class(inlinedVal4));
+//│     sameField2 = globalThis.Object.is(value2, inlinedVal4) /* as!! Bool */;
+//│     if (sameField2 === true) {
+//│       tmp31 = globalThis.Object.getPrototypeOf(input3);
+//│     } else {
+//│       tmp31 = null;
 //│     }
-//│     return noStep3;
+//│     exactClass1 = tmp31 === runtime.checkSelect(Leaf1.class.prototype, "prototype", Leaf1.class);
+//│     if (exactClass1 === true) {
+//│       return input3
+//│     }
+//│     return globalThis.Object.freeze(new Leaf1.class(inlinedVal4));
 //│   }
 //│   return noStep3;
 //│ });
@@ -186,3 +182,10 @@ fun visit(t, f: dyn) = if t is @compile Rewrite as tree then f(tree)
 :expect true
 visit(kept, t => t === kept)
 //│ = true
+
+// A leaf payload always matches. Either recursive child can still fail.
+fun tryRewrite(t) = if t is @compile Rewrite as result then result else 'invalid
+
+:expect ["invalid", "invalid", true]
+[tryRewrite(Fork(0, kept)), tryRewrite(Fork(kept, 0)), tryRewrite(kept) === kept]
+//│ = ["invalid", "invalid", true]

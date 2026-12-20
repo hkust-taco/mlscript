@@ -25,7 +25,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   /** One field's shared matcher results. Selecting a label decides the match
     * without forcing a suspended output or any exported bindings.
     */
-  private final case class MatcherResult(symbol: VarSymbol, labels: Set[Label])(using ResultMode):
+  private final case class MatcherResult(symbol: VarSymbol, labels: Set[Label], present: Bool)(using ResultMode):
     private val packed = labels.sizeCompare(1) > 0 && packable(labels.iterator)
 
     /** Read the result for one label, forcing an ordered test on demand. */
@@ -239,7 +239,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val subPatternsByField = fields.map: field =>
       field -> patterns.iterator.flatMap((_, p) => p.collectSubPatterns(field)).toList
     val named = Map.from(subPatternsByField.iterator.map: (field, subPatterns) =>
-      field -> MatcherResult(VarSymbol(field, erasedType = N, mut = false), subPatterns.iterator.map(_.label).toSet))
+      field -> MatcherResult(VarSymbol(field, erasedType = N, mut = false),
+        subPatterns.iterator.map(_.label).toSet, knownFields.contains(field)))
     // Let bindings that bind the sub-scrutinee to the result of each matcher.
     val namedBindings = subPatternsByField.foldLeft(Ls.empty[Statement]): (statements, entry) =>
       val (field, subPatterns) = entry
@@ -397,7 +398,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       val elements = columns.iterator.zipWithIndex.map: (patterns, index) =>
         val matcher = buildMultiMatcher(patterns.iterator)(using fieldMode(patterns.tail.nonEmpty))
         val symbol = VarSymbol(Ident(s"element$index"), erasedType = N, mut = false)
-        val element = MatcherResult(symbol, patterns.iterator.map(_.label).toSet)
+        val element = MatcherResult(symbol, patterns.iterator.map(_.label).toSet, present = true)
         // Reading the element or running its transforms on a mismatched
         // tuple can throw or produce effects from an impossible alternative.
         val success = tempLet("element", callTupleGet(scrutinee.safeRef, index, s"tuple element $index")): input =>
@@ -514,7 +515,11 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                 makeInnerSplit(outputs, accumulatedBindings)
                   (makeConsequent, Split.End)
               val checked =
-                if eager then onEagerMatch(resultSymbol, innerSplit, alternative)
+                if eager then field match
+                  // The tuple shape or constructor test guarantees these fields.
+                  // A missing structural field can fail even for a wildcard.
+                  case m: MatcherResult if m.present && pattern.isTotal => innerSplit
+                  case _ => onEagerMatch(resultSymbol, innerSplit, alternative)
                 else onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
                   innerSplit, alternative)
               Split.Let(resultSymbol, target, checked)): MakeSplit
