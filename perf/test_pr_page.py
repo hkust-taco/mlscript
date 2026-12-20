@@ -94,6 +94,9 @@ class CommentTests(unittest.TestCase):
     commit = {"id": "0123456789abcdef", "url": "https://example.com/c"}
     base_commit = {"id": "fedcba9876543210" * 2 + "fedcba98", "url": "https://example.com/b"}
 
+    UNFILTERED = ("For {} compared, the last 20 `hkmc2` commits hold no value on matching inputs "
+                  "besides the baseline, so the 5% threshold alone applies.")
+
     def comment(self, results, base, ranges=None, confirmation=None):
         return pr_page.comment(results, base, self.base_commit, ranges or {}, confirmation, self.commit,
                                "https://example.com/page", "https://example.com/run", "")
@@ -102,8 +105,8 @@ class CommentTests(unittest.TestCase):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
         base = {**{f"t{i}": 100 for i in range(8)}, "m": 100}
         text = self.comment(results, base)
-        self.assertIn("7 metrics changed by more than 5% and beyond its range on matching inputs in the last 20 `hkmc2` commits; "
-                      "the 5 largest:", text)
+        self.assertIn("7 metrics changed by more than 5%; the 5 largest:", text)
+        self.assertIn(self.UNFILTERED.format("every time and memory metric"), text)
         self.assertIn("| t7 | 100.0 ms | 170.0 ms | +70.0% ⚠️ |", text)
         self.assertNotIn("| t2 |", text)
         self.assertIn("memory +0.0%", text)
@@ -129,8 +132,28 @@ class CommentTests(unittest.TestCase):
 
     def test_says_when_nothing_changed(self):
         text = self.comment({"time": [bench("t", 101)], "memory": []}, {"t": 100})
-        self.assertIn("No metric changed by more than 5%", text)
-        self.assertNotIn("memory", text)
+        self.assertIn("No metric changed by more than 5%.", text)
+        self.assertIn("— times +1.0%. Lower is better.", text)
+
+    def test_states_the_noise_rule_only_when_a_range_filtered_some_metric(self):
+        rss = "nofib / run / peak RSS"
+        results = {"time": [bench(f"t{i}", 110) for i in range(3)],
+                   "memory": [bench(rss, 313, "MB"), bench("heap", 110, "MB")]}
+        base = {**{f"t{i}": 100 for i in range(3)}, rss: 218, "heap": 100}
+        clause = " and beyond its range on matching inputs in the last 20 `hkmc2` commits"
+        # A report that names the noise rule claims a filter. The window of t0 holds another value.
+        # That of t1 holds the baseline alone, as on the first comparison with a base that published
+        # changed inputs. t2 and the heap have no matching history, as after a change to their
+        # sources. RSS is never flagged, so the count leaves it out.
+        text = self.comment(results, base, {"t0": (95, 105), "t1": (100, 100), rss: (200, 320)})
+        self.assertIn(f"4 metrics changed by more than 5%{clause}:", text)
+        self.assertIn(self.UNFILTERED.format("3 of the 4 time and memory metrics"), text)
+        text = self.comment(results, base, {name: (95, 105) for name in ("t0", "t1", "t2", "heap")})
+        self.assertIn(f"4 metrics changed by more than 5%{clause}:", text)
+        self.assertNotIn("threshold alone", text)
+        text = self.comment(results, base, {"t1": (100, 100)})
+        self.assertIn("4 metrics changed by more than 5%:", text)
+        self.assertIn(self.UNFILTERED.format("every time and memory metric"), text)
 
     def test_size_notes_distinguish_a_fresh_baseline_from_an_incompatible_one(self):
         name = "parsing / JS output size"
@@ -344,7 +367,9 @@ class PublishTests(unittest.TestCase):
                 report = (root / "report" / file).read_text()
                 self.assertIn("-22.8%", report)
                 self.assertNotIn("103.3", report)
-                self.assertIn("matching inputs", report)
+                # The range holds a value other than the fresh baseline, so the noise rule applied.
+                self.assertIn("by more than 5% and beyond its range on matching inputs in the last 20", report)
+                self.assertNotIn("threshold alone", report)
 
     def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
         sha = "a" * 40

@@ -325,7 +325,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         changes = list(compare.changes(results, base, ranges))
         big = sorted((c for c in changes if c[3] and not compare.js_size(c[0]["name"])), key=lambda c: -abs(c[2]))
         sizes = [c for c in changes if c[3] and compare.js_size(c[0]["name"])]
-        criterion = compare.criterion(base_commit)
+        criterion = compare.criterion(results, base, ranges)
         if not big:
             # A size table below says nothing about time and memory. State their outcome in every report.
             subject = "timing or memory metric" if results.get("size") else "metric"
@@ -392,7 +392,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
             lines.extend(metric_row(b, old, change, True) for b, old, change, _ in sizes)
         elif means["size"] is not None:
             lines += ["", f"No JS output size changed by more than {compare.SIZE_THRESHOLD:.0%}."]
-        for note in compare.comparison_notes(results, base, base_commit):
+        for note in compare.comparison_notes(results, base, base_commit, ranges):
             lines += ["", note]
     lines += ["", f"**[Dashboard of this run]({page_url})** · [Measurement run]({run_url})"]
     return "\n".join(lines) + "\n"

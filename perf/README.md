@@ -251,8 +251,10 @@ historical noise filter and alternating measurements. They appear in a separate 
 For published baselines a timing or memory value must also lie outside its range over the
 last 20 `hkmc2` commits through the base. Only points with the same unit and input fingerprint
 contribute. A metric that varies by 10% between comparable runs is thus flagged only when
-it leaves that range (see `compare.significant`). With no matching history, the worker uses
-the 5% threshold alone to select rechecks. The same confirmation rules apply.
+it leaves that range (see `compare.significant`). When the window holds no matching value
+besides the baseline, the worker uses the 5% threshold alone to select rechecks. Reports name the
+range rule only if it filtered some metric, and count the metrics left to the threshold alone
+(see `compare.noise_coverage`). The same confirmation rules apply.
 
 When a PR's run flags timing or memory changes, `perf/confirm.py` uses the tested base in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),

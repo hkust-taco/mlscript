@@ -253,22 +253,50 @@ def display(value, unit, digits):
     return f"{value:.{digits}f} {unit}"
 
 
-def criterion(commit):
-    """State the timing and memory rule for the available history."""
+def noise_coverage(results, base, ranges):
+    """`(filtered, compared)`: `compared` counts the time and memory metrics that `significant`
+    can flag against `base`, and `filtered` those whose noise range holds a value besides the baseline.
+
+    A range reduced to the baseline value rejects no change that exceeds the threshold. A metric
+    has such a range when the noise window holds no other measurement on matching inputs, as
+    after a change to the sources of its workload, or when `ranges` is empty for a base
+    measured alongside the PR."""
+    filtered = compared = 0
+    for kind in ("time", "memory"):
+        for bench in results.get(kind, []):
+            name = bench["name"]
+            old = base.get(name)
+            if old and not informational(name):
+                compared += 1
+                lo, hi = ranges.get(name) or (old, old)
+                filtered += lo != old or hi != old
+    return filtered, compared
+
+
+def criterion(results, base, ranges):
+    """State the timing and memory rule that applied to this comparison. The clause about
+    noise ranges appears only when a range filtered some metric (see `noise_coverage`)."""
     text = f"by more than {THRESHOLD:.0%}"
-    if not commit.get("measured"):
+    if noise_coverage(results, base, ranges)[0]:
         text += f" and beyond its range on matching inputs in the last {NOISE_WINDOW} `hkmc2` commits"
     return text
 
 
-def comparison_notes(results, base, commit):
-    """Explain comparisons that cannot use the original historical point."""
+def comparison_notes(results, base, commit, ranges):
+    """Explain comparisons that cannot use the original historical point or its noise range."""
     sizes = results.get("size", [])
     notes = []
     metrics = results.get("time", []) + results.get("memory", [])
     if any(replacement(b, commit["id"]) is not None for b in metrics):
         notes.append("The worker measured changed or missing time and memory metrics on the base compiler "
                      "using the current inputs. Noise ranges include only matching inputs.")
+    filtered, compared = noise_coverage(results, base, ranges)
+    # A base measured alongside the PR has no history to consult. Its reports say so themselves.
+    if filtered < compared and not commit.get("measured"):
+        subject = (f"{compared - filtered} of the {compared} time and memory metrics" if filtered
+                   else "every time and memory metric")
+        notes.append(f"For {subject} compared, the last {NOISE_WINDOW} `hkmc2` commits hold no value on matching "
+                     f"inputs besides the baseline, so the {THRESHOLD:.0%} threshold alone applies.")
     if any(base.get(b["name"]) is None for b in metrics):
         notes.append("Time and memory metrics without a matching baseline are excluded from the comparison.")
     if any(replacement(b, commit["id"]) is not None for b in sizes):
@@ -283,10 +311,10 @@ def table(results, base, commit, ranges):
     lines = []
     if commit:
         lines.append(f"Compared with [`{commit['id'][:8]}`]({commit['url']}). Lower is better. "
-                     f"Time and memory metrics are marked if they changed {criterion(commit)}. "
+                     f"Time and memory metrics are marked if they changed {criterion(results, base, ranges)}. "
                      f"JS output sizes are marked for changes over {SIZE_THRESHOLD:.0%}. "
                      f"Change flags and geometric means exclude {EXCLUSIONS}.")
-        lines.extend(comparison_notes(results, base, commit))
+        lines.extend(comparison_notes(results, base, commit, ranges))
     else:
         lines.append("No baseline results are available for comparison.")
     lines += ["", "| Benchmark | Baseline | This run | Change |", "|---|---:|---:|---:|"]
