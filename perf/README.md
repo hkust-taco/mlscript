@@ -207,6 +207,38 @@ fusion from 1,634 to 1,707 µs. Keeping all the fields in the array slowed
 all three. The compiler keeps local linked frames to avoid global storage
 and repeated field reads.
 
+### Single-use and eager outputs
+
+A follow-up compared the same pattern benchmarks before (`ef4417b2c0`)
+and after (`2f1f755842`) removing unnecessary output caches and thunks.
+The recursive column uses the hand-written functions. Both default columns
+use compiled `unapply`. Times are in µs per invocation, with the same Node
+version and batch counts as above, rotating all five variants across five
+fresh processes each.
+
+| Workload | Recursive | `@compile` before | `@compile` after | Default before | Default after |
+|---|---:|---:|---:|---:|---:|
+| Combined score, sizes 4, 32 and 256 | 1.13 | 2.87 | 2.06 | 3.11 | 2.38 |
+| Combined score, size 8,192 | 258.2 | 724.1 | 471.1 | 760.5 | 546.3 |
+| Call by value, size 8,192 | 685.0 | 1,625.1 | 1,716.3 | 1,662.6 | 1,707.5 |
+| Call by name, size 8,192 | 654.8 | 822.4 | 836.9 | 826.8 | 829.7 |
+| List fusion, size 8,192 | 274.4 | 1,257.0 | 1,321.1 | 1,262.2 | 1,274.7 |
+| Unchanged tree, size 8,192 | 68.3 | 655.7 | 178.2 | 671.6 | 180.8 |
+| Sparse rewrite, size 8,192 | 68.0 | 653.5 | 177.7 | 679.0 | 178.0 |
+| Dense rewrite, size 8,192 | 410.9 | 1,033.6 | 563.9 | 855.4 | 563.2 |
+| Guarded tuples, size 8,192 | 61.7 | 151.5 | 65.9 | 256.7 | 255.0 |
+
+On the unchanged tree, the earlier matcher cached a result at each of
+16,383 nodes and read each value once. The eager matcher passes values
+directly between nodes. The guarded tuple match can also run its winning
+transformation at the explicit match site. A named worker must allow its
+caller to discard the result, so it keeps that transformation suspended.
+
+The fixed-point timings varied across runs. In separate measurements of
+one workload per process, call by value and call by name were within 1%
+of their earlier times and list fusion took about 2% longer. These checks
+used six processes per variant with 40 warm-up and 45 timed batches each.
+
 ## JVM warm-up
 
 Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
