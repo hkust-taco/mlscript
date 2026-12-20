@@ -154,7 +154,7 @@ private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
   val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard],
-  val members: HashMap[TermSymbol, MemberType]
+  val members: HashMap[TermSymbol, MemberType], writable: Set[FieldLabel]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
@@ -188,6 +188,13 @@ private[logicsub] final class Receiver(
   def established(c: SubOr): Bool = checked(c)
 
   def hasInput(label: FieldLabel): Bool = guarantees.contains(label)
+
+  /** Both a constructor and each method opening must use the receiver's
+    * location in both directions. A one-way link would lose writes made by
+    * a method when observing the field through the original instance. */
+  def storage(slots: Ls[(FieldLabel, InfVar)]): Ls[(FieldLabel, FieldType)] =
+    if writable.isEmpty then slots else slots.map: (label, v) =>
+      label -> (if writable(label) then Writable(v, v) else v)
 
   def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[Type] =
     guarantees.get(label).map: bound =>

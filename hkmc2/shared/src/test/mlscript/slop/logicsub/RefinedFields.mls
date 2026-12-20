@@ -1,5 +1,6 @@
 :.
 
+:js
 open class Buffer(mut val v: Int)
 
 fun read(buf: Buffer { mut v: in 1 out Int, extra: Str }) = [buf.v, buf.extra]
@@ -90,3 +91,93 @@ fun writesThroughBase(c: WithBody { item: 1 }) = c
 
 fun narrow(base: Base[Int] { stable: 1 }) = base.stable as 1
 //│ Signature of narrow: (Base[Int] & {stable: 1}) -> 1
+
+class Slot(mut val content)
+let slot = new Slot(1)
+set slot.content = 2
+slot.content as (1 | 2)
+//│ Type: 2 | 1
+
+:e
+slot.content as 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 1
+//│ ║  l.+1: 	slot.content as 1
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'content  <:  1
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: 1
+
+class LocalSlot {
+  mut val content = 1
+}
+let localSlot = new LocalSlot
+set localSlot.content = 2
+localSlot.content as (1 | 2)
+//│ Type: 2 | 1
+
+:e
+localSlot.content as 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 1
+//│ ║  l.+1: 	localSlot.content as 1
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'content  <:  1
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: 1
+
+:js
+class MutableBox(mut val item) {
+  fun get() = item
+  fun put(x) = set this.item = x
+}
+let left = new MutableBox(1)
+let right = new MutableBox(2)
+left.put(3)
+//│ left = MutableBox(3)
+//│ right = MutableBox(2)
+//│ Signature of get: () -> 'item
+//│ Signature of put: ['x] -> ('x) -> ()
+//│ Where:
+//│   'item <: ⊥ ∨ 'x <: 'item
+
+:js
+:expect [3, 3, 2]
+[left.get(), left.item, right.get()] as [1 | 3, 1 | 3, 2]
+//│ = [3, 3, 2]
+//│ Type: [1 | 3, 1 | 3, 2]
+
+:e
+left.get() as 1
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type 1
+//│ ║  l.+1: 	left.get() as 1
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  1
+//│ ╙── because: cannot constrain  3  <:  1
+//│ Type: 1
+
+:js
+:expect 2
+let extended = new Buffer(0) { mut val extra = 1 }
+set extended.extra = 2
+extended.extra
+//│ = 2
+//│ extended = $anon
+//│ Type: 2 | 1
+
+class Named(mut val item: Int) {
+  fun reset() = set item = 0
+}
+//│ Signature of reset: () -> ()
+
+:e
+class Invalid(mut val item: Int) {
+  fun reset() = set item = 'invalid
+}
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+2: 	  fun reset() = set item = 'invalid
+//│ ╙──      	                    ^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+2: 	  fun reset() = set item = 'invalid
+//│ ║        	                    ^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Invalid  <:  Object & {mut item: in "invalid" out ⊤}
+//│ ╙── because: cannot constrain  "invalid"  <:  Int
+//│ Signature of reset: () -> ()

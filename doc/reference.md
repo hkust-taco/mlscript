@@ -2454,6 +2454,22 @@ input types. Assigning a callback constrains it against the input type independe
 New resolution propagates these constraints for type-argument inference and callback checking.
 It does not perform complete structural subtyping checks; InvalML does not yet support record types.
 
+With new resolution, a record following a base type refines that type's fields.
+The refinement can specify both existing and additional fields.
+
+```mlscript
+open class Buffer(mut val position: Int)
+type Labeled = Buffer { mut position: in 1 out Int, label: Str }
+```
+
+The logic-subtyping checker combines the field bounds with those of the base,
+including inherited fields after projecting the base's type arguments. A write
+through either view must satisfy both read bounds. For example, the base
+permits any `Int` in `position`, so changing the refinement's read bound to
+`1` would be unsound. A refinement cannot make a declared immutable field
+writable. An unannotated mutable field has one inferred storage type per
+construction, shared by the instance's methods and its field accesses.
+
 Under new resolution, recursive type aliases must be guarded: every recursive
 cycle must pass through a record, tuple, function arrow, or nominal type.
 `type Loop = Loop` and `type Choice[A] = A | Choice[A]` are rejected, even when

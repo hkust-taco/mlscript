@@ -110,6 +110,20 @@ an empty field already satisfies its own subtype comparison. With `n` distinct
 emptiness tests and `m` residual comparisons, the grouped constraint takes
 `O(n + m)` clause nodes and edges. The same rule handles tuple indices.
 
+The checker represents a structural row as field refinements on `Object`.
+A class instance uses the same representation with its own tag. Reading a
+field requires the source output to be below the requested output. Writing
+requires a writable source and reverses the comparison of inputs. Only
+outputs participate in the product emptiness test. A field that accepts
+no writes may contain an ordinary readable value.
+
+An unannotated writable location has one type variable for both bounds.
+The initializer and subsequent writes add lower bounds. Reads can impose
+upper bounds. The constructor scheme quantifies that variable, and each
+method opening connects both ends to the selected receiver. A spread
+copies the source's read type and allocates fresh storage for each writable
+destination field.
+
 For a union of record types, alternatives at the same label join their
 field types. For example, checking `{a: X} <: {a: Int} | {a: Str}` reduces
 to `X <: Int | Str`. Alternatives at distinct labels give a disjunction
