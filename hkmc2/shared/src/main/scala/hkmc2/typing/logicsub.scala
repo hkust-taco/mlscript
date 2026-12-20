@@ -146,6 +146,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 val fs = ts.map(_ => false) // TODO
                 ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N)
+        case Term.Rcd(_, stats) =>
+          val fields = stats.collect:
+            case f: RcdField if f.key.isDefined =>
+              val field = FieldType.declared(f, pol)(mono)
+              field.write.foreach: in =>
+                ctx.constrain(SubOr(in, field.read, N))(using cctx.annotation(f.rhs), tl, summon[Raise])
+              FieldLabel.from(f.key.get) -> field
+          if fields.lengthCompare(stats) =/= 0 then ctx.prim.recovery
+          else InfCtx.refinedObj(fields.reverse.distinctBy(_._1).reverse)
         case Term.Tup(fields) =>
           val elems = tupleElements(fields)
           if unknownSpread(elems).isDefined then ctx.prim.recovery
@@ -934,7 +943,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     ty match
       case row: ClassLikeType if row.sym === ctx.prim.arrSym && id.name === "length" =>
         row.fieldsByLabel.get(id) match
-          case S(length) => return length
+          case S(length) => return length.read
           case N => ()
       case _ => ()
     val views = fields.map: field =>
@@ -1477,7 +1486,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Install written signatures before scheduling bodies. A full signature
     * permits polymorphic recursion. A result annotation alone leaves the
     * parameter types and latent effect to inference. */
-  private def checkBlock(stats: Ls[Statement])(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
+  private def checkBlock(stats: Ls[Statement], record: Opt[RecordBuilder])(using ctx: InfCtx, cc: CCtx, scope: Scope): Unit =
     val groups = DefinitionGroups(stats)
     def implementation(td: TermDefinition, body: Term): Term = td.params.foldRight(body): (ps, result) =>
       Term.Lam(ps, result)(td.writtenType.filter(_ => td.flags.hasResultAnnotation && (result is body)))
@@ -1514,7 +1523,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // environment even before the delayed bodies have been checked.
       val strict = recursive && members.exists(_.statement match
         case td: TermDefinition => !DefinitionGroups.delayed(td)
-        case _: (DefineVar | Term) => true
+        case _: (DefineVar | Term | RcdField | RcdSpread) => true
         case _ => false)
       val pending = HashMap.empty[Symbol, PendingFunction]
       val functions = List.newBuilder[(PendingFunction, PolyFunType)]
@@ -1540,6 +1549,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       members.foreach: node =>
         node.statement match
           case term: Term => evaluate(term)
+          case field: RcdField => record.get.add(field)
+          case spread: RcdSpread => record.get.spread(spread.rcd)
           case DefineVar(sym, rhs) if node.initializer => ctx.env.update(sym, evaluate(rhs))
           // Only the definition of an async or generator function carries the
           // annotation: a separate signature is another statement of the block.
@@ -1590,6 +1601,42 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         completed.foreach((cls, _) => cls.initializeObject())
   end checkBlock
 
+  /** Accumulates a literal's own properties in evaluation order. Named
+    * initializers already have a local binding in the block. Reading that
+    * binding here preserves sharing with subsequent field expressions. */
+  private final class RecordBuilder(record: Term.Rcd)(using ctx: InfCtx, cc: CCtx, scope: Scope):
+    private val fields = scala.collection.mutable.LinkedHashMap.empty[FieldLabel, FieldType]
+    // A copy receives its own location, including when its source is
+    // mutable. Initializers and all later writes constrain the same variable.
+    private def store(label: FieldLabel, value: Type, writable: Bool, origin: Term): Unit =
+      fields(label) = if writable then
+        val slot = freshVar(origin, FieldLabel.display(label))
+        constrain(value, slot)
+        Writable(slot, slot)
+      else value
+    def add(field: RcdField): Unit =
+      if !field.field.isInstanceOf[Term.Lit] then evaluate(field.field)
+      val value = evaluate(field.rhs)
+      field.key match
+        case S(k) => store(FieldLabel.from(k), tryMkMono(value.value, field.rhs, Top), field.tsym.mutable, field.rhs)
+        case N =>
+          error(msg"A structural record requires a statically known field name." -> field.field.toLoc :: Nil, N)
+    def spread(term: Term): Unit =
+      val value = evaluate(term)
+      tryMkMono(value.value, term, Top).toBasic match
+        case row: ClassLikeType if row.sym === ctx.prim.objSym =>
+          // Width subtyping can hide properties that overwrite an earlier
+          // initializer. Only a literal without spreads has a closed key set.
+          term.withoutCaptures match
+            case Term.Rcd(_, stats) if !stats.exists(_.isInstanceOf[RcdSpread]) => ()
+            case _ => fields.clear()
+          row.refinement.foreach((l, f) => store(l, f.read, record.mut, term))
+        case Bot => ()
+        case ty if ty === ctx.prim.recovery => ()
+        case _ =>
+          error(msg"Cannot determine the fields of this record spread." -> term.toLoc :: Nil, N)
+    def result: Type = InfCtx.refinedObj(fields.toList)
+
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
@@ -1625,7 +1672,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case N => WhenInhabited.always(typeTerm(sel))
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
-        checkBlock(stats)
+        checkBlock(stats, N)
         synthesize(res)
       case Term.IfLike(_, IfLikeForm.ReturningIf, split) => typeSplit(split.getExpandedSplit, N)
       case other => WhenInhabited.always(typeTerm(other))
@@ -1680,7 +1727,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           val contract = target.decl match
             case S(Param(sign = S(sign))) => S(typeAndSubstType(sign, true)(using arguments))
             case _ if base.k.isInstanceOf[syntax.Val] && base.sign.isEmpty =>
-              view.fieldsByLabel.get(FieldLabel.of(target))
+              view.fieldsByLabel.get(FieldLabel.of(target)).map(_.read)
             case _ => memberSignature(base).filter(_.complete).map(_.projected(arguments))
           contract match
             case S(expected) =>
@@ -1703,7 +1750,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * both types would make structural reads and tests for inhabitation
     * disagree about the fields present on this instance. Private labels
     * name declarations and therefore never shadow one another. */
-  private def instanceFields(inherited: Ls[(FieldLabel, Type)], own: Ls[(FieldLabel, Type)]): Ls[(FieldLabel, Type)] =
+  private def instanceFields(inherited: Ls[(FieldLabel, FieldType)], own: Ls[(FieldLabel, FieldType)]): Ls[(FieldLabel, FieldType)] =
     if inherited.isEmpty then own
     else if own.isEmpty then inherited
     else
@@ -2009,7 +2056,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if ctx.evaluation.dead then Bot
       else if receiver.value === ctx.prim.recovery then ctx.prim.recovery
       else select(receiver)
-    def structural(prefix: Term, label: Tree.Ident, receiver: Value): InfType =
+    def structural(prefix: Term, label: FieldLabel, receiver: Value): InfType =
       val result = freshVar(t, "")
       constrain(tryMkMono(receiver.value, prefix, Top), InfCtx.refinedObj((label -> result) :: Nil))
       result
@@ -2017,6 +2064,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
+      case Assgn(lhs, rhs) => lhs.withoutCaptures match
+        case sel: NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty && sel.tupleIndex.isEmpty =>
+          val receiver = evaluate(sel.prefix)
+          val value = evaluate(rhs)
+          if !sel.isErroneous && !ctx.evaluation.dead then
+            val input = tryMkMono(value.value, rhs, Top)
+            val row = InfCtx.refinedObj((sel.id -> Writable(input, Top)) :: Nil)
+            constrain(tryMkMono(receiver.value, sel.prefix, Top), row)
+          ctx.prim.unitTy
+        case _ => unsupported()
       // A quoted field uses a runtime lookup, but its literal key fixes
       // the label required of the receiver.
       case DynSel(prefix = prefix, fld = key @ Lit(StrLit(name)), arrayIdx = false, checked = false) =>
@@ -2053,6 +2110,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         else projectedFields(sel) match
           case Nil => unsupportedSelection()
           case fields => projectFields(sel, receiver, fields)
+      case r @ Term.Rcd(_, stats) =>
+        given InfCtx = ctx.nest
+        val record = new RecordBuilder(r)
+        checkBlock(stats, S(record))
+        record.result
       case Term.Tup(fields) =>
         val elems = tupleElements(fields)
         if unknownSpread(elems).isDefined then

@@ -28,6 +28,10 @@ final class Cache:
 
 case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType],
     missing: Opt[MissingType], overrideSite: Opt[(TermDefinition, TermDefinition)])(using Scope):
+  /** A written type must be consistent independently of reachability or
+    * any failed comparison at its use site. */
+  def annotation(site: Term): CCtx = CCtx.init(site, N)
+
   /** A failed override concerns two declarations, including when the
     * solver discovers the failure several bounds away from the comparison. */
   def diagnostic(message: => Message): Ls[Message -> Opt[Loc]] = overrideSite match
@@ -136,8 +140,12 @@ object ConstraintSolver:
     while rows.hasNext do rows.next().toBasic match
       case y: ClassLikeType if x.sym.isDisjointFrom(y.sym) => ()
       case y: ClassLikeType if y.args.isEmpty && x.sym.isSubtagOf(y.sym) =>
+        // The single-field split is covariant. Keep a write obligation
+        // with its read in the general union rule.
+        if y.refinement.exists(_._2.write.isDefined) then return None
         if y.refinement.forall(f => x.fieldsByLabel.contains(f._1)) then
-          val fields = y.refinement.iterator.filterNot((l, t) => cctx.cache.facts.below(x.fieldsByLabel(l), t))
+          val fields = y.refinement.iterator.map((l, t) => l -> t.read)
+            .filterNot((l, t) => cctx.cache.facts.below(x.fieldsByLabel(l).read, t))
           if !fields.hasNext then return Some(SubOr(Bot, Top, N) :: Nil)
           val (label, field) = fields.next()
           if fields.hasNext then return None
@@ -148,13 +156,13 @@ object ConstraintSolver:
                 field.hasSpineVariable && !prev.closedPattern => return None
             case prev => matches.update(label, prev.fold(field)(_ | field))
       case _ => return None
-    val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l), t, N)).toList
+    val choices = matches.iterator.map((l, t) => SubOr(x.fieldsByLabel(l).read, t, N)).toList
     // A general comparison can produce a lower bound on a variable. The graph
     // can store this as the final obligation. Earlier alternatives must be
     // checkable under a suffix, including after later instantiation.
     val (guards, general) = choices.partition(m => m.y.closedPattern || m.x.lvl === 0 && m.y.lvl === 0)
     if general.lengthCompare(1) > 0 then None else
-      val unmatched = x.refinement.iterator.collect { case (l, t) if !matches.contains(l) => t }
+      val unmatched = x.refinement.iterator.collect { case (l, t) if !matches.contains(l) => t.read }
       Some(emptyAlternatives(unmatched) ::: guards ::: general)
 
   private def arrowPost(arrow: ClassLikeType, target: ClassLikeType): Ls[SubOr] =
@@ -200,7 +208,9 @@ object ConstraintSolver:
     // A missing argument is unrestricted. Only target slots require a check.
     val args = srcArgs.padTo(dst.args.length, Wildcard.empty)
     val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
-    val fields = dst.refinement.iterator.map((l, y) => SubOr(src.field(l).get, y, N))
+    val fields = dst.refinement.iterator.flatMap: (l, y) =>
+      val x = src.field(l).get
+      Iterator.single(SubOr(x.read, y.read, N)) ++ y.write.iterator.map(in => SubOr(in, x.write.get, N))
     val post = (slots.iterator ++ fields).filterNot(c => facts.below(c.x, c.y)).toList
     if post.isEmpty then return Nil
     // For a single comparison the compared field's own emptiness already
@@ -236,7 +246,7 @@ object ConstraintSolver:
         val in = dst.args.head.negPart
         SubOr(in, callbackInput(src, dst), N) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
       case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
-          dst.refinement.forall(f => src.fieldsByLabel.contains(f._1)) =>
+          dst.refinement.forall((l, f) => src.fieldsByLabel.get(l).exists(_.provides(f))) =>
         recordObligations(src, src.args, dst, facts)
       case (_, dst: ClassLikeType) if isArrow(dst) && unary(dst).isDefined =>
         val in = unary(dst).get
@@ -280,7 +290,7 @@ object ConstraintSolver:
       recoverBound(target.args(1).posPart).foreach: result =>
         ctx.constrain(SubOr(target.args.head.negPart, Bot, S(result :: Nil)))
     else if target.sym === ctx.prim.objSym then
-      target.refinement.foreach((_, field) => recoverBound(field).foreach(ctx.constrain))
+      target.refinement.foreach((_, field) => recoverBound(field.read).foreach(ctx.constrain))
 
   private def constrainConj(conj: Conj)(using ctx: KCtx, cctx:CCtx)(using TL, Raise): Unit =
   tl.trace(s"Constraining ${conj.showDbg}"):
@@ -361,7 +371,7 @@ object ConstraintSolver:
                 constrainArrows(views.filterNot(bareFunction), y)
               else requireEmpty()
             else views.reduceOption(_.intersectView(_)) match
-              case Some(v) if y.refinement.forall((l, _) => v.field(l).isDefined) =>
+              case Some(v) if y.refinement.forall((l, f) => v.field(l).exists(_.provides(f))) =>
                 recordObligations(v, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
               case _ => requireEmpty()
           case _ => requireEmpty()
@@ -372,7 +382,7 @@ object ConstraintSolver:
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
         x.atAncestor(y.sym, checkingHeader = false) match
-          case Some(src) if y.refinement.forall((l, _) => src.field(l).isDefined) =>
+          case Some(src) if y.refinement.forall((l, f) => src.field(l).exists(_.provides(f))) =>
             recordObligations(src, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
           case _ => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
@@ -401,7 +411,7 @@ object ConstraintSolver:
                 case ((arg, true), i) =>
                   y.copy(args = wildcards.updated(i, Wildcard.out(~arg.posPart)), refinement = Nil)
               val fields = y.refinement.iterator.map: (label, ty) =>
-                y.copy(args = wildcards, refinement = (label, ~ty) :: Nil)
+                y.copy(args = wildcards, refinement = (label, ~ty.read) :: Nil)
               (args ++ fields).toList
             // A value with this tag cannot inhabit unrelated union alternatives.
             // Keeping them can send the identical conjunction back into this rule.

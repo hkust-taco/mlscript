@@ -1,28 +1,28 @@
 :.
 
-// An unsupported record starts recovery. Its use cannot cut off later effects.
+// An unsupported try expression starts recovery. Its use cannot cut off later effects.
 :e
 fun keepGoing(later: () ->{Bool} Int) = {
-  let broken = { x: 1 }
+  let broken = (try { x: 1 } finally ())
   let a = broken as 1
   let b = broken as 2
   later()
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  let broken = { x: 1 }
-//│ ╙──      	                 ^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  let broken = (try { x: 1 } finally ())
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^
 //│ Signature of keepGoing: (() ->{Bool} Int) ->{Bool} Int
 
 // The failed component of the argument cannot hide a separate mismatch.
 :e
 fun pair: (1, 2) -> Int
 fun independent() = {
-  let broken = { x: 1 }
+  let broken = (try { x: 1 } finally ())
   pair(broken, 3)
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+3: 	  let broken = { x: 1 }
-//│ ╙──      	                 ^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+3: 	  let broken = (try { x: 1 } finally ())
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+4: 	  pair(broken, 3)
 //│ ║        	  ^^^^^^^^^^^^^^^
@@ -33,15 +33,15 @@ fun independent() = {
 // The type passed through an inferred result must survive generalization.
 :e
 fun identity(x) = x
-fun failed() = identity({ x: 1 })
+fun failed() = identity((try { x: 1 } finally ()))
 fun use(later: () ->{Str} Int) = {
   let x = failed()
   later()
 }
 //│ Signature of identity: ['x] -> ('x) -> 'x
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	fun failed() = identity({ x: 1 })
-//│ ╙──      	                          ^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	fun failed() = identity((try { x: 1 } finally ()))
+//│ ╙──      	                               ^^^^^^^^^^^^^^^^^
 //│ Signature of failed: () -> ‹error›
 //│ Signature of use: (() ->{Str} Int) ->{Str} Int
 
@@ -49,13 +49,13 @@ fun use(later: () ->{Str} Int) = {
 :e
 :w
 fun genuine(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = {
-  let broken = { x: 1 }
+  let broken = (try { x: 1 } finally ())
   let x = stop()
   later()
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  let broken = { x: 1 }
-//│ ╙──      	                 ^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  let broken = (try { x: 1 } finally ())
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+4: 	  later()
 //│ ╙──      	  ^^^^^^^
@@ -64,24 +64,24 @@ fun genuine(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = {
 // Reading and calling a failed member preserves evaluation of the argument.
 :e
 fun member(later: () ->{Bool} Int) = {
-  let broken = { f: (x: Int) => x }
+  let broken = (try { f: (x: Int) => x } finally ())
   broken.f(later())
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  let broken = { f: (x: Int) => x }
-//│ ╙──      	                 ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  let broken = (try { f: (x: Int) => x } finally ())
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Signature of member: (() ->{Bool} Int) ->{Bool} ‹error›
 
 // A failed alternative cannot suppress a real discrepancy on a different path.
 :e
 fun branch(flag: Bool) =
-  (if flag is true then { x: 1 } else 2) as 1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  (if flag is true then { x: 1 } else 2) as 1
-//│ ╙──      	                          ^^^^
+  (if flag is true then (try { x: 1 } finally ()) else 2) as 1
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  (if flag is true then (try { x: 1 } finally ()) else 2) as 1
+//│ ╙──      	                               ^^^^^^^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
-//│ ║  l.+2: 	  (if flag is true then { x: 1 } else 2) as 1
-//│ ║        	                                      ^
+//│ ║  l.+2: 	  (if flag is true then (try { x: 1 } finally ()) else 2) as 1
+//│ ║        	                                                       ^
 //│ ╟── because: cannot constrain  Bool  <:  true
 //│ ╙── because: cannot constrain  2  <:  1
 //│ Signature of branch: (Bool) -> 1
@@ -89,42 +89,42 @@ fun branch(flag: Bool) =
 // The call result is an inference variable before generalization.
 :e
 fun indirect(later: () ->{Bool} Int) = {
-  let broken = identity({ f: (x: Int) => x })
+  let broken = identity((try { f: (x: Int) => x } finally ()))
   broken.f(later())
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  let broken = identity({ f: (x: Int) => x })
-//│ ╙──      	                          ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  let broken = identity((try { f: (x: Int) => x } finally ()))
+//│ ╙──      	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Signature of indirect: (() ->{Bool} Int) ->{Bool} ‹error›
 
 // Recovery as a scrutinee must not make the branches unreachable.
 :e
 fun inspect(later: () ->{Str} Int) = {
-  let broken = { x: 1 }
+  let broken = (try { x: 1 } finally ())
   if broken is true then later() else 1
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  let broken = { x: 1 }
-//│ ╙──      	                 ^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  let broken = (try { x: 1 } finally ())
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^
 //│ Signature of inspect: (() ->{Str} Int) ->{Str} Int
 
 // A recovered function flowing through a parameter also has an unknown result.
 :e
 fun indirectCall(later: () ->{Bool} Int) = {
-  let broken = { f: (x: Int) => x }
+  let broken = (try { f: (x: Int) => x } finally ())
   let call = identity(broken.f)
   call(later())
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  let broken = { f: (x: Int) => x }
-//│ ╙──      	                 ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	  let broken = (try { f: (x: Int) => x } finally ())
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Signature of indirectCall: (() ->{Bool} Int) ->{Bool} ‹error›
 
 // A failed input cannot choose a particular overload.
 :e
 fun overloaded: (1 -> 1) & (2 -> 2)
-fun choose() = overloaded({ x: 1 })
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	fun choose() = overloaded({ x: 1 })
-//│ ╙──      	                            ^^^^
+fun choose() = overloaded((try { x: 1 } finally ()))
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this try expression.
+//│ ║  l.+2: 	fun choose() = overloaded((try { x: 1 } finally ()))
+//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^
 //│ Signature of choose: () -> ‹error›

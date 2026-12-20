@@ -125,23 +125,18 @@ fun prod(p, q) = new Prod(p, q)
 
 fun y: Any -> (Tru | Fls)
 
-:fixme
 :e
 { fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
 //│ ║  l.+1: 	{ fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╙──      	                                         ^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	{ fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╙──      	                                                                  ^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+1: 	{ fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Object & {fst: Tru | Fls, snd: Tru | Fls}  <:  Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
+//│ ╟── because: cannot constrain  Tru | Fls & ¬Fls  <:  ⊥
+//│ ╙── because: cannot constrain  Tru & ¬Tru | Fls  <:  ⊥
+//│ Type: Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
 
 // The above expression is typed with the following MSC-forms
 
-:fixme
 {
   let a1 = y
   let a2 = x => x
@@ -149,14 +144,10 @@ fun y: Any -> (Tru | Fls)
   let a4 = { fst: a3, snd: a3 }
   a4
 }
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+5: 	  let a4 = { fst: a3, snd: a3 }
-//│ ╙──      	             ^^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {fst: Tru | Fls, snd: Tru | Fls}
 
 // Again, type test on a3 is required
 
-:fixme
 {
   let a1 = y
   let a2 = x => x
@@ -164,19 +155,7 @@ fun y: Any -> (Tru | Fls)
   let a4 = if a3 is Tru then { fst: a3, snd: a3 } else  { fst: a3, snd: a3 }
   a4
 } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+7: 	} as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╙──      	        ^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+7: 	} as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+5: 	  let a4 = if a3 is Tru then { fst: a3, snd: a3 } else  { fst: a3, snd: a3 }
-//│ ╙──      	                               ^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+5: 	  let a4 = if a3 is Tru then { fst: a3, snd: a3 } else  { fst: a3, snd: a3 }
-//│ ╙──      	                                                          ^^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
 
 
 // Both alternatives have the same Prod tag. Its erased arguments cannot discriminate them.
@@ -531,27 +510,59 @@ fun example14(input, extra) = if
 //│   'input <: Int ∨ Fls <: 'res
 //│   'input >:< Int => Tru <: 'res
 
-:fixme
 example14 as (Int | Str, {fst: ~Int, snd: Any}) -> Z
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	example14 as (Int | Str, {fst: ~Int, snd: Any}) -> Z
-//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ‹error›) -> Z
+//│ Type: (Int | Str, Object & {fst: ¬Int, snd: ⊤}) -> Z
 
-:fixme
 example14 as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	example14 as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
-//│ ╙──      	                             ^^^^^^^^^^^^^^^^^^^
-//│ Type: (¬Int & ¬Str, ‹error›) -> Z
+//│ Type: (¬Int & ¬Str, Object & {fst: ¬Int, snd: ⊤}) -> Z
 
-:fixme
 :e
 example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
-//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 //│ ║  l.+1: 	example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
-//│ ╙──      	                          ^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ‹error›) -> Int
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  ('input, 'extra) -> 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
+//│ ╟── because: cannot constrain  [Int | Str, Object & {fst: Int, snd: ⊤}]  <:  ['input, 'extra]
+//│ ╟── because: cannot constrain  Int | Str  <:  'input
+//│ ╟── because: cannot constrain  Str  <:  'input
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
+//│ ║  l.+1: 	example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  ('input, 'extra) -> 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
+//│ ╟── because: cannot constrain  [Int | Str, Object & {fst: Int, snd: ⊤}]  <:  ['input, 'extra]
+//│ ╟── because: cannot constrain  Int | Str  <:  'input
+//│ ╟── because: cannot constrain  Str  <:  'input
+//│ ╟── because: cannot constrain  Str  <:  Int
+//│ ╟── because: cannot constrain  Fls  <:  'res1
+//│ ╟── because: cannot constrain  Fls  <:  'app
+//│ ╟── because: cannot constrain  Fls  <:  'x
+//│ ╟── because: cannot constrain  Fls  <:  ¬Fls
+//│ ╟── because: cannot constrain  Fls  <:  'res2
+//│ ╟── because: cannot constrain  Fls  <:  'app1
+//│ ╟── because: cannot constrain  Fls  <:  Tru
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'extra  <:  Object & {fst: 'tmp}
+//│ ╟── because: cannot constrain  Object & {fst: Int, snd: ⊤}  <:  Object & {fst: 'tmp}
+//│ ╟── because: cannot constrain  Int  <:  'tmp
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  'res3  <:  ⊥
+//│ ╟── because: cannot constrain  Tru  <:  ⊥
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  'reach1
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  'res3  <:  'app2
+//│ ╟── because: cannot constrain  Tru  <:  'app2
+//│ ╟── because: cannot constrain  Tru  <:  ¬Tru
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'input  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 
 // using direct type test instead of predicate functions
 
@@ -583,26 +594,14 @@ fun example14_(input, extra) = if
 //│       Int <: 'app
 //│       'input & Int <: Str
 
-:fixme
 example14_ as (Int | Str, {fst: ~Int, snd: Any}) -> Z
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	example14_ as (Int | Str, {fst: ~Int, snd: Any}) -> Z
-//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ‹error›) -> Z
+//│ Type: (Int | Str, Object & {fst: ¬Int, snd: ⊤}) -> Z
 
-:fixme
 example14_ as (Int | Str, {fst: Int, snd: Any}) -> Int
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	example14_ as (Int | Str, {fst: Int, snd: Any}) -> Int
-//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^
-//│ Type: (Int | Str, ‹error›) -> Int
+//│ Type: (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 
-:fixme
 example14_ as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	example14_ as (~(Int | Str), {fst: ~Int, snd: Any}) -> Z
-//│ ╙──      	                              ^^^^^^^^^^^^^^^^^^^
-//│ Type: (¬Int & ¬Str, ‹error›) -> Z
+//│ Type: (¬Int & ¬Str, Object & {fst: ¬Int, snd: ⊤}) -> Z
 
 fun is_string: (Str -> Tru) & (~Str -> Fls)
 

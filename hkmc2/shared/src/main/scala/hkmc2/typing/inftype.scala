@@ -234,7 +234,7 @@ sealed abstract class Type extends InfType with TypeArg:
     case ClassLikeType(name, targs, refinement, _,_) =>
       val args = targs.iterator
       val refine = refinement.iterator.map(_._2)
-      (args ++ refine).map(_.lvl).maxOption.getOrElse(0)
+      (args.map(_.lvl) ++ refine.map(_.level)).maxOption.getOrElse(0)
     case InfVar(lvl, _, _) => lvl
     case Top | Bot => 0
     case Union(lhs, rhs) => lhs.lvl.max(rhs.lvl)
@@ -279,7 +279,7 @@ sealed abstract class Type extends InfType with TypeArg:
             val visibleCount = args.lastIndexWhere(_ != unknown) + 1
             if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
             if fields.nonEmpty then
-              out ++= fields.iterator.map((l, ty) => s"${FieldLabel.display(l)}: ${ty.show}").mkString(" & {", ", ", "}")
+              out ++= fields.iterator.map((l, ty) => ty.render(l, _.show)).mkString(" & {", ", ", "}")
         case v: InfVar =>
           if !v.isSkolem then out += '\''
           out ++= scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.sym.hint))
@@ -290,7 +290,7 @@ sealed abstract class Type extends InfType with TypeArg:
   def showDbg: Str = toBasic match
     case ClassLikeType(name, targs, refinement, _,_) =>
       val cls = if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.showDbg).mkString(", ")}]"
-      val r = refinement.map { case (l,t) => s"${FieldLabel.display(l)}: ${t.showDbg}" }.mkString(", ")
+      val r = refinement.map((l, t) => t.render(l, _.showDbg)).mkString(", ")
       cls ++ (if refinement.isEmpty then "" else s" & {$r}")
     case v @ InfVar(lvl, sym, isSkolem) =>
       val name = if sym.hint.isEmpty then s"${sym.nme}" else s"${sym.nme}(${sym.hint})"
@@ -324,7 +324,7 @@ sealed abstract class Type extends InfType with TypeArg:
       val p = args.iterator.zip(congr).forall:
         case (t, true) => t.negPart === Bot && t.posPart.partialpattern
         case (t, false) => t === Wildcard.empty
-      p && refine.values.forall(_.partialpattern)
+      p && refine.values.forall(f => f.write.isEmpty && f.read.partialpattern)
     case Union(x,y) => x.partialpattern && y.partialpattern
     case Inter(x,y) => x.partialpattern && y.partialpattern
     case Neg(x) => x.partialpattern
@@ -412,24 +412,74 @@ case class Neg(t: Type) extends BasicType
 
 /** Public fields share a structural label. A private field belongs to its
   * declaration, even when a subclass uses the same parameter name. */
-type FieldLabel = Tree.Ident | TermSymbol
+type FieldLabel = Tree.Ident | TermSymbol | SymbolKey
 
 object FieldLabel:
+  def from(key: MemberKey): FieldLabel = key match
+    case name: Str => Tree.Ident(name)
+    case symbol: SymbolKey => symbol
   def of(member: TermSymbol): FieldLabel = if member.isPrivate then member else member.id
   def display(label: FieldLabel): Str = label match
     case id: Tree.Ident => id.name
+    case key: SymbolKey => s"[${key.name}]"
     case member: TermSymbol => member.owner.fold(member.nme)(owner => s"${owner.nme}#${member.nme}")
+
+/** A read-only refinement stores its output directly. A writable one also
+  * requires a storage location that accepts every value of its input type.
+  * Even a location with an empty input bound is distinct from a read-only
+  * property, since a subsequent refinement may expose a larger input. */
+type FieldType = Type | Writable
+final case class Writable(input: Type, output: Type)
+
+object FieldType:
+  /** Interpret the types accepted and returned by the same location.
+    * A projection through a wildcard can give even a plain field annotation
+    * two distinct endpoints. */
+  def declared(field: RcdField, positive: Bool)(interpret: (Term, Bool) => Type): FieldType =
+    if !field.tsym.mutable then interpret(field.rhs, positive)
+    else field.rhs match
+      case WildcardTy(in, out) =>
+        Writable(in.fold[Type](Bot)(interpret(_, !positive)), out.fold[Type](Top)(interpret(_, positive)))
+      case t => Writable(interpret(t, !positive), interpret(t, positive))
+
+extension (field: FieldType)
+  def read: Type = field match
+    case Writable(_, output) => output
+    case t: Type => t
+  def write: Opt[Type] = field match
+    case Writable(input, _) => S(input)
+    case _: Type => N
+  def level: Int = field match
+    case Writable(in, out) => in.lvl.max(out.lvl)
+    case t: Type => t.lvl
+  def render(label: FieldLabel, show: Type => Str): Str =
+    val name = FieldLabel.display(label)
+    field match
+      case Writable(in, out) =>
+        val bounds = if in === out then show(in) else s"in ${show(in)} out ${show(out)}"
+        s"mut $name: $bounds"
+      case t: Type => s"$name: ${show(t)}"
+  def meet(other: FieldType): FieldType =
+    val out = field.read & other.read
+    (field, other) match
+      case (Writable(x, _), Writable(y, _)) => Writable(x | y, out)
+      case (Writable(in, _), _) => Writable(in, out)
+      case (_, Writable(in, _)) => Writable(in, out)
+      case _ => out
+  def provides(target: FieldType): Bool = target.write.isEmpty || field.write.isDefined
+  def belowField(target: FieldType)(below: (Type, Type) => Bool): Bool =
+    below(field.read, target.read) && target.write.forall(in => field.write.exists(below(in, _)))
 
 case class ClassLikeType(
   sym: ClsTag, args: Ls[TypeArg],
-  refinement: Ls[(FieldLabel, Type)],
+  refinement: Ls[(FieldLabel, FieldType)],
   congr: Ls[Bool], ov: Opt[Overload]
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
 
   /** A nominal annotation forgets the construction's field refinements.
     * Each instance satisfies the unconditional bounds required by its class. */
-  def field(label: FieldLabel)(using ctx: KCtx): Opt[Type] = fieldsByLabel.get(label).orElse:
+  def field(label: FieldLabel)(using ctx: KCtx): Opt[FieldType] = fieldsByLabel.get(label).orElse:
     sym match
       case n: NominalTag => n.sym.asClsOrMod.flatMap(ctx.receiver).flatMap(_.guarantee(label, args))
       case _ => N
@@ -463,14 +513,14 @@ case class ClassLikeType(
        val slots = view.args.padTo(that.args.length, Wildcard.empty)
        slots.length === that.args.length && slots.lazyZip(that.args).forall((x, y) =>
          below(x.posPart, y.posPart) && below(y.negPart, x.negPart))) &&
-      that.refinement.forall((l, r) => fieldsByLabel.get(l).exists(below(_, r)))
+      that.refinement.forall((l, r) => fieldsByLabel.get(l).exists(_.belowField(r)(below)))
 
   /** Components that must all have inhabitants for this refined tag to have one.
     * An ordinary type parameter, including a covariant phantom parameter, need
     * not describe a value stored in the object. Only congruent slots count. */
   def strictComponents: Iterator[Type] =
     require(args.length === congr.length)
-    refinement.iterator.map(_._2) ++ args.iterator.zip(congr.iterator).collect:
+    refinement.iterator.map(_._2.read) ++ args.iterator.zip(congr.iterator).collect:
       case (arg, true) => arg.posPart
 
   /** Intersects two views at the same declaration. Missing trailing slots are
@@ -483,7 +533,7 @@ case class ClassLikeType(
     val right = that.args.padTo(count, Wildcard.empty)
     val slots = left.lazyZip(right).map: (a, b) =>
       if a === b then a else Wildcard(a.negPart | b.negPart, a.posPart & b.posPart)
-    val fields = mergeMap(refinement, that.refinement)(_ & _)
+    val fields = mergeMap(refinement, that.refinement)(_.meet(_))
     val labels = (refinement.iterator ++ that.refinement.iterator).map(_._1).distinct
     val flags = congr.padTo(count, false).lazyZip(that.congr.padTo(count, false)).map(_ || _)
     ClassLikeType(sym, slots, labels.map(l => l -> fields(l)).toList, flags, ov.orElse(that.ov))
@@ -511,6 +561,6 @@ object Discriminator extends TypeMap:
       val a = args.iterator.zip(congr).map:
         case (t, true) => Wildcard.out(apply(pol)(t.posPart)) // TODO
         case _ => Wildcard.empty
-      ClassLikeType(s, a.toList, refine.mapValues(apply(pol)), congr,ov)
-    case t @ Neg(ClassLikeType(_, _, refine, _,_)) => if refine.isEmpty then t else Top
+      ClassLikeType(s, a.toList, refine.mapValues(f => apply(pol)(f.read)), congr,ov)
+    case t @ Neg(c: ClassLikeType) => if c.closedPattern then t else Top
     case t => super.apply(pol)(t)

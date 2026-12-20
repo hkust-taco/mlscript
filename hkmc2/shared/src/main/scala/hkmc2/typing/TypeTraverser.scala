@@ -32,7 +32,9 @@ class TypeTraverser:
           apply(!pol)(in)
           apply(pol)(out)
         case ty: Type => invariant(pol, ty)
-      refine.values.foreach(apply(pol))
+      refine.values.foreach: field =>
+        field.write.foreach(apply(!pol))
+        apply(pol)(field.read)
     case _ =>
 
 /** Visits the inference variables reachable from a type, including variables
@@ -83,7 +85,10 @@ class TypeMap:
     case Inter(x, y) => Inter(apply(pol)(x), apply(pol)(y))
     case Neg(x) => Neg(apply(!pol)(x))
     case ClassLikeType(n, args, refine, i,o) =>
-      ClassLikeType(n, args.map(applyArg(pol)), refine.mapValues(t => apply(pol)(t)), i,o)
+      val fields = refine.mapValues:
+        case Writable(in, out) => Writable(apply(!pol)(in), apply(pol)(out))
+        case ty: Type => apply(pol)(ty)
+      ClassLikeType(n, args.map(applyArg(pol)), fields, i,o)
 
 /** Rewrites variables while preserving shared type nodes and guard clauses.
   * A polarity-sensitive rewrite needs at most two copies of an invariant

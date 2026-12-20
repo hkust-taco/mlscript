@@ -229,6 +229,13 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       // same check would recurse on e.g. C[A] extends P[C[A] & P[Int]].
       if checkingHeader then combine(value(l), value(r), union)
       else WellFormed(prim, new StructuralFacts).compose[TypeArg](term)(value, combine, (_, _) => ())
+    case Rcd(_, stats) =>
+      val fields = stats.collect { case f: RcdField if f.key.isDefined => FieldLabel.from(f.key.get) -> f }
+      val visible = fields.reverse.distinctBy(_._1).reverse
+      def record(positive: Bool) =
+        val row = visible.mapValues(f => FieldType.declared(f, positive)((t, p) => bound(value(t), p)))
+        ClassLikeType(prim.objSym, Nil, row, Nil, N)
+      interval(record(false), record(true))
     case Tup(fields) if fields.forall(_.isInstanceOf[Fld]) =>
       val elems = fields.map(f => value(f.term))
       interval(prim.tupTy(elems.map(_.negPart)), prim.tupTy(elems.map(_.posPart)))

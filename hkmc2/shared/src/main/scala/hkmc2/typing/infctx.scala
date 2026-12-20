@@ -355,6 +355,18 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
           yield if union != negated then a | b else a & b
         case Term.Lit(lit) => atom(InfCtx.mkTag(litTag(lit)))
         case Term.UnitVal() => atom(unitTy)
+        case Term.Rcd(_, stats) =>
+          // Complement the whole record. Complementing every field would
+          // require the field to exist even in the negative branch.
+          val fields = List.newBuilder[(FieldLabel, Type)]
+          val entries = stats.iterator
+          while entries.hasNext do entries.next() match
+            case f: RcdField if f.key.isDefined && !f.tsym.mutable =>
+              loop(f.rhs, false) match
+                case Right(ty) => fields += FieldLabel.from(f.key.get) -> ty
+                case Left(invalid) => return Left(invalid)
+            case _ => return Left(t)
+          atom(ClassLikeType(objSym, Nil, fields.result().reverse.distinctBy(_._1).reverse, Nil, N))
         // The empty domain in ⊥ → ⊤ makes the result and effect constraints vacuous.
         case Term.FunTy(Term.Tup(Fld(flags, p, N) :: Nil), result, N)
             if flags === FldFlags.empty && names(p, builtins.Nothing) && names(result, builtins.Any) =>
@@ -435,7 +447,7 @@ private[logicsub] object TupleType:
         case IntLit(n) if n == fields.length && fields.iterator.zipWithIndex.forall((f, i) => f._1 match
             case id: Tree.Ident => id.name === i.toString
             case _ => false) =>
-          S(fields)
+          S(fields.mapValues(_.read))
         case _ => N
     case _ => N
 
@@ -509,7 +521,7 @@ object InfCtx:
   def funTy(args: Ls[Type], ret: Type, eff: Type, params: FunctionParams)(using ctx: InfCtx): ClassLikeType =
     ctx.prim.functionType(args, ret, eff, Overload.Signature(params))
   def tupTy(e: Ls[Type])(using ctx: InfCtx): ClassLikeType = ctx.prim.tupTy(e)
-  def refinedObj(r: Ls[Tree.Ident -> Type])(using ctx: InfCtx): ClassLikeType =
+  def refinedObj(r: Ls[FieldLabel -> FieldType])(using ctx: InfCtx): ClassLikeType =
     ClassLikeType(ctx.prim.objSym, Nil, r, Nil, N)
 
 /** Supplies the alternative while the solver checks the head of a disjunction.
