@@ -11,13 +11,32 @@ a comment summarizing the changes from the base of the merge that GitHub tested.
 These pages are kept after the PR is closed, as a record of how its commits performed.
 
 The worker records the pull request event's base SHA in `pr-base.json`. The PR can change
-targets or `hkmc2` can advance while the job runs. If the time and memory series include that SHA,
-the worker and publisher use the history through that commit. Size comparisons require a size
-measurement for that same SHA. Older runs without sizes keep their other comparisons.
+targets or `hkmc2` can advance while the job runs. The worker and publisher use each available
+series through that exact commit. If only some series have been published, the worker keeps
+their matching measurements and fills in the missing ones.
 For an unpublished base, such as another branch in a stack, the worker runs the suite once
 on that checkout with the same harness and sampling plan, saves the measurements in
 `pr-base.json`, and reuses the build for rechecks. If the publisher cannot recover the
 tested baseline, it publishes the PR's measurements without attributing any changes to the PR.
+
+A metric name alone cannot identify a workload. For example, adding a case to the pattern
+suite changes the geometric mean even when the input sizes and metric name stay the same.
+Each measurement records a fingerprint of the source paths and contents, including imports
+and generated pattern variants. Node measurements also track their JS driver. Pattern runs
+include the selected sizes, workload groups and scoring function. Changing only the pattern
+driver therefore leaves compilation and byte counts reusable.
+
+Before looking for regressions, the worker runs only steps with missing or incompatible
+metrics on the base compiler. It stages the current inputs, uses the initial sampling plan,
+and shares steps such as JVM warm time and allocation. The compiler supplies its own implicit
+Prelude. Each new value travels with the current result in the benchmark's `extra` field,
+pinned to the SHA of the base. Failed measurements leave a gap in comparisons and geometric
+means. The original chart points remain visible. The time, memory and size indices chain
+comparable changes across source revisions.
+
+Historical timing and memory results without fingerprints cannot establish that the inputs
+match a tagged measurement. The first comparison against an untagged base therefore needs
+a fresh baseline. After publication, matching steps reuse those tagged measurements.
 
 If the target branch points to a different commit when the publisher writes the report,
 the PR comment, job summary and dashboard flag the difference and show both commits.
@@ -117,8 +136,9 @@ each workload's relative source paths and contents, including imports and the ge
 pattern variants. It stores this fingerprint in the benchmark's `extra` field. Matching
 inputs reuse the published size without a baseline build or any rechecks.
 
-When the inputs differ, the worker runs the baseline JVM compiler once on an isolated
-copy of all changed workloads, even if their raw size changes are small. Shared modules
+When the inputs differ, the worker counts the output of the fresh JVM timing step if
+available. For remaining size comparisons it runs the baseline JVM compiler on an isolated
+copy of the changed workloads, even if their raw size changes are small. Shared modules
 compile once. The worker records the comparison count and exact base SHA alongside the
 fingerprint in `size.json`. The dashboard keeps the original historical points and uses
 the new count for comparisons against that SHA. If the baseline compiler cannot compile
@@ -226,10 +246,11 @@ PR comments and dashboards flag changes **over 5% for time and memory** and **ov
 in either direction. The larger size threshold leaves room for code growth from optimizations such as
 inlining. Smaller changes remain visible in the detailed tables. Size flags bypass both the
 historical noise filter and alternating measurements. They appear in a separate PR table.
-For published baselines a timing or memory value must also lie outside the range of that metric over the last 20 `hkmc2`
-commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
-when it leaves that range (see `compare.significant`). For a base measured in the same job,
-the worker uses the 5% threshold alone to select rechecks. The same confirmation rules apply.
+For published baselines a timing or memory value must also lie outside its range over the
+last 20 `hkmc2` commits through the base. Only points with the same unit and input fingerprint
+contribute. A metric that varies by 10% between comparable runs is thus flagged only when
+it leaves that range (see `compare.significant`). With no matching history, the worker uses
+the 5% threshold alone to select rechecks. The same confirmation rules apply.
 
 When a PR's run flags timing or memory changes, `perf/confirm.py` uses the tested base in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
@@ -271,8 +292,8 @@ python3 perf/bench.py --build --quick  # few iterations, to check that everythin
 
 Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `patterns.md`, `size.md` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard, and
-`python3 perf/confirm.py --results perf/results` compiles changed inputs with the baseline for
-size comparisons and measures flagged time and memory metrics again (see above).
+`python3 perf/confirm.py --results perf/results` refreshes changed or missing baseline metrics,
+then measures flagged time and memory metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
 `node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
 

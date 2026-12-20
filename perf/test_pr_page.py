@@ -102,7 +102,7 @@ class CommentTests(unittest.TestCase):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
         base = {**{f"t{i}": 100 for i in range(8)}, "m": 100}
         text = self.comment(results, base)
-        self.assertIn("7 metrics changed by more than 5% and beyond its range over the last 20 `hkmc2` commits; "
+        self.assertIn("7 metrics changed by more than 5% and beyond its range on matching inputs in the last 20 `hkmc2` commits; "
                       "the 5 largest:", text)
         self.assertIn("| t7 | 100.0 ms | 170.0 ms | +70.0% ⚠️ |", text)
         self.assertNotIn("| t2 |", text)
@@ -293,8 +293,9 @@ class DataTests(unittest.TestCase):
         memory = entry("base", "heap", 30)
         recent = [entry(str(i), "latency", 20) for i in range(pr_page.HISTORY)]
         history = {"entries": {"Time": [entry("older", "latency", 15), timing, *recent], "Memory": [memory]}}
-        _, base = pr_page.compare.baseline(history, {})
-        ranges = pr_page.compare.noise_ranges(history, base)
+        results = {"time": timing["benches"], "memory": memory["benches"]}
+        _, base = pr_page.compare.baseline(history, results)
+        ranges = pr_page.compare.noise_ranges(history, base, results)
         page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base, ranges)
         self.assertEqual(page["pr"]["noiseRanges"]["latency"], (10, 15))
         self.assertEqual(page["pr"]["base"], "base")
@@ -320,6 +321,30 @@ class PublishTests(unittest.TestCase):
         for tested in (target["sha"], None):
             self.assertEqual(pr_page.base_warning(tested, target, "org/repo"), "")
         self.assertIn("`` stack/`topic` ``", pr_page.base_warning("b" * 40, target, "org/repo"))
+
+    def test_changed_measurements_survive_publication_and_filter_history_by_input(self):
+        sha = "a" * 40
+        run = {"repository": {"full_name": "org/repo"}, "html_url": "run"}
+        pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": sha}}
+        commit = {"id": "b" * 40, "url": "head"}
+        name = "ordinary / patterns / run / JS (4 to 256)"
+        tag = "sha256:" + "c" * 64
+        results = pr_page.validate({"time": [bench(name, 22.4, "us", extra=f"{tag} {sha}:29.0 timing")],
+                                    "memory": []})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            Path(root, "pr-base.json").write_text(json.dumps({"sha": sha}))
+            old = {"commit": {"id": "old"}, "benches": [bench(name, 25, "us", extra=tag)]}
+            base = {"commit": {"id": sha, "url": "base"}, "benches": [bench(name, 103.3, "us", extra="legacy")]}
+            pr_page.write_page(root / "dev/bench", {"entries": {"Time": [old, base], "Memory": []}})
+            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            data = pr_page.compare.parse_data((root / "pr/730/data.js").read_text())
+            self.assertEqual(data["pr"]["noiseRanges"], {name: [25, 25]})
+            for file in ("comment.md", "summary.md"):
+                report = (root / "report" / file).read_text()
+                self.assertIn("-22.8%", report)
+                self.assertNotIn("103.3", report)
+                self.assertIn("matching inputs", report)
 
     def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
         sha = "a" * 40

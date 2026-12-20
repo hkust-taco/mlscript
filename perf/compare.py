@@ -63,7 +63,8 @@ def fetch_data():
 
 
 def history_at(data, sha):
-    """Pin history to the tested base. Time and memory are required. Older runs lack size."""
+    """Pin each available series to the tested SHA. A partial publication can supply
+    its published metrics without borrowing the missing series from another commit."""
     entries = {}
     for kind in KINDS:
         key = kind.title()
@@ -72,9 +73,11 @@ def history_at(data, sha):
             if series[i]["commit"]["id"] == sha:
                 entries[key] = series[:i + 1]
                 break
-        else:
-            if kind != "size":
-                return None
+    if not entries:
+        return None
+    commit = next(iter(entries.values()))[-1]["commit"]
+    for key in ("Time", "Memory"):
+        entries.setdefault(key, [{"commit": commit, "benches": []}])
     return {"entries": entries}
 
 
@@ -85,20 +88,40 @@ def measured_history(commit, results):
                         for kind in KINDS if kind in results}}
 
 
-def size_baselines(entry, sizes):
-    """Match current inputs to a published size or a one-off compilation pinned to its SHA.
-    A missing value means the inputs changed and the old byte count cannot be compared."""
+def workload(bench):
+    """A stable input ID precedes any pinned baseline and human-readable description.
+    Untagged historical time and memory points are comparable only to one another."""
+    tag = bench.get("extra", "").partition(" ")[0]
+    return tag if tag.startswith("sha256:") or js_size(bench["name"]) else ""
+
+
+def compatible(old, bench):
+    return old.get("unit") == bench.get("unit") and workload(old) == workload(bench)
+
+
+def replacement(bench, sha):
+    """Accept a fresh value only for the exact compiler revision that produced it."""
+    rest = bench.get("extra", "").partition(" ")[2]
+    commit, _, value = rest.partition(" ")[0].partition(":")
+    if workload(bench) and commit == sha:
+        if js_size(bench["name"]):
+            return int(value) if re.fullmatch(r"[0-9]{1,16}", value) else None
+        if re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,8})?", value):
+            return float(value)
+    return None
+
+
+def matching_values(entry, current):
+    """Use the published measurement on matching inputs or a pinned replacement."""
     previous = {b["name"]: b for b in entry["benches"]}
     values = {}
-    for bench in sizes:
+    for bench in current:
         name = bench["name"]
         old = previous.get(name)
-        inputs, _, override = bench.get("extra", "").partition(" ")
-        if old and inputs == old.get("extra", "").partition(" ")[0]:
-            values[name] = old["value"]
-        else:
-            sha, _, count = override.partition(":")
-            values[name] = int(count) if sha == entry["commit"]["id"] and re.fullmatch(r"[0-9]{1,16}", count) else None
+        # A partial publication may finish between measurement and publication of
+        # the PR. Keep the value the worker used to decide which flags to recheck.
+        fresh = replacement(bench, entry["commit"]["id"])
+        values[name] = old["value"] if fresh is None and old and compatible(old, bench) else fresh
     return values
 
 
@@ -116,27 +139,31 @@ def baseline(data, results):
         commit = timing["commit"]
         memory = memory_by_commit.get(commit["id"])
         if memory is not None:
-            size = size_by_commit.get(commit["id"])
-            values = {b["name"]: b["value"] for e in (timing, memory) for b in e["benches"]}
-            if size:
-                values.update(size_baselines(size, results.get("size", [])))
+            size = size_by_commit.get(commit["id"], {"commit": commit, "benches": []})
+            values = {}
+            for kind, entry in (("time", timing), ("memory", memory), ("size", size)):
+                values.update(matching_values(entry, results.get(kind, [])))
             return values, commit
     return {}, None
 
 
-def noise_ranges(data, commit):
-    """`{name: (min, max)}` for timing and memory over the last NOISE_WINDOW commits up to `commit`."""
+def noise_ranges(data, commit, results):
+    """Min and max on matching inputs within the last NOISE_WINDOW commits through the base.
+    Fresh baseline values describe one comparison and never extend the historical range."""
     ranges = {}
     if not data or not commit or commit.get("measured"):
         return ranges
-    for key in ("Time", "Memory"):
-        series = data["entries"].get(key, [])
+    for kind in ("time", "memory"):
+        current = {b["name"]: b for b in results.get(kind, [])}
+        series = data["entries"].get(kind.title(), [])
         ids = [e["commit"]["id"] for e in series]
         if commit["id"] not in ids:
             continue
         end = ids.index(commit["id"]) + 1
         for entry in series[max(0, end - NOISE_WINDOW):end]:
             for b in entry["benches"]:
+                if b["name"] not in current or not compatible(b, current[b["name"]]):
+                    continue
                 lo, hi = ranges.get(b["name"], (b["value"], b["value"]))
                 ranges[b["name"]] = (min(lo, b["value"]), max(hi, b["value"]))
     return ranges
@@ -230,15 +257,21 @@ def criterion(commit):
     """State the timing and memory rule for the available history."""
     text = f"by more than {THRESHOLD:.0%}"
     if not commit.get("measured"):
-        text += f" and beyond its range over the last {NOISE_WINDOW} `hkmc2` commits"
+        text += f" and beyond its range on matching inputs in the last {NOISE_WINDOW} `hkmc2` commits"
     return text
 
 
-def size_notes(results, base, commit):
-    """Explain why a size comparison may differ from the original historical point."""
+def comparison_notes(results, base, commit):
+    """Explain comparisons that cannot use the original historical point."""
     sizes = results.get("size", [])
     notes = []
-    if any(b.get("extra", "").partition(" ")[2].startswith(commit["id"] + ":") for b in sizes):
+    metrics = results.get("time", []) + results.get("memory", [])
+    if any(replacement(b, commit["id"]) is not None for b in metrics):
+        notes.append("The worker measured changed or missing time and memory metrics on the base compiler "
+                     "using the current inputs. Noise ranges include only matching inputs.")
+    if any(base.get(b["name"]) is None for b in metrics):
+        notes.append("Time and memory metrics without a matching baseline are excluded from the comparison.")
+    if any(replacement(b, commit["id"]) is not None for b in sizes):
         notes.append("For changed benchmarks, the worker measured baseline sizes by compiling this run's sources once.")
     if any(b["name"] in base and base[b["name"]] is None for b in sizes):
         notes.append("Some inputs changed and have no matching baseline. Their sizes are excluded from the comparison.")
@@ -253,7 +286,7 @@ def table(results, base, commit, ranges):
                      f"Time and memory metrics are marked if they changed {criterion(commit)}. "
                      f"JS output sizes are marked for changes over {SIZE_THRESHOLD:.0%}. "
                      f"Change flags and geometric means exclude {EXCLUSIONS}.")
-        lines.extend(size_notes(results, base, commit))
+        lines.extend(comparison_notes(results, base, commit))
     else:
         lines.append("No baseline results are available for comparison.")
     lines += ["", "| Benchmark | Baseline | This run | Change |", "|---|---:|---:|---:|"]
@@ -271,4 +304,4 @@ if __name__ == "__main__":
     data = fetch_data()
     results = load_results(sys.argv[1])
     base, commit = baseline(data, results)
-    sys.stdout.write(table(results, base, commit, noise_ranges(data, commit)))
+    sys.stdout.write(table(results, base, commit, noise_ranges(data, commit, results)))

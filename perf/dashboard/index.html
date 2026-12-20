@@ -105,8 +105,8 @@ const HEADLINES = [
   ['Compile time, Scala.js warm', 'compile / JS warm', APPS],
   ['Run time, emitted JS', 'run / JS', APPS],
 ];
-// As in perf/compare.py, only time and memory must also leave the range over the last
-// NOISE_WINDOW hkmc2 commits. The unsuffixed JVM series cover compilations 4–11.
+// As in perf/compare.py, time and memory must also leave the range of matching inputs
+// in the last NOISE_WINDOW hkmc2 commits. The unsuffixed JVM series cover compilations 4–11.
 const threshold = unit => unit === 'B' ? 0.10 : 0.05;
 const NOISE_WINDOW = 20;
 const informational = n => /RSS|(?:^| \/ )compile \/ JVM (?:warm|allocated)$/.test(n);
@@ -173,7 +173,14 @@ const short = c => c.id.slice(0, 7);
 const title = c => (c.message || '').split('\n')[0];
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
 
-function noiseRanges(prev) {
+// Match compare.workload and compare.compatible. Older timing descriptions lack a tag.
+function workload(bench) {
+  const tag = (bench.extra || '').split(' ', 1)[0];
+  return bench.unit === 'B' || tag.startsWith('sha256:') ? tag : '';
+}
+const compatible = (a, b) => a && b && a.unit === b.unit && workload(a) === workload(b);
+
+function noiseRanges(prev, last) {
   // PR pages contain bounded chart history. Their publisher has the full history used for
   // the PR comment, including samples before a baseline that lies outside the chart window.
   if (PR?.noiseRanges) return new Map(Object.entries(PR.noiseRanges));
@@ -181,7 +188,9 @@ function noiseRanges(prev) {
   if (prev) for (const series of [data.entries.Time || [], data.entries.Memory || []]) {
     const end = series.findIndex(e => !e.pr && e.commit.id === prev.commit.id) + 1;
     for (const e of series.slice(Math.max(0, end - NOISE_WINDOW), end)) {
-      for (const {name, value} of e.benches) {
+      for (const bench of e.benches) {
+        const {name, value} = bench;
+        if (!compatible(bench, last.values[name])) continue;
         const [lo, hi] = ranges.get(name) || [value, value];
         ranges.set(name, [Math.min(lo, value), Math.max(hi, value)]);
       }
@@ -209,24 +218,25 @@ function render() {
   const rows = (N ? hk.slice(-N) : hk).concat(all.filter(r => r.pr));
   // A newer hkmc2 commit may have only time or memory results. Use the comment's complete
   // baseline, even when the selected number of commits hides it from the chart.
-  const last = rows[rows.length - 1], first = rows[0];
+  const last = rows[rows.length - 1];
   const prev = PR ? hk.find(r => r.commit.id === PR.base) : rows[rows.length - 2];
   const baseLabel = prev?.commit.measured ? 'PR base' : 'hkmc2';
   const prevLabel = PR ? 'vs ' + baseLabel : 'vs previous';
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
-  const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
+  const unitOf = n => last.values[n]?.unit || all.find(r => r.values[n])?.values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
-  // Match compare.size_baselines. Keep historical chart points as emitted, but compare
-  // byte counts only for identical sources or a fresh compilation pinned to this base.
+  // Keep the original chart points. A substitute measurement belongs only to the
+  // revision whose compiler the worker ran on these inputs.
   const baseline = (base, head, n) => {
     const bench = head.values[n], old = base?.values[n];
-    if (bench?.unit !== 'B' || !base) return old?.value;
-    const [inputs, ...rest] = (bench.extra || '').split(' ');
-    if (old && inputs === (old.extra || '').split(' ')[0]) return old.value;
-    const override = /^([^:]+):(\d{1,16})$/.exec(rest.join(' '));
-    return override && override[1] === base.commit.id ? Number(override[2]) : undefined;
+    if (!base || !bench) return old?.value;
+    const token = workload(bench) && bench.extra.split(' ', 2)[1];
+    const override = /^([^:]+):(\d{1,16}(?:\.\d{1,8})?)$/.exec(token);
+    if (override && override[1] === base.commit.id && !(bench.unit === 'B' && override[2].includes('.')))
+      return Number(override[2]);
+    if (compatible(old, bench)) return old.value;
   };
-  const ranges = noiseRanges(prev);
+  const ranges = noiseRanges(prev, last);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
   const flag = ({n, a, b, r, u}) => {
     if (informational(n) || !exceedsThreshold(r, u)) return 'same';
@@ -263,13 +273,12 @@ function render() {
   };
   // The values of metric `n` in the rows from `start`, each rescaled so that its ratio to the
   // sample at `start` is the product of the changes between successive comparable rows.
-  // Each row compares with the nearest earlier row for which `baseline` gives a value. For a
-  // byte count, that row has the same sources, or it is the commit whose compiler the worker
-  // ran on the sources of this row. A change of benchmark sources then leaves the index where
-  // it was, as it leaves the change that the table reports for that commit. Comparing every
+  // Each row compares with the nearest earlier row for which `baseline` gives a value.
+  // That row has the same inputs, or it is the commit whose compiler the worker ran
+  // on this row's inputs. This keeps the index consistent with the table across
+  // changes in benchmark sources and drivers. Comparing every
   // row with `rows[start]` directly would drop a workload from the index at the first change
   // of its sources, every few commits for the workloads that import the standard library.
-  // Time and memory samples compare with every earlier sample, so their values stay as measured.
   // The result is empty for a metric without a sample at `start`. The index leaves it out.
   const comparable = (n, start) => {
     const out = [];
@@ -311,14 +320,18 @@ function render() {
     const unit = unitOf(ns[0]);
     const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
     const caption = metric === lateJVM ? chartTitle(metric) : label;
-    tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
+    // The headline shows the raw latest measurement. Its deltas use matching inputs,
+    // just like the comparison table and the overall index.
+    const rp = prev ? geomean(ns.map(n => ratio(n, last, prev)).filter(x => x > 0)) : 1;
+    const rf = geomean(ns.map(n => comparable(n, 0)).map(s => s.at(-1) / s[0]).filter(x => x > 0));
+    tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), rp, rf, rows.map(agg),
       informational(metric) ? () => 'same' : cls));
   }
   const changes = names.map(n => ({n, a: baseline(prev, last, n), b: val(last, n), u: unitOf(n)}))
     .map(c => ({...c, r: c.a && c.b != null ? (c.b - c.a) / c.a : NaN}))
     .sort((x, y) => (Math.abs(y.r) || 0) - (Math.abs(x.r) || 0));
-  if (changes.some(c => c.u === 'B' && c.a != null && c.a !== val(prev, c.n))) {
-    $('meta').innerHTML += '<br>Size comparisons for changed workloads use the baseline compiler on the latest sources. Charts show the original byte counts.';
+  if (changes.some(c => c.a != null && c.a !== val(prev, c.n))) {
+    $('meta').innerHTML += '<br>Comparisons for changed workloads use the baseline compiler on the latest sources. Charts show the original measurements.';
   }
   const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;

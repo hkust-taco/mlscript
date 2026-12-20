@@ -15,9 +15,9 @@ class BaselineTests(unittest.TestCase):
                             "Size": [dict(new, benches=[{"name": name, "value": 100}])]}}
         results = {"size": [{"name": name, "value": 120}]}
         self.assertEqual(compare.baseline(data, results)[0], {name: 100})
-        self.assertEqual(compare.baseline(compare.history_at(data, "old"), results), ({}, old["commit"]))
+        self.assertEqual(compare.baseline(compare.history_at(data, "old"), results), ({name: None}, old["commit"]))
         data["entries"]["Size"][0]["commit"] = old["commit"]
-        self.assertEqual(compare.baseline(data, results), ({}, new["commit"]))
+        self.assertEqual(compare.baseline(data, results), ({name: None}, new["commit"]))
 
     def test_size_comparisons_require_matching_inputs_or_a_fresh_count_for_the_exact_base(self):
         name = "parsing / JS output size"
@@ -25,7 +25,7 @@ class BaselineTests(unittest.TestCase):
         for extra, expected in [("old", 100), ("new", None), ("new other:101", None),
                                 ("new base:102", 102), ("new base:-1", None)]:
             with self.subTest(extra=extra):
-                self.assertEqual(compare.size_baselines(base, [{"name": name, "extra": extra}]), {name: expected})
+                self.assertEqual(compare.matching_values(base, [{"name": name, "extra": extra}]), {name: expected})
 
     def test_partial_publish_uses_last_complete_commit(self):
         def entry(commit, name, value):
@@ -35,7 +35,8 @@ class BaselineTests(unittest.TestCase):
                    "Memory": [entry("a", "rss", 20)]}
         data = ("window.BENCHMARK_DATA = " + json.dumps({"entries": entries}) + ";").encode()
         with patch("urllib.request.urlopen", return_value=io.BytesIO(data)):
-            self.assertEqual(compare.baseline(compare.fetch_data(), {}), ({"latency": 8, "rss": 20}, {"id": "a"}))
+            results = {"time": entries["Time"][0]["benches"], "memory": entries["Memory"][0]["benches"]}
+            self.assertEqual(compare.baseline(compare.fetch_data(), results), ({"latency": 8, "rss": 20}, {"id": "a"}))
 
 
 class NoiseTests(unittest.TestCase):
@@ -53,8 +54,34 @@ class NoiseTests(unittest.TestCase):
 
         series = [entry(str(i), i) for i in range(30)]
         data = {"entries": {"Time": series, "Memory": [], "Size": [entry("25", 1000)]}}
-        self.assertEqual(compare.noise_ranges(data, {"id": "25"}), {"t": (6, 25)})
-        self.assertEqual(compare.noise_ranges(data, {"id": "missing"}), {})
+        results = {"time": [{"name": "t"}], "memory": []}
+        self.assertEqual(compare.noise_ranges(data, {"id": "25"}, results), {"t": (6, 25)})
+        self.assertEqual(compare.noise_ranges(data, {"id": "missing"}, results), {})
+
+    def test_only_current_inputs_contribute_to_ranges_and_flags(self):
+        def point(sha, value, tag, unit="us"):
+            return {"commit": {"id": sha}, "benches": [{"name": "run", "unit": unit, "value": value, "extra": tag}]}
+
+        a, b = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        base = "c" * 40
+        history = [point("legacy", 800, "old description"), point("different", 900, b),
+                   point("wrong-unit", 500, a, "ms"), point("match", 24, a + " description"),
+                   point(base, 103.3, b), point("future", 400, a)]
+        data = {"entries": {"Time": history, "Memory": [{"commit": {"id": base}, "benches": []}]}}
+        results = {"time": point("pr", 22.4, a + " " + base + ":29.0 run")["benches"], "memory": []}
+        values, commit = compare.baseline(data, results)
+        self.assertEqual(values, {"run": 29.0})
+        ranges = compare.noise_ranges(data, commit, results)
+        self.assertEqual(ranges, {"run": (24, 24)})
+        [(_, old, change, flagged)] = compare.changes(results, values, ranges)
+        self.assertEqual(old, 29.0)
+        self.assertAlmostEqual(change, 22.4 / 29 - 1)
+        self.assertTrue(flagged)
+        for extra in [a, a + " other:103", a + " " + base + ":NaN"]:
+            results["time"][0]["extra"] = extra
+            values, _ = compare.baseline(data, results)
+            self.assertIsNone(values["run"])
+            self.assertIsNone(compare.geomean_changes(results, values)["time"])
 
     def test_significance(self):
         self.assertTrue(compare.significant("t", 110, 100, None))

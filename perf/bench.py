@@ -15,6 +15,7 @@ to measure some metrics again, alternately on this checkout and on another one.
 
 import argparse
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -44,6 +45,9 @@ APPS = {
 COMPILE_ONLY = {
     "finger-tree-stress": "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls",
 }
+
+RUNTIME = "hkmc2/shared/src/test/mlscript-compile/Runtime.mls"
+WORKSHEET = "hkmc2Perf/bench/Worksheet.mls"
 
 MB = 1024 * 1024
 
@@ -192,6 +196,15 @@ def closure(files, root=ROOT):
     return [f for f in source_files(files, root) if f.endswith(".mls")]
 
 
+def source_digest(root, files):
+    """Fingerprint imports and generated pattern variants by relative path and contents."""
+    digest = hashlib.sha256()
+    for path in source_files(files, root):
+        digest.update(path.encode() + b"\0")
+        digest.update(hashlib.sha256(Path(root, path).read_bytes()).digest())
+    return digest
+
+
 class Results:
     """The metrics of a run: `add` records the samples of a metric under its name."""
 
@@ -230,13 +243,7 @@ class Results:
         modules = (Path(f).with_suffix(".mjs") for f in files)
         sizes = {str(m): (root / m).stat().st_size for m in modules}
         self.js_bytes[app] = sizes
-        # The dashboard preserves the custom benchmark's extra string. Fingerprint the
-        # actual inputs, including imports and generated pattern variants, by relative path.
-        digest = hashlib.sha256()
-        for path in source_files(files, root):
-            digest.update(path.encode() + b"\0")
-            digest.update(hashlib.sha256((root / path).read_bytes()).digest())
-        self.add(size_name(app), "B", [sum(sizes.values())], "sha256:" + digest.hexdigest())
+        self.add(size_name(app), "B", [sum(sizes.values())], "sha256:" + source_digest(root, files).hexdigest())
 
     def size_report(self):
         """Show which modules account for each total in the measurement job summary."""
@@ -439,6 +446,29 @@ def run_step(checkout, results, step, app, n):
     return files
 
 
+def workload_files(step, app):
+    """List the current workload's inputs even when the step only executes emitted JS."""
+    if app is None:
+        return [WORKSHEET]
+    if app in patterns.MODES and step is not jvm_warm:
+        return patterns.prepare(ROOT, app) + [RUNTIME]
+    return step_files(ROOT, step, app)
+
+
+def workload_id(step, app):
+    """Track sources, drivers and aggregation rules separately for each measurement step.
+    Compiler revisions and the number of independent samples do not identify the workload."""
+    digest = source_digest(ROOT, workload_files(step, app))
+    if step in (run_patterns, run_large_patterns):
+        sizes = patterns.SHARED if step is run_patterns else patterns.LARGE
+        digest.update(patterns.RUNNER.read_bytes())
+        digest.update(json.dumps([sizes, patterns.OTHERS, patterns.PARSERS]).encode())
+        digest.update(inspect.getsource(patterns.score).encode())
+    elif step in (run, js_compile, js_retain, js_worksheet):
+        digest.update(Path(RUN_JS).read_bytes())
+    return "sha256:" + digest.hexdigest()
+
+
 def measure(checkout, n):
     """Run the entire suite on a built checkout using this harness and sampling plan."""
     results = Results()
@@ -447,7 +477,13 @@ def measure(checkout, n):
         if app != current:
             current = app
             log(app or "worksheet")
+        before = len(results.time), len(results.memory)
         files = run_step(checkout, results, step, app, n)
+        # The dashboard preserves the custom benchmark's extra string, including the
+        # sample description that follows the workload ID.
+        tag = workload_id(step, app)
+        for entry in results.time[before[0]:] + results.memory[before[1]:]:
+            entry["extra"] = (tag + " " + entry.get("extra", "")).rstrip()
         if step is jvm_warm:
             results.js_output(checkout.root, app, files)
     return results

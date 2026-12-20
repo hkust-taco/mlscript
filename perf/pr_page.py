@@ -392,7 +392,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
             lines.extend(metric_row(b, old, change, True) for b, old, change, _ in sizes)
         elif means["size"] is not None:
             lines += ["", f"No JS output size changed by more than {compare.SIZE_THRESHOLD:.0%}."]
-        for note in compare.size_notes(results, base, base_commit):
+        for note in compare.comparison_notes(results, base, base_commit):
             lines += ["", note]
     lines += ["", f"**[Dashboard of this run]({page_url})** · [Measurement run]({run_url})"]
     return "\n".join(lines) + "\n"
@@ -403,7 +403,7 @@ def write_report(pages, out, results, confirmation, run, pr, commit, results_dir
     tested, history = comparison_history(results_dir, run, pages)
     warning = base_warning(tested, pr["base"], run["repository"]["full_name"])
     base, base_commit = compare.baseline(history, results)
-    ranges = compare.noise_ranges(history, base_commit)
+    ranges = compare.noise_ranges(history, base_commit, results)
 
     pr_dir = os.path.join(pages, "pr", str(pr["number"]))
     runs_json = os.path.join(pr_dir, "runs.json")

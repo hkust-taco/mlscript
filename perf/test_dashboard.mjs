@@ -417,3 +417,24 @@ test('Missing or inconsistent ranges leave the median visible', () => {
     assert.match(svg.innerHTML, /<circle /);
   }
 });
+
+test('Time and memory compare the same inputs across a source change and ignore unrelated noise', () => {
+  for (const [kind, unit] of [['Time', 'ms'], ['Memory', 'MB']]) {
+    const name = kind === 'Time' ? 'parsing / run / JS' : 'worksheet / JS retained heap';
+    const values = [[85, 'legacy'], [100, 'sha256:a'], [45, 'sha256:b base:50.00 description'],
+                    [49.5, 'sha256:b description']];
+    const rows = values.map(([value, extra], i) => {
+      const row = entry(i === 1 ? 'base' : 'c' + i, i, name, value, unit);
+      row.benches[0].extra = extra;
+      return row;
+    });
+    const summary = n => renderData({entries: {[kind]: rows.slice(0, n)}}).summary.innerHTML;
+    assert.match(summary(3), /<td class="better">−10.0%/);
+    assert.match(summary(4), /<td class="worse">\+10.0%/);
+    assert.match(summary(4), /<div class="v">99.0 /);
+    assert.doesNotMatch(summary(4), /−50.5%|−55.0%/);
+    rows[2].benches[0].extra = 'sha256:b wrong:50';
+    assert.match(summary(3), /<td>–<\/td><td>45.0 .*?<td class="same">–/);
+    assert.match(summary(4), /<div class="v">110.0 /);
+  }
+});

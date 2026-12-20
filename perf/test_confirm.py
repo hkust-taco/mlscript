@@ -9,6 +9,7 @@ from unittest.mock import patch
 import bench
 import compare
 import confirm
+import patterns
 
 
 class CheckoutBaseTests(unittest.TestCase):
@@ -114,7 +115,8 @@ class MeasureAgainTests(unittest.TestCase):
     def test_only_the_flag_keeps_a_shared_step_running(self):
         time = "finger-tree-stress / compile / JVM warm (40 warm-ups)"
         allocation = "finger-tree-stress / compile / JVM allocated (40 warm-ups)"
-        old = {"commit": {"id": "base"}, "benches": [{"name": name, "value": 100} for name in (time, allocation)]}
+        old = {"commit": {"id": "base"}, "benches": [{"name": name, "unit": unit, "value": 100}
+                                                        for name, unit in ((time, "ms"), (allocation, "MB"))]}
         data = {"entries": {"Time": [old], "Memory": [old]}}
         results = {"time": [{"name": time, "unit": "ms", "value": 95.4}],
                    "memory": [{"name": allocation, "unit": "MB", "value": 90}]}
@@ -238,7 +240,7 @@ class ConfirmationPlanTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("sys.argv", ["confirm", "--base-dir", "baseline", "--results", tmp]), \
-                patch.object(compare, "load_results"), patch.object(compare, "fetch_data"), \
+                patch.object(compare, "load_results"), patch.object(compare, "fetch_data", return_value=None), \
                 patch.object(confirm, "recheck_plan", return_value=(names, {"id": "a" * 40}, candidates, {})), \
                 patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
                 patch.object(bench, "closure", return_value=["app.mls"]), \
@@ -276,15 +278,15 @@ class ConfirmationPlanTests(unittest.TestCase):
     def test_sizes_never_schedule_or_join_rechecks(self):
         size = "compiled / patterns / JS output size"
         warm = "compiled / patterns / compile / JVM warm (40 warm-ups)"
-        old = {"commit": {"id": "base"}, "benches": [{"name": warm, "value": 100}]}
+        old = {"commit": {"id": "base"}, "benches": [{"name": warm, "unit": "ms", "value": 100}]}
         data = {"entries": {"Time": [old], "Memory": [old],
-                            "Size": [dict(old, benches=[{"name": size, "value": 100}])]}}
+                            "Size": [dict(old, benches=[{"name": size, "unit": "B", "value": 100}])]}}
         results = {"time": [{"name": warm, "unit": "ms", "value": 110}], "memory": [],
                    "size": [{"name": size, "unit": "B", "value": 200}]}
         flags, _, candidates, _ = confirm.recheck_plan(results, data, regressions_only=False, confirmed=set())
         self.assertEqual(flags, [warm])
         self.assertEqual(set(candidates), {warm})
-        self.assertEqual(confirm.selected_steps([size]), [])
+        self.assertEqual(confirm.selected_steps([size], initial=False), [])
 
     def test_mixed_worksheet_flags_link_the_js_bundle(self):
         tasks, cmds = self.run_confirmation(["worksheet / load / JVM", "worksheet / load / JS"])
@@ -304,8 +306,8 @@ class FlaggedTests(unittest.TestCase):
         time = "nofib / compile / JVM warm"
         memory = "parsing / compile / JVM allocated"
         commit = {"id": "base"}
-        data = {"entries": {"Time": [{"commit": commit, "benches": [{"name": time, "value": 100}]}],
-                            "Memory": [{"commit": commit, "benches": [{"name": memory, "value": 100}]}]}}
+        data = {"entries": {"Time": [{"commit": commit, "benches": [{"name": time, "unit": "ms", "value": 100}]}],
+                            "Memory": [{"commit": commit, "benches": [{"name": memory, "unit": "MB", "value": 100}]}]}}
         results = {"time": [{"name": time, "unit": "ms", "value": 80}],
                    "memory": [{"name": memory, "unit": "MB", "value": 120}]}
         flags, _, candidates, _ = confirm.recheck_plan(results, data, regressions_only=False, confirmed=set())
@@ -316,7 +318,8 @@ class FlaggedTests(unittest.TestCase):
 
     def test_flags_only_changes_beyond_the_recent_range(self):
         def entry(commit, t, m):
-            return {"commit": {"id": commit}, "benches": [{"name": "t", "value": t}, {"name": "m", "value": m}]}
+            return {"commit": {"id": commit}, "benches": [{"name": "t", "unit": "ms", "value": t},
+                                                            {"name": "m", "unit": "MB", "value": m}]}
 
         history = [entry("a", 100, 100), entry("b", 100, 120), entry("c", 100, 100)]
         data = {"entries": {"Time": history, "Memory": history}}
@@ -328,7 +331,7 @@ class FlaggedTests(unittest.TestCase):
     def test_rechecks_only_regressions_before_limiting_the_number_of_metrics(self):
         known = {str(i) for i in range(compare.MAX_FLAGS)}
         names = [*known, "speedup", "new"]
-        old = {"commit": {"id": "base"}, "benches": [{"name": k, "value": 100} for k in names]}
+        old = {"commit": {"id": "base"}, "benches": [{"name": k, "unit": "ms", "value": 100} for k in names]}
         data = {"entries": {"Time": [old], "Memory": [old]}}
         results = {"time": [{"name": k, "unit": "ms", "value": {"speedup": 50, "new": 110}.get(k, 120)}
                             for k in names], "memory": []}
@@ -412,8 +415,10 @@ class PRBaselineTests(unittest.TestCase):
 
     def test_unavailable_baseline_preserves_the_tested_commit_for_the_warning(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(confirm, "build_base", side_effect=SystemExit):
-            with self.assertRaises(SystemExit):
-                confirm.pr_baseline(None, self.SHA, "base", tmp)
+            with patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
+                    patch.object(compare, "load_results", return_value={"time": [self.TIME], "memory": []}), \
+                    patch.object(compare, "fetch_data", return_value=None), self.assertRaises(SystemExit):
+                confirm.main()
             self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
 
     def test_incompatible_sources_drop_the_size_comparison_but_keep_timing_rechecks(self):
@@ -447,27 +452,109 @@ class PRBaselineTests(unittest.TestCase):
             self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": self.SHA})
             self.assertFalse(Path(tmp, "confirm.json").exists())
 
-    def test_partial_base_is_measured_once_and_reused_for_confirmation(self):
+    def test_unpublished_base_is_measured_once_and_reused_for_confirmation(self):
         results = {"time": [dict(self.TIME, value=60)], "memory": [self.MEMORY]}
-        partial = {"commit": {"id": self.SHA}, "benches": results["time"]}
-        data = {"entries": {"Time": [partial], "Memory": []}}
-        measured = bench.Results()
-        measured.time, measured.memory = [self.TIME], [self.MEMORY]
-        measured.size = [{"name": "parsing / JS output size", "value": 123, "unit": "B"}]
+        measured = {b["name"]: b for b in (self.TIME, self.MEMORY)}
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA, "--base-dir", "base"]), \
                 patch.object(compare, "load_results", return_value=results), \
-                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build, \
-                patch.object(bench, "measure", return_value=measured) as measure, \
+                patch.object(compare, "fetch_data", return_value=None), patch.object(confirm, "build_base") as build, \
+                patch.object(confirm, "refresh", return_value=measured) as measure, \
                 patch.object(confirm, "measure_again", return_value=[]) as recheck:
             confirm.main()
             build.assert_called_once_with(self.SHA, "base", scala_js=True)
-            measure.assert_called_once_with(build.return_value, bench.iterations(False))
+            measure.assert_called_once_with(build.return_value, confirm.selected_steps(measured, initial=True))
             self.assertEqual(recheck.call_args.args[0], [self.TIME["name"]])
             self.assertIs(recheck.call_args.args[2]["base"], build.return_value)
-            self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()),
-                             {"sha": self.SHA, "results": measured.series()})
+            record = json.loads(Path(tmp, "pr-base.json").read_text())
+            self.assertEqual(record["sha"], self.SHA)
+            self.assertEqual(record["results"]["time"][0]["value"], self.TIME["value"])
             self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], self.SHA)
+
+    def test_refreshes_only_changed_runtime_and_keeps_matching_published_metrics(self):
+        old, new = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        run = dict(self.TIME, extra=new + " times", value=22.4)
+        warm = {"name": "compiled / patterns / compile / JVM warm (40 warm-ups)", "unit": "ms",
+                "value": 42, "extra": old}
+        results = {"time": [run, warm], "memory": [dict(self.MEMORY, extra=old)]}
+        for partial in (False, True):
+            def entry(benches):
+                return {"commit": {"id": self.SHA}, "benches": benches}
+
+            data = {"entries": {"Time": [entry([dict(run, value=103.3, extra=old), warm])],
+                                "Memory": [] if partial else [entry(results["memory"])]}}
+            with self.subTest(partial=partial), tempfile.TemporaryDirectory() as tmp, \
+                    patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
+                    patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build, \
+                    patch.object(confirm, "refresh", return_value={run["name"]: dict(run, value=29.0)}) as refresh, \
+                    patch.object(confirm, "measure_again", return_value=[]) as recheck:
+                for kind, series in results.items():
+                    Path(tmp, kind + ".json").write_text(json.dumps(series))
+                confirm.main()
+                expected = [run["name"]] + ([self.MEMORY["name"]] if partial else [])
+                refresh.assert_called_once_with(build.return_value, confirm.selected_steps(expected, initial=True))
+                self.assertEqual(build.call_args.kwargs["scala_js"], partial)
+                self.assertEqual(recheck.call_args.args[0], [run["name"]])
+                self.assertAlmostEqual(recheck.call_args.args[1][run["name"]][0], 22.4 / 29 - 1)
+                baseline, _ = compare.baseline(compare.history_at(data, self.SHA), compare.load_results(tmp))
+                self.assertEqual(baseline[run["name"]], 29.0)
+                self.assertEqual(baseline[warm["name"]], 42)
+                self.assertEqual(baseline[self.MEMORY["name"]], None if partial else 344)
+
+    def test_changed_application_uses_current_imports_and_shares_the_compilation_with_size_and_run(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), \
+                patch.object(bench, "APPS", {"app": "driver.mls", "other": "other.mls"}):
+            Path(tmp, "driver.mls").write_text('import "./new.mls"')
+            Path(tmp, "new.mls").write_text("new inputs")
+            Path(tmp, "other.mls").write_text("unrelated")
+            checkout = bench.Checkout(Path(tmp, "base"))
+            Path(checkout.root).mkdir()
+            Path(checkout.root, "driver.mls").write_text("old inputs")
+            names = ["app / compile / JVM warm (40 warm-ups)", "app / compile / JVM allocated (40 warm-ups)",
+                     "app / run / JS", bench.size_name("app")]
+            plan = confirm.selected_steps(names, initial=True)
+
+            def measure(cmd):
+                if cmd[0] == "java":
+                    self.assertEqual(cmd[3:], ["driver.mls", "new.mls"])
+                    self.assertEqual(Path(checkout.root, "new.mls").read_text(), "new inputs")
+                    for path in cmd[3:]:
+                        Path(checkout.root, path).with_suffix(".mjs").write_bytes(b"123")
+                    return 1, 1, {"times_ms": [1] * 50, "allocated_bytes": [bench.MB] * 50}
+                self.assertEqual(cmd[0], "node")
+                return 1, 1, {"times_ms": [2]}
+
+            with patch.object(bench.Checkout, "java", ["java"]), \
+                    patch.object(checkout, "measure", side_effect=measure) as run:
+                measured = confirm.refresh(checkout, plan)
+            self.assertFalse(Path(checkout.root, "other.mls").exists())
+            self.assertEqual([measured[name]["value"] for name in names], [1, 1, 2, 6])
+            n = bench.iterations(False)
+            self.assertEqual(run.call_count, n["jvm_warm_procs"] + n["run_procs"])
+
+    def test_failed_workload_does_not_discard_other_steps_or_run_partial_output(self):
+        names = [patterns.run_name(mode, patterns.SHARED) for mode in patterns.MODES]
+        names.append(patterns.run_name("compiled", patterns.LARGE))
+        warm = [f"finger-tree-stress / compile / JVM {kind} (40 warm-ups)" for kind in ("warm", "allocated")]
+        plan = confirm.selected_steps(names + warm, initial=True)
+        steps = []
+
+        def run_step(checkout, results, step, app, n):
+            self.assertEqual(n, bench.iterations(False))
+            steps.append((step, app))
+
+        def compile_for_run(checkout, mode):
+            if mode == "ordinary":
+                raise SystemExit("unsupported input")
+
+        with patch.object(confirm, "copy_inputs"), patch.object(bench.Results, "js_output"), \
+                patch.object(bench, "run_step", side_effect=run_step), \
+                patch.object(confirm, "compile_for_run", side_effect=compile_for_run) as compile_run:
+            confirm.refresh(bench.Checkout(), plan)
+        self.assertEqual(compile_run.call_count, len(patterns.MODES))
+        self.assertEqual(steps.count((bench.jvm_warm, "finger-tree-stress")), 1)
+        self.assertNotIn((bench.run_patterns, "ordinary"), steps)
+        self.assertIn((bench.run_large_patterns, "compiled"), steps)
 
 
 class PushRecheckTests(unittest.TestCase):

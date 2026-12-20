@@ -61,7 +61,7 @@ class PatternTests(unittest.TestCase):
 
     def test_only_recheck_requested_group_and_prepare_js_once_per_revision(self):
         name = patterns.run_name("compiled", patterns.LARGE)
-        plan = confirm.selected_steps([name])
+        plan = confirm.selected_steps([name], initial=False)
         self.assertEqual([(step, mode) for step, mode, _ in plan], [(bench.run_large_patterns, "compiled")])
         sides = {side: Mock(java=["java"], root=side) for side in ("base", "head")}
         with patch.object(bench, "closure", side_effect=lambda *_: ["Runtime.mls"]), \

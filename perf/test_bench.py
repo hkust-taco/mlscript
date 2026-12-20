@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import bench
 import compare
+import patterns
 import pr_page
 
 
@@ -43,6 +44,41 @@ class CheckoutTests(unittest.TestCase):
             output = subprocess.check_output(["node", bench.RUN_JS, "compile", checkout.js_bundle, "1"],
                                              cwd=checkout.root)
             self.assertEqual(json.loads(output)["times_ms"], [12])
+
+
+class WorkloadTests(unittest.TestCase):
+    def test_pattern_driver_sizes_and_scoring_only_invalidate_the_runs_that_use_them(self):
+        def tags():
+            return [bench.workload_id(step, "compiled") for step in
+                    (bench.jvm_warm, bench.run_patterns, bench.run_large_patterns)]
+
+        warm, shared, large = tags()
+        with patch.object(patterns, "SHARED", ("4", "64", "256")):
+            current = tags()
+            self.assertEqual(current[0], warm)
+            self.assertNotEqual(current[1], shared)
+            self.assertEqual(current[2], large)
+        for field, value in (("RUNNER", Path(__file__)), ("OTHERS", (*patterns.OTHERS, "new-case"))):
+            with self.subTest(field=field), patch.object(patterns, field, value):
+                current = tags()
+                self.assertEqual(current[0], warm)
+                self.assertNotEqual(current[1], shared)
+                self.assertNotEqual(current[2], large)
+
+    def test_transitive_imports_invalidate_only_their_consumers(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), \
+                patch.object(bench, "APPS", {"a": "a.mls", "b": "b.mls"}), \
+                patch.object(bench, "WORKSHEET", "worksheet.mls"):
+            for src in ("a.mls", "worksheet.mls"):
+                Path(tmp, src).write_text('import "./lib.mjs"')
+            Path(tmp, "lib.mls").write_text('import "./dep.mls"')
+            Path(tmp, "dep.mls").write_text("one")
+            Path(tmp, "b.mls").write_text("other")
+            steps = [(bench.jvm_warm, "a"), (bench.run, "a"), (bench.js_worksheet, None), (bench.jvm_warm, "b")]
+            old = [bench.workload_id(*step) for step in steps]
+            Path(tmp, "dep.mls").write_text("two")
+            self.assertEqual([bench.workload_id(*step) != tag for step, tag in zip(steps, old)],
+                             [True, True, True, False])
 
 
 class ResultsTests(unittest.TestCase):
