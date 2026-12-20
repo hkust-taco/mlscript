@@ -1564,7 +1564,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               alternative)
       case S(FixedPointCompiler.Outcome.Unsupported) =>
         makeMatchSplit(scrutinee, pattern, outputNeeded)
-      case N if explicit => compilePatternImpl(scrutinee, pattern, outputNeeded)
+      case N if explicit => compilePatternImpl(scrutinee, pattern, outputNeeded, N)
       case N => makeMatchSplit(scrutinee, pattern, outputNeeded)
 
   /** Embed a compiled fixed-point machine at a match site: bind the machine
@@ -1591,7 +1591,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val consequent = makeConsequent(Deferred(outputSymbol), SeqMap.empty)
         onMatch(resultSymbol, outputSymbol.symbol, N, consequent, alternative))
 
-  private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
+  private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool,
+      owner: Opt[PatternSymbol]): MakeSplit =
   (makeConsequent, alternative) => scoped("ucs:ups:compilation"):
     warnOnDiscardedExtractionOutputs(pattern)
     // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
@@ -1610,8 +1611,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val used = bindings.iterator.collect { case (symbol, value) if !value.isPending => symbol }.toSet
     // Instantiate the pattern and all patterns used in it.
     val instantiator = new Instantiator(this)
-    val (synonym, context) =
-      instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
+    val (synonym, context) = owner match
+      case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
+      case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
     // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
     //
@@ -1718,7 +1720,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             case _ => false
           if forwards || directBody(pattern, step = true) then direct
           else if !summon[codegen.Erasure].requiresDirectMatch(name) then
-            compilePatternImpl(input, pattern, needed)
+            compilePatternImpl(input, pattern, needed, S(name))
           else if parameters.isEmpty && extractions.isEmpty then pattern match
             case _: (Chain | Composition) =>
               compilePattern(input, pattern, needed, explicit = false)

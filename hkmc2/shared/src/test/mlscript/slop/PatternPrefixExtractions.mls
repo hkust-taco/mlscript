@@ -54,9 +54,9 @@ pattern Bit = (0 | 1) where true
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Bit⁰ as pattern Bit¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
-//│     let matcher0$, matcher__0ǁ1$, matchSuccess;
+//│     let matcher__Bit$, matcher__0ǁ1$, matchSuccess;
 //│     @private @internalCall
-//│     define matcher0$ as fun matcher0$⁰(input1) {
+//│     define matcher__Bit$ as fun matcher__Bit$⁰(input1) {
 //│       let p_0$, guarded, condition, tmp;
 //│       set guarded = @internalCall matcher__0ǁ1$⁰(input1);
 //│       match guarded
@@ -94,7 +94,7 @@ pattern Bit = (0 | 1) where true
 //│           return p_1$2
 //│       end
 //│     };
-//│     set matchSuccess = (@internalCall matcher0$⁰(input) as!! Bool⁰);
+//│     set matchSuccess = (@internalCall matcher__Bit$⁰(input) as!! Bool⁰);
 //│     match matchSuccess
 //│       true =>
 //│         return new runtime⁰.MatchSuccess⁰(input, null)

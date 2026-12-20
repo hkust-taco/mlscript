@@ -79,6 +79,13 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     val entryPoint = inScope(pattern, exported)(using Map.empty)
     (entryPoint, runInstantiationLoop)
   
+  /** Give a parameterless definition the same entry as its recursive
+    * references, so one matcher can handle the root and its children.
+    */
+  def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
+    val key = Instantiation(name, Nil)(name.toLoc)
+    (Synonym(schedule(key, Nil)), runInstantiationLoop)
+
   /** Run the loop to recursively instantiate needed patterns. */
   private def runInstantiationLoop: Context =
     while worklist.nonEmpty do
