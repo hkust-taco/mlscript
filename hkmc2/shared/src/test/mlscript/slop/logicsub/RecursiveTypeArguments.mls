@@ -1,0 +1,171 @@
+:.
+
+// The check on x belongs to the instance being constructed. The outer
+// receiver permits strings, but the inner constructor explicitly requires Int.
+:js
+:expect "bad"
+:e
+type Count = Int
+class Checked[A](val x) {
+  val checked: A = x
+  fun child(y) = new Checked[Int](y)
+  fun other(y) = new Checked[Str](y)
+  fun same(y) = new Checked[A](y)
+  fun aliased(y) = new Checked[Count](y)
+}
+new Checked[Str]('ok).child('bad).checked
+//│ = "bad"
+//│ Signature of child: ['y] -> ('y) ->{'eff} Checked[Int] & {x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│ Signature of other: ['y] -> ('y) ->{'eff} Checked[Str] & {x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│ Signature of same: ['y] -> ('y) ->{'eff} Checked[A] & {x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│ Signature of aliased: ['y] -> ('y) ->{'eff} Checked[Count] & {x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+9: 	new Checked[Str]('ok).child('bad).checked
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "ok"  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  'y
+//│ ╟── because: cannot constrain  "bad"  <:  'x1
+//│ ╟── because: cannot constrain  "bad"  <:  'x2
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Conversely, the inner argument can be an integer.
+:js
+:expect 10
+new Checked[Str]('ok).child(10).checked
+//│ = 10
+//│ Type: Int
+
+// The other sites have independent requirements, including through aliases.
+:js
+:expect "s"
+new Checked[Int](1).other('s).checked
+//│ = "s"
+//│ Type: Str
+
+:e
+new Checked[Int](1).other(1).checked
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Checked[Int](1).other(1).checked
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  'y
+//│ ╟── because: cannot constrain  1  <:  'x1
+//│ ╟── because: cannot constrain  1  <:  'x2
+//│ ╟── because: cannot constrain  1  <:  'A
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+:e
+new Checked[Str]('ok).same(1).checked
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Checked[Str]('ok).same(1).checked
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "ok"  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  'y
+//│ ╟── because: cannot constrain  1  <:  'x1
+//│ ╟── because: cannot constrain  1  <:  'x2
+//│ ╟── because: cannot constrain  1  <:  'A
+//│ ╟── because: cannot constrain  1  <:  'A1
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+:e
+new Checked[Str]('ok).aliased('bad).checked
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Checked[Str]('ok).aliased('bad).checked
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "ok"  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  'y
+//│ ╟── because: cannot constrain  "bad"  <:  'x1
+//│ ╟── because: cannot constrain  "bad"  <:  'x2
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The completed constructor already checks this bound at a direct call.
+:e
+new Checked[Int]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'x
+//│ ║  l.+1: 	new Checked[Int]('bad)
+//│ ║        	                 ^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'x
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Checked[Int] & {x: 'x}
+//│ Where:
+//│   "bad" <: 'x
+//│   'x <: Int
+
+// The same obligation crosses the boundary between cousin methods.
+:js
+:expect "bad"
+:e
+class Left[A](val x) {
+  val checked: A = x
+  fun child(y) = new Right().make(y)
+}
+class Right() {
+  fun make(y) = new Left[Int](y)
+}
+new Left[Str]('ok).child('bad).checked
+//│ = "bad"
+//│ Signature of child: ['y, 'app, 'eff] -> ('y) ->{'eff1 | 'eff} 'app
+//│ Where:
+//│   'make <: ('y) ->{'eff} 'app
+//│ Signature of make: ['y] -> ('y) ->{'eff} Left[Int] & {x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+8: 	new Left[Str]('ok).child('bad).checked
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "ok"  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  'y
+//│ ╟── because: cannot constrain  "bad"  <:  'y1
+//│ ╟── because: cannot constrain  "bad"  <:  'x1
+//│ ╟── because: cannot constrain  "bad"  <:  'x2
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// With an omitted type argument, infer it from the recursive call.
+:js
+class Unknown[A](val x) {
+  val checked: A = x
+  fun child(y) = new Unknown(y)
+}
+//│ Signature of child: ['y, 'A] -> ('y) ->{'eff} Unknown['A] & {x: 'y}
+//│ Where:
+//│   'A1 <: 'A
+//│   'A <: 'A1
+//│   'y <: 'x
+
+:js
+:expect 10
+new Unknown[Str]('ok).child(10).checked as Int
+//│ = 10
+//│ Type: Int
+
+:e
+new Unknown[Str]('ok).child(10).checked as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Unknown[Str]('ok).child(10).checked as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Str
+//│ ╙── because: cannot constrain  10  <:  Str
+//│ Type: Str

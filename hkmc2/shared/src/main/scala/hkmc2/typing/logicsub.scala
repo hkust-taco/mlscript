@@ -508,7 +508,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case N => ns.upperBounds.prepend(bound)
         ns.lowerBounds = st.lowerBounds.map(rename(true))
 
-  private def openScheme(x: PolyType, projection: Opt[(Receiver, Ls[Wildcard])])(using ctx: InfCtx, cctx: CCtx) =
+  private def openScheme(x: PolyType, projection: Opt[(Receiver, Ls[TypeArg])])(using ctx: InfCtx, cctx: CCtx) =
     val captures = projection match
       case S((info, args)) =>
         require(info.parameters.lengthCompare(args) === 0)
@@ -1663,7 +1663,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
           completed.foreach((cls, _) => cls.linkMembers())
           if recursive && completed.nonEmpty then
-            val calls = completed.iterator.flatMap(_._1.recursiveInputs).toSet
+            val calls = completed.iterator.flatMap(_._1.callVariables).toSet
             completed.foreach((cls, _) => cls.linkInputs(calls))
           if strict || classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
           inferred.foreach((fn, ty) => fn.publish(ty, outer))
@@ -1945,21 +1945,34 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private val recursiveEffect = freshVar(TempSymbol(S(body), N, "eff"), "")(using shared)
     private val sharedInputs = if shared.lvl === local.lvl then inputs else
       inputs.map((label, v) => label -> sharedInput(v, shared))
-    // A recursive call can supply a constant unrelated to the current
-    // instance. Keep its arguments out of the receiver's lower bounds.
-    val recursiveInputs = inputs.map((_, v) => freshVar(v.sym, "")(using shared))
+    // Each recursive use may choose different written type arguments. Keep
+    // those choices with the inferred inputs they constrain, separately
+    // from both the receiver and other uses of the same constructor.
+    private case class Request(args: Ls[InfVar], inputs: Ls[InfVar])
+    private val requests = scala.collection.mutable.ListBuffer.empty[Request]
+    def callVariables: Iterator[InfVar] = requests.iterator.flatMap(r => r.args.iterator ++ r.inputs)
     private val receiver = new Receiver(explicit, inputs, sharedInputs,
       cls.tparams.map(p => freshWildcard(p.sym)(using shared)), HashMap.empty,
       mutableFields.iterator.map(f => FieldLabel.of(f.tsym)).toSet)
     private val instance = ClassLikeType(tag, explicit, receiver.storage(inputs), explicit.map(_ => false), N)
-    private val provisional =
+    private def provisional(): PolyType =
+      def supplied(v: InfVar): InfVar = freshVar(v.sym, "")(using shared)
+      val request = Request(explicit.map(supplied), receiver.roots.map(supplied))
+      requests += request
       val slots = inputs.map((label, v) => label -> freshVar(v.sym, ""))
       val aliases = inputs.lazyZip(slots).map((input, slot) => input._2 -> slot._2).toMap
-      val bounds = slots.lazyZip(recursiveInputs).map((slot, param) => SubOr(slot._2, param, N))
+      // These obligations are opened along with the arrow, after any
+      // explicit specialization and under the guard at the use site.
+      val written = explicit.lazyZip(request.args).flatMap: (v, arg) =>
+        SubOr(v, arg, N) :: SubOr(arg, v, N) :: Nil
+      val bounds = written ::: slots.lazyZip(request.inputs).map((slot, param) => SubOr(slot._2, param, N))
       val fn = signature(instance.copy(refinement = receiver.storage(slots)), recursiveEffect, aliases)
       PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
     enclosing.receivers(symbol) = receiver
-    enclosing.constructors(symbol) = provisional
+    enclosing.constructors(symbol) = if inputs.isEmpty then
+      val scheme = PolyType(explicit, N, Nil, signature(instance, recursiveEffect, Map.empty))
+      () => scheme
+    else provisional
     local += symbol -> instance
     cls match
       case obj: ModuleOrObjectDef => enclosing += obj.bsym -> instance
@@ -1983,11 +1996,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       * the recursive call sites, including links to a constructor whose
       * input requirements have yet to be installed. */
     def linkInputs(calls: Set[InfVar]): Unit =
-      if inputs.nonEmpty then
+      if requests.nonEmpty then
         val variables = quantify(Top, Nil, receiver.roots, calls ++ receiver.explicit)
-        val (_, names) = openScheme(PolyType(variables, N, Nil, Top), N)
-        receiver.roots.lazyZip(recursiveInputs).foreach: (param, supplied) =>
-          constrain(supplied, names(param.sym))
+        val domain = PolyType(variables, N, Nil, Top)
+        requests.foreach: request =>
+          // This is before publication. No constructor guarantees have
+          // been discharged yet, so opening checks every input bound.
+          val (_, names) = openScheme(domain, S(receiver -> request.args))
+          receiver.roots.lazyZip(request.inputs).foreach: (param, supplied) =>
+            constrain(supplied, names(param.sym))
 
     /** Relate every selected member to the type used by its cousins.
       * Open the nested method in a fresh scope and transfer its bounds
@@ -2076,7 +2093,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     def publish(fn: PolyFunType): Unit =
       val scheme = staged(generalize(fn, N, explicit).scheme)
-      enclosing.constructors(symbol) = scheme
+      enclosing.constructors(symbol) = () => scheme
       receiver.recordGuarantees()
       body.stats.foreach:
         case td: TermDefinition if !generated(td) =>
@@ -2085,7 +2102,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     def initializeObject(): Unit = cls match
       case obj: ModuleOrObjectDef =>
-        instantiate(enclosing.constructors(obj.sym))(using enclosing) match
+        instantiate(enclosing.constructors(obj.sym)())(using enclosing) match
           case fn: PolyFunType =>
             enclosing.evaluation.emit(WhenInhabited.always(fn.eff))
             val value = flatten(WhenInhabited.always(fn.ret))

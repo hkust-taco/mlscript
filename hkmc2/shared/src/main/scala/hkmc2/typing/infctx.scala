@@ -243,10 +243,11 @@ class InfCtx(
   private[logicsub] val evaluation: Evaluation = parent.fold(new Evaluation)(_.evaluation)
 
   // The whole group sees provisional constructors until its last body
-  // finishes. Each completed scheme belongs to the declaring environment.
-  private[logicsub] lazy val constructors = HashMap.empty[BaseTypeSymbol, PolyType]
+  // finishes. Each lookup can record a distinct recursive use. Once
+  // published, all lookups return the same scheme for instantiation.
+  private[logicsub] lazy val constructors = HashMap.empty[BaseTypeSymbol, () => PolyType]
   private[logicsub] def constructor(sym: BaseTypeSymbol): Opt[PolyType] =
-    constructors.get(sym).orElse(parent.flatMap(_.constructor(sym)))
+    constructors.get(sym).map(_()).orElse(parent.flatMap(_.constructor(sym)))
   private[logicsub] lazy val receivers = HashMap.empty[BaseTypeSymbol, Receiver]
   private[logicsub] def receiver(sym: BaseTypeSymbol): Opt[Receiver] =
     receivers.get(sym).orElse(parent.fold(prim.anonymous.get(sym))(_.receiver(sym)))
@@ -489,7 +490,8 @@ object InfCtx:
       (obj.paramsOpt.toList ::: obj.auxParams) match
         case ps :: Nil if ps.allParams.forall(_.sign.isEmpty) =>
           val fn = PolyFunType(ps.allParams.map(_ => Top), mkTag(prim.objSym), Bot, FunctionParams(ps))
-          root.constructors(prim.builtins.Object) = PolyType(Nil, N, Nil, fn)
+          val scheme = PolyType(Nil, N, Nil, fn)
+          root.constructors(prim.builtins.Object) = () => scheme
         case _ => ()
     root
 
