@@ -88,9 +88,11 @@ A definition with a signature, `pattern P: Input -> Output = …`, admits no
 unknown input, from these operations or from other compilation units. The
 resolver matches its body once against an instance of `Input`, constrains
 the inputs of its uses by `Input`, and gives every use an instance of
-`Output`, whatever value the body returns. Its object extends
-`Runtime.Pattern[Input, Output]`, so the members that the object inherits
-have these types as well.
+`Output`, whatever value the body returns. If the definition has no pattern
+parameters, its object extends `Runtime.Pattern[Input, Output]` and inherits
+`apply` and `lift` with those types. With pattern parameters, the object
+defines its own `apply`, which takes the pattern arguments before the
+value to match.
 [PatternSignatures.mls](../hkmc2/shared/src/test/mlscript/slop/PatternSignatures.mls),
 [PatternSignatureForms.mls](../hkmc2/shared/src/test/mlscript/slop/PatternSignatureForms.mls) and
 [ImportedPatternSignatures.mls](../hkmc2/shared/src/test/mlscript/slop/ImportedPatternSignatures.mls)
