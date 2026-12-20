@@ -359,6 +359,27 @@ private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f
 //│ ║  l.+1: 	private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
 //│ ╙──      	                                                           ^^^^
 
+// A type parameter next to an arrow is applied separately as well. It has no member interface,
+// and the call reports it as a value of unknown shape.
+:e // TODO: allow?
+private fun mix[F](g: F & (() -> Int)) = g().toFixed(1)
+mix(() => 1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun mix[F](g: F & (() -> Int)) = g().toFixed(1)
+//│ ║        	                                         ^^^
+//│ ╟── Value of unknown shape cannot be called like a function.
+//│ ╟── Type parameter 'F' does not specify a member interface.
+//│ ║  l.+1: 	private fun mix[F](g: F & (() -> Int)) = g().toFixed(1)
+//│ ╙──      	                ^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun mix[F](g: F & (() -> Int)) = g().toFixed(1)
+//│ ║        	                                         ^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toFixed' of a value with unknown shape.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+1: 	private fun mix[F](g: F & (() -> Int)) = g().toFixed(1)
+//│ ╙──      	                                         ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 
 // *** Lenient resolution ***
 

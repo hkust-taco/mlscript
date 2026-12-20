@@ -136,8 +136,9 @@ observe the arrows of one intersection together, whereas `TypeView.Provided`
 delivers the components of an intersection separately.
 
 A call applies the components of an intersection other than its arrows separately.
-Under eager resolution, a record type or a class next to an arrow, as in
-`(Int -> Str) & { name: Str }`, is reported as a value that cannot be called.
+Under eager resolution, a record type, a class, or a type parameter next to an
+arrow, as in `(Int -> Str) & { name: Str }` or `F & (() -> Int)`, is reported as a
+value that cannot be called.
 
 ## More precise regularity analysis
 
