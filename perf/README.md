@@ -253,6 +253,43 @@ method call and a private result wrapper. The smallest call-by-value
 case went from 0.644 to 0.674 µs on Node 26 and from 0.701 to 0.682 µs
 on Node 22.
 
+### Sharing the matcher between a definition and a call
+
+At `45737c0069` the explicit `@compile Schedule` in the file scheduler
+added 18,550 bytes over calling the compiled definition. Both generated
+the same four-function traversal, including the combined tests for
+`Reads` and each possible error. A bare call that needs a suspended
+result can use the definition's private worker. Predicates and eager
+rewrites keep their direct return convention.
+
+| Unminified FilePlan JavaScript | `45737c0069` | `7ac561eac3` |
+|---|---:|---:|
+| Matcher bodies | 47,318 | 24,285 |
+| Lifted lambdas | 12,206 | 7,107 |
+| Five pattern objects and method adapters | 8,901 | 8,874 |
+| Exports | 8,211 | 4,797 |
+| Data classes, declarations and other code | 6,428 | 5,697 |
+| Total bytes | 83,064 | 50,760 |
+
+The named entry can also share a function with recursive calls that use
+the same result convention. Passing a single suspended binding directly
+to its transformation removes intermediate records and their wrapper
+functions. The final scheduler and search planner each emit identical
+JavaScript with or without the explicit annotation. The scheduler has
+14 matcher functions left. Four traverse the plan for `Schedule` and ten
+serve the other public patterns, including specializations for single
+and repeated reads. The 5,929-byte recursive module exposes only the
+combined traversal and its entry point.
+
+Using the alternating JVM and Node procedures above, the seven modules
+went from 430,211 to 358,050 bytes. Warm JVM compilation took 448 ms
+before and 382 ms after, allocating 1.196 GB and 1.010 GB respectively.
+The aggregate JS times on Node 22 and 26 changed by less than 2% in
+either size group. Four-element file plans took about 26% less time.
+A separate check of 8,192-element file plans took about 1% more time
+on both versions across eight processes each, rotating the order and
+timing 120 batches after 45 warm-ups.
+
 ### Matcher allocation experiments
 
 To time default `unapply`, replace `is @compile` with `is` at the benchmark
