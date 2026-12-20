@@ -1,0 +1,92 @@
+:.
+
+open class Buffer(mut val v: Int)
+
+fun read(buf: Buffer { mut v: in 1 out Int, extra: Str }) = [buf.v, buf.extra]
+//│ Signature of read: (Buffer & {mut v: Int, extra: Str}) -> [Int, Str]
+
+:e
+fun bad(buf: Buffer { mut v: in 1 out 1 }) = buf.v
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun bad(buf: Buffer { mut v: in 1 out 1 }) = buf.v
+//│ ║        	             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of bad: (Buffer & {mut v: in Int out 1}) -> 1
+
+fun write(buf: Buffer { mut extra: Str }) = set buf.extra = 'ok
+//│ Signature of write: (Buffer & {mut extra: Str}) -> ()
+
+fun asRow(buf: Buffer) = buf as { mut v: in 1 out Int }
+fun asBase(buf: Buffer) = buf as Buffer { mut v: in 1 out Int }
+fun update(buf: Buffer) = set buf.v = 42
+//│ Signature of asRow: (Buffer) -> Object & {mut v: in 1 out Int}
+//│ Signature of asBase: (Buffer) -> Buffer & {mut v: Int}
+//│ Signature of update: (Buffer) -> ()
+
+:e
+fun wrong(buf: Buffer) = set buf.v = 'wrong
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun wrong(buf: Buffer) = set buf.v = 'wrong
+//│ ╙──      	                             ^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun wrong(buf: Buffer) = set buf.v = 'wrong
+//│ ║        	                             ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Buffer  <:  Object & {mut v: in "wrong" out ⊤}
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Signature of wrong: (Buffer) -> ()
+
+:e
+fun missing(buf: Buffer) = read(buf)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun missing(buf: Buffer) = read(buf)
+//│ ║        	                           ^^^^^^^^^
+//│ ╙── because: cannot constrain  Buffer  <:  Buffer & {mut v: Int, extra: Str}
+//│ Signature of missing: (Buffer) -> [Int, Str]
+
+:e
+fun incompatible(buf: Buffer { mut v: in Str out (Int | Str) }) = buf
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun incompatible(buf: Buffer { mut v: in Str out (Int | Str) }) = buf
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of incompatible: (Buffer & {mut v: in Int | Str out Int}) -> Buffer & {mut v: in Int | Str out Int}
+
+open class Base[T](mut val value: T, val stable: Int)
+class Derived(x: Int) extends Base[Int](x, 1)
+fun inherited(d: Derived) = d as { mut value: Int, stable: Int }
+//│ Signature of inherited: (Derived) -> Object & {mut value: Int, stable: Int}
+
+:e
+fun unsafe(d: Derived { mut value: 1 }) = d
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun unsafe(d: Derived { mut value: 1 }) = d
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of unsafe: (Derived & {mut value: in Int out 1}) -> Derived & {mut value: in Int out 1}
+
+:e
+fun immutable(d: Derived { mut stable: Int }) = d
+//│ ╔══[COMPILATION ERROR] Field 'stable' is not mutable.
+//│ ║  l.+1: 	fun immutable(d: Derived { mut stable: Int }) = d
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The member is declared here.
+//│ ║  l.XX: 	open class Base[T](mut val value: T, val stable: Int)
+//│ ╙──      	                                         ^^^^^^
+//│ Signature of immutable: (Derived & {mut stable: Int}) -> Derived & {mut stable: Int}
+
+class WithBody {
+  mut val item: Int = 1
+}
+fun bodyField(c: WithBody) = c as { mut item: Int }
+//│ Signature of bodyField: (WithBody) -> Object & {mut item: Int}
+
+:e
+fun writesThroughBase(c: WithBody { item: 1 }) = c
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun writesThroughBase(c: WithBody { item: 1 }) = c
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of writesThroughBase: (WithBody & {mut item: in Int out 1}) -> WithBody & {mut item: in Int out 1}
+
+fun narrow(base: Base[Int] { stable: 1 }) = base.stable as 1
+//│ Signature of narrow: (Base[Int] & {stable: 1}) -> 1

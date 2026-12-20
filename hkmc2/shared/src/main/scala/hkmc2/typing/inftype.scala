@@ -477,9 +477,14 @@ case class ClassLikeType(
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
 
+  def declaration(label: FieldLabel): Opt[(TermSymbol, Opt[FieldType])] = sym match
+    case tag: NominalTag => tag.property(label, args)
+    case _ => N
+
   /** A nominal annotation forgets the construction's field refinements.
     * Each instance satisfies the unconditional bounds required by its class. */
-  def field(label: FieldLabel)(using ctx: KCtx): Opt[FieldType] = fieldsByLabel.get(label).orElse:
+  def field(label: FieldLabel)(using ctx: KCtx): Opt[FieldType] = fieldsByLabel.get(label)
+    .orElse(declaration(label).flatMap(_._2)).orElse:
     sym match
       case n: NominalTag => n.sym.asClsOrMod.flatMap(ctx.receiver).flatMap(_.guarantee(label, args))
       case _ => N

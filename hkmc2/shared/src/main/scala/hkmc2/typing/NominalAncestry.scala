@@ -100,6 +100,38 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   // visits the declaration. Both must see the same rejected edge.
   private[logicsub] lazy val expansionError = prim.inheritance.check(this)
 
+  /** Find the nearest public declaration and interpret its storage type
+    * under this receiver's arguments. Moving to a superclass must project
+    * the arguments before the declaration's parameters can be read. */
+  private[logicsub] def property(label: FieldLabel, arguments: Ls[TypeArg]): Opt[(TermSymbol, Opt[FieldType])] =
+    val key = label match
+      case name: syntax.Tree.Ident => name.name
+      case k: SymbolKey => k
+      case _: TermSymbol => return N
+    var current = this
+    var args = arguments
+    var seen = Set.empty[NominalTag]
+    while !seen(current) do
+      seen += current
+      val owner = current.definition
+      owner.flatMap(MemberKey.own(_, key)).flatMap(_.asTrm).filterNot(_.isPrivate) match
+        case S(member) =>
+          val sign = member.decl match
+            case S(Param(sign = t)) => t
+            case _ => member.defn.filter(_.k.isInstanceOf[syntax.Val]).flatMap(_.sign)
+          val field = sign.map: t =>
+            val params = owner.get.tparams
+            val slots = args.padTo(params.length, Wildcard.empty)
+            val env = params.lazyZip(slots).map((p, a) => p.sym -> a).toMap
+            new ParentArguments(prim, env, checkingHeader = false).property(t, member.k === syntax.MutVal)
+          return S(member -> field)
+        case N => current.parent match
+          case N => return N
+          case S(base) =>
+            args = current.argumentsAtParent(args, base, checkingHeader = false)
+            current = base
+    N
+
   /** Interprets the arguments written on the direct parent under this instance's
     * parameter bounds. An unavailable argument leaves both endpoints unrestricted.
     * No inference variables are allocated while traversing an inheritance edge. */
@@ -202,6 +234,9 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
   private def bound(arg: TypeArg, positive: Bool): Type = if positive then arg.posPart else arg.negPart
 
   def argument(param: TyParam, term: Term): TypeArg = slot(param, term, true)
+  def property(term: Term, writable: Bool): FieldType =
+    val endpoints = value(term)
+    if writable then Writable(endpoints.negPart, endpoints.posPart) else endpoints.posPart
   private def slot(param: TyParam, term: Term, positive: Bool): TypeArg = term match
     case WildcardTy(in, out) => Wildcard(
       in.fold[Type](Bot)(t => bound(value(t), !positive)), out.fold[Type](Top)(t => bound(value(t), positive)))

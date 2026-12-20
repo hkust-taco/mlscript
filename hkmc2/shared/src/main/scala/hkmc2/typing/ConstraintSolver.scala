@@ -382,8 +382,10 @@ object ConstraintSolver:
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
         x.atAncestor(y.sym, checkingHeader = false) match
-          case Some(src) if y.refinement.forall((l, f) => src.field(l).exists(_.provides(f))) =>
-            recordObligations(src, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
+          case Some(src) if y.refinement.forall((l, f) => x.field(l).exists(_.provides(f))) =>
+            // The target may be Object. Only the original source knows the
+            // declarations of the class fields that satisfy this row.
+            recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
           case _ => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
         if x.sym === y.sym && x.ov.exists(ov => y.args.isDefinedAt(ov.index) && xs.forall(_.args.isDefinedAt(ov.index))) then

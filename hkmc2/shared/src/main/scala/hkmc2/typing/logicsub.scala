@@ -182,13 +182,41 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             error(msg"Only runtime patterns can be negated in a type." -> invalid.toLoc :: Nil, N)
         case _: Term.CompType =>
           WellFormed(ctx.prim, cctx.cache.facts).compose[Type](ty)(
-            mono(_, pol), (a, b, union) => if union then a | b else a & b,
+            mono(_, pol), (a, b, union) => if union then a | b else intersection(ty, a, b),
             (t, reason) => if invalidCombinations.add(t) then raise(ErrorReport(reason -> t.toLoc :: Nil)))
         case UnitVal() => ctx.prim.unitTy
         case Lit(x) => InfCtx.litTy(x)
         case _ => ty.completedTypeSymbol match
           case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
           case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
+
+  /** Combine the structural and nominal views of the same storage.
+    * Either reference may write to a mutable field before the other reads
+    * it. Check the two cross obligations as well as each view's own bounds. */
+  private def intersection(site: Term, left: Type, right: Type)(using ctx: InfCtx, cc: CCtx): Type =
+    def refine(base: ClassLikeType, row: ClassLikeType): Type =
+      val fields = row.refinement.map: (label, field) =>
+        val existing = base.fieldsByLabel.get(label).orElse:
+          base.declaration(label).flatMap: (member, declared) =>
+            if field.write.isDefined && member.k =/= MutVal then
+              error(msg"Field '${FieldLabel.display(label)}' is not mutable." -> site.toLoc ::
+                msg"The member is declared here." -> member.toLoc :: Nil, N)
+            declared
+        val result = existing.fold(field): other =>
+          val checking = cc.annotation(site)
+          def compatible(input: Type, output: Type): Unit =
+            ctx.constrain(SubOr(input, output, N))(using checking, tl, summon[Raise])
+          other.write.foreach(compatible(_, field.read))
+          field.write.foreach(compatible(_, other.read))
+          other.meet(field)
+        label -> result
+      base.copy(refinement = instanceFields(base.refinement, fields))
+    (left.toBasic, right.toBasic) match
+      case (base: ClassLikeType, row: ClassLikeType) if row.sym === ctx.prim.objSym &&
+          base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
+      case (row: ClassLikeType, base: ClassLikeType) if row.sym === ctx.prim.objSym &&
+          base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
+      case _ => left & right
 
   private def genPolyType(tvs: Ls[QuantVar], outer: InfVar, pol: Bool, body: => InfType)
       (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx) =
@@ -2103,7 +2131,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             ctx.prim.recovery
           case _ => error(selectionLimitation(sel), N)
         if sel.hasDynamicTarget || sel.keyAccess.nonEmpty then unsupportedSelection()
-        else if sel.cls.isEmpty && sel.resolvedTargets.forall(_.isInstanceOf[RecordFieldSymbol]) then
+        else if sel.cls.isEmpty && (sel.resolvedTargets.isEmpty ||
+            sel.resolvedTargets.exists(_.isInstanceOf[RecordFieldSymbol])) then
           // Tuple indices and structural selections have no nominal owner.
           // An uncalled function may have no receiver candidates at all.
           structural(sel.prefix, sel.id, receiver)
