@@ -4501,6 +4501,8 @@ class NewResolver:
   /** Check the written arrows of one intersection together. A union delivers separate
     * views, each of which must accept the call independently. A spread can deliver
     * several argument tuples, each with a different set of applicable arrows.
+    * An argument tuple that no arrow accepts is an error. The call then receives the
+    * results of all the arrows, so that this error is the only one reported for it.
     */
   private def applyIntersection(view: IntersectionView, marks: Marks, args: Term, res: App, checked: Bool)
       (using ResolutionContext): Unit =
@@ -4521,31 +4523,42 @@ class NewResolver:
           alternatives.foreach: overload =>
             if layout.accepts(overload.arity) then
               matched = true
-              overload.applyTo(res, callerInstances, input)
-          if !matched && !res.isErroneous then
-            val expected = alternatives.flatMap: overload =>
-              overload.target.arityDiagnostic(msg"This overload expects ${overload.arity.describe}.")
-            val problem = msg"No overload accepts ${argumentCount(layout)} ${"argument".pluralized(layout.known)}."
-            resolError(res, (problem -> N) :: expected)
+              overload.applyTo(res, callerInstances, S(input))
+          if !matched then
+            if !res.isErroneous then
+              val expected = alternatives.flatMap: overload =>
+                overload.target.arityDiagnostic(msg"This overload expects ${overload.arity.describe}.")
+              val problem = msg"No overload accepts ${argumentCount(layout)} ${"argument".pluralized(layout.known)}."
+              resolError(res, (problem -> N) :: expected)
+            // The call runs the callee despite this error, and its result can be that of any arrow.
+            // A call that received no result would leave the selections on its value without a
+            // target, which lowering reports as a second error. The call of a single arrow likewise
+            // receives its result after an arity error (see checkArgumentArity and applyDeclaredCall).
+            alternatives.foreach(_.applyTo(res, callerInstances, N))
 
   /** One arrow of a callable intersection, with the scope crossings of the callee. */
   private final class Overload(fn: CallableTypeShape, context: Marks):
     val target = Marked(fn, context)
     val arity = Arity(fn.paramLists.head)
 
-    def applyTo(res: App, callerInstances: TypeSubstitution, input: (TupleShape, Marks))(using ResolutionContext): Unit =
+    /** Connect this arrow to the call `res` in the caller's activation: its result reaches the call, and
+      * the argument tuple `input`, when there is one, reaches its parameters. The first use at a call and
+      * activation installs the result flow; later uses only deliver their `input`.
+      */
+    def applyTo(res: App, callerInstances: TypeSubstitution, input: Opt[(TupleShape, Marks)])(using ResolutionContext): Unit =
       // The tuple can carry additional bindings. Instantiate the arrow in the
       // caller's activation, then deliver the fields in the tuple's activation.
       val caller = rctx.withInstances(callerInstances)
       val key = (ShapeIdentity.key(target), res.resSym, callerInstances)
       val inputs = rctx.state.overloadInputs
+      def deliver(receive: ShapeListener[(TupleShape, Marks)]): Unit = input.foreach(tuple => receive(tuple))
       inputs.get(key)(using caller) match
-        case S(receive) => receive(input)
+        case S(receive) => deliver(receive)
         case N =>
           applyDeclaredCall(fn, context, res, checked = true)((_, receive) =>
             // Enter the listener before feeding it a potentially recursive argument.
             inputs.update(key, receive)(using caller)
-            receive(input)
+            deliver(receive)
           )(using caller)
 
   /** Connect a declared function to a call. The argument source delivers only

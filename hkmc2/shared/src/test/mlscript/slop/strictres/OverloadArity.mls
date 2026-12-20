@@ -127,3 +127,265 @@ private fun inferBoth(f: ([A] -> ((A, Int?) -> A)) & (() -> Bool), xs: [Str] | [
 //│ ╟── Value of type 'Str' does not contain member 'toFixed'
 //│ ║  l.+1: 	private fun inferBoth(f: ([A] -> ((A, Int?) -> A)) & (() -> Bool), xs: [Str] | [Int, Int]) = {
 //│ ╙──      	                                                                        ^^^
+
+
+// *** Sources of overloaded signatures ***
+
+// An optional parameter implements both arities. A stored reference keeps the overloads of the definition.
+:expect ["0.0", "ONE", "0.0"]
+private fun optional: (() -> Int) & (Int -> Str)
+fun optional(x?) = if x is null then 0 else 'one
+let stored = optional
+[optional().toFixed(1), optional(1).toUpperCase(), stored().toFixed(1)]
+//│ = ["0.0", "ONE", "0.0"]
+//│ stored = fun
+
+// Calls of a method select among the arrows of its signature.
+:expect ["0.0", "ONE"]
+class Box {
+  fun get: (() -> Int) & (Int -> Str)
+  fun get(...xs) = if xs.length == 1 then 'one else 0
+}
+private fun readBox(box: Box) = [box.get().toFixed(1), box.get(1).toUpperCase()]
+readBox(new Box())
+//│ = ["0.0", "ONE"]
+
+// A field and an abstract method declare their arrows without an implementation.
+class Holder(val call: ByArity)
+abstract class Source {
+  fun call: ByArity
+}
+private fun viaField(holder: Holder) = [holder.call().toFixed(1), holder.call(1).toUpperCase()]
+private fun viaMethod(source: Source) = [source.call().toFixed(1), source.call(1).toUpperCase()]
+
+// Each activation of a generic function selects the arrows of the calls in its body.
+:expect ["0.0", "ONE", "2.0"]
+private fun counted: ByArity
+fun counted(...xs) = if xs.length == 1 then 'one else xs.length
+private fun inGeneric[T](x: T) = [counted(), counted(1), x]
+[inGeneric(1).0.toFixed(1), inGeneric('a).1.toUpperCase(), inGeneric(2).2.toFixed(1)]
+//│ = ["0.0", "ONE", "2.0"]
+
+// An alias and the arrows written next to it form one set of overloads.
+type Leading = (() -> Int) & (Int -> Str)
+private fun nested(f: Leading & ((Int, Str) -> Int)) =
+  [f().toFixed(1), f(1).toUpperCase(), f(1, 'a).toFixed(1)]
+
+// A union inside an intersection yields one set of overloads for each of its alternatives.
+private fun distributed(f: ((Int -> Str) | (Int -> Bool)) & (() -> Int)) = f().toFixed(1)
+
+// The second argument list selects among the arrows that the first application returns.
+private fun returned(f: Int -> ((() -> Int) & (Int -> Str))) =
+  [f(1)().toFixed(1), f(1)(2).toUpperCase()]
+
+
+// *** Calls that no overload accepts ***
+
+// A spread of unknown length can only add arguments to the two written ones.
+:e
+private fun excess(f: (() -> Int) & (Int -> Str), xs: Array[Int]) = f(1, 2, ...xs)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun excess(f: (() -> Int) & (Int -> Str), xs: Array[Int]) = f(1, 2, ...xs)
+//│ ║        	                                                                    ^^^^^^^^^^^^^^
+//│ ╟── No overload accepts at least 2 arguments.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun excess(f: (() -> Int) & (Int -> Str), xs: Array[Int]) = f(1, 2, ...xs)
+//│ ║        	                       ^^^^^^^^^
+//│ ╟── This overload expects 1 argument.
+//│ ║  l.+1: 	private fun excess(f: (() -> Int) & (Int -> Str), xs: Array[Int]) = f(1, 2, ...xs)
+//│ ╙──      	                                     ^^^^^^^^^^
+
+// Each layout of the spread lacks an overload. One error reports the call.
+:e
+private fun twice(f: (() -> Int) & (Int -> Str), xs: [Int, Int] | [Int, Int, Int]) = f(...xs)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun twice(f: (() -> Int) & (Int -> Str), xs: [Int, Int] | [Int, Int, Int]) = f(...xs)
+//│ ║        	                                                                                     ^^^^^^^^
+//│ ╟── No overload accepts 2 arguments.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun twice(f: (() -> Int) & (Int -> Str), xs: [Int, Int] | [Int, Int, Int]) = f(...xs)
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── This overload expects 1 argument.
+//│ ║  l.+1: 	private fun twice(f: (() -> Int) & (Int -> Str), xs: [Int, Int] | [Int, Int, Int]) = f(...xs)
+//│ ╙──      	                                    ^^^^^^^^^^
+
+// The call has the results of all its overloads, as the call of a single arrow has its result
+// after an arity error. The selection finds its member in each of them, and adds no second error.
+:e
+private fun recovered(f: (() -> Int) & ((Int, Str) -> Int)) = f(1).toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun recovered(f: (() -> Int) & ((Int, Str) -> Int)) = f(1).toFixed(1)
+//│ ║        	                                                              ^^^^
+//│ ╟── No overload accepts 1 argument.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun recovered(f: (() -> Int) & ((Int, Str) -> Int)) = f(1).toFixed(1)
+//│ ║        	                          ^^^^^^^^^
+//│ ╟── This overload expects 2 arguments.
+//│ ║  l.+1: 	private fun recovered(f: (() -> Int) & ((Int, Str) -> Int)) = f(1).toFixed(1)
+//│ ╙──      	                                        ^^^^^^^^^^^^^^^^^
+
+// Eager resolution checks the selection against each of these results.
+:e
+private fun recoveredResults(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun recoveredResults(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ║        	                                                                     ^^^^
+//│ ╟── No overload accepts 1 argument.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun recoveredResults(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ║        	                                 ^^^^^^^^^
+//│ ╟── This overload expects 2 arguments.
+//│ ║  l.+1: 	private fun recoveredResults(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ╙──      	                                               ^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun recoveredResults(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ║        	                                                                     ^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.+1: 	private fun recoveredResults(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ╙──      	                                                             ^^^
+
+
+// *** Layouts from several call sites ***
+
+// The result of an arrow does not depend on where its arguments come from. Both call sites of
+// `forward` see the results of the two arrows that their layouts select.
+:e
+private fun layered: ByArity
+fun layered(...xs) = if xs.length == 1 then 'one else xs.length
+private fun forward(xs) = layered(...xs)
+[forward([]).toFixed(1), forward([1]).toUpperCase()]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	[forward([]).toFixed(1), forward([1]).toUpperCase()]
+//│ ║        	 ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.XX: 	type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+//│ ╙──      	                                     ^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	[forward([]).toFixed(1), forward([1]).toUpperCase()]
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'toUpperCase'
+//│ ║  l.XX: 	type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+//│ ╙──      	                      ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// An arrow accepts the layout of one call site. The layout of the other call site is an error.
+:e
+private fun partial: (() -> Int) & (Int -> Str)
+fun partial(...xs) = if xs.length == 1 then 'one else 0
+private fun forwardPartial(xs) = partial(...xs)
+[forwardPartial([]), forwardPartial([1, 2])]
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+3: 	private fun forwardPartial(xs) = partial(...xs)
+//│ ║        	                                 ^^^^^^^^^^^^^^
+//│ ╟── No overload accepts 2 arguments.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun partial: (() -> Int) & (Int -> Str)
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── This overload expects 1 argument.
+//│ ║  l.+1: 	private fun partial: (() -> Int) & (Int -> Str)
+//│ ╙──      	                                    ^^^^^^^^^^
+//│ = [0, 0]
+
+
+// *** Limitations ***
+
+// An overloaded function is a valid argument for a parameter of its own type. A constraint compares
+// each arrow of the argument with each arrow of the parameter type, and reports the pairs of
+// different arities.
+:e // TODO: allow?
+private fun twoWay: (() -> Int) & (Int -> Str)
+fun twoWay(...xs) = if xs.length == 1 then 'one else 0
+private fun relay(f: (() -> Int) & (Int -> Str)) = [f().toFixed(1), f(1).toUpperCase()]
+relay(twoWay)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+4: 	relay(twoWay)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private fun twoWay: (() -> Int) & (Int -> Str)
+//│ ║        	                                   ^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+3: 	private fun relay(f: (() -> Int) & (Int -> Str)) = [f().toFixed(1), f(1).toUpperCase()]
+//│ ╙──      	                      ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+4: 	relay(twoWay)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private fun twoWay: (() -> Int) & (Int -> Str)
+//│ ║        	                     ^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+3: 	private fun relay(f: (() -> Int) & (Int -> Str)) = [f().toFixed(1), f(1).toUpperCase()]
+//│ ╙──      	                                    ^^^^^^^^^^
+//│ = ["0.0", "ONE"]
+
+// It is also a valid argument for a parameter that has the type of one of its arrows. The constraint
+// reports the other arrow, whose result reaches the type argument `B` as well.
+:e // TODO: allow?
+private fun either: (() -> Int) & (Int -> Str)
+fun either(...xs) = if xs.length == 1 then 'one else 0
+private fun adapt[A, B](g: A -> B): A -> B = g
+adapt(either)(1).toUpperCase()
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+4: 	adapt(either)(1).toUpperCase()
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private fun either: (() -> Int) & (Int -> Str)
+//│ ║        	                     ^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+3: 	private fun adapt[A, B](g: A -> B): A -> B = g
+//│ ╙──      	                           ^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	adapt(either)(1).toUpperCase()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Int' does not contain member 'toUpperCase'
+//│ ║  l.+1: 	private fun either: (() -> Int) & (Int -> Str)
+//│ ╙──      	                           ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A function type intersected with a record type describes a function that has fields. A call applies
+// the components of the intersection other than its arrows separately, and reports the record type.
+:e // TODO: allow?
+private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
+//│ ║        	                                                           ^^^^
+//│ ╟── Record type cannot be called like a function.
+//│ ║  l.+1: 	private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
+//│ ╙──      	                                           ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
+//│ ║        	                                                           ^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'toUpperCase' of a value with unknown shape.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+1: 	private fun withFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
+//│ ╙──      	                                                           ^^^^
+
+
+// *** Lenient resolution ***
+
+#lang(strictResolution: false, eagerResolution: false)
+
+// Lenient resolution accepts a selection that the result of one of the selected arrows supplies.
+:expect ["0.0", "ONE"]
+private fun lenient: ByArity
+fun lenient(...xs) = if xs.length == 1 then 'one else xs.length
+private fun forwardLenient(xs) = lenient(...xs)
+[forwardLenient([]).toFixed(1), forwardLenient([1]).toUpperCase()]
+//│ = ["0.0", "ONE"]
+
+// A call that no overload accepts is an error in this mode too. The results of the overloads
+// supply the target of the selection, which adds no second error.
+:e
+private fun lenientMismatch(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun lenientMismatch(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ║        	                                                                    ^^^^
+//│ ╟── No overload accepts 1 argument.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.+1: 	private fun lenientMismatch(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ║        	                                ^^^^^^^^^
+//│ ╟── This overload expects 2 arguments.
+//│ ║  l.+1: 	private fun lenientMismatch(f: (() -> Int) & ((Int, Str) -> Str)) = f(1).toFixed(1)
+//│ ╙──      	                                              ^^^^^^^^^^^^^^^^^
+
+// A call does not report the record type next to an arrow in this mode.
+private fun lenientFields(f: (Int -> Str) & { name: Str }) = [f(1).toUpperCase(), f.name.toUpperCase()]
