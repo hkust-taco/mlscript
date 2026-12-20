@@ -19,6 +19,28 @@ class GuardedSolvingTest extends AnyFunSuite:
   private given Elaborator.Ctx = compiler.getPrelude(compiler.paths.preludeFile).ctx
   private given Config = compiler.rootConfig
 
+  test("repeated products interpret one body per distinct alias application"):
+    // A source test observes the final type but cannot distinguish sharing
+    // from repeatedly interpreting identical children during a traversal.
+    import semantics.{BlockMemberSymbol, FldFlags, TypeAliasSymbol, TypeDef, TyParam, VarSymbol}
+    given Elaborator.State = new Elaborator.State
+    given InfCtx = InfCtx.init
+    val parameter = new VarSymbol(Tree.Ident("T"), mut = false)
+    val symbol = new TypeAliasSymbol(Tree.Ident("Dup"))
+    val definition = TypeDef(N, symbol, new BlockMemberSymbol("Dup", Nil),
+      TyParam(FldFlags.empty, N, parameter)(N) :: Nil, S(Term.Rcd(false, Nil)), N, Nil)(N, N)
+    var visits = 0
+    val template = new AliasTemplate(new AliasScope, definition, Set.single(parameter), env =>
+      visits += 1
+      val child = env(parameter).posPart
+      InfCtx.refinedObj((Tree.Ident("left") -> child) :: (Tree.Ident("right") -> child) :: Nil))
+    def nested(depth: Int): Type = (0 until depth).foldLeft[Type](Bot): (ty, _) =>
+      template.bind(ty :: Nil)(_ => fail("unexpected capture"))
+    val roots = Iterator(nested(128), nested(128), nested(64))
+    assert(CallDomain.of(roots).contains(Bot))
+    assert(CallDomain.of(Iterator.single(nested(128))).contains(Bot))
+    assert(visits == 128)
+
   test("a bounded snapshot retains the obligations beyond the sixteenth round"):
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init

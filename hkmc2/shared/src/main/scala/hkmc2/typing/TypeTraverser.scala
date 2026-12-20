@@ -18,6 +18,12 @@ class TypeTraverser:
     apply(!pol)(ty)
 
   def apply(pol: Bool)(ty: Type): Unit = ty.toBasic match
+    case AliasName(name) =>
+      name.bindings.foreach: (_, arg) =>
+        if arg.negPart eq arg.posPart then invariant(pol, arg.posPart)
+        else
+          apply(!pol)(arg.negPart)
+          apply(pol)(arg.posPart)
     case Union(x, y) => 
       apply(pol)(x)
       apply(pol)(y)
@@ -69,6 +75,8 @@ class BoundTraverser(using ctx: InfCtx) extends TypeTraverser:
       st.upperBounds.iterator.foreach(visitBound)
 
   final override def apply(pol: Bool)(t: Type): Unit = t.toBasic match
+    case AliasName(name) =>
+      if visited.add(name) then super.apply(pol)(t)
     case v: InfVar =>
       if visited.add(v.sym) then visitVariable(v)
     case _ => super.apply(pol)(t)
@@ -80,6 +88,7 @@ class TypeMap:
   def applyArg(pol: Bool)(t: TypeArg): TypeArg =
     Wildcard(apply(!pol)(t.negPart), apply(pol)(t.posPart))
   def apply(pol: Bool)(t: Type): Type = t.toBasic match
+    case AliasName(name) => name.mapped(this, pol)
     case Bot | Top | _: InfVar => t
     case Union(x, y) => Union(apply(pol)(x), apply(pol)(y))
     case Inter(x, y) => Inter(apply(pol)(x), apply(pol)(y))
@@ -105,6 +114,7 @@ private[logicsub] abstract class VariableMap(polarized: Bool) extends TypeMap:
     val prior = memo.get(t)
     if prior != null then prior else
       val result = t.toBasic match
+        case AliasName(name) => name.mapped(this, pol)
         case v: InfVar => variable(v, pol)
         case Top if t.isInstanceOf[MissingType] => t // A missing annotation carries its source on the original node.
         case other => super.apply(pol)(other)

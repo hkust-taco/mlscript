@@ -111,6 +111,7 @@ private[logicsub] object TypeSimplifier:
         Wildcard(t, t)
       case w: Wildcard => super.applyArg(pol)(w)
     override def apply(pol: Bool)(t: Type): Type = t.toBasic match
+      case AliasName(name) => name.mapped(this, pol)
       case v: InfVar => sub.getOrElse(v, v)
       case Union(l, r) => union(apply(pol)(l), apply(pol)(r))
       case i: Inter => intersectBounds(Iterator.single(i))(apply(pol))
@@ -146,6 +147,7 @@ private[logicsub] object TypeSimplifier:
       override def apply(c: SubOr): Unit = if clauses.add(c) then super.apply(c)
       override protected def invariant(pol: Bool, t: Type): Unit = apply(pol)(t)
       override def apply(pol: Bool)(t: Type): Unit = if seen.add(t) then t.toBasic match
+        case AliasName(_) => super.apply(pol)(t)
         case v: InfVar => vs += v
         case _ => super.apply(pol)(t)
     f(Scan)

@@ -103,6 +103,29 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   // combination once, while returning recovery on every interpretation.
   private lazy val invalidCombinations = HashSet.empty[Term]
 
+  /** Close a transparent application over the free binders of its resolved
+    * declaration. A syntactically present but unused formal can grow on a
+    * recursive edge. Dropping it from the key is necessary for termination. */
+  private def applyAlias(alias: semantics.TypeDef, args: Ls[TypeArg], positive: Bool)
+      (using bindings: TypeBindings, ctx: InfCtx, cc: CCtx): Type =
+    val rhs = alias.rhs.get
+    rhs.typeInterpretation.flatMap(_.aliasDependencies) match
+      case N => ctx.prim.recovery
+      case S(used) =>
+        val scope = ctx.constraintScope.aliases
+        val template = scope.templates.getOrElseUpdate(alias.sym, {
+          new AliasTemplate(scope, alias, used, env =>
+            val local = new TypeBindings(env.toMap[LocalSymbol, TypeArg])
+            monoOrErr(typeAndSubstType(rhs, true)(using local, ctx, cc.annotation(rhs)), rhs))
+        })
+        template.bind(args): sym =>
+          bindings.arguments.get(sym) match
+            case S(w: Wildcard) if !positive => Wildcard(w.out, w.in)
+            case S(value) => value
+            case N => ctx.get(sym) match
+              case S(WhenInhabited(_, value: Type)) => value
+              case _ => untyped("type variable", sym, rhs)
+
   private def typeAndSubstType(ty: Term, pol: Bool)
       (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx)
     : InfType =
@@ -131,7 +154,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               else if tpeSym === ctx.prim.builtins.Nothing then Bot
               else
                 val defn = tpeSym.defn.get
-                if targs.length != defn.tparams.length then return typeArgumentError(ty, defn, targs.length)
+                val transparent = defn match
+                  case alias: semantics.TypeDef if alias.rhs.isDefined => S(alias)
+                  case _ => N
+                if targs.length > defn.tparams.length || targs.length < defn.tparams.length && transparent.isEmpty
+                then return typeArgumentError(ty, defn, targs.length)
+                // Missing trailing alias arguments receive unrestricted bounds.
                 val ts = defn.tparams.lazyZip(targs).map: (tp, t) =>
                   t match
                   case Term.WildcardTy(in, out) => Wildcard(
@@ -142,16 +170,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                     // A projected Cell[T] must accept only the receiver's
                     // input bound, even though it can return its output bound.
                     lazy val out = mono(t, pol)
-                    TypeArg.forParameter(tp.vce, if bindings.polarized then mono(t, !pol) else out, out)
-                val fs = ts.map(_ => false) // TODO
-                ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, fs, N)
+                    TypeArg.forParameter(if transparent.nonEmpty then N else tp.vce,
+                      if bindings.polarized then mono(t, !pol) else out, out)
+                transparent match
+                  case S(alias) => applyAlias(alias, ts, pol)
+                  case N => ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, ts.map(_ => false), N)
             case N => error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N)
         case Term.Rcd(_, stats) =>
           val fields = stats.collect:
             case f: RcdField if f.key.isDefined =>
               val field = FieldType.declared(f, pol)(mono)
-              field.write.foreach: in =>
-                ctx.constrain(SubOr(in, field.read, N))(using cctx.annotation(f.rhs), tl, summon[Raise])
+              field.write.foreach(in => checkStorage(f.rhs, in, field.read))
               FieldLabel.from(f.key.get) -> field
           if fields.lengthCompare(stats) =/= 0 then ctx.prim.recovery
           else InfCtx.refinedObj(fields.reverse.distinctBy(_._1).reverse)
@@ -175,7 +204,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           outer.foreach(sym => nestCtx += sym -> outVar)
           given InfCtx = nestCtx
           genPolyType(tvs, outVar, pol, typeAndSubstType(body, pol))
-        case Neg(t) => ctx.prim.negatedPattern(t) match
+        case Neg(t) => ctx.prim.negatedPattern(t)(mono(_, !pol)) match
           case Right(pattern) => pattern
           case Left(Term.Error()) => ctx.prim.recovery
           case Left(invalid) =>
@@ -190,6 +219,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
           case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
 
+  private def checkStorage(site: Term, input: Type, output: Type)(using ctx: InfCtx, cc: CCtx): Unit =
+    if input != output && input != Bot && output != Top then ctx.constraintScope.aliases.check:
+      ctx.constrain(SubOr(input, output, N))(using cc.annotation(site), tl, summon[Raise])
+
   /** Combine the structural and nominal views of the same storage.
     * Either reference may write to a mutable field before the other reads
     * it. Check the two cross obligations as well as each view's own bounds. */
@@ -203,15 +236,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 msg"The member is declared here." -> member.toLoc :: Nil, N)
             declared
         val result = existing.fold(field): other =>
-          val checking = cc.annotation(site)
-          def compatible(input: Type, output: Type): Unit =
-            ctx.constrain(SubOr(input, output, N))(using checking, tl, summon[Raise])
-          other.write.foreach(compatible(_, field.read))
-          field.write.foreach(compatible(_, other.read))
+          other.write.foreach(checkStorage(site, _, field.read))
+          field.write.foreach(checkStorage(site, _, other.read))
           other.meet(field)
         label -> result
       base.copy(refinement = instanceFields(base.refinement, fields))
-    (left.toBasic, right.toBasic) match
+    (AliasName.head(left).toBasic, AliasName.head(right).toBasic) match
       case (base: ClassLikeType, row: ClassLikeType) if row.sym === ctx.prim.objSym &&
           base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
       case (row: ClassLikeType, base: ClassLikeType) if row.sym === ctx.prim.objSym &&
@@ -1259,6 +1289,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         Checked(pt, inner.actual)
 
   private def arrow(t: InfType)(using ctx: InfCtx): Opt[PolyFunType] = t match
+    case v @ InfVar(sym = _: AliasName) => arrow(AliasName.head(v))
     case f: PolyFunType => S(f)
     case ClassLikeType(sym = f, refinement = Nil, ov = S(overload),
         args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, result) :: Wildcard(Bot, effect) :: Nil)
@@ -1614,6 +1645,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           // matches, denotes an opaque nominal type. The declaration itself
           // needs no checking.
           case semantics.TypeDef(rhs = N) => ()
+          case alias: semantics.TypeDef =>
+            val local = ctx.nextLevel
+            local.givenIn:
+              val params = rigidParameters(alias.tparams.map(_.sym))
+              // Check the full body even if no term uses this declaration.
+              AliasName.head(applyAlias(alias, params, true)(using new TypeBindings(Map.empty), local, cc))
+              ()
           case stat => unsupportedStatement(stat)
       if pending.nonEmpty || classes.nonEmpty then
         val completed = constructors.result()
@@ -1651,7 +1689,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           error(msg"A structural record requires a statically known field name." -> field.field.toLoc :: Nil, N)
     def spread(term: Term): Unit =
       val value = evaluate(term)
-      tryMkMono(value.value, term, Top).toBasic match
+      AliasName.head(tryMkMono(value.value, term, Top)).toBasic match
         case row: ClassLikeType if row.sym === ctx.prim.objSym =>
           // Width subtyping can hide properties that overwrite an earlier
           // initializer. Only a literal without spreads has a closed key set.

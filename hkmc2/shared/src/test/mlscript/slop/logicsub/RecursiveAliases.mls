@@ -1,0 +1,138 @@
+:.
+
+type Chain[A] = { value: A, next: Chain[A] }
+fun second[A](c: Chain[A]) = c.next.value
+fun tail[A](c: Chain[A]) = c.next as Chain[A]
+//│ Signature of second: [A] -> (Chain[A]) -> A
+//│ Signature of tail: [A] -> (Chain[A]) -> Chain[A]
+
+:e
+fun wrong(c: Chain[Int]) = c.next.value as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	fun wrong(c: Chain[Int]) = c.next.value as Str
+//│ ║        	                           ^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {value: Int, next: Chain[Int]}  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp1  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of wrong: (Chain[Int]) -> Str
+
+type Items[A] = null | { head: A, tail: Items[A] }
+fun one[A](x: A) = ({ head: x, tail: null } as Items[A])
+one(1) as Items[Int]
+//│ Signature of one: [A] -> (A) -> Items[A]
+//│ Type: Items[Int]
+
+:e
+one('bad) as Items[Int]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Items[Int]
+//│ ║  l.+1: 	one('bad) as Items[Int]
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  null | Object & {head: 'A, tail: Items['A]}  <:  null | Object & {head: Int, tail: Items[Int]}
+//│ ╟── because: cannot constrain  'A  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  null | Object & {head: 'A, tail: Items['A]}  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Items[Int]
+
+type Null
+
+:e
+type Invalid[A] = Null | { head: A, tail: Invalid[A] }
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	type Invalid[A] = Null | { head: A, tail: Invalid[A] }
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+class Cons
+type Tagged[A] = null | Cons { head: A, tail: Tagged[A] }
+
+type Left[A] = { value: A, next: Right[A] }
+type Right[A] = { value: A, next: Left[A] }
+fun mutual[A](c: Left[A]) = c.next.next.value
+//│ Signature of mutual: [A] -> (Left[A]) -> A
+
+type Cycle[A, B] = { value: A, next: Cycle[B, A] }
+fun alternate(c: Cycle[Int, Str]) = [c.next.value, c.next.next.value]
+//│ Signature of alternate: (Cycle[Int, Str]) -> [Str, Int]
+
+type Constant[A] = { value: Int, next: Constant[Array[A]] }
+fun constant(c: Constant[Str]) = c.next.next.value
+//│ Signature of constant: (Constant[?]) -> Int
+
+type Forward[X] = X
+type Saturating[A] = { value: A, next: Saturating[Forward[A | Int]] }
+fun step(c: Saturating[Str]) = c.next.next.value
+//│ Signature of step: (Saturating[Str]) -> Str | Int
+
+type Reset[A] = { head: A, next: Reset[Array[Int]] }
+fun reset(r: Reset[Bool]) = r.next.next.head
+//│ Signature of reset: (Reset[Bool]) -> Array[Int]
+
+type Other[A] = { next: Other[A], value: A }
+fun structural(c: Chain[1]) = c as Other[Int]
+//│ Signature of structural: (Chain[1]) -> Other[Int]
+
+:e
+fun mismatch(c: Chain[Int]) = c as Other[Str]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Other[Str]
+//│ ║  l.+1: 	fun mismatch(c: Chain[Int]) = c as Other[Str]
+//│ ║        	                              ^
+//│ ╟── because: cannot constrain  Object & {value: Int, next: Chain[Int]}  <:  Object & {next: Other[Str], value: Str}
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of mismatch: (Chain[Int]) -> Other[Str]
+
+:e
+type Naked = Naked
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	type Naked = Naked
+//│ ║        	             ^^^^^
+//│ ╟── Unguarded recursive type alias 'Naked'.
+//│ ║  l.+1: 	type Naked = Naked
+//│ ║        	             ^^^^^
+//│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
+//│ ║  l.+1: 	type Naked = Naked
+//│ ╙──      	     ^^^^^
+
+:e
+type Growing[A] = { next: Growing[Array[A]], value: A }
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	type Growing[A] = { next: Growing[Array[A]], value: A }
+//│ ║        	                          ^^^^^^^^^^^^^^^^^
+//│ ╟── Recursive type 'Growing' is not supported by the current regularity check.
+//│ ║  l.+1: 	type Growing[A] = { next: Growing[Array[A]], value: A }
+//│ ║        	                          ^^^^^^^^^^^^^^^^^
+//│ ╟── Type parameter 'A' occurs under a type constructor on a recursive dependency cycle.
+//│ ║  l.+1: 	type Growing[A] = { next: Growing[Array[A]], value: A }
+//│ ╙──      	             ^
+
+type Node[T] = { rest: T }
+type Guarded = Node[Guarded]
+fun next(node: Guarded) = node.rest as Guarded
+//│ Signature of next: (Guarded) -> Guarded
+
+type Forwarding[T] = T
+type Stream[A] = { value: A, next: Stream[Forwarding[Forwarding[A]]] }
+fun fifth(c: Stream[Int]) = c.next.next.next.next.value
+//│ Signature of fifth: (Stream[Int]) -> Int
+
+type Link = { mut next: in Link out (Link | null) }
+fun splice(x: Link, y: Link) = set x.next = y
+//│ Signature of splice: (Link, Link) -> ()
+
+:e
+fun breakLink(x: Link) = set x.next = null
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun breakLink(x: Link) = set x.next = null
+//│ ║        	                             ^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Object & {mut next: in Link out Link | null}  <:  Object & {mut next: in null out ⊤}
+//│ ╟── because: cannot constrain  Object & {mut next: in Link out Link | null} | null  <:  ⊥
+//│ ╙── because: cannot constrain  null  <:  Object & {mut next: in Link out Link | null}
+//│ Signature of breakLink: (Link) -> ()
+
+:e
+type Broken = { mut next: in Int out Broken }
+//│ ╔══[COMPILATION ERROR] Type error in wildcard type
+//│ ║  l.+1: 	type Broken = { mut next: in Int out Broken }
+//│ ║        	                          ^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  Object & {mut next: in Int out Broken}

@@ -36,6 +36,8 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
     case _ => false
 
   private def summary(t: Type): Summary = t.toBasic match
+    // A back edge is a rigid local name while validating its own body.
+    case AliasName(name) if !name.opening => summary(name.body)
     case _: InfVar => Vector(Variable)
     // A type declaration without a definition has no runtime tag. It
     // admits the same companions as an abstract type parameter.

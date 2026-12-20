@@ -216,6 +216,16 @@ class NewResolver:
         registerSignature(rhs)
       case _ => ()
 
+  /** Retain the root of an alias body even if no expression observes its
+    * interface. Later consumers need the completed dependency projection and
+    * regularity result for this root, including for a forward declaration. */
+  def registerAlias(body: Term)(using ResolutionContext): Unit =
+    val resolution = typeResolution(body)
+    body.typeInterpretation = S(resolution)
+    withTypeDependencies(resolution): _ =>
+      regularType(resolution)
+      ()
+
   // Guard and dependency analysis inspect the declaration behind a capture;
   // its value-scope marks do not change whether it supplies a type constructor.
   private def typeApplicationTarget(base: TypeResolution)(using ResolutionContext): Opt[TypeShape] =

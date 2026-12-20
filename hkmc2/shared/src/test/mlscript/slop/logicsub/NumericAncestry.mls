@@ -95,8 +95,8 @@ fun unknown(x: Iterator[Int]) = x as ~Ancestor
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type ¬Ancestor
 //│ ║  l.+1: 	fun unknown(x: Iterator[Int]) = x as ~Ancestor
 //│ ║        	                                ^
-//│ ╙── because: cannot constrain  Iterator[out Int]  <:  ¬Ancestor
-//│ Signature of unknown: (Iterator[out Int]) -> ¬Ancestor
+//│ ╙── because: cannot constrain  Object & {next: () -> Object & {value: Int, done: Bool}}  <:  ¬Ancestor
+//│ Signature of unknown: (Iterator[Int]) -> ¬Ancestor
 
 :w
 fun matchAncestor: Descendant -> true
@@ -117,8 +117,8 @@ fun possibleOverlap(x: Iterator[Int] & Ancestor) = x as Nothing
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
 //│ ║  l.+1: 	fun possibleOverlap(x: Iterator[Int] & Ancestor) = x as Nothing
 //│ ║        	                                                   ^
-//│ ╙── because: cannot constrain  Ancestor & Iterator[out Int]  <:  ⊥
-//│ Signature of possibleOverlap: (Iterator[out Int] & Ancestor) -> ⊥
+//│ ╙── because: cannot constrain  Ancestor & {next: () -> Object & {value: Int, done: Bool}}  <:  ⊥
+//│ Signature of possibleOverlap: (Ancestor & {next: () -> Object & {value: Int, done: Bool}}) -> ⊥
 
 class WithCallback[T]() extends Pair[T -> Int, Str]()
 fun callback(x: WithCallback[Str]) = x as Pair[Str -> Int, Str]

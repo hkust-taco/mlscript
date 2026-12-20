@@ -280,6 +280,7 @@ sealed abstract class Type extends InfType with TypeArg:
             if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
             if fields.nonEmpty then
               out ++= fields.iterator.map((l, ty) => ty.render(l, _.show)).mkString(" & {", ", ", "}")
+        case AliasName(name) => out ++= name.display(_.show)
         case v: InfVar =>
           if !v.isSkolem then out += '\''
           out ++= scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.sym.hint))
@@ -313,11 +314,15 @@ sealed abstract class Type extends InfType with TypeArg:
     case Inter(a, b) => a.hasSpineVariable || b.hasSpineVariable
     case Neg(t) => t.hasSpineVariable
     case _ => false
-  lazy val discriminator = Discriminator(true)(this).simp
+  lazy val discriminator = new Discriminator().apply(true)(this).simp
   /** A runtime test must stay variable-free when its enclosing scheme opens.
     * A partial pattern may also mention a locally rigid type parameter. */
   def closedPattern: Bool = lvl === 0 && partialpattern
-  lazy val partialpattern: Bool = simp match
+  // A recursive field can reach this same type while deciding whether it
+  // is a finite pattern. AliasScope records that visit before descending.
+  // A lazy value here would wait on its own unfinished initialization.
+  def partialpattern: Bool = simp match
+    case AliasName(name) => name.template.scope.pattern(name)
     case v: InfVar => v.isSkolem
     case Top | Bot => true
     case ClassLikeType(s, args, refine,congr,_) =>
@@ -557,8 +562,18 @@ case class ClassLikeType(
       if bare(this) && cs.exists(_.sym.isStrictSubtagOf(sym)) then S(cs)
       else S(this :: cs.filterNot(c => bare(c) && sym.isStrictSubtagOf(c.sym)))
 
-object Discriminator extends TypeMap:
+private final class Discriminator extends TypeMap:
+  // A runtime test can inspect the first occurrence of a recursive shape.
+  // A back edge contributes no further finite test. Sharing the completed
+  // patterns also avoids visiting both halves of a repeated product twice.
+  private val patterns = scala.collection.mutable.HashMap.empty[AliasName, Type]
   override def apply(pol: Bool)(t: Type) = t.simp match
+    case AliasName(name) if !name.opening => patterns.getOrElse(name, {
+      patterns(name) = Top
+      val pattern = apply(pol)(name.body)
+      patterns(name) = pattern
+      pattern
+    })
     case _: InfVar => Top
     case c @ ClassLikeType(sym = _: LiteralTag) => c
     case c @ ClassLikeType(s, args, refine,congr,ov) =>

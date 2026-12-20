@@ -56,6 +56,7 @@ object SubOr:
   * storage entries by the complete, structurally equal fallback D.
   * See `doc/logic-subtyping-constraint-graph.md` for the propagation rules. */
 final class ConstraintScope:
+  private[logicsub] lazy val aliases = new AliasScope
   /** Obligations involving deeper variables that cannot live on their outer
     * endpoint. Generalization collects the live entries from this level. */
   val extruded = new StoredBounds
@@ -224,9 +225,11 @@ class InfCtx(
 ) extends KCtx:
   def skolemBounds(v: InfVar, positive: Bool): Iterator[Type] =
     require(v.isSkolem)
-    varSt.get(v.sym).iterator.flatMap: st =>
-      if positive then st.upperBounds.iterator.collect { case SubOr(_, upper, None) => upper }
-      else st.lowerBounds.iterator
+    v.sym match
+      case alias: AliasName => Iterator.single(alias.body)
+      case _ => varSt.get(v.sym).iterator.flatMap: st =>
+        if positive then st.upperBounds.iterator.collect { case SubOr(_, upper, None) => upper }
+        else st.lowerBounds.iterator
 
   // A lexical scope shares its caller's evaluation order. Only a delayed
   // computation or a branch needs to delimit the accumulated effects.
@@ -306,6 +309,18 @@ class InfCtx(
 
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   private[logicsub] lazy val inheritance = new InheritanceCheck(this)
+  // An ancestry query has no lexical inference scope. Its only free
+  // binders are the slots of the receiver. Header validation must stay
+  // separate because it can inspect a parent before its checks finish.
+  private lazy val parentAliases = new AliasScope
+  private lazy val headerAliases = new AliasScope
+  private[logicsub] def parentAlias(alias: semantics.TypeDef, checkingHeader: Bool): Opt[AliasTemplate] =
+    val rhs = alias.rhs.get
+    rhs.typeInterpretation.flatMap(_.aliasDependencies).map: used =>
+      val scope = if checkingHeader then headerAliases else parentAliases
+      scope.templates.getOrElseUpdate(alias.sym,
+        new AliasTemplate(scope, alias, used, env =>
+          new ParentArguments(this, env, checkingHeader).property(rhs, writable = false).read))
   private val tags = HashMap.empty[TypeSymbol, NominalTag]
   // An anonymous class has no enclosing declaration at which to publish
   // its members. Its tag and closed member schemes follow the instance
@@ -334,7 +349,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
     * be tested at runtime. Check the syntax before substitution or simplification
     * can hide a parameter, e.g. in `~(Any | A)`. The solver's partial patterns
     * also admit rigid variables, which can become flexible at instantiation. */
-  private[logicsub] def negatedPattern(term: Term): Either[Term, Type] =
+  private[logicsub] def negatedPattern(term: Term)(interpretAlias: Term => Type): Either[Term, Type] =
     // Symbol lookup looks through type applications. Only the outermost
     // application can supply arguments, and every one must be unrestricted.
     def reference(t: Term): Opt[TypeSymbol] = t.withoutCaptures match
@@ -380,6 +395,9 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
             case S(sym) if sym === builtins.Nothing && args.isEmpty => atom(Bot)
             case S(sym: BaseTypeSymbol) if sym.defn.exists(_.tparams.length === args.length) && args.forall(unrestricted) =>
               atom(classPattern(sym))
+            case S(alias: TypeAliasSymbol) if alias.defn.exists(_.rhs.nonEmpty) =>
+              val ty = interpretAlias(other)
+              if ty.closedPattern then atom(ty) else Left(other)
             case _ => Left(other)
     loop(term, true)
 

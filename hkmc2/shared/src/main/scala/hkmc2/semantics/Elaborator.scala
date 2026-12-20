@@ -3552,6 +3552,7 @@ extends Importer:
               given Ctx = newCtx
               semantics.TypeDef(owner, alsSym, sym, tps, rhs.map(term(_, Tpe)), N, annotations)(statementLoc, headerLoc)
             alsSym.defn = S(d)
+            if newResolution then d.rhs.foreach(registerAlias)
             d
         case Pat =>
           val patSym = td.symbol.asInstanceOf[PatternSymbol] // TODO improve `asInstanceOf`

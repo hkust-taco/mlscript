@@ -167,6 +167,44 @@ defines activity and export, `SolverExec.lean` defines `step?`, and
 proofs concern the formal system and its Lean implementation. The
 correspondences below describe the Scala prototype.
 
+## Transparent and recursive aliases
+
+The resolver supplies the regularity result and the free binders of each
+alias body. The checker uses the resolved body as a template. An application
+binds its parameters and lexical captures to pairs of input and output types.
+Omitted arguments have bounds `Nothing` and `Any`. A type declaration without
+a body remains opaque.
+
+Each inference scope interns applications by declaration and projected
+environment. A variable in a key denotes its binder, so adding solver bounds
+does not invalidate a key. Two details of the resolver's regularity check also
+matter here.
+
+* A formal that the body never reads contributes nothing to the key. For
+  `type Loop[A] = { next: Loop[Array[A]] }` this removes the growing argument.
+* Forwarding aliases and Boolean arguments reduce to the same keys as their
+  expansions. The resolver's `TypeFormula` implements absorption and
+  idempotence, so `A | Int` and `(A | Int) | Int` share a key. The size of
+  the normalized formula can itself be exponential in the number of atoms.
+
+Interning allocates a rigid name before interpreting the body. For example,
+`type Chain[A] = { value: A, next: Chain[A] }` gives one equation for
+`Chain[Int]`. Its right side points back to that name. Every equation provides
+both a lower and an upper bound. Normalization replaces a name at the head
+of a comparison with its exact body in either polarity, stopping at the next
+constructor. Guardedness bounds this step. Regularity bounds the number of
+names reached by further comparisons from fixed inputs. The ordinary solver
+cache handles repeated comparisons, including their pending alternatives.
+
+An exported signature can contain a named application. Generalization,
+instantiation and extrusion visit the argument environment, with opposite
+polarities for the two endpoints. Renaming interns the new application and
+leaves the original equation intact. This also preserves sharing for finite
+aliases. For `type Dup[A] = { left: A, right: A }`, a chain of depth *n*
+contains *n* applications. Each pair of fields shares its child. A graph
+test in `GuardedSolvingTest` counts body interpretations across multiple
+traversals of shared inputs.
+
 ## Variables, edges, and propagation
 
 | Scala representation | Meaning |
