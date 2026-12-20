@@ -55,8 +55,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       * A single-label matcher also serves direct calls, so delay its
       * speculative call here, leaving its direct return value intact.
       */
-    def matchField(matcher: LocalVarSymbol, input: LocalVarSymbol): Term =
-      val call = app(matcher.safeRef, tup(fld(input.safeRef)), "result")
+    def matchField(matcher: Matcher, input: LocalVarSymbol): Term =
+      val call = app(matcher.ref, tup(fld(input.safeRef)), "result")
       if labels.sizeCompare(1) === 0 && orderedLabels(labels.head) then delayed(call) else call
   
   // Eager Boolean labels can share one integer. Use the label itself as
@@ -135,43 +135,43 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   private val bindingLabels = collection.mutable.BitSet.empty
   private val orderedLabels = collection.mutable.BitSet.empty
   
-  private val multiMatchers: MutMap[(ResultMode, Set[Label]), LocalVarSymbol] = MutMap.empty
+  private val multiMatchers: MutMap[(ResultMode, Set[Label]), Matcher] = MutMap.empty
   
   
   // A Boolean matcher can call a value-producing matcher to supply a
   // guard's bindings. Each request carries its own calling convention.
   // Labels are unordered for sharing, but emission follows the order of
   // the first request, including its fields and transformations.
-  private val buildQueue: Queue[(LocalVarSymbol, Ls[Pat], ResultMode)] = Queue.empty
+  private val buildQueue: Queue[(Matcher, Ls[Pat], ResultMode)] = Queue.empty
   
   /** Build a matcher for one entry pattern, returning only newly generated
     * functions. Callers compiling several entry points with this compiler
     * must collect all returned implementations.
     */
-  def buildMatcher(pattern: Pat, resultMode: ResultMode): (LocalVarSymbol, Ls[Implementation]) = scoped("ucs:compiler"):
+  def buildMatcher(pattern: Pat, resultMode: ResultMode): MatcherGroup = scoped("ucs:compiler"):
     given ResultMode = resultMode
-    val entryPointSymbol = buildMultiMatcher(Iterator.single(pattern))
-    val implementations = List.newBuilder[Implementation]
+    val entryPoint = buildMultiMatcher(Iterator.single(pattern))
+    val implementations = List.newBuilder[TermDefinition]
     while buildQueue.nonEmpty do
-      val (symbol, patterns, mode) = buildQueue.dequeue()
-      val (paramList, term) = buildMultiMatcherBody(patterns)(using mode)
-      implementations += ((symbol, paramList, term))
-    entryPointSymbol -> implementations.result()
+      val (matcher, patterns, mode) = buildQueue.dequeue()
+      val body = buildMultiMatcherBody(patterns, matcher.input)(using mode)
+      implementations += matcher.define(body)
+    entryPoint -> implementations.result()
   
   /** Reuse or schedule a multi-matcher and return its callable symbol.
     * `buildMatcher` drains the queue and returns the generated functions. */
-  def buildMultiMatcher(patterns: Iterator[Pat])(using mode: ResultMode): LocalVarSymbol =
+  def buildMultiMatcher(patterns: Iterator[Pat])(using mode: ResultMode): Matcher =
     val distinctPatterns = patterns.distinct.toList
     val key = mode -> distinctPatterns.iterator.map(_.label).toSet
     multiMatchers.getOrElseUpdate(key, {
-      val f = TempSymbol(N, initErasedType = N, makeMultiMatcherName(distinctPatterns))
+      val f = Matcher(makeMultiMatcherName(distinctPatterns))
       buildQueue.enqueue((f, distinctPatterns, mode))
       f
     })
   
   /** Build the body of a multi-matcher function. The memoization is done by
    *  `buildMultiMatcher`. */
-  def buildMultiMatcherBody(patterns: Ls[Pat])(using ResultMode): (ParamList, Term) = trace(
+  private def buildMultiMatcherBody(patterns: Ls[Pat], scrutinee: VarSymbol)(using ResultMode): Term = trace(
     pre = s"buildMultiMatcherBody: ${
       patterns.iterator.map: pattern =>
         s"${pattern.showDbg} => ${pattern.label}"
@@ -194,8 +194,6 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val literals = heads.iterator.collect:
       case lit: syntax.Literal => lit -> (if classes.isEmpty then Set.empty else impliedClasses(lit, FlatPattern.Lit(lit)))
     val ordered: Iterator[(Head, Set[ClassLikeHead])] = literals ++ orderedClasses
-    // This is the parameter of the current multi-matcher.
-    val scrutinee = VarSymbol(Ident("input"), erasedType = N, mut = false)
     // Allocate branches in dispatch order before the default, but accumulate
     // them in reverse order so they can be prepended to the default below.
     val branches = ordered.foldLeft(Ls.empty[Branch]): (branches, entry) =>
@@ -223,9 +221,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       Split.Else(multiMatcherBranch(specialized, scrutinee, Map.empty))
     // Make a split that tries all branches in order.
     val topmostSplit = branches.foldLeft(default: Split)((tail, branch) => branch ~: tail)
-    val bodyTerm = SynthIf(topmostSplit)
     log(dbg"Multi-matcher body:\n${topmostSplit.prettyPrint}")
-    (paramList(param(scrutinee)), bodyTerm)
+    SynthIf(topmostSplit)
   
   def multiMatcherBranch(
       patterns: Ls[(Label, SpPat)],
@@ -433,7 +430,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       case TuplePart.Slice(kind, left, right) => callTupleSlice(scrutinee.safeRef, kind, left, right)
     val shared = results.spreadSlots.get(part -> pattern.label)
     val matcher = buildMultiMatcher(Iterator.single(pattern))(using fieldMode(shared.nonEmpty))
-    val call = app(matcher.safeRef, tup(fld(input)), "tuple component match")
+    val call = app(matcher.ref, tup(fld(input)), "tuple component match")
     shared match
       case N => call
       case S(slot) =>
@@ -566,7 +563,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     (makeConsequent, alternative) =>
       // Finish the inner choice before testing the condition. Calling
       // the matcher here also keeps skipped guards out of field dispatch.
-      val call = app(matcher.safeRef, tup(fld(scrutinee.safeRef)), "guarded match")
+      val call = app(matcher.ref, tup(fld(scrutinee.safeRef)), "guarded match")
       tempLet("guarded", call): result =>
         def check(condition: Term, success: Split): Split =
           tempLet("condition", condition): accepted =>
@@ -746,7 +743,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     case Test(inner) =>
       val matcher = buildMultiMatcher(Iterator.single(inner))(using ResultMode.MatchOnly)
       (makeConsequent, alternative) =>
-        val call = app(matcher.safeRef, tup(fld(scrutinee.safeRef)), "component test")
+        val call = app(matcher.ref, tup(fld(scrutinee.safeRef)), "component test")
         tempLet("accepted", call): result =>
           val output = if isMatchOnly then scrutinee.safeRef else preservedInput(scrutinee)
           Branch(result.safeRef, makeConsequent(output, rcd())) ~: alternative
@@ -824,8 +821,33 @@ object Compiler:
   enum ResultMode:
     case Full, Once, Eager, MatchOnly
   
-  /** A multi-matcher implementation. */
-  type Implementation = (LocalVarSymbol, ParamList, Term)
+  /** An entry point and the local functions newly generated for it. */
+  type MatcherGroup = (Matcher, Ls[TermDefinition])
+
+  /** A local matcher function that other matchers can call before its body
+    * has been built. All matchers take one input and return one result.
+    */
+  final class Matcher(name: Str)(using State):
+    // Give recursive calls a known target. A lambda assigned to a local
+    // would capture that local, so lifting would call through the closure.
+    val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
+    private val member = BlockMemberSymbol(name, Nil, nameIsMeaningful = false)
+    private val symbol = new TermSymbol(syntax.Fun, N, Ident(name),
+      S(codegen.ErasedFuncSignature.patternMatcher(Nil, N)))
+    member.tsym = S(symbol)
+
+    def ref: Term.MemberRef =
+      val result = new Term.MemberRef(member)(N, FlowSymbol.memSym(member))
+      result.resolvedTargets = symbol :: Nil
+      result
+
+    def define(body: Term): TermDefinition =
+      val params = PlainParamList(Param.simple(input) :: Nil)(N)
+      val definition = TermDefinition(syntax.Fun, member, symbol, params :: Nil, Nil, N, N, S(body),
+        TermDefFlags.empty, Modulefulness.none, Annot.Private :: Nil, N)(N, N, N)
+      symbol.defn = S(definition)
+      member.complete()
+      definition
   
   /** Clone a source-level constructor reference for insertion into synthesized
     * matcher code, preserving the path chosen by source resolution.

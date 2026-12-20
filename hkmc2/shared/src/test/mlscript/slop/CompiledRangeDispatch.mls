@@ -130,7 +130,7 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│ let classify, noStep;
 //│ noStep = {};
 //│ classify = function classify(x) {
-//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
+//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27, tmp28;
 //│   if (x === 2) {
 //│     inlinedVal = "low";
 //│   } else if (x === 7) {
@@ -159,7 +159,8 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│     }
 //│     inlinedVal = tmp27;
 //│   } else {
-//│     inlinedVal = noStep;
+//│     tmp28 = noStep;
+//│     inlinedVal = tmp28;
 //│   }
 //│   matched = inlinedVal !== noStep;
 //│   if (matched === true) { return inlinedVal /* as! Str */ }

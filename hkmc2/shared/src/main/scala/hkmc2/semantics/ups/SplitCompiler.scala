@@ -1502,18 +1502,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * Return the winning transformation directly when the continuation
     * consumes it immediately. Other callers can discard the result.
     */
-  private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.Implementation] = pattern match
+  private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] = pattern match
     case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
       symbol.defn.collect:
         case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
-          val body = d.pattern
-          val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
+          val matcher = Compiler.Matcher("matcher")
           val eager = mode is ResultMode.Eager
           val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
-          val split = makeMatchSplit(input.toScrut, body, true)(
+          val split = makeMatchSplit(matcher.input.toScrut, d.pattern, true)(
             (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
             Split.Else(failure))
-          (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
+          matcher -> (matcher.define(Term.SynthIf(split)) :: Nil)
     case _ => N
 
   /** Build an entry point for the requested use of its output. Return the
@@ -1523,14 +1522,14 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * may need to force a suspended result.
     */
   private[ups] def buildMatcher(pattern: Pat, demand: ResultMode)(using Context):
-      (ResultMode, (LocalVarSymbol, Ls[Compiler.Implementation])) =
+      (ResultMode, Compiler.MatcherGroup) =
     def general(mode: ResultMode) = mode -> (new Compiler(this)).buildMatcher(pattern, mode)
     // Keep head-only dispatch in the multi-matcher. It can specialize
     // literal branches against ranges without performing comparisons.
     if demand is ResultMode.MatchOnly then general(demand)
     else if (demand isnt ResultMode.Full) && Compiler.canEvaluateEagerly(pattern) then general(ResultMode.Eager)
     else directMatcher(pattern, demand) match
-      case S(impl) => demand -> (impl._1 -> (impl :: Nil))
+      case S(group) => demand -> group
       case N => general(if demand is ResultMode.Eager then ResultMode.Once else demand)
 
   /** Compile a non-backtracking match. Known pattern arguments specialize
@@ -1543,15 +1542,16 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
-    FixedPointCompiler(this, explicit).compile(pattern) match
-      case S(FixedPointCompiler.Outcome.Compiled(machine, outputPattern)) =>
+    val compiler = FixedPointCompiler(this, explicit)
+    compiler.compile(pattern) match
+      case S(FixedPointCompiler.Outcome.Compiled(plan, outputPattern)) =>
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
         // site, the shorthand sub-pattern is matched naively and warns on
         // its own, and the definition itself has no extraction parameters.
         if pattern.isInstanceOf[SP.Chain] || pattern.isInstanceOf[SP.Composition] then
           warnOnDiscardedExtractionOutputs(pattern)
-        makeFixedPointMatchSplit(scrutinee, machine, outputPattern, outputNeeded)
+        makeFixedPointMatchSplit(scrutinee, plan(compiler), outputPattern, outputNeeded)
       case S(FixedPointCompiler.Outcome.Unsupported) =>
         makeMatchSplit(scrutinee, pattern, outputNeeded)
       case N if explicit => compilePatternImpl(scrutinee, pattern, outputNeeded)
@@ -1569,10 +1569,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * observable whenever a transformation has side effects. */
   private def makeFixedPointMatchSplit(
       scrutinee: Scrut,
-      machine: FixedPointCompiler.Machine,
+      build: => FixedPointCompiler.Machine,
       outputPattern: Opt[SP],
       outputNeeded: Bool
   ): MakeSplit = (makeConsequent, alternative) =>
+    val machine = build
     val matcherSymbol = TempSymbol(N, initErasedType = N, "fixedPointMatcher")
     val matcherBody = Term.Blk(
       machine.prelude :+ Term.SynthWhile(machine.loop), machine.result)
@@ -1631,9 +1632,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       else if shared then ResultMode.Full
       else if immediate.nonEmpty then ResultMode.Eager
       else ResultMode.Once
-    val (resultMode, (matcherSymbol, implementations)) = buildMatcher(synonym, demand)(using context)
-    val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
-    val innermostSplit = resultMode match
+    val (resultMode, (matcher, implementations)) = buildMatcher(synonym, demand)(using context)
+    implementations.foreach(d => log(d.showDbg))
+    val call = app(matcher.ref, tup(fld(scrutinee())), "result of matcher function")
+    val resultTerm = Term.Blk(implementations, call)
+    resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")
         Split.Let(resultSymbol, resultTerm, Branch(resultSymbol.safeRef, consequent) ~: alternative)
@@ -1648,10 +1651,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case ResultMode.Full | ResultMode.Once =>
         tempLet("matchResult", resultTerm): result =>
           onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)
-    implementations.iterator.foldRight(innermostSplit):
-      case ((symbol, paramList, term), innerSplit) =>
-        log(term.showDbg)
-        Split.Let(symbol, Term.erasedLambda(paramList, term, N), innerSplit)
   
   /** Make a term like `MatchFailure(null)`. We will synthesize detailed
    *  error messages and pass them to the function. */

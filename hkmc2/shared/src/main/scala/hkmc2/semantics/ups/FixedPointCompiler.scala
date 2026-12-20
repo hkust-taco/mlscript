@@ -32,6 +32,11 @@ object FixedPointCompiler:
     * exits when no branch of the split matches), then return `result`. */
   final case class Machine(params: ParamList, prelude: Ls[Statement], loop: Split, result: Term)
 
+  /** Reuse the instantiated patterns and validated context across match sites.
+    * Each site assembles its own machine so local functions have fresh symbols.
+    */
+  type Plan = FixedPointCompiler => Machine
+
   /** One link of an indirect recursion cycle: the definition it comes from,
     * its steps, its trailing alternatives, and whether they end in a
     * wildcard. */
@@ -54,12 +59,12 @@ object FixedPointCompiler:
 
   /** The outcome of `compile` on a fixed-point-shaped pattern. */
   enum Outcome:
-    /** The compiled machine, paired with the output sub-pattern of the
+    /** The machine plan, paired with the output sub-pattern of the
       * match-site shorthand (`x is @compile S(q)`). A compiled machine is
       * always a *complete* implementation of the pattern: a failed run means
       * the match failed, never that something else should be tried. This is
       * what keeps `@compile` from performing any rewriting step twice. */
-    case Compiled(machine: Machine, outputPattern: Opt[SP])
+    case Compiled(plan: Plan, outputPattern: Opt[SP])
     /** The pattern is fixed-point shaped but not supported by the machine
       * compilation; an explicit request gets a warning and the caller should use the
       * naive backtracking translation. */
@@ -185,13 +190,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
               // patterns; let the regular path report the mismatch.
               case S(_) => N
             outputPattern.flatMap: outputPattern =>
-              patternSymbol.fixedPointMachine match
-                case S(machine) => S(Outcome.Compiled(machine, outputPattern))
+              patternSymbol.fixedPointPlan match
+                case S(plan) => S(Outcome.Compiled(plan, outputPattern))
                 case N =>
                   // A self-recursive body is the definition's own fixed point;
                   // otherwise the definition may be a link of an indirect
                   // recursion cycle.
-                  val machine: Attempt[Machine] =
+                  val plan: Attempt[Plan] =
                     recognizeShape(stripAnnotations(defn.pattern)).map:
                       (tailSymbol, steps, rest, requireProgress) =>
                         if tailSymbol is patternSymbol then
@@ -200,12 +205,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
                               steps, middles, catchAll, requireProgress, pattern.toLoc))
                         else recognizeCycle(patternSymbol).map: links =>
                           scoped("ucs:fixpoint")(compileAlternatingMachine(links, pattern.toLoc))
-                  machine match
-                    case S(R(S(machine))) =>
-                      patternSymbol.fixedPointMachine = S(machine)
-                      S(Outcome.Compiled(machine, outputPattern))
-                    // A machine build that was *attempted* and gave up has
-                    // already reported a specific diagnostic of its own.
+                  plan match
+                    case S(R(S(plan))) =>
+                      patternSymbol.fixedPointPlan = S(plan)
+                      S(Outcome.Compiled(plan, outputPattern))
+                    // A failed analysis has already reported its own diagnostic.
                     case S(R(N)) => S(Outcome.Unsupported)
                     case S(L(reason)) => unsupported(reason, pattern.toLoc)
                     case N => N
@@ -220,7 +224,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
         patternSymbol.defn.exists(defn =>
           (stripAnnotations(defn.pattern) eq body) &&
             defn.patternParams.isEmpty && defn.extractionParams.isEmpty)
-      val machine: Attempt[(PatternSymbol, Machine)] = recognizeShape(body).map:
+      val plan: Attempt[(PatternSymbol, Plan)] = recognizeShape(body).map:
         case (patternSymbol, steps, rest, requireProgress) if isOwnBody(patternSymbol) =>
           classifyRest(rest).map: (middles, catchAll) =>
             scoped("ucs:fixpoint")(compileMachine(
@@ -241,10 +245,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
                 val rotated = links.drop(index) ::: links.take(index)
                 R(scoped("ucs:fixpoint")(compileAlternatingMachine(rotated, body.toLoc))
                   .map((rotated.head._1, _)))
-      machine match
-        case S(R(S((owner, machine)))) =>
-          owner.fixedPointMachine = S(machine)
-          S(Outcome.Compiled(machine, N))
+      plan match
+        case S(R(S((owner, plan)))) =>
+          owner.fixedPointPlan = S(plan)
+          S(Outcome.Compiled(plan, N))
         case S(R(N)) => S(Outcome.Unsupported)
         case S(L(reason)) => unsupported(reason, body.toLoc)
         case N => N
@@ -555,7 +559,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
       rejection ::: (msg"Falling back to the naive translation." -> N) :: Nil*)
   
   private def compileMachine(steps: Ls[Ls[SP]], middles: Ls[SP], catchAll: Bool,
-      requireProgress: Bool, origin: Opt[Loc]): Opt[Machine] =
+      requireProgress: Bool, origin: Opt[Loc]): Opt[Plan] =
     if needsDirect(steps, middles) then return N
     val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil)
     val definition = halves.head
@@ -584,7 +588,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
           // point degenerates to a flat contraction loop: keep applying the
           // step pattern to its own output until it fails.
           log(dbg"No recursive context; compiling a flat contraction loop.")
-          S(assemble(entry, Nil, post, requireProgress))
+          S(_.assemble(entry, Nil, post, requireProgress)(using context))
         case S((ctxInst, body)) =>
           log(dbg"Recursive context: ${ctxInst.showDbg}")
           val alternatives = body match
@@ -594,7 +598,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
             val redexPattern = redexAlternatives match
               case single :: Nil => single
               case multiple => Or(multiple)
-            assemble(redexPattern, classes, post, requireProgress)
+            _.assemble(redexPattern, classes, post, requireProgress)(using context)
 
   /** Split the context's alternatives into the leading redex alternatives and
     * the trailing descent alternatives, validating the restrictions of the
@@ -669,8 +673,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
 
   private def intPattern(value: Int): FlatPattern = FlatPattern.Lit(IntLit(BigInt(value)))
 
-  private def callMatcher(matcher: LocalVarSymbol, argument: Term, label: Str): Term =
-    app(matcher.safeRef, tup(fld(argument)), label)
+  private def callMatcher(matcher: Compiler.Matcher, argument: Term, label: Str): Term =
+    app(matcher.ref, tup(fld(argument)), label)
 
   private def refEq(left: Term, right: Term): Term =
     app(State.builtinOpsMap("===").safeRef, tup(fld(left), fld(right)), "reference equality")
@@ -690,7 +694,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
     */
   private class Step(pattern: Pat)(using Context):
     private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager)
-    def implementations: Ls[Compiler.Implementation] = definitions
+    def implementations: Ls[TermDefinition] = definitions
     def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
       tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
         if mode is ResultMode.Eager then onEagerMatch(result, success(result), failure)
@@ -701,7 +705,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
   /** Compile an indirect recursion cycle. Each link contributes its steps and
     * its trailing alternatives, turned into a post pattern as in
     * `compileMachine`. */
-  private def compileAlternatingMachine(links: Ls[Link], origin: Opt[Loc]): Opt[Machine] =
+  private def compileAlternatingMachine(links: Ls[Link], origin: Opt[Loc]): Opt[Plan] =
     if links.exists((name, steps, rest, _) =>
       (!explicit && name.defn.exists(_.naiveMatching)) || needsDirect(steps, rest)) then return N
     val (halves, context) =
@@ -722,7 +726,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
     // patterns — its alternatives are just the wildcard — so the declaration
     // it comes from is what the diagnostic points at.
     def declarationOf(symbol: PatternSymbol): Opt[Loc] = symbol.defn.flatMap(_.pattern.toLoc)
-    if halves.forall(link => isTotal(link.post)) then S(assembleAlternating(compiled))
+    val plan: Plan = _.assembleAlternating(compiled)(using context)
+    if halves.forall(link => isTotal(link.post)) then S(plan)
     else
       val zipped = halves.zip(links)
       val offending = zipped.iterator.collectFirst:
@@ -739,7 +744,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
         case S(rejection) =>
           warnUnmatchedIntermediates(rejection, origin)
           N
-        case N => S(assembleAlternating(compiled))
+        case N => S(plan)
   
   /** Assemble the flat alternation loop for an indirect recursion cycle: in
     * phase `i`, step `i` is applied to the current term; on success the
@@ -794,8 +799,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
     val matcherDefinitions =
       matchers.iterator.flatMap((step, postMatcherOpt) =>
         step.implementations.iterator ++ postMatcherOpt.iterator.flatMap(_._2)
-      ).flatMap: (symbol, params, body) =>
-        Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, N))(N))
+      )
     val prelude =
       (matcherDefinitions ++ Iterator(
         LetDecl(phaseSymbol, Nil)(N), DefineVar(phaseSymbol, int(0))(N),
@@ -985,9 +989,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
       Split.End
 
     val matcherDefinitions =
-      (matchRedex.implementations.iterator ++ compiledSides.iterator.flatMap(_._2._2) ++ postMatcherOpt.iterator.flatMap(_._2))
-        .flatMap: (symbol, params, body) =>
-          Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, N))(N))
+      matchRedex.implementations.iterator ++ compiledSides.iterator.flatMap(_._2._2) ++ postMatcherOpt.iterator.flatMap(_._2)
     val prelude =
       (matcherDefinitions ++ Iterator(
         LetDecl(modeSymbol, Nil)(N), DefineVar(modeSymbol, int(ModeFind))(N),
