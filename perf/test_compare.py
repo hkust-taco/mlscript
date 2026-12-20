@@ -27,6 +27,14 @@ class BaselineTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assertEqual(compare.matching_values(base, [{"name": name, "extra": extra}]), {name: expected})
 
+    def test_a_value_measured_for_this_run_takes_precedence_over_a_later_publication_of_the_base(self):
+        tag = "sha256:" + "a" * 64
+        published = {"commit": {"id": "base"}, "benches": [{"name": "run", "unit": "ms", "value": 100, "extra": tag}]}
+        current = {"name": "run", "unit": "ms", "value": 120, "extra": tag + " base:90.5 description"}
+        # The worker chose its rechecks against 90.5 while the series of the base was missing.
+        self.assertEqual(compare.matching_values(published, [current]), {"run": 90.5})
+        self.assertEqual(compare.matching_values(published, [dict(current, extra=tag + " description")]), {"run": 100})
+
     def test_partial_publish_uses_last_complete_commit(self):
         def entry(commit, name, value):
             return {"commit": {"id": commit}, "benches": [{"name": name, "value": value}]}

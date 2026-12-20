@@ -438,3 +438,27 @@ test('Time and memory compare the same inputs across a source change and ignore 
     assert.match(summary(4), /<div class="v">110.0 /);
   }
 });
+
+test('A headline tile compares each commit with the same inputs and shows the latest measurement', () => {
+  const values = [[85, 'legacy'], [100, 'sha256:a'], [45, 'sha256:b base:50.00 description'], [49.5, 'sha256:b']];
+  const rows = values.map(([value, extra], i) => {
+    const row = entry(i === 1 ? 'base' : 'c' + i, i, 'parsing / run / JS', value, 'ms');
+    row.benches[0].extra = extra;
+    return row;
+  });
+  const tile = n => renderData({entries: {Time: rows.slice(0, n)}}).summary.innerHTML
+    .match(/Run time, emitted JS<\/div>(.*?)<svg/s)[1].replace(/<[^>]+>/g, '').trim();
+  // The sources of `c2` halve the run time. The compiler of `base` takes 50 ms on them.
+  assert.match(tile(3), /^45\.0 ms\s+−10\.0% vs previous · −10\.0% over 3$/);
+  assert.match(tile(4), /^49\.5 ms\s+\+10\.0% vs previous · −1\.0% over 4$/);
+});
+
+test('A baseline measured for a run takes precedence over the published value of that commit', () => {
+  const base = entry('base', 1, 'parsing / run / JS', 100, 'ms');
+  const head = entry('head', 2, 'parsing / run / JS', 99, 'ms');
+  base.benches[0].extra = 'sha256:a';
+  head.benches[0].extra = 'sha256:a base:90.00 description';
+  // As in compare.matching_values, for a base whose series were published after the worker measured it.
+  const {summary} = renderData({entries: {Time: [base, head]}});
+  assert.match(summary.innerHTML, /<td>90\.0 ms<\/td><td>99\.0 ms<\/td><td class="\w+">\+10\.0%/);
+});

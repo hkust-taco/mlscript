@@ -80,6 +80,43 @@ class WorkloadTests(unittest.TestCase):
             self.assertEqual([bench.workload_id(*step) != tag for step, tag in zip(steps, old)],
                              [True, True, True, False])
 
+    def test_node_steps_track_the_js_driver_and_pattern_runs_track_the_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), \
+                patch.object(bench, "APPS", {"app": "app.mls"}), patch.object(bench, "WORKSHEET", "worksheet.mls"), \
+                patch.object(bench, "RUN_JS", os.path.join(tmp, "driver.mjs")):
+            runtime = Path(tmp, bench.RUNTIME)
+            runtime.parent.mkdir(parents=True)
+            for path in ("app.mls", "worksheet.mls", "driver.mjs", runtime):
+                Path(tmp, path).write_text("one")
+            steps = [(bench.jvm_cold, "app"), (bench.js_compile, "app"), (bench.js_retain, "app"), (bench.run, "app"),
+                     (bench.jvm_worksheet, None), (bench.js_worksheet, None),
+                     (bench.jvm_warm, "compiled"), (bench.run_patterns, "compiled"), (bench.run_large_patterns, "compiled")]
+
+            def changed(path):
+                old = [bench.workload_id(*step) for step in steps]
+                Path(tmp, path).write_text("two")
+                return [bench.workload_id(*step) != tag for step, tag in zip(steps, old)]
+
+            self.assertEqual(changed("driver.mjs"), [False, True, True, True, False, True, False, False, False])
+            # The pattern modules import nothing. The code emitted for them calls into the runtime when it runs.
+            self.assertEqual(changed(runtime), [False] * 7 + [True, True])
+
+    def test_a_run_tags_the_time_and_memory_metrics_of_each_step_and_keeps_their_descriptions(self):
+        steps = [(bench.jvm_cold, "parsing", []), (bench.run, "parsing", [])]
+
+        def run_step(checkout, results, step, app, n):
+            results.ms(step.__name__ + " time", [1], "described")
+            results.mb(step.__name__ + " memory", [bench.MB])
+            return []
+
+        with patch.object(bench, "steps", return_value=steps), patch.object(bench, "run_step", side_effect=run_step), \
+                patch.object(bench, "log"):
+            results = bench.measure(bench.Checkout(), {})
+        cold, run = (bench.workload_id(step, app) for step, app, _ in steps)
+        self.assertNotEqual(cold, run)
+        self.assertEqual([b["extra"] for b in results.time], [cold + " described", run + " described"])
+        self.assertEqual([b["extra"] for b in results.memory], [cold, run])
+
 
 class ResultsTests(unittest.TestCase):
     def test_output_counts_only_emitted_modules_in_the_measured_checkout(self):

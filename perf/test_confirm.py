@@ -492,6 +492,45 @@ class PRBaselineTests(unittest.TestCase):
             self.assertEqual(record["results"]["time"][0]["value"], self.TIME["value"])
             self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], self.SHA)
 
+    def test_unpublished_base_values_take_the_fingerprints_of_the_inputs_they_were_measured_on(self):
+        tag = "sha256:" + "b" * 64
+        results = {"time": [dict(self.TIME, value=60, extra=tag + " timing")], "memory": [dict(self.MEMORY, extra=tag)]}
+        # A step run by `refresh` describes its samples. Only a whole run of the suite adds fingerprints.
+        measured = {b["name"]: b for b in (dict(self.TIME, extra="timing"), self.MEMORY)}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=None), patch.object(confirm, "build_base"), \
+                patch.object(confirm, "refresh", return_value=measured), \
+                patch.object(confirm, "measure_again", return_value=[]) as recheck:
+            confirm.main()
+            self.assertEqual(recheck.call_args.args[0], [self.TIME["name"]])
+            record = json.loads(Path(tmp, "pr-base.json").read_text())
+            history = compare.measured_history({"id": self.SHA}, record["results"])
+            self.assertEqual(compare.baseline(history, results)[0],
+                             {self.TIME["name"]: self.TIME["value"], self.MEMORY["name"]: self.MEMORY["value"]})
+
+    def test_a_recheck_links_the_js_bundle_that_the_refresh_left_out(self):
+        old, new = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        cold = {"name": "parsing / compile / JVM cold", "unit": "ms", "value": 100, "extra": new}
+        js = {"name": "parsing / compile / JS warm", "unit": "ms", "value": 100, "extra": old}
+        results = {"time": [cold, dict(js, value=150)], "memory": []}
+        published = {"commit": {"id": self.SHA}, "benches": [dict(cold, extra=old), js]}
+        data = {"entries": {"Time": [published], "Memory": [dict(published, benches=[])]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA]), \
+                patch.object(compare, "load_results", return_value=results), \
+                patch.object(compare, "fetch_data", return_value=data), patch.object(confirm, "build_base") as build, \
+                patch.object(confirm, "refresh", return_value={cold["name"]: cold}), \
+                patch.object(bench, "build") as link, patch.object(confirm, "measure_again", return_value=[]) as recheck:
+            confirm.main()
+            # The base worktree keeps its build directories between jobs. A bundle found there
+            # can come from the base of an earlier job.
+            self.assertFalse(build.call_args.kwargs["scala_js"])
+            link.assert_called_once_with(build.return_value.root, scala_js=True)
+            self.assertEqual(recheck.call_args.args[0], [js["name"]])
+            self.assertIs(recheck.call_args.args[2]["base"], build.return_value)
+
     def test_refreshes_only_changed_runtime_and_keeps_matching_published_metrics(self):
         old, new = "sha256:" + "a" * 64, "sha256:" + "b" * 64
         run = dict(self.TIME, extra=new + " times", value=22.4)
@@ -576,6 +615,26 @@ class PRBaselineTests(unittest.TestCase):
         self.assertEqual(steps.count((bench.jvm_warm, "finger-tree-stress")), 1)
         self.assertNotIn((bench.run_patterns, "ordinary"), steps)
         self.assertIn((bench.run_large_patterns, "compiled"), steps)
+
+    def test_pattern_runs_compile_the_runtime_unless_an_application_emitted_it(self):
+        names = ["compiled / patterns / compile / JVM warm (40 warm-ups)",
+                 patterns.run_name("compiled", patterns.SHARED), patterns.run_name("compiled", patterns.LARGE)]
+        app = "parsing / compile / JVM warm (40 warm-ups)"
+        runs = [bench.run_patterns, bench.run_large_patterns]
+        # The JVM step of a pattern mode emits only its four modules. The base worktree can
+        # hold a `Runtime.mjs` that an earlier job compiled from other sources.
+        for first, expected in (([], [bench.jvm_warm, ["java", "compile", "1", "Runtime.mls"], *runs]),
+                                ([app], [bench.jvm_warm, bench.jvm_warm, *runs])):
+            events = []
+            with self.subTest(first=first), patch.object(confirm, "copy_inputs"), \
+                    patch.object(bench.Results, "js_output"), \
+                    patch.object(bench, "run_step", side_effect=lambda c, r, step, mode, n: events.append(step)), \
+                    patch.object(bench, "closure", return_value=["Runtime.mls"]), \
+                    patch.object(bench.Checkout, "java", ["java"]), \
+                    patch.object(bench.Checkout, "measure", autospec=True,
+                                 side_effect=lambda c, cmd: events.append(cmd)):
+                confirm.refresh(bench.Checkout(), confirm.selected_steps(first + names, initial=True))
+            self.assertEqual(events, expected)
 
 
 class PushRecheckTests(unittest.TestCase):
