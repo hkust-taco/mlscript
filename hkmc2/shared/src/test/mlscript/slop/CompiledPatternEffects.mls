@@ -335,3 +335,15 @@ set calls = 0
 :expect [[2, 2], 1]
 [find([nested, 0]), calls]
 //│ = [[2, 2], 1]
+
+// A wildcard in one arm can occupy the same position as a recursive
+// test in another. Failure on the right must reach the next alternative.
+pattern Choose =
+  | Pair(Find as x, _) => x
+  | Pair(_, Find as y) => y
+  | Pair(x, _) => x
+
+:expect [2, 3, false]
+fun choose(t) = if t is @compile Choose as result then result
+[choose(nested), choose(Pair(false, 3)), choose(Pair(false, false))]
+//│ = [2, 3, false]

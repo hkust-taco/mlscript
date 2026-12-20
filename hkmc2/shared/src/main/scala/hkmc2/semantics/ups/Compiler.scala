@@ -238,6 +238,13 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     log(dbg"Multi-matcher body:\n${topmostSplit.prettyPrint}")
     SynthIf(topmostSplit)
   
+  // A constructor branch already provides its parameters. A wildcard
+  // or a bare variable can use that input without a matcher result.
+  // Structural fields without such a guarantee need a presence test.
+  private def usesInput(pattern: Pat): Bool = pattern match
+    case Wildcard | Rename(Wildcard, _) => true
+    case _ => false
+
   def multiMatcherBranch(
       patterns: Ls[(Label, SpPat)],
       scrutinee: LocalVarSymbol,
@@ -250,8 +257,11 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   ):
     val fields = patterns.iterator.flatMap((_, p) => p.fields).distinct.toList
     log(dbg"fields: ${fields.iterator.map(_.name).mkString("{", ", ", "}")}")
-    val subPatternsByField = fields.map: field =>
-      field -> patterns.iterator.flatMap((_, p) => p.collectSubPatterns(field)).toList
+    val subPatternsByField = fields.flatMap: field =>
+      val requests = patterns.iterator.flatMap((_, p) => p.collectSubPatterns(field))
+      val tests = if knownFields.contains(field) then requests.filterNot(usesInput) else requests
+      val subPatterns = tests.toList
+      Option.when(subPatterns.nonEmpty)(field -> subPatterns)
     val named = Map.from(subPatternsByField.iterator.map: (field, subPatterns) =>
       field -> MatcherResult(VarSymbol(field, erasedType = N, mut = false),
         subPatterns, knownFields.contains(field)))
@@ -342,7 +352,11 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       named: Map[Ident, MatcherResult],
       tuples: Map[Int, TupleResults],
       spreadSlots: Map[(TuplePart, Label), TempSymbol]
-  )
+  ):
+    def component(field: Ident, pattern: Pat): Component =
+      originals.get(field) match
+        case S(input) if usesInput(pattern) => Original(input, pattern.symbols.headOption)
+        case _ => named(field) -> pattern
 
   private enum TuplePart:
     case Element(index: Int)
@@ -422,10 +436,11 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     .toMap
     statements -> FieldResults(originals, named, results, spreadSlots)
 
-  /** A component either selects its label from a precomputed field matcher
-    * or runs a single matcher when control reaches the component.
+  /** A component can supply the original field directly, select its label
+    * from a precomputed result, or run a matcher when control reaches it.
     */
-  private type Component = (MatcherResult | Term, Pat)
+  private type Component = Original | (MatcherResult | Term, Pat)
+  private final case class Original(input: LocalVarSymbol, alias: Opt[VarSymbol])
 
   private def selectedResult(field: MatcherResult | Term, pattern: Pat): (Pat, Term) = field match
     case field: MatcherResult =>
@@ -461,6 +476,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   )(using ResultMode): MakeSplit =
     val acceptAll: MakeSplit = (makeConsequent, _) => makeConsequent(scrutinee, rcd())
     fields.foldRight(acceptAll):
+      case (_: Original, makeInnerSplit) => makeInnerSplit
       case ((field, pattern), makeInnerSplit) =>
         val (matched, target) = selectedResult(field, pattern)
         val label = matched.label
@@ -509,6 +525,15 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               else tempLet("rebuilt", output)(finish)
           ): MakeSplit
       ):
+        case (Original(input, alias), makeInnerSplit) => (outputs, bindings) =>
+          val values = if rebuildNeeded then input.safeRef :: outputs else outputs
+          alias match
+            case N => makeInnerSplit(values, bindings)
+            case S(name) =>
+              val symbol = TempSymbol(N, initErasedType = N, "bindings")
+              val record = makeBindings(RcdField(str(name.name), preservedInput(input)) :: Nil)
+              val next = makeInnerSplit(values, symbol :: bindings)
+              (success, failure) => Split.Let(symbol, record, next(success, failure))
         case ((field, pattern), makeInnerSplit) =>
           val (matched, target) = selectedResult(field, pattern)
           val label = matched.label
@@ -663,7 +688,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         makeRangeMembershipTest(scrutinee.safeRef, range.lower, range.upper, range.rightInclusive,
           success(makeConsequent, Split.End)) ~~: alternative
     case MatchedClassLike(head, fields, rebuild) =>
-      val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
+      val components = fields.iterator.map((field, pattern) => subScrutinees.component(field, pattern))
       completeComponents(scrutinee, components, aliases, rebuild): arguments =>
         rebuildClass(head, scrutinee, fields.keysIterator, subScrutinees.originals, arguments)
     case Tuple(leading, N, rebuild) =>
@@ -691,7 +716,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       (makeConsequent, alternative) =>
         Branch(scrutinee.safeRef, FlatPattern.Record(Nil), success(makeConsequent, Split.End)) ~: alternative
     case Record(fields, rebuild) =>
-      val components = fields.iterator.map((field, pattern) => subScrutinees.named(field) -> pattern)
+      val components = fields.iterator.map((field, pattern) => subScrutinees.component(field, pattern))
       completeComponents(scrutinee, components, aliases, rebuild): outputs =>
         recordOutput(fields.keysIterator, outputs)
     // The wildcard case always succeeds. Thus, the `alternative` is not used.
