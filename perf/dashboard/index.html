@@ -261,15 +261,42 @@ function render() {
       <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${series.length}</span></div>
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
   };
+  // The values of metric `n` in the rows from `start`, each rescaled so that its ratio to the
+  // sample at `start` is the product of the changes between successive comparable rows.
+  // Each row compares with the nearest earlier row for which `baseline` gives a value. For a
+  // byte count, that row has the same sources, or it is the commit whose compiler the worker
+  // ran on the sources of this row. A change of benchmark sources then leaves the index where
+  // it was, as it leaves the change that the table reports for that commit. Comparing every
+  // row with `rows[start]` directly would drop a workload from the index at the first change
+  // of its sources, every few commits for the workloads that import the standard library.
+  // Time and memory samples compare with every earlier sample, so their values stay as measured.
+  // The result is empty for a metric without a sample at `start`. The index leaves it out.
+  const comparable = (n, start) => {
+    const out = [];
+    if (!(val(rows[start], n) > 0)) return out;
+    for (let i = start; i < rows.length; i++) {
+      const v = val(rows[i], n);
+      let scaled = i === start ? v : NaN, previous = NaN;
+      if (v > 0) for (let j = i - 1; j >= start && isNaN(scaled); j--) {
+        const from = out[j - start], old = baseline(rows[j], rows[i], n);
+        if (from > 0 && old > 0) scaled = v * (from / old);
+        if (isNaN(previous)) previous = from;
+      }
+      // No earlier row is comparable when the baseline compiler rejected the new sources.
+      // The comparison table shows no change for such a commit, and neither does the index.
+      out.push(v > 0 && isNaN(scaled) ? previous : scaled);
+    }
+    return out;
+  };
   const tiles = [];
   for (const [unit, label] of [['ms', 'Time'], ['MB', 'Memory'], ['B', 'JS output size']]) {
     // A displayed history can start before this series was introduced.
     const metrics = counted(unit);
     const start = rows.findIndex(row => metrics.some(n => val(row, n) > 0));
     if (start < 0) continue;
-    const base = rows[start];
-    const series = rows.slice(start).map(r => geomean(metrics.map(n => ratio(n, r, base)).filter(x => x > 0)) * 100);
-    const rp = prev ? index(unit, prev) : 1, rf = index(unit, base);
+    const scaled = metrics.map(n => comparable(n, start));
+    const series = rows.slice(start).map((_, i) => geomean(scaled.map(s => s[i] / s[0]).filter(x => x > 0)) * 100);
+    const rp = prev ? index(unit, prev) : 1, rf = series[series.length - 1] / 100;
     const value = Number.isFinite(rf) ? (rf * 100).toFixed(1) : '–';
     tiles.push(tile(label + ', geometric mean', value, rp, rf, series, r => cls(r, unit), 'first sample = 100'));
   }

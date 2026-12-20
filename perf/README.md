@@ -124,6 +124,11 @@ fingerprint in `size.json`. The dashboard keeps the original historical points a
 the new count for comparisons against that SHA. If the baseline compiler cannot compile
 the new sources, the report omits those comparisons and keeps the other metrics.
 
+The size index multiplies these comparisons from one commit to the next, so it tracks the
+compiler across changes of the benchmark sources. A workload contributes no change at a
+commit whose comparison the report omits. The charts show the byte counts as emitted, so
+a chart can step where the index stays level.
+
 ## Finger tree stress test
 
 The Finger tree charts track compilation of

@@ -137,6 +137,44 @@ test('Size flags ignore historical noise and compare changed sources only at the
   assert.match(renderData(data).summary.innerHTML, /9,000 B<\/td><td>12,000 B<\/td><td class="worse">\+33.3%/);
 });
 
+function sizeRow(id, date, name, value, extra) {
+  const row = entry(id, date, name, value, 'B');
+  row.benches[0].extra = extra;
+  return row;
+}
+
+const sizeTile = summary => /JS output size, geometric mean[^]*?<\/svg>/.exec(summary.innerHTML)[0];
+
+test('The size index chains the comparison of each commit across changes of benchmark sources', () => {
+  const parsing = 'parsing / JS output size';
+  // The sources of parsing change at c2, where the baseline compiler emits 2,200 B for the new
+  // sources, and at c4, where it rejects them. The compiler adds 10% at c1, 2,400 / 2,200 at c2
+  // and 10% at c5, which multiply to +32%. The sources of nofib and its output never change.
+  const history = [[1000, 'a'], [1100, 'a'], [2400, 'b c1:2200'], [2400, 'b'], [5000, 'c'], [5500, 'c']];
+  const size = history.map(([value, extra], i) => {
+    const row = sizeRow('c' + i, i, parsing, value, extra);
+    row.benches.push({name: 'nofib / JS output size', value: 1000, unit: 'B', extra: 'n'});
+    return row;
+  });
+  const tile = sizeTile(renderData({entries: {Size: size}}).summary);
+  // The geometric mean of +32% and no change. Dropping parsing at c2 would leave 100.
+  assert.match(tile, /<div class="v">114\.9 /);
+  assert.match(tile, /\+4\.9%<\/span> vs previous/);
+  assert.match(tile, /\+14\.9%<\/span> over 6/);
+  assert.equal(/points="([^"]*)"/.exec(tile)[1].split(' ').length, 6);
+});
+
+test('The size index compares a PR run with its pinned base past runs of other sources', () => {
+  const name = 'parsing / JS output size';
+  const runs = [sizeRow('run1', 2, name, 1320, 'b base:1200'), sizeRow('run2', 3, name, 2200, 'c base:2000')];
+  const size = [sizeRow('older', 0, name, 1000, 'a'), sizeRow('base', 1, name, 1000, 'a'),
+                ...runs.map(run => ({...run, pr: true}))];
+  const tile = sizeTile(renderData({pr: {base: 'base', noiseRanges: {}}, entries: {Size: size}}).summary);
+  assert.match(tile, /<div class="v">110\.0 /);
+  assert.match(tile, /\+10\.0%<\/span> vs hkmc2/);
+  assert.match(tile, /\+10\.0%<\/span> over 4/);
+});
+
 test('Pattern size charts compare modes, scale axes and show exact bytes in tooltips', () => {
   const metric = 'patterns / JS output size';
   const row = entry('first', 1, 'ordinary / ' + metric, 12345, 'B');
