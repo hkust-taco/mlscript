@@ -518,7 +518,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                 if eager then field match
                   // The tuple shape or constructor test guarantees these fields.
                   // A missing structural field can fail even for a wildcard.
-                  case m: MatcherResult if m.present && pattern.isTotal => innerSplit
+                  // Without a branch here, later fields must reach the fallback directly.
+                  case m: MatcherResult if m.present && pattern.isTotal => innerSplit ~~: alternative
                   case _ => onEagerMatch(resultSymbol, innerSplit, alternative)
                 else onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
                   innerSplit, alternative)

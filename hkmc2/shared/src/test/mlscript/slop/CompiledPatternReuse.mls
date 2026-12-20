@@ -199,3 +199,12 @@ let rebuilt = tryRewrite(inherited)
 //│ = [true, false, 2]
 //│ inherited = Leaf(2)
 //│ rebuilt = Leaf(2)
+
+// Skipping the failure test on a total field must keep the fallback
+// for a later field. Here the first transformation always succeeds.
+pattern PartialFork = Fork(_ => 1, 0)
+fun partialFork(t) = if t is @compile PartialFork as result then result else 'invalid
+
+:expect [Fork(1, 0), "invalid"]
+[partialFork(Fork(2, 0)), partialFork(Fork(2, 3))]
+//│ = [Fork(1, 0), "invalid"]
