@@ -322,6 +322,23 @@ private fun forwardPartial(xs) = partial(...xs)
 
 // *** Limitations ***
 
+// No call uses the overload. Checking the implementation against both arrows
+// lets its callback result reach the type parameter of the enclosing function.
+:fixme
+private fun withoutCall[T](value: T) = {
+  private fun read: (() -> T) & ((T -> Str) -> Str)
+  fun read(f?) = if f is ~null as f then f(value) else value
+  value
+}
+withoutCall(1).toFixed(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+6: 	withoutCall(1).toFixed(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Str' does not contain member 'toFixed'
+//│ ║  l.+2: 	  private fun read: (() -> T) & ((T -> Str) -> Str)
+//│ ╙──      	                                       ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // An overloaded function is a valid argument for a parameter of its own type. A constraint compares
 // each arrow of the argument with each arrow of the parameter type, and reports the pairs of
 // different arities.
