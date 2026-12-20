@@ -50,11 +50,32 @@ def pr_comment(sha, confirmation):
 class MainReportTests(unittest.TestCase):
     def test_size_regressions_use_the_higher_threshold_on_push(self):
         name = "nofib / JS output size"
-        metric = {"name": name, "unit": "B", "base": [1000] * 4, "head": [1100] * 4}
+        metric = {"name": name, "unit": "B", "base": [1000], "head": [1100]}
         report = {"base": BASE, "rounds": 4, "metrics": [metric]}
-        self.assertFalse(report_main.regressions(report))
-        metric["head"] = [1101] * 4
-        self.assertEqual(report_main.regressions(report)[name], f"| {name} | 1,000 B | 1,101 B | +10.1% |")
+        for value in (890, 1100):
+            metric["head"] = [value]
+            self.assertFalse(report_main.regressions(pr_page.validate_confirmation(report)))
+        metric["head"] = [1101]
+        self.assertEqual(report_main.regressions(pr_page.validate_confirmation(report))[name],
+                         f"| {name} | 1,000 B | 1,101 B | +10.1% |")
+        metric["head"] = [1101.5]
+        with self.assertRaises(ValueError):
+            pr_page.validate_confirmation(report)
+
+    def test_size_alert_on_the_final_pr_commit_suppresses_only_the_increase(self):
+        names = ["nofib / JS output size", "parsing / JS output size"]
+        commit = {"id": PR_HEAD, "url": f"https://github.com/{REPO}/pull/693/commits/{PR_HEAD}"}
+        sizes = [{"name": name, "unit": "B", "value": v} for name, v in zip(names, (125, 75))]
+        body = pr_page.comment({"time": [], "memory": [], "size": sizes}, dict.fromkeys(names, 100),
+                               {"id": BASE, "url": "base"}, {}, None, commit, "page", "run", "")
+        self.assertEqual(pr_page.confirmed_regressions(REPO, pull("a"), body), {names[0]})
+
+    def test_size_only_push_never_claims_to_have_run_pairs(self):
+        metric = {"name": "nofib / JS output size", "unit": "B", "base": [100], "head": [120]}
+        previous = [pr_comment(PR_HEAD, result())]
+        (_, payload), = self.send([pull("a")], previous, "ahead", metric)
+        self.assertIn("one byte count per revision", payload["body"])
+        self.assertNotIn("pairs", payload["body"])
 
     def test_incidental_slowdown_is_reported_once(self):
         report = result()

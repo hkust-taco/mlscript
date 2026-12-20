@@ -13,10 +13,19 @@ class BaselineTests(unittest.TestCase):
         new = {"commit": {"id": "new"}, "benches": []}
         data = {"entries": {"Time": [old, new], "Memory": [old, new],
                             "Size": [dict(new, benches=[{"name": name, "value": 100}])]}}
-        self.assertEqual(compare.baseline(data)[0], {name: 100})
-        self.assertEqual(compare.baseline(compare.history_at(data, "old")), ({}, old["commit"]))
+        results = {"size": [{"name": name, "value": 120}]}
+        self.assertEqual(compare.baseline(data, results)[0], {name: 100})
+        self.assertEqual(compare.baseline(compare.history_at(data, "old"), results), ({}, old["commit"]))
         data["entries"]["Size"][0]["commit"] = old["commit"]
-        self.assertEqual(compare.baseline(data), ({}, new["commit"]))
+        self.assertEqual(compare.baseline(data, results), ({}, new["commit"]))
+
+    def test_size_comparisons_require_matching_inputs_or_a_fresh_count_for_the_exact_base(self):
+        name = "parsing / JS output size"
+        base = {"commit": {"id": "base"}, "benches": [{"name": name, "value": 100, "extra": "old parent:50"}]}
+        for extra, expected in [("old", 100), ("new", None), ("new other:101", None),
+                                ("new base:102", 102), ("new base:-1", None)]:
+            with self.subTest(extra=extra):
+                self.assertEqual(compare.size_baselines(base, [{"name": name, "extra": extra}]), {name: expected})
 
     def test_partial_publish_uses_last_complete_commit(self):
         def entry(commit, name, value):
@@ -26,17 +35,16 @@ class BaselineTests(unittest.TestCase):
                    "Memory": [entry("a", "rss", 20)]}
         data = ("window.BENCHMARK_DATA = " + json.dumps({"entries": entries}) + ";").encode()
         with patch("urllib.request.urlopen", return_value=io.BytesIO(data)):
-            self.assertEqual(compare.baseline(compare.fetch_data()), ({"latency": 8, "rss": 20}, {"id": "a"}))
+            self.assertEqual(compare.baseline(compare.fetch_data(), {}), ({"latency": 8, "rss": 20}, {"id": "a"}))
 
 
 class NoiseTests(unittest.TestCase):
-    def test_output_size_threshold_applies_to_flags_and_rechecks_in_both_directions(self):
+    def test_output_size_flags_ignore_noise_and_never_schedule_rechecks(self):
         name = "compiled / patterns / JS output size"
         for value, flagged in ((89, True), (90, False), (106, False), (110, False), (111, True)):
             self.assertEqual(compare.significant(name, value, 100, None), flagged)
-            metric = {"name": name, "unit": "B", "base": [100] * 4, "head": [value] * 4}
-            self.assertEqual(compare.remeasured(metric, value - 100)[1], flagged)
-        self.assertFalse(compare.significant(name, 111, 100, (85, 112)))
+            self.assertEqual(compare.significant(name, value, 100, (85, 112)), flagged)
+            self.assertFalse(compare.confirmable(name, value - 100))
         self.assertTrue(compare.significant("parsing / compile / JVM cold", 106, 100, None))
 
     def test_ranges_cover_the_window_up_to_the_baseline(self):
@@ -44,7 +52,7 @@ class NoiseTests(unittest.TestCase):
             return {"commit": {"id": commit}, "benches": [{"name": "t", "value": value}]}
 
         series = [entry(str(i), i) for i in range(30)]
-        data = {"entries": {"Time": series, "Memory": []}}
+        data = {"entries": {"Time": series, "Memory": [], "Size": [entry("25", 1000)]}}
         self.assertEqual(compare.noise_ranges(data, {"id": "25"}), {"t": (6, 25)})
         self.assertEqual(compare.noise_ranges(data, {"id": "missing"}), {})
 

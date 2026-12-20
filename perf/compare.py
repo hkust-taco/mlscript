@@ -20,16 +20,20 @@ DASHBOARD_URL = PAGES_URL + "dev/bench/"
 DATA_URL = DASHBOARD_URL + "data.js"
 KINDS = ("time", "memory", "size")
 JS_SIZE = "JS output size"
-# A change is flagged only if it exceeds the metric's threshold relative to the baseline and the new value
-# also lies outside the range of the metric over the last NOISE_WINDOW hkmc2 commits. Some metrics
+# Time and memory changes must exceed the threshold relative to the baseline and also
+# lie outside the range of the metric over the last NOISE_WINDOW hkmc2 commits. Some metrics
 # vary much more than others between runs of the same code: the peak RSS of a Node.js process, for
 # example, alternates between two levels depending on when V8 grows its heap. The range of recent
 # hkmc2 results is a measure of that variation for each metric.
 THRESHOLD = 0.05
 SIZE_THRESHOLD = 0.10
 NOISE_WINDOW = 20
-# The worker schedules rechecks for the same flags that lead the PR comment.
+# Only timing and memory flags consume recheck slots.
 MAX_FLAGS = 5
+
+
+def js_size(name):
+    return name.endswith(" / " + JS_SIZE)
 
 
 def informational(name):
@@ -40,8 +44,8 @@ def informational(name):
 
 
 def confirmable(name, change):
-    """A recheck needs a nonzero initial change to establish the direction to reproduce."""
-    return bool(change) and not informational(name)
+    """Only noisy metrics with a direction to reproduce need a recheck."""
+    return bool(change) and not informational(name) and not js_size(name)
 
 
 def parse_data(text):
@@ -81,7 +85,24 @@ def measured_history(commit, results):
                         for kind in KINDS if kind in results}}
 
 
-def baseline(data):
+def size_baselines(entry, sizes):
+    """Match current inputs to a published size or a one-off compilation pinned to its SHA.
+    A missing value means the inputs changed and the old byte count cannot be compared."""
+    previous = {b["name"]: b for b in entry["benches"]}
+    values = {}
+    for bench in sizes:
+        name = bench["name"]
+        old = previous.get(name)
+        inputs, _, override = bench.get("extra", "").partition(" ")
+        if old and inputs == old.get("extra", "").partition(" ")[0]:
+            values[name] = old["value"]
+        else:
+            sha, _, count = override.partition(":")
+            values[name] = int(count) if sha == entry["commit"]["id"] and re.fullmatch(r"[0-9]{1,16}", count) else None
+    return values
+
+
+def baseline(data, results):
     """Measurements of the latest commit with both time and memory results, and that commit.
 
     Returns `({}, None)` when there is no such commit."""
@@ -96,16 +117,20 @@ def baseline(data):
         memory = memory_by_commit.get(commit["id"])
         if memory is not None:
             size = size_by_commit.get(commit["id"])
-            return {b["name"]: b["value"] for e in (timing, memory, size) if e for b in e["benches"]}, commit
+            values = {b["name"]: b["value"] for e in (timing, memory) for b in e["benches"]}
+            if size:
+                values.update(size_baselines(size, results.get("size", [])))
+            return values, commit
     return {}, None
 
 
 def noise_ranges(data, commit):
-    """`{name: (min, max)}` of every metric over the last NOISE_WINDOW hkmc2 commits up to `commit`."""
+    """`{name: (min, max)}` for timing and memory over the last NOISE_WINDOW commits up to `commit`."""
     ranges = {}
     if not data or not commit or commit.get("measured"):
         return ranges
-    for series in data["entries"].values():
+    for key in ("Time", "Memory"):
+        series = data["entries"].get(key, [])
         ids = [e["commit"]["id"] for e in series]
         if commit["id"] not in ids:
             continue
@@ -117,19 +142,20 @@ def noise_ranges(data, commit):
     return ranges
 
 
-def exceeds_threshold(name, change):
+def exceeds_threshold(change, threshold):
     # Decimal samples at the threshold can round to a ratio slightly beyond the boundary.
-    threshold = SIZE_THRESHOLD if name.endswith(" / " + JS_SIZE) else THRESHOLD
     return abs(change) > threshold + sys.float_info.epsilon
 
 
 def significant(name, value, old, noise_range):
-    """Whether `value` differs from the baseline value `old` by more than its threshold and lies
-    outside `noise_range`, the recent range of the metric on hkmc2 (if known)."""
+    """Flag changes beyond the threshold. Only time and memory also need to leave the
+    recent range of the metric on hkmc2 (if known)."""
     if not old or informational(name):
         return False
     change = (value - old) / old
-    if not exceeds_threshold(name, change):
+    if js_size(name):
+        return exceeds_threshold(change, SIZE_THRESHOLD)
+    if not exceeds_threshold(change, THRESHOLD):
         return False
     lo, hi = noise_range or (old, old)
     return value > hi if change > 0 else value < lo
@@ -148,7 +174,7 @@ def remeasured(entry, original_change):
     base, head = entry["base"], entry["head"]
     old = statistics.median(base)
     change = statistics.median(head) / old - 1 if old else 0.0
-    return change, exceeds_threshold(entry.get("name", ""), change) and separated(entry, original_change)
+    return change, exceeds_threshold(change, THRESHOLD) and separated(entry, original_change)
 
 
 def load_results(results_dir):
@@ -200,14 +226,23 @@ def display(value, unit, digits):
     return f"{value:.{digits}f} {unit}"
 
 
-def criterion(commit, results):
-    """State the flagging rule for the available history."""
+def criterion(commit):
+    """State the timing and memory rule for the available history."""
     text = f"by more than {THRESHOLD:.0%}"
-    if results.get("size"):
-        text += f" ({SIZE_THRESHOLD:.0%} for JS output size)"
     if not commit.get("measured"):
         text += f" and beyond its range over the last {NOISE_WINDOW} `hkmc2` commits"
     return text
+
+
+def size_notes(results, base, commit):
+    """Explain why a size comparison may differ from the original historical point."""
+    sizes = results.get("size", [])
+    notes = []
+    if any(b.get("extra", "").partition(" ")[2].startswith(commit["id"] + ":") for b in sizes):
+        notes.append("For changed benchmarks, the worker measured baseline sizes by compiling this run's sources once.")
+    if any(b["name"] in base and base[b["name"]] is None for b in sizes):
+        notes.append("Some inputs changed and have no matching baseline. Their sizes are excluded from the comparison.")
+    return notes
 
 
 def table(results, base, commit, ranges):
@@ -215,8 +250,10 @@ def table(results, base, commit, ranges):
     lines = []
     if commit:
         lines.append(f"Compared with [`{commit['id'][:8]}`]({commit['url']}). Lower is better. "
-                     f"A metric is marked if it changed {criterion(commit, results)}. "
+                     f"Time and memory metrics are marked if they changed {criterion(commit)}. "
+                     f"JS output sizes are marked for changes over {SIZE_THRESHOLD:.0%}. "
                      f"Change flags and geometric means exclude {EXCLUSIONS}.")
+        lines.extend(size_notes(results, base, commit))
     else:
         lines.append("No baseline results are available for comparison.")
     lines += ["", "| Benchmark | Baseline | This run | Change |", "|---|---:|---:|---:|"]
@@ -232,5 +269,6 @@ def table(results, base, commit, ranges):
 
 if __name__ == "__main__":
     data = fetch_data()
-    base, commit = baseline(data)
-    sys.stdout.write(table(load_results(sys.argv[1]), base, commit, noise_ranges(data, commit)))
+    results = load_results(sys.argv[1])
+    base, commit = baseline(data, results)
+    sys.stdout.write(table(results, base, commit, noise_ranges(data, commit)))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reports the regressions that perf/confirm.py reproduced on a push to hkmc2.
+"""Reports timing and memory regressions and JS output growth on a push to hkmc2.
 
     python3 perf/report_main.py --pr-confirmations
     python3 perf/report_main.py --results <results dir>
@@ -8,8 +8,8 @@ Both modes read the pushed commit and the repository from GITHUB_SHA and GITHUB_
 call the GitHub API with GH_TOKEN. The PR merged at the pushed commit is the unique merged PR whose
 merge commit it is, if any.
 
-With --pr-confirmations, it prints `confirmed=<JSON list>` for GITHUB_OUTPUT: the slowdowns that
-the performance bot reported as reproduced on that PR's final commit, which
+With --pr-confirmations, it prints `confirmed=<JSON list>` for GITHUB_OUTPUT: the reproduced
+slowdowns and direct size alerts the bot reported on that PR's final commit, which
 `perf/confirm.py --regressions-only` then skips.
 
 With --results, it reads <results dir>/confirm.json, written by `perf/confirm.py --regressions-only`,
@@ -17,7 +17,7 @@ and the workflow run from GITHUB_RUN_ID. If that file shows reproduced regressio
 report has not confirmed, it comments on that PR, or opens a tracking issue when there is no such
 PR, and prints the report for the job summary.
 
-Run on the trusted hkmc2 push only. The baseline comes from the paired measurements,
+Run on the trusted hkmc2 push only. The worker records the comparison baseline,
 since the dashboard can already contain the new commit when this job runs.
 """
 
@@ -82,19 +82,26 @@ def pr_confirmations(repo, sha):
 
 
 def regressions(report):
-    """Return the metrics that passed every pair in the direction of a slowdown."""
-    if not report or report["rounds"] != confirm.PAIRS:
+    """Return direct size regressions and slowdowns that passed every alternating pair."""
+    if not report:
         return {}
     rows = {}
     for metric in report["metrics"]:
         if metric.get("stopped_early") or compare.informational(metric["name"]):
             continue
-        change, reproduced = compare.remeasured(metric, 1)
-        if reproduced:
+        if compare.js_size(metric["name"]):
+            old, new = metric["base"][0], metric["head"][0]
+            if new <= old or not compare.significant(metric["name"], new, old, None):
+                continue
+            change = (new - old) / old
+        else:
+            change, reproduced = compare.remeasured(metric, 1)
+            if report["rounds"] != confirm.PAIRS or not reproduced:
+                continue
             old, new = (statistics.median(metric[key]) for key in ("base", "head"))
-            unit = metric["unit"]
-            rows[metric["name"]] = (f"| {metric['name']} | {compare.display(old, unit, 2)} | "
-                                    f"{compare.display(new, unit, 2)} | {change:+.1%} |")
+        unit = metric["unit"]
+        rows[metric["name"]] = (f"| {metric['name']} | {compare.display(old, unit, 2)} | "
+                                f"{compare.display(new, unit, 2)} | {change:+.1%} |")
     return rows
 
 
@@ -203,15 +210,20 @@ def report_push(report, repo, sha, run_id):
             mentions.append("@" + author)
 
     url = f"https://github.com/{repo}"
+    notes = []
+    if any(not compare.js_size(name) for name in rows):
+        notes.append(f"Time and memory show medians across {report['rounds']} alternating pairs. "
+                     "Every head measurement exceeded every baseline measurement, and the medians "
+                     f"differed by more than {compare.THRESHOLD:.0%}.")
+    if any(compare.js_size(name) for name in rows):
+        notes.append(f"JS output grew by more than {compare.SIZE_THRESHOLD:.0%} on identical benchmark inputs. "
+                     "Sizes use one byte count per revision.")
     body = "\n".join([
         "### Confirmed performance regression on `hkmc2`", "",
-        f"{' '.join(mentions)} The worker reproduced the following regressions in "
-        f"{report['rounds']} alternating pairs.", "",
+        f"{' '.join(mentions)} The worker found the following regressions.", "",
         *scope(url, base, sha, *measured), "",
         "| Metric | Baseline | Head | Change |", "|---|---:|---:|---:|", *rows.values(), "",
-        "The table shows medians across pairs. Every head measurement exceeded every baseline "
-        f"measurement, and the medians differed by more than {compare.THRESHOLD:.0%} "
-        f"({compare.SIZE_THRESHOLD:.0%} for JS output size).", "",
+        *notes, "",
         f"[Measurement run]({url}/actions/runs/{run_id}) · [Dashboard]({compare.DASHBOARD_URL})",
         "", push_marker(sha),
     ])

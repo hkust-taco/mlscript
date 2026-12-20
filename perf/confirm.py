@@ -9,8 +9,10 @@ time or memory results. Otherwise use the latest complete hkmc2 results. The wor
 in a Git worktree at <base-dir> if needed. It repeats the measurements flagged by compare.py
 on both checkouts in alternating order (base, head, then head, base, ...) with this harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
+JS sizes use one comparison. If the inputs changed, compile them once with the baseline
+compiler and pin those byte counts to its commit in size.json.
 With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
-and increases in memory or output size, except the metrics named by the PR_CONFIRMATIONS environment variable (a
+and increases in memory, except the metrics named by the PR_CONFIRMATIONS environment variable (a
 JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's report already
 confirmed. It fails if no baseline is published, and does nothing if the baseline is the
 checked-out commit itself; `perf/report_main.py --results` then reports the reproduced regressions.
@@ -28,6 +30,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 
 import bench
 import compare
@@ -129,9 +132,9 @@ def pr_baseline(data, sha, directory, results_dir):
 
 
 def recheck_plan(results, data, *, regressions_only, confirmed):
-    """Return the flags that schedule work, the baseline commit and the signed changes
-    and units of all metrics eligible for confirmation, including those measured incidentally."""
-    base, commit = compare.baseline(data)
+    """Return the flags, baseline commit, candidates for confirmation (including incidental
+    measurements) and the baseline values used for the direct size comparison."""
+    base, commit = compare.baseline(data, results)
     ranges = compare.noise_ranges(data, commit)
     candidates = {}
     flags = []
@@ -143,7 +146,28 @@ def recheck_plan(results, data, *, regressions_only, confirmed):
         if flagged:
             flags.append(name)
     flags.sort(key=lambda name: -abs(candidates[name][0]))
-    return flags[:compare.MAX_FLAGS], commit, candidates
+    return flags[:compare.MAX_FLAGS], commit, candidates, base
+
+
+def compile_sizes(baseline, changed):
+    """Compile the current inputs of all changed workloads once with the baseline JVM.
+    Stage sources separately so neither checkout's runtime benchmarks can pick up these outputs."""
+    workloads = {app: bench.step_files(bench.ROOT, step, app) for step, app, _ in bench.steps()
+                 if step is bench.jvm_warm and bench.size_name(app) in changed}
+    files = list(dict.fromkeys(f for sources in workloads.values() for f in sources))
+    support = ["hkmc2/shared/src/test/mlscript/decls/Prelude.mls", "hkmc2/shared/src/test/mlscript-compile/Runtime.mls"]
+    with tempfile.TemporaryDirectory() as root:
+        for path in bench.source_files(files + support, bench.ROOT):
+            if Path(path).is_absolute() or ".." in Path(path).parts:
+                raise ValueError(f"Benchmark source outside checkout: {path}")
+            dest = Path(root, path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(bench.ROOT, path), dest)
+        bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
+        measured = bench.Results()
+        for app, sources in workloads.items():
+            measured.js_output(root, app, sources)
+        return {b["name"]: b for b in measured.size}
 
 
 def iterations():
@@ -159,12 +183,8 @@ def selected_steps(names):
     for step, app, metrics in bench.steps():
         selected = wanted.intersection(metrics)
         if selected:
-            counts = n
-            if step is bench.js_compile and selected == {f"{app} / compile / JS cold"}:
-                counts = dict(n, js_compile=1)
-            elif step is bench.jvm_warm and selected == {bench.size_name(app)}:
-                counts = dict(n, size_only=True)
-            plan.append((step, app, counts))
+            cold_only = step is bench.js_compile and selected == {f"{app} / compile / JS cold"}
+            plan.append((step, app, dict(n, js_compile=1) if cold_only else n))
     return plan
 
 
@@ -270,28 +290,58 @@ def main():
     baseline = None
     if args.pr_base:
         data, baseline = pr_baseline(data, args.pr_base, args.base_dir, args.results)
-    flags, commit, candidates = recheck_plan(results, data,
-                                            regressions_only=args.regressions_only, confirmed=confirmed)
+    flags, commit, candidates, base = recheck_plan(results, data,
+                                                  regressions_only=args.regressions_only, confirmed=confirmed)
     if args.regressions_only and not commit:
         raise SystemExit("No published baseline available for the hkmc2 regression check.")
     if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():
         bench.log("The dashboard already includes this commit.")
         return
-    if not flags:
-        bench.log("No metric is flagged; nothing to measure again.")
-        return
-    bench.log(f"Measuring again, alternating with {commit['id'][:8]}: {', '.join(flags)}")
 
-    if baseline is None:
+    changed = {name for name, value in base.items() if value is None and compare.js_size(name)}
+    if baseline is None and (flags or changed):
         # The run step uses JavaScript emitted by the JVM compiler. Only steps that
         # load the Scala.js compiler under Node need its linked bundle.
         scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
                        for step, _, _ in selected_steps(flags))
         baseline = build_base(commit["id"], args.base_dir, scala_js=scala_js)
+    if changed:
+        bench.log("Compiling changed benchmark sources with the baseline: " + ", ".join(sorted(changed)))
+        try:
+            measured = compile_sizes(baseline, changed)
+        except SystemExit as e:
+            # The baseline compiler may predate the syntax used by a new workload.
+            # Leave the mismatched inputs incomparable and continue the timing checks.
+            bench.log(f"::warning::Cannot compare sizes for changed inputs: {e}")
+        else:
+            for b in results["size"]:
+                if b["name"] in changed:
+                    old = measured[b["name"]]
+                    if old["extra"] != b["extra"].partition(" ")[0]:
+                        raise SystemExit(f"Benchmark sources changed during measurement: {b['name']}")
+                    base[b["name"]] = old["value"]
+                    b["extra"] = f"{old['extra']} {commit['id']}:{old['value']}"
+            Path(args.results, "size.json").write_text(json.dumps(results["size"], indent=2))
+
+    def save(metrics):
+        with open(os.path.join(args.results, "confirm.json"), "w") as f:
+            json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
+
+    sizes = []
+    if args.regressions_only:
+        # Preserve direct push alerts even if a later timing recheck fails.
+        sizes = [{"name": b["name"], "unit": "B", "base": [old], "head": [b["value"]]}
+                 for b, old, change, flagged in compare.changes({"size": results.get("size", [])}, base, {})
+                 if flagged and change > 0 and b["name"] not in confirmed]
+        if sizes:
+            save(sizes)
+    if not flags:
+        bench.log("No timing or memory changes need rechecking.")
+        return
+    bench.log(f"Measuring again, alternating with {commit['id'][:8]}: {', '.join(flags)}")
     checkouts = {"base": baseline, "head": bench.Checkout()}
     metrics = measure_again(flags, candidates, checkouts, args.rounds)
-    with open(os.path.join(args.results, "confirm.json"), "w") as f:
-        json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
+    save(metrics + sizes)
     for m in metrics:
         change, confirmed = compare.remeasured(m, candidates[m["name"]][0])
         bench.log(f"  {m['name']}: {change:+.1%} after {len(m['base'])} pairs "

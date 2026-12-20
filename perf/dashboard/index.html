@@ -105,9 +105,8 @@ const HEADLINES = [
   ['Compile time, Scala.js warm', 'compile / JS warm', APPS],
   ['Run time, emitted JS', 'run / JS', APPS],
 ];
-// The rule of perf/compare.py: a change is marked only if it exceeds its threshold and the new
-// value lies outside the range of the metric over the last NOISE_WINDOW hkmc2 commits up to the
-// compared one. The unsuffixed JVM series cover compilations 4–11.
+// As in perf/compare.py, only time and memory must also leave the range over the last
+// NOISE_WINDOW hkmc2 commits. The unsuffixed JVM series cover compilations 4–11.
 const threshold = unit => unit === 'B' ? 0.10 : 0.05;
 const NOISE_WINDOW = 20;
 const informational = n => /RSS|(?:^| \/ )compile \/ JVM (?:warm|allocated)$/.test(n);
@@ -179,7 +178,7 @@ function noiseRanges(prev) {
   // the PR comment, including samples before a baseline that lies outside the chart window.
   if (PR?.noiseRanges) return new Map(Object.entries(PR.noiseRanges));
   const ranges = new Map();
-  if (prev) for (const series of Object.values(data.entries)) {
+  if (prev) for (const series of [data.entries.Time || [], data.entries.Memory || []]) {
     const end = series.findIndex(e => !e.pr && e.commit.id === prev.commit.id) + 1;
     for (const e of series.slice(Math.max(0, end - NOISE_WINDOW), end)) {
       for (const {name, value} of e.benches) {
@@ -217,10 +216,21 @@ function render() {
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
   const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
+  // Match compare.size_baselines. Keep historical chart points as emitted, but compare
+  // byte counts only for identical sources or a fresh compilation pinned to this base.
+  const baseline = (base, head, n) => {
+    const bench = head.values[n], old = base?.values[n];
+    if (bench?.unit !== 'B' || !base) return old?.value;
+    const [inputs, ...rest] = (bench.extra || '').split(' ');
+    if (old && inputs === (old.extra || '').split(' ')[0]) return old.value;
+    const override = /^([^:]+):(\d{1,16})$/.exec(rest.join(' '));
+    return override && override[1] === base.commit.id ? Number(override[2]) : undefined;
+  };
   const ranges = noiseRanges(prev);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
   const flag = ({n, a, b, r, u}) => {
     if (informational(n) || !exceedsThreshold(r, u)) return 'same';
+    if (u === 'B') return cls(r, u);
     const [lo, hi] = ranges.get(n) || [a, a];
     return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
   };
@@ -238,7 +248,7 @@ function render() {
   }
 
   // —— Summary ——
-  const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
+  const ratio = (n, a, b) => { const x = val(a, n), y = baseline(b, a, n); return x && y ? x / y : NaN; };
   // Each ratio compares the same metric in the same unit across two commits.
   const counted = unit => names.filter(n => !informational(n) &&
     (unitOf(n) === unit || (unit === 'ms' && unitOf(n) === 'us')));
@@ -277,9 +287,12 @@ function render() {
     tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
       informational(metric) ? () => 'same' : cls));
   }
-  const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
+  const changes = names.map(n => ({n, a: baseline(prev, last, n), b: val(last, n), u: unitOf(n)}))
     .map(c => ({...c, r: c.a && c.b != null ? (c.b - c.a) / c.a : NaN}))
     .sort((x, y) => (Math.abs(y.r) || 0) - (Math.abs(x.r) || 0));
+  if (changes.some(c => c.u === 'B' && c.a != null && c.a !== val(prev, c.n))) {
+    $('meta').innerHTML += '<br>Size comparisons for changed workloads use the baseline compiler on the latest sources. Charts show the original byte counts.';
+  }
   const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
   $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>

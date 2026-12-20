@@ -14,6 +14,7 @@ to measure some metrics again, alternately on this checkout and on another one.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -164,22 +165,31 @@ class Checkout:
         return wall, maxrss_bytes(ru), json.loads(last)
 
 
-def closure(files, root=ROOT):
-    """The MLscript sources that `files` import, transitively, including themselves.
-    An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
-    seen, stack = [], list(files)
+def source_files(files, root):
+    """Collect the benchmark sources, resolving imports of emitted JS to their MLscript
+    inputs and including hand-written JS imports as leaves for isolated compilations."""
+    seen, stack = set(), list(files)
     while stack:
         f = os.path.normpath(stack.pop())
         if f in seen:
             continue
-        seen.append(f)
+        seen.add(f)
         with open(os.path.join(root, f)) as src:
             text = src.read()
-        for m in re.finditer(r'^\s*import\s+"(\.[^"]+)\.m(?:ls|js)"', text, re.M):
-            dep = os.path.normpath(os.path.join(os.path.dirname(f), m.group(1) + ".mls"))
+        for m in re.finditer(r'^\s*import\s+"(\.[^"]+\.m(?:ls|js))"', text, re.M):
+            path = os.path.normpath(os.path.join(os.path.dirname(f), m.group(1)))
+            dep = str(Path(path).with_suffix(".mls"))
             if os.path.exists(os.path.join(root, dep)):
                 stack.append(dep)
+            elif path.endswith(".mjs"):
+                seen.add(path)
     return sorted(seen)
+
+
+def closure(files, root=ROOT):
+    """The MLscript sources that `files` import, transitively, including themselves.
+    An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
+    return [f for f in source_files(files, root) if f.endswith(".mls")]
 
 
 class Results:
@@ -220,8 +230,13 @@ class Results:
         modules = (Path(f).with_suffix(".mjs") for f in files)
         sizes = {str(m): (root / m).stat().st_size for m in modules}
         self.js_bytes[app] = sizes
-        count = len(sizes)
-        self.add(size_name(app), "B", [sum(sizes.values())], f"{count} emitted module{'s' if count != 1 else ''}")
+        # The dashboard preserves the custom benchmark's extra string. Fingerprint the
+        # actual inputs, including imports and generated pattern variants, by relative path.
+        digest = hashlib.sha256()
+        for path in source_files(files, root):
+            digest.update(path.encode() + b"\0")
+            digest.update(hashlib.sha256((root / path).read_bytes()).digest())
+        self.add(size_name(app), "B", [sum(sizes.values())], "sha256:" + digest.hexdigest())
 
     def size_report(self):
         """Show which modules account for each total in the measurement job summary."""
@@ -376,7 +391,7 @@ def js_worksheet(c, r, app, files, n):
     r.mb("worksheet / JS peak RSS", js_peak)
 
 
-WARM_METRICS = [f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}", compare.JS_SIZE]
+WARM_METRICS = [f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}"]
 
 # In the order of a full run: `run` executes the modules written by the compilations before it.
 APP_STEPS = [
@@ -395,7 +410,7 @@ WORKSHEET_STEPS = [
 
 
 def steps():
-    """Every step of a full run: `(step, app or None, names of the metrics it measures)`."""
+    """Every step of a full run and the time and memory metrics it can recheck."""
     for app in APPS:
         for step, metrics in APP_STEPS:
             yield step, app, [f"{app} / {m}" for m in metrics]
@@ -404,25 +419,24 @@ def steps():
     for app in COMPILE_ONLY:
         yield jvm_warm, app, [f"{app} / {m}" for m in WARM_METRICS]
     for mode in patterns.MODES:
-        yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}", size_name(mode)]
+        yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}"]
         yield run_patterns, mode, [patterns.run_name(mode, patterns.SHARED)]
     yield run_large_patterns, "compiled", [patterns.run_name("compiled", patterns.LARGE)]
 
 
-def run_step(checkout, results, step, app, n):
+def step_files(root, step, app):
+    """Return the relative input paths for one benchmark, staging generated sources as needed."""
     if app in COMPILE_ONLY:
-        files = [COMPILE_ONLY[app]]
-    elif app in patterns.MODES:
-        files = patterns.prepare(checkout.root, app) if step is jvm_warm else []
-    else:
-        files = closure([APPS[app]], checkout.root) if app else []
-    if step is jvm_warm and n.get("size_only"):
-        # A size-only recheck needs one emission and has no warm timing samples.
-        checkout.measure(checkout.java + ["compile", "1"] + files)
-    else:
-        step(checkout, results, app, files, n)
-    if step is jvm_warm:
-        results.js_output(checkout.root, app, files)
+        return [COMPILE_ONLY[app]]
+    if app in patterns.MODES:
+        return patterns.prepare(root, app) if step is jvm_warm else []
+    return closure([APPS[app]], root) if app else []
+
+
+def run_step(checkout, results, step, app, n):
+    files = step_files(checkout.root, step, app)
+    step(checkout, results, app, files, n)
+    return files
 
 
 def measure(checkout, n):
@@ -433,7 +447,9 @@ def measure(checkout, n):
         if app != current:
             current = app
             log(app or "worksheet")
-        run_step(checkout, results, step, app, n)
+        files = run_step(checkout, results, step, app, n)
+        if step is jvm_warm:
+            results.js_output(checkout.root, app, files)
     return results
 
 

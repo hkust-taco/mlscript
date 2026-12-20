@@ -87,13 +87,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 perf/report_main.py --pr-confirmations >> "$GITHUB_OUTPUT"
 
-      # A flagged change may come from the state of the machine when the baseline was measured. Measuring
+      # JS sizes compare directly. Changed benchmark inputs need one compilation with the base compiler.
+      # Time and memory changes may come from the state of the machine when the baseline was measured. Measuring
       # the flagged metrics again on this commit and on the baseline, alternately, in this job
       # tells such noise from a real change. The PR comment reports both; on a push, the report job
       # reports reproduced regressions. A push rechecks here, before the publish job makes it the
       # dashboard's baseline, and spends that time on the regressions that the merged PR's report
       # did not already confirm on its final commit.
-      - name: Measure flagged metrics again, alternating with the baseline
+      - name: Compare JS sizes and recheck flagged time and memory changes
         id: confirm
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         continue-on-error: true

@@ -118,6 +118,25 @@ test('Output sizes have their own mean and a strict ten percent threshold', () =
   }
 });
 
+test('Size flags ignore historical noise and compare changed sources only at the pinned SHA', () => {
+  const name = 'parsing / JS output size';
+  const base = entry('base', 1, name, 9000, 'B');
+  base.benches[0].extra = 'old parent:8000';
+  const head = {...entry('next', 2, name, 12000, 'B'), pr: true};
+  const data = {pr: {base: 'base', noiseRanges: {[name]: [8000, 13000]}}, entries: {Size: [base, head]}};
+  for (const extra of ['new', 'new other:10000']) {
+    head.benches[0].extra = extra;
+    assert.doesNotMatch(renderData(data).summary.innerHTML, /class="worse"/);
+  }
+  head.benches[0].extra = 'new base:10000';
+  const {summary, meta} = renderData(data);
+  assert.match(meta.innerHTML, /baseline compiler on the latest sources/);
+  assert.match(summary.innerHTML, /10,000 B<\/td><td>12,000 B<\/td><td class="worse">\+20.0%/);
+  assert.match(summary.innerHTML, /JS output size, geometric mean<\/div><div class="v">120\.0 /);
+  head.benches[0].extra = 'old';
+  assert.match(renderData(data).summary.innerHTML, /9,000 B<\/td><td>12,000 B<\/td><td class="worse">\+33.3%/);
+});
+
 test('Pattern size charts compare modes, scale axes and show exact bytes in tooltips', () => {
   const metric = 'patterns / JS output size';
   const row = entry('first', 1, 'ordinary / ' + metric, 12345, 'B');

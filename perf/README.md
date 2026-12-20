@@ -24,12 +24,13 @@ the PR comment, job summary and dashboard flag the difference and show both comm
 The comparison and any rechecks remain tied to the tested base.
 
 Pushes to `hkmc2` check for regressions even if the PR had no performance run.
-Before selecting up to five regressions to recheck, the worker skips metrics the
+Before selecting up to five time or memory regressions to recheck, the worker skips metrics the
 performance bot already marked as reproduced slowdowns on the merged PR's final
 commit. Earlier commits, unconfirmed changes and speedups on the PR never suppress
 a regression check. If the lookup fails, the worker checks all eligible metrics
 up to the same limit. It uses the same noise filter and alternating pairs as for PRs.
-Speedups consume no recheck time on pushes.
+Speedups consume no recheck time on pushes. Size increases over 10% trigger direct
+alerts unless the final PR report already flagged the same increase.
 A failed check produces a workflow warning and leaves dashboard publication independent.
 
 For a confirmed regression, a separate GitHub-hosted job comments on the merged PR
@@ -111,6 +112,18 @@ Each workload, including each pattern mode, contributes one total to the size ge
 mean and regression checks. Individual files help diagnose a change without counting
 the same bytes twice in the size index.
 
+Byte counts are deterministic for a fixed compiler and inputs. The worker fingerprints
+each workload's relative source paths and contents, including imports and the generated
+pattern variants. It stores this fingerprint in the benchmark's `extra` field. Matching
+inputs reuse the published size without a baseline build or any rechecks.
+
+When the inputs differ, the worker runs the baseline JVM compiler once on an isolated
+copy of all changed workloads, even if their raw size changes are small. Shared modules
+compile once. The worker records the comparison count and exact base SHA alongside the
+fingerprint in `size.json`. The dashboard keeps the original historical points and uses
+the new count for comparisons against that SHA. If the baseline compiler cannot compile
+the new sources, the report omits those comparisons and keeps the other metrics.
+
 ## Finger tree stress test
 
 The Finger tree charts track compilation of
@@ -122,8 +135,8 @@ helpers explicit signatures.
 The harness passes only this file to the JVM compiler. Each compilation resolves its imports
 in a fresh context. The same compilations (41–50) supply both elapsed time and allocation
 for `finger-tree-stress`. PRs use one JVM and pushes to `hkmc2` use two. Time, allocation and
-output size count toward their respective geometric means and regression checks. A recheck
-costs one JVM per revision per pair. There are no separate cold, retained heap, Scala.js
+output size count toward their respective geometric means and regression checks. A time or
+allocation recheck costs one JVM per revision per pair. There are no separate cold, retained heap, Scala.js
 or execution runs for this fixture.
 
 ## Recursive patterns
@@ -206,13 +219,14 @@ use of the compiler without that noise.
 
 PR comments and dashboards flag changes **over 5% for time and memory** and **over 10% for JS output size**
 in either direction. The larger size threshold leaves room for code growth from optimizations such as
-inlining. Smaller changes remain visible in the detailed tables. For published baselines the new
-value must also lie outside the range of that metric over the last 20 `hkmc2`
+inlining. Smaller changes remain visible in the detailed tables. Size flags bypass both the
+historical noise filter and alternating measurements. They appear in a separate PR table.
+For published baselines a timing or memory value must also lie outside the range of that metric over the last 20 `hkmc2`
 commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
 when it leaves that range (see `compare.significant`). For a base measured in the same job,
 the worker uses the corresponding threshold alone to select rechecks. The same confirmation rules apply.
 
-When a PR's run flags some metrics, `perf/confirm.py` uses the tested base in a worktree
+When a PR's run flags timing or memory changes, `perf/confirm.py` uses the tested base in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
 and repeats only the steps behind the five largest flags. Each pair measures
 both revisions, reversing their order in the next pair to reduce the effect of drift.
@@ -233,8 +247,7 @@ does not trigger an early stop because two more pairs can move the medians acros
 The manual JVM comparison always runs all four pairs.
 
 Each JVM step uses one fresh JVM per revision per pair, with all 50 compilations for the
-warm step. A size-only recheck compiles once per revision per pair. When the same workload
-also needs warm JVM measurements, the worker reuses those outputs. For a cold-only JS
+warm step. For a cold-only JS
 compilation check, each of the three Node processes exits after its first compilation.
 If the application also needs warm JS timings, those same processes run all four compilations.
 After the first two pairs, the worker checks which measurements each application needs again.
@@ -254,7 +267,8 @@ python3 perf/bench.py --build --quick  # few iterations, to check that everythin
 
 Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `patterns.md`, `size.md` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard, and
-`python3 perf/confirm.py --results perf/results` measures the flagged metrics again (see above).
+`python3 perf/confirm.py --results perf/results` compiles changed inputs with the baseline for
+size comparisons and measures flagged time and memory metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
 `node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
 

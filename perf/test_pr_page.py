@@ -109,22 +109,37 @@ class CommentTests(unittest.TestCase):
         self.assertIn("memory +0.0%", text)
         self.assertIn("[Dashboard of this run](https://example.com/page)", text)
 
-    def test_size_has_its_own_mean_and_byte_formatted_rechecks(self):
+    def test_size_has_its_own_mean_and_direct_alert_even_without_rechecks(self):
         name = "compiled / patterns / JS output size"
         results = {"time": [bench("time", 100)], "memory": [bench("heap", 100, "MB")],
                    "size": [bench(name, 12000, "B")]}
         base = {"time": 100, "heap": 100, name: 10000}
-        confirmation = {"base": self.base_commit["id"], "rounds": 4,
-                        "metrics": [{"name": name, "unit": "B", "base": [10000] * 4, "head": [12000] * 4}]}
-        text = self.comment(results, base, confirmation=confirmation)
+        text = self.comment(results, base, {name: (9000, 13000)})
         self.assertIn("times +0.0%, memory +0.0%, JS output size +20.0%", text)
-        self.assertIn("10% for JS output size", text)
-        self.assertIn(f"| {name} | 10,000 B | 12,000 B | +20.0% ⚠️ | +20.0% (reproduced) |", text)
+        self.assertIn("JS output size changes over 10%", text)
+        self.assertIn(f"| {name} | 10,000 B | 12,000 B | +20.0% ⚠️ |", text)
+        self.assertNotIn("measured again", text.lower())
+        self.assertNotIn("reproduced", text)
+        results["time"] = [bench(f"t{i}", 110) for i in range(5)]
+        base.update({f"t{i}": 100 for i in range(5)})
+        text = self.comment(results, base)
+        self.assertEqual(text.count("+10.0% ⚠️"), 5)
+        self.assertIn("+20.0% ⚠️", text)
 
     def test_says_when_nothing_changed(self):
         text = self.comment({"time": [bench("t", 101)], "memory": []}, {"t": 100})
         self.assertIn("No metric changed by more than 5%", text)
         self.assertNotIn("memory", text)
+
+    def test_size_notes_distinguish_a_fresh_baseline_from_an_incompatible_one(self):
+        name = "parsing / JS output size"
+        size = bench(name, 120, "B", extra=f"inputs {self.base_commit['id']}:100")
+        results = {"time": [], "memory": [], "size": [size]}
+        self.assertIn("compiling this run's sources once", self.comment(results, {name: 100}))
+        size["extra"] = "inputs"
+        text = self.comment(results, {name: None})
+        self.assertIn("no matching baseline", text)
+        self.assertNotIn("JS output size +", text)
 
     def test_ignores_changes_within_the_recent_range_and_rss(self):
         results = {"time": [bench("t", 110)], "memory": [bench("nofib / run / peak RSS", 313, "MB")]}
@@ -277,7 +292,7 @@ class DataTests(unittest.TestCase):
         memory = entry("base", "heap", 30)
         recent = [entry(str(i), "latency", 20) for i in range(pr_page.HISTORY)]
         history = {"entries": {"Time": [entry("older", "latency", 15), timing, *recent], "Memory": [memory]}}
-        _, base = pr_page.compare.baseline(history)
+        _, base = pr_page.compare.baseline(history, {})
         ranges = pr_page.compare.noise_ranges(history, base)
         page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base, ranges)
         self.assertEqual(page["pr"]["noiseRanges"]["latency"], (10, 15))

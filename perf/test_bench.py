@@ -49,6 +49,9 @@ class ResultsTests(unittest.TestCase):
     def test_output_counts_only_emitted_modules_in_the_measured_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             # A previous run left another module in the same directory.
+            Path(tmp, "driver.mls").write_text('import "./lib.mjs"')
+            Path(tmp, "lib.mls").write_text('import "./helper.mjs"')
+            Path(tmp, "helper.mjs").write_text("export const x = 1")
             Path(tmp, "driver.mjs").write_bytes(b"1234")
             Path(tmp, "lib.mjs").write_text("λ", encoding="utf-8")
             Path(tmp, "stale.mjs").write_bytes(b"x" * 1000)
@@ -56,8 +59,15 @@ class ResultsTests(unittest.TestCase):
             result.js_output(tmp, "parsing", ["driver.mls", "lib.mls", "lib.mls"])
             bench.write(result, tmp, bench.iterations(True))
             saved = pr_page.validate(compare.load_results(tmp))
+            digest = saved["size"][0]["extra"]
+            self.assertRegex(digest, "^sha256:[0-9a-f]{64}$")
             self.assertEqual(saved["size"], [{"name": "parsing / JS output size", "unit": "B", "value": 6,
-                                               "extra": "2 emitted modules"}])
+                                               "extra": digest}])
+            result.js_output(tmp, "parsing", ["lib.mls", "driver.mls"])
+            self.assertEqual(result.size[-1]["extra"], digest)
+            Path(tmp, "helper.mjs").write_text("export const x = 2")
+            result.js_output(tmp, "parsing", ["lib.mls", "driver.mls"])
+            self.assertNotEqual(result.size[-1]["extra"], digest)
             self.assertFalse(saved["time"] or saved["memory"])
             self.assertEqual(json.loads(Path(tmp, "raw.json").read_text())["js_bytes"],
                              {"parsing": {"driver.mjs": 4, "lib.mjs": 2}})
@@ -83,19 +93,20 @@ class WarmWindowTests(unittest.TestCase):
         checkout = Mock(java=["java"])
         times = list(range(1, 51))
         checkout.measure.return_value = (0, 0, {"times_ms": times, "allocated_bytes": [t * bench.MB for t in times]})
-        results = bench.Results()
         [(step, _, names)] = [s for s in bench.steps() if s[1] == app]
         with tempfile.TemporaryDirectory() as root:
             checkout.root = root
             output = Path(root, fixture).with_suffix(".mjs")
             output.parent.mkdir(parents=True)
             output.write_bytes(b"123")
-            bench.run_step(checkout, results, step, app, bench.iterations(False))
+            Path(root, fixture).write_text("val n = 1")
+            with patch.object(bench, "steps", return_value=[(step, app, names)]):
+                results = bench.measure(checkout, bench.iterations(False))
         checkout.measure.assert_called_once_with(["java", "compile", "50", fixture])
         self.assertEqual(results.jvm_times_ms[app], [times])
         expected = {f"{app} / compile / JVM {metric} (40 warm-ups)": times[40:] for metric in ("warm", "allocated")}
         self.assertEqual(results.samples, {**expected, f"{app} / JS output size": [3]})
-        self.assertCountEqual(names, results.samples)
+        self.assertCountEqual(names, expected)
 
     @patch.dict(os.environ, GITHUB_EVENT_NAME="push")
     def test_both_windows_use_the_same_two_baseline_processes_and_keep_their_boundaries(self):
