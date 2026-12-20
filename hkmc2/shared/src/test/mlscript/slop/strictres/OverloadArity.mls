@@ -166,6 +166,39 @@ private fun inGeneric[T](x: T) = [counted(), counted(1), x]
 [inGeneric(1).0.toFixed(1), inGeneric('a).1.toUpperCase(), inGeneric(2).2.toFixed(1)]
 //│ = ["0.0", "ONE", "2.0"]
 
+// A stored callable retains its enclosing type parameter in the callback
+// domain and the result, independently for each call of capture.
+:expect ["1.0", "A"]
+private fun capture[T](value: T) = {
+  private fun read: (T -> Str) -> T
+  fun read(f) = {
+    f(value)
+    value
+  }
+  read
+}
+private val number = capture(1)
+private val text = capture('a)
+[number(x => x.toFixed(1)).toFixed(1), text(x => x.toUpperCase()).toUpperCase()]
+//│ = ["1.0", "A"]
+//│ number = fun read
+//│ text = fun read
+
+// Stored overloads retain the outer type parameter in the callback domain
+// and the result. Each use of capture supplies its own type argument.
+:expect ["1.0", "A", 3, "A"]
+private fun capture[T](value: T) = {
+  private fun read: (() -> T) & ((T -> T) -> T)
+  fun read(f?) = if f is ~null as f then f(value) else value
+  read
+}
+private val number = capture(1)
+private val text = capture('a)
+[number().toFixed(1), text().toUpperCase(), number(x => x.toFixed(1).length), text(x => x.toUpperCase())]
+//│ = ["1.0", "A", 3, "A"]
+//│ number = fun
+//│ text = fun
+
 // An alias and the arrows written next to it form one set of overloads.
 type Leading = (() -> Int) & (Int -> Str)
 private fun nested(f: Leading & ((Int, Str) -> Int)) =
