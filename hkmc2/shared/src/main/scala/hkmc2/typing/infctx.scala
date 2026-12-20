@@ -120,6 +120,8 @@ final class StoredBounds:
     e
 
 class InfVarState:
+  // A writable location stays shared across all members of an instance.
+  private[logicsub] var location = false
   var lowerBounds: Ls[Type] = Nil
   val upperBounds = new StoredBounds
 
@@ -148,19 +150,51 @@ type Binding = WhenInhabited[InfType] | Getter
   * A getter's scheme includes the implicit read and its latent effect. */
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 
+/** A class may capture writable locations in otherwise immutable values.
+  * This private row relates those locations to the instance, including in
+  * early views of this (result) and selections from cousins (pending).
+  * Neither the row nor its entries name fields in the source language. */
+private[logicsub] final class CapturedLocations(val result: InfVar, val pending: InfVar)(using InfCtx):
+  val slots = scala.collection.mutable.LinkedHashSet.empty[InfVar]
+
+  // These are type witnesses, not strict fields. A zero-argument arrow
+  // is covariant in its result and inhabited even if the result is empty.
+  // In particular, an unconstrained slot cannot make a receiver empty
+  // and thereby discharge its other obligations.
+  private def witness(t: Type)(using InfCtx): Type =
+    InfCtx.funTy(Nil, t, Bot, FunctionParams.fixed(0))
+
+  // A nominal annotation has forgotten the instance's captures. Until
+  // the body is checked, a pending selection can still turn out not to
+  // need any of them.
+  val erased: Type = witness(Top)
+  def field(t: Type)(using InfCtx): (FieldLabel, FieldType) = result.sym -> witness(t)
+
+  def row(lookup: InfVar => Opt[InfVar])(using InfCtx): Opt[Type] =
+    val fields = slots.iterator.flatMap: v =>
+      lookup(v).map: slot =>
+        val t = witness(slot)
+        v.sym -> Writable(t, t)
+    if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
+
 /** The receiver parameters left free by the member schemes of a class.
   * Written parameters and anonymous captures have both input and output
   * bounds. An inferred immutable field supplies only a read bound. */
 private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
   val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard],
-  val members: HashMap[TermSymbol, MemberType], val writable: Set[FieldLabel]
+  val members: HashMap[TermSymbol, MemberType], val writable: Set[FieldLabel],
+  val captures: Opt[CapturedLocations]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
+  private lazy val inputSet = roots.toSet
   val explicit = parameters.toSet
   private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
+
+  def capture(v: InfVar)(using ctx: InfCtx): Unit =
+    if ctx.varSt.get(v.sym).exists(_.location) && !inputSet(v) then captures.foreach(_.slots += v)
 
   /** Collect the unconditional requirements a constructor enforces on each
     * input. Only bounds expressible with the written parameters survive
@@ -197,6 +231,8 @@ private[logicsub] final class Receiver(
       label -> (if writable(label) then Writable(v, v) else v)
 
   def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[Type] =
+    if label.isInstanceOf[InfVarSymbol] then
+      return captures.filter(_.result.sym === label).map(_.erased)
     guarantees.get(label).map: bound =>
       if bound.lvl === 0 then bound else
         // Tag tests can erase all of a class's arguments.

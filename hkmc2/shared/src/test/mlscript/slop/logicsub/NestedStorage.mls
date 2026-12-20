@@ -1,0 +1,426 @@
+:.
+
+// Two selections return the same record, including its writable location.
+:js
+:expect "bad"
+:e
+class Holder() {
+  val cell = { mut x: 1 }
+}
+let holder = new Holder()
+set holder.cell.x = 'bad
+holder.cell.x as Int
+//│ = "bad"
+//│ holder = Holder()
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+6: 	holder.cell.x as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Reopening two methods must preserve a location captured by both.
+:js
+:expect "bad"
+:e
+class Hidden() {
+  let cell = { mut x: 1 }
+  fun put(y) = set cell.x = y
+  fun get() = cell.x
+}
+let hidden = new Hidden()
+hidden.put('bad)
+hidden.get() as Int
+//│ = "bad"
+//│ hidden = Hidden()
+//│ Signature of put: ['y] -> ('y) -> ()
+//│ Where:
+//│   'xx <: ⊥ ∨ 'y <: 'xx
+//│   1 <: 'xx
+//│ Signature of get: () -> 'xx
+//│ Where:
+//│   1 <: 'xx
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	hidden.get() as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'xxx1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// A location in a different instance has independent bounds.
+:js
+:expect 1
+let left = new Holder()
+let right = new Holder()
+set left.cell.x = 'bad
+right.cell.x as 1
+//│ = 1
+//│ left = Holder()
+//│ right = Holder()
+//│ Type: 1
+
+// A structurally widened alias can write the same nested record.
+:js
+:expect "bad"
+:e
+let h = new Holder()
+let a = h as { cell: { mut x: Int | Str } }
+set a.cell.x = 'bad
+h.cell.x as Int
+//│ = "bad"
+//│ a = Holder()
+//│ h = Holder()
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+4: 	h.cell.x as Int
+//│ ║        	^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+// Sharing also survives a constructor or a function call in the initializer.
+:js
+:expect "bad"
+:e
+class Container(mut val x)
+class Captured {
+  val inner = new Container(1)
+}
+let c = new Captured
+set c.inner.x = 'bad
+c.inner.x as Int
+//│ = "bad"
+//│ c = Captured { inner: Container("bad") }
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+7: 	c.inner.x as Int
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect "bad"
+:e
+fun makeCell() = { mut x: 1 }
+class ViaCall() {
+  let cell = makeCell()
+  fun put(y) = set cell.x = y
+  fun get() = cell.x
+}
+let via = new ViaCall()
+via.put('bad)
+via.get() as Int
+//│ = "bad"
+//│ via = ViaCall()
+//│ Signature of makeCell: ['xx] -> () -> Object & {mut x: 'xx}
+//│ Where:
+//│   1 <: 'xx
+//│ Signature of put: ['y] -> ('y) -> ()
+//│ Where:
+//│   'xxx <: ⊥ ∨ 'y <: 'xxx
+//│   1 <: 'xxx
+//│ Signature of get: () -> 'xxx
+//│ Where:
+//│   1 <: 'xxx
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+9: 	via.get() as Int
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxxx  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'xxxx1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect "bad"
+:e
+class WithObject {
+  object State {
+    mut val x = 1
+  }
+  fun get() = State.x
+  fun put(y) = set State.x = y
+}
+let o = new WithObject
+o.put('bad)
+o.get() as Int
+//│ = "bad"
+//│ o = WithObject { State: State }
+//│ Signature of get: ['app, 'x] -> () -> 'app
+//│ Where:
+//│   1 <: 'x
+//│   'x1 <: ⊥ ∨
+//│       'x <: 'x1
+//│       'x1 <: 'x
+//│       'x <: 'app
+//│   1 <: 'x1
+//│ Signature of put: ['y, 'app] -> ('y) -> 'app
+//│ Where:
+//│   'x <: ⊥ ∨
+//│       State & {mut x: 'x} <: Object & {mut x: in 'y out ⊤}
+//│       () <: 'app
+//│   1 <: 'x
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+10: 	o.get() as Int
+//│ ║         	^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect "bad"
+:e
+object Hub {
+  val cell = { mut x: 1 }
+}
+set Hub.cell.x = 'bad
+Hub.cell.x as Int
+//│ = "bad"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+5: 	Hub.cell.x as Int
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// A method that allocates on each invocation still gives independent locations.
+:js
+:expect 1
+class Factory() {
+  fun make() = { mut x: 1 }
+}
+let factory = new Factory()
+let first = factory.make()
+set first.x = 'bad
+factory.make().x as 1
+//│ = 1
+//│ factory = Factory()
+//│ first = {x: "bad"}
+//│ Signature of make: ['xx] -> () -> Object & {mut x: 'xx}
+//│ Where:
+//│   1 <: 'xx
+//│ Type: 1
+
+// Both an early view of this and a recursive result must carry the
+// private locations, even before the class body has finished inference.
+:js
+:expect 1
+class Linked() {
+  val cell = { mut x: 1 }
+  fun self() = this
+  fun next() = new Linked()
+  fun change() = {
+    let r = new Linked()
+    set r.cell.x = 'bad
+    r.cell.x
+  }
+}
+let link = new Linked()
+set link.self().cell.x = 'bad
+link.next().cell.x as 1
+//│ = 1
+//│ link = Linked()
+//│ Signature of self: () -> Linked
+//│ Signature of next: () ->{'eff} Linked
+//│ Signature of change: ['xxx, 'xxx1] -> () ->{'eff} 'xxx1 | 1
+//│ Where:
+//│   "bad" <: 'xxx
+//│   1 <: 'xxx
+//│   1 <: 'xxx1
+//│   'Linked <: Object
+//│   'Linked <: Object
+//│ Type: 1
+
+:e
+link.cell.x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	link.cell.x as Int
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect "bad"
+:e
+link.change() as Int
+//│ = "bad"
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	link.change() as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxxx | 1  <:  Int
+//│ ╟── because: cannot constrain  'xxxx  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Writing via a method must reach a read through the immutable val.
+:js
+:expect "bad"
+:e
+class WithValue(y) {
+  val cell = { mut x: y }
+  fun put(z) = set cell.x = z
+}
+let changed = new WithValue(1)
+changed.put('bad)
+changed.cell.x as Int
+//│ = "bad"
+//│ changed = WithValue(_)
+//│ Signature of put: ['z, 'app] -> ('z) -> 'app
+//│ Where:
+//│   'xx <: ⊥ ∨
+//│       'z <: 'xx
+//│       () <: 'app
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+7: 	changed.cell.x as Int
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Opening a class through a cousin method must also connect its writes
+// to the instance that escapes the component.
+:js
+:expect "bad"
+:e
+class Maker() {
+  fun make() = {
+    let x = new Made()
+    x.put('bad)
+    x
+  }
+}
+class Made() {
+  let cell = { mut x: 1 }
+  fun put(y) = set cell.x = y
+  fun get() = cell.x
+  fun aux() = new Maker()
+}
+new Maker().make().get() as Int
+//│ = "bad"
+//│ Signature of make: ['app, 'eff, 'app1] -> () ->{'eff1 | 'eff} 'app
+//│ Where:
+//│   'app1 <: ⊥ ∨ Made <: 'app
+//│   'Made <: 'Made1
+//│   'put <: ("bad") ->{'eff} 'app1
+//│ Signature of put: ['y] -> ('y) -> ()
+//│ Where:
+//│   'xx <: ⊥ ∨ 'y <: 'xx
+//│   1 <: 'xx
+//│ Signature of get: () -> 'xx
+//│ Where:
+//│   1 <: 'xx
+//│ Signature of aux: () ->{'eff} Maker
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+14: 	new Maker().make().get() as Int
+//│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Made  <:  ⊥
+//│ ╟── because: cannot constrain  'xxx  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// An erased nominal argument no longer identifies the location used
+// to read the field. It cannot justify the result of this access.
+:js
+:expect "bad"
+:e
+class Client() {
+  fun step(other: Store) = other.get()
+}
+class Store() {
+  val cell = { mut x: 1 }
+  fun get() = cell.x
+  fun ping() = new Client()
+}
+let c = new Store()
+set c.cell.x = 'bad
+c.ping().step(c) as Int
+//│ = "bad"
+//│ c = Store()
+//│ Signature of step: ['app, 'eff] -> (Store) ->{'eff} 'app
+//│ Where:
+//│   'get <: () ->{'eff} 'app
+//│ Signature of get: ['app] -> () -> 'app
+//│ Where:
+//│   'xx <: ⊥ ∨ 'xx <: 'app
+//│   1 <: 'xx
+//│ Signature of ping: () ->{'eff} Client
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+5: 	  val cell = { mut x: 1 }
+//│ ║        	                   ^^^^^^
+//│ ║  l.+6: 	  fun get() = cell.x
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+7: 	  fun ping() = new Client()
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'Store  <:  Object
+//│ ╙── because: cannot constrain  ⊤  <:  Object
+//│ Type: Int
+
+// The same call pattern without a mutable capture needs no extra information.
+:js
+:expect 1
+class Reader() {
+  fun step(other: Constant) = other.get()
+}
+class Constant() {
+  val value = 1
+  fun get() = value
+  fun ping() = new Reader()
+}
+let constant = new Constant()
+constant.ping().step(constant) as 1
+//│ = 1
+//│ constant = Constant()
+//│ Signature of step: ['app, 'eff] -> (Constant) ->{'eff} 'app
+//│ Where:
+//│   'get <: () ->{'eff} 'app
+//│ Signature of get: () -> 1
+//│ Signature of ping: () ->{'eff} Reader
+//│ Type: 1
+
+// Repeating a recursive allocation is independent, including when the
+// method returns just the nested record.
+:js
+:expect 1
+class M() {
+  val cell = { mut x: 1 }
+  fun borrow() = new M().cell
+}
+let m = new M()
+let b = m.borrow()
+set b.x = 'bad
+m.borrow().x as 1
+//│ = 1
+//│ b = {x: "bad"}
+//│ m = M()
+//│ Signature of borrow: ['xxx] -> () ->{'eff} Object & {mut x: 'xxx}
+//│ Where:
+//│   1 <: 'xxx
+//│   'M <: Object
+//│ Type: 1

@@ -107,7 +107,7 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
     val key = label match
       case name: syntax.Tree.Ident => name.name
       case k: SymbolKey => k
-      case _: TermSymbol => return N
+      case _: (TermSymbol | InfVarSymbol) => return N
     var current = this
     var args = arguments
     var seen = Set.empty[NominalTag]

@@ -240,6 +240,9 @@ fun specific(input: () ->{Str} Int) = new Nested(input)
 //│ Signature of again: ['T] -> () ->{'eff} Nested['T]
 //│ Where:
 //│   T1 <: 'T
+//│   'T2 <: 'T
+//│   T1 <: 'T2
+//│   'T <: 'T2
 //│ Signature of specific: ['T] -> (() ->{Str} Int) ->{'T} Nested['T]
 //│ Where:
 //│   Str <: 'T

@@ -268,7 +268,8 @@ sealed abstract class Type extends InfType with TypeArg:
             out ++= showArrow(args, ret.show, eff)
         case TupleType(fields) =>
           fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
-        case ClassLikeType(sym = name, args = slots, refinement = fields) =>
+        case ClassLikeType(sym = name, args = slots, refinement = allFields) =>
+          val fields = allFields.filterNot(_._1.isInstanceOf[InfVarSymbol])
           // A refinement prints as an intersection, including under negation.
           group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):
             out ++= name.nme
@@ -417,7 +418,7 @@ case class Neg(t: Type) extends BasicType
 
 /** Public fields share a structural label. A private field belongs to its
   * declaration, even when a subclass uses the same parameter name. */
-type FieldLabel = Tree.Ident | TermSymbol | SymbolKey
+type FieldLabel = Tree.Ident | TermSymbol | SymbolKey | InfVarSymbol
 
 object FieldLabel:
   def from(key: MemberKey): FieldLabel = key match
@@ -427,6 +428,7 @@ object FieldLabel:
   def display(label: FieldLabel): Str = label match
     case id: Tree.Ident => id.name
     case key: SymbolKey => s"[${key.name}]"
+    case capture: InfVarSymbol => capture.nme
     case member: TermSymbol => member.owner.fold(member.nme)(owner => s"${owner.nme}#${member.nme}")
 
 /** A read-only refinement stores its output directly. A writable one also

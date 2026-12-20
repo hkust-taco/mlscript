@@ -42,6 +42,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def freshVar(origin: Symbol | Term, hint: Str)(using ctx: InfCtx) =
     InfVar(ctx.lvl, InfVarSymbol(origin, hint), false)
+  private def markLocation(v: InfVar)(using ctx: InfCtx): Unit =
+    ctx.varSt.getOrElseUpdate(v.sym, new InfVarState).location = true
   private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s, ""),freshVar(s, ""))
   private def freshOuter(sym: Symbol)(using ctx: InfCtx): InfVar =
     InfVar(ctx.lvl + 1, InfVarSymbol(sym, ""), true)
@@ -500,6 +502,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     tvs.foreach: v =>
       ctx.varSt.get(v.sym).foreach: st =>
         val ns = new InfVarState
+        ns.location = st.location
         ctx.varSt += fresh(v).sym -> ns
         st.upperBounds.reverseIterator.filterNot(c => receiver.exists(_.established(c))).foreach: c =>
           val bound = rename(c)
@@ -1027,7 +1030,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           val info = ctx.receiver(owner).get
           val available = info.members.get(field.member).orElse:
             field.member.defn.flatMap(td => ctx.completed(td.sym)).map: (declaring, binding) =>
-              memberType(binding, info)(using declaring)
+              // This member is already available inside the component,
+              // before the enclosing class has collected its captures.
+              val member = memberType(binding, info)(using declaring)
+              member.scheme.tvs.foreach(v => info.capture(v)(using declaring))
+              member
           available match
             case N =>
               // A class in this component may override a member before
@@ -1038,7 +1045,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 case S(signature) => base -> (() => signature.projected(classBindings(owner, args)))
                 case N =>
                   val recursion = info.pending(field.member)
-                  base.copy(args = info.recursiveArgs, refinement = info.storage(info.recursiveInputs)) -> (() => recursion.read() match
+                  val storage = info.storage(info.recursiveInputs)
+                  val view = info.captures.fold(storage)(c => c.field(c.pending) :: storage)
+                  base.copy(args = info.recursiveArgs, refinement = view) -> (() => recursion.read() match
                     case WhenInhabited(_, value) => value
                     case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
             case S(member) =>
@@ -1047,7 +1056,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               def read(): InfType =
                 if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
                 else value
-              base.copy(refinement = info.storage(inputs)) -> (() => read())
+              val storage = info.storage(inputs)
+              val required = info.captures.flatMap: c =>
+                c.row(v => names.get(v.sym)).map(c.field)
+              val view = required.toList ::: storage
+              base.copy(refinement = view) -> (() => read())
     val instance = tryMkMono(ty, prefix, Top)
     // The solver compares each class of the receiver with the view that has
     // its tag, which bounds the arguments of that view alone.
@@ -1637,6 +1650,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                   case S(WhenInhabited(_, declared)) => evaluateChecked(value, declared)
                   case _ if field.k === MutVal =>
                     val slot = freshVar(field.sym, "")
+                    markLocation(slot)
                     ctx += field.sym -> slot
                     evaluateChecked(value, slot)
                   case _ => ctx.env.update(field.sym, evaluate(value))
@@ -1681,6 +1695,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private def store(label: FieldLabel, value: Type, writable: Bool, origin: Term): Unit =
       fields(label) = if writable then
         val slot = freshVar(origin, FieldLabel.display(label))
+        markLocation(slot)
         constrain(value, slot)
         Writable(slot, slot)
       else value
@@ -1873,7 +1888,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 members(td.tsym) = MemberType(PolyType(Nil, N, Nil, ty), binding.isInstanceOf[Getter])
             case _ => ()
           val parameters = captures.result()
-          local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty)
+          local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty, N)
           // Only the anonymous tag has these extra slots. They let an
           // escaping method recover the captures of the selected instance,
           // even across separate instantiations of the enclosing function.
@@ -1951,16 +1966,33 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private case class Request(args: Ls[InfVar], inputs: Ls[InfVar])
     private val requests = scala.collection.mutable.ListBuffer.empty[Request]
     def callVariables: Iterator[InfVar] = requests.iterator.flatMap(r => r.args.iterator ++ r.inputs)
+    // The locations captured by a class are only known after checking
+    // its body. Earlier views of this and recursive construction results
+    // need a place to receive that information once it is available.
+    private val environment = Option.when(body.stats.exists:
+      case _: (DefineVar | ModuleOrObjectDef) => true
+      case td: TermDefinition => !generated(td) && td.k.isInstanceOf[syntax.Val]
+      case _ => false
+    )(new CapturedLocations(freshVar(symbol, ""), freshVar(symbol, "")(using shared)))
+    private val recursiveSlots: Ls[(FieldLabel, InfVar)] =
+      environment.fold(inputs)(c => (c.result.sym -> c.result) :: inputs)
     private val receiver = new Receiver(explicit, inputs, sharedInputs,
       cls.tparams.map(p => freshWildcard(p.sym)(using shared)), HashMap.empty,
-      mutableFields.iterator.map(f => FieldLabel.of(f.tsym)).toSet)
-    private val instance = ClassLikeType(tag, explicit, receiver.storage(inputs), explicit.map(_ => false), N)
+      mutableFields.iterator.map(f => FieldLabel.of(f.tsym)).toSet, environment)
+    inputs.foreach((label, v) => if receiver.writable(label) then markLocation(v))
+    private def storage(slots: Ls[(FieldLabel, InfVar)]): Ls[(FieldLabel, FieldType)] = slots match
+      case (_: InfVarSymbol, v) :: rest => environment.get.field(v) :: receiver.storage(rest)
+      case _ => receiver.storage(slots)
+    private val instance = ClassLikeType(tag, explicit, storage(recursiveSlots), explicit.map(_ => false), N)
     private def provisional(): PolyType =
       def supplied(v: InfVar): InfVar = freshVar(v.sym, "")(using shared)
-      val request = Request(explicit.map(supplied), receiver.roots.map(supplied))
+      val request = Request(explicit.map(supplied), recursiveSlots.map(s => supplied(s._2)))
       requests += request
-      val slots = inputs.map((label, v) => label -> freshVar(v.sym, ""))
-      val aliases = inputs.lazyZip(slots).map((input, slot) => input._2 -> slot._2).toMap
+      val slots = recursiveSlots.map: (label, v) =>
+        val slot = freshVar(v.sym, "")
+        if receiver.writable(label) then markLocation(slot)
+        label -> slot
+      val aliases = recursiveSlots.lazyZip(slots).map((input, slot) => input._2 -> slot._2).toMap
       // These obligations are opened along with the arrow, after any
       // explicit specialization and under the guard at the use site.
       val written = explicit.lazyZip(request.args).flatMap: (v, arg) =>
@@ -1969,12 +2001,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       // and writes made by the constructor back to the returned location.
       val bounds = written ::: slots.lazyZip(request.inputs).flatMap: (slot, param) =>
         val forward = SubOr(slot._2, param, N)
-        if receiver.writable(slot._1) then forward :: SubOr(param, slot._2, N) :: Nil
+        if slot._1.isInstanceOf[InfVarSymbol] then SubOr(param, slot._2, N) :: Nil
+        else if receiver.writable(slot._1) then forward :: SubOr(param, slot._2, N) :: Nil
         else forward :: Nil
-      val fn = signature(instance.copy(refinement = receiver.storage(slots)), recursiveEffect, aliases)
+      val fn = signature(instance.copy(refinement = storage(slots)), recursiveEffect, aliases)
       PolyType(explicit ::: slots.map(_._2), N, bounds, fn)
     enclosing.receivers(symbol) = receiver
-    enclosing.constructors(symbol) = if inputs.isEmpty then
+    enclosing.constructors(symbol) = if recursiveSlots.isEmpty then
       val scheme = PolyType(explicit, N, Nil, signature(instance, recursiveEffect, Map.empty))
       () => scheme
     else provisional
@@ -2002,21 +2035,25 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       * input requirements have yet to be installed. */
     def linkInputs(calls: Set[InfVar]): Unit =
       if requests.nonEmpty then
-        val variables = quantify(Top, Nil, receiver.roots, calls ++ receiver.explicit)
+        val variables = quantify(Top, Nil, recursiveSlots.map(_._2), calls ++ receiver.explicit)
         val domain = PolyType(variables, N, Nil, Top)
         requests.foreach: request =>
           // This is before publication. No constructor guarantees have
           // been discharged yet, so opening checks every input bound.
           val (_, names) = openScheme(domain, S(receiver -> request.args))
-          inputs.lazyZip(request.inputs).foreach: (input, supplied) =>
+          recursiveSlots.lazyZip(request.inputs).foreach: (input, supplied) =>
             val slot = names(input._2.sym)
-            constrain(supplied, slot)
-            if receiver.writable(input._1) then constrain(slot, supplied)
+            val captured = input._1.isInstanceOf[InfVarSymbol]
+            if !captured then constrain(supplied, slot)
+            if captured || receiver.writable(input._1) then constrain(slot, supplied)
 
     /** Relate every selected member to the type used by its cousins.
       * Open the nested method in a fresh scope and transfer its bounds
       * to the shared ancestor before any enclosing signature freezes. */
     def linkMembers(): Unit =
+      if receiver.pending.valuesIterator.exists(_.wasRead) then
+        environment.foreach: c =>
+          c.row(S(_)).foreach(row => local.unguarded.constrain(SubOr(c.pending, row, N)))
       body.stats.foreach:
         case td: TermDefinition if receiver.pending.get(td.tsym).exists(_.wasRead) =>
           val target = receiver.pending(td.tsym).read()
@@ -2041,6 +2078,25 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case _ => ()
       receiver.pending.clear()
 
+    /** Store only locations captured at construction. Variables allocated
+      * when opening a method or linking a recursive call are fresh at
+      * each use and must not become part of the enclosing instance. */
+    private def captureLocations(c: CapturedLocations): Ls[(FieldLabel, FieldType)] =
+      val roots = receiver.roots.toSet
+      object Collect extends FreeVariables:
+        protected def follow(v: InfVar): Bool =
+          if v.lvl =/= local.lvl || roots(v) || receiver.explicit(v) then false
+          else
+            receiver.capture(v)
+            true
+      body.stats.foreach:
+        case td: TermDefinition if !generated(td) =>
+          local.get(td.sym).foreach(binding => Collect.visitType(memberValue(binding)))
+        case _ => ()
+      c.row(S(_)).toList.map: row =>
+        local.unguarded.constrain(SubOr(row, c.result, N))
+        c.field(row)
+
     def infer(): PolyFunType =
       val live = CallDomain.of(parameterLists.iterator.flatMap((types, params) => params.arity.requiredInputs(types).flatMap(mono)))
       val flow = local.evaluation
@@ -2057,7 +2113,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         if inherited.nonEmpty then local += symbol -> instance.copy(refinement = initial)
         evaluate(body)
         parent.foreach(checkOverrides(body, _))
-        WhenInhabited.result(flow.reach, instance.copy(refinement = instanceFields(initial, inferredFields(body))))
+        val storage = environment.toList.flatMap(captureLocations)
+        val fields = instanceFields(instanceFields(inherited, receiver.storage(inputs)), inferredFields(body))
+        WhenInhabited.result(flow.reach, instance.copy(refinement = storage ::: fields))
       val effect = observeEffects(effects, live, body)
       constrain(effect, recursiveEffect)
       signature(result, effect, Map.empty)

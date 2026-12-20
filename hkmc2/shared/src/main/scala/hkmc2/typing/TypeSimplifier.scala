@@ -726,7 +726,12 @@ private[logicsub] object TypeSimplifier:
     val view = simplify(raw, tvs.toSet)
     val used = live(view)
     val vars = tvs.filter(used)
-    val fresh = vars.iterator.map(v => v -> InfVar(v.lvl, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)).toMap
+    val fresh = vars.iterator.map: v =>
+      val copy = InfVar(v.lvl, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)
+      if ctx.varSt.get(v.sym).exists(_.location) then
+        ctx.varSt.getOrElseUpdate(copy.sym, new InfVarState).location = true
+      v -> copy
+    .toMap
     val rename = Rewrite(fresh)
     val extra = List.newBuilder[SubOr]
     // A rewrite can remove the endpoint that originally owned a bound.
