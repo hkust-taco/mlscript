@@ -189,6 +189,63 @@ recursive version, 33 KB for ordinary patterns and 535 KB for compiled
 patterns, including the named pattern definitions and the specialized
 match site.
 
+### Generated matcher size
+
+The file scheduler above emitted 90 top-level matcher functions (356 KB)
+and 1,037 lifted lambda functions (90 KB) at `fa89f0ac13`. The generated
+module also includes the public pattern objects, adapters and declarations.
+In `Batch(Mutation as error, _) => error`, each local `error` gave the
+recursive field matcher a different key. Different combinations of
+wildcards and recursive calls multiplied those variants again.
+
+These are cumulative measurements of the same compiled module, in bytes
+of unminified JavaScript. Both the pattern definitions and the explicit
+`@compile` site remain in the source.
+
+| Change | FilePlan bytes |
+|---|---:|
+| Before | 534,599 |
+| Forward an existing binding when a transformation returns it | 419,995 |
+| Bind field aliases in the caller when this preserves independent tests | 174,180 |
+| Read wildcards and bare variables directly from known constructor fields | 83,246 |
+| Skip freezing private successes | 83,064 |
+
+The resulting 19 matcher functions and 123 lifted lambdas account for
+47 KB and 12 KB respectively. The compiler also uses Boolean field tests
+in the search planner and shares eligible fixed-point machines with the
+named definition in the evaluator, list fusion and shift-reduce parser.
+
+For the JVM comparison, each revision ran in its own JVM with a 2 GB
+heap. Each compiled the same seven modules 40 times to warm up. The
+measurement alternated revisions for 20 more compilations each, reversing
+the order every round. Times and allocated bytes are medians. The sizes
+sum all seven generated modules.
+
+| Compiler | JavaScript | Warm compile | Allocated per compile |
+|---|---:|---:|---:|
+| Base `c1348ea9c4` | 520 KB | 414 ms | 1.23 GB |
+| Before `fa89f0ac13` | 970 KB | 850 ms | 2.46 GB |
+| After `c2211e7789` | 430 KB | 413 ms | 1.18 GB |
+
+For runtime, a local version of the benchmark runner alternated the two
+builds within each workload to reduce the effect of varying machine load.
+Each of three fresh Node processes ran 15 warm-up and 29 measured batches
+per case and build. These are the median aggregate times in µs, using
+the dashboard weights.
+
+| Node | Sizes | Before | After |
+|---|---|---:|---:|
+| 26.13.0 | 4, 32, 256 | 2.079 | 1.946 |
+| 26.13.0 | 8,192 | 535.3 | 503.1 |
+| 22.11.0 | 4, 32, 256 | 2.224 | 2.040 |
+| 22.11.0 | 8,192 | 569.4 | 527.5 |
+
+At size 8,192 on Node 26, search planning went from 3,509 to 2,086 µs
+and file scheduling from 1,083 to 912 µs. Reusing the machine adds a
+method call and a private result wrapper. The smallest call-by-value
+case went from 0.644 to 0.674 µs on Node 26 and from 0.701 to 0.682 µs
+on Node 22.
+
 ### Matcher allocation experiments
 
 To time default `unapply`, replace `is @compile` with `is` at the benchmark
