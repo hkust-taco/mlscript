@@ -239,6 +239,38 @@ one workload per process, call by value and call by name were within 1%
 of their earlier times and list fusion took about 2% longer. These checks
 used six processes per variant with 40 warm-up and 45 timed batches each.
 
+### Direct recursive calls
+
+At `b930dee650`, each recursive matcher called a lambda through a captured
+variable. At `af185120c4`, the compiler emits local functions. Lifting
+passes the captured values as arguments, so the generated JavaScript can
+call the matcher directly. The five `@compile` modules shrank from 299 KB
+to 292 KB.
+
+The table uses the same five-process comparison on Node 26.13.0 as above.
+Times are in µs per invocation. The individual cases use inputs of size 8,192.
+
+| Workload | Recursive | `@compile` before | `@compile` after | Default before | Default after |
+|---|---:|---:|---:|---:|---:|
+| Combined score, sizes 4, 32 and 256 | 1.13 | 2.06 | 1.81 | 2.38 | 2.11 |
+| Combined score, size 8,192 | 257.7 | 468.9 | 414.0 | 538.4 | 477.1 |
+| Tree parity | 197.8 | 284.0 | 189.8 | 284.7 | 189.8 |
+| Unchanged tree | 68.2 | 178.5 | 138.7 | 179.6 | 137.6 |
+| Sparse rewrite | 68.3 | 177.0 | 138.5 | 178.1 | 138.8 |
+| Dense rewrite | 412.5 | 561.6 | 523.7 | 552.5 | 521.8 |
+| Call by value | 683.0 | 1,768.1 | 1,547.8 | 1,626.6 | 1,542.2 |
+| Call by name | 659.7 | 896.4 | 814.8 | 840.6 | 767.2 |
+| List fusion | 274.1 | 1,273.3 | 1,265.4 | 1,275.0 | 1,286.5 |
+| Flat parser | 1,258.1 | 1,282.8 | 1,281.7 | 1,277.3 | 1,285.3 |
+| Nested parser | 2,408.2 | 2,286.7 | 2,297.7 | 2,294.4 | 2,295.3 |
+| Guarded tuples | 61.8 | 65.2 | 68.6 | 250.1 | 249.8 |
+
+Parity and the tree rewrites make a recursive call for each child. The
+compiled rewrite also propagates match failure and checks the exact class
+before reusing a node. The hand-written rewrite assumes a well-formed
+tree. The guarded tuple function has no recursion and its `@compile` body
+was identical in both versions.
+
 ## JVM warm-up
 
 Each warm JVM compiles one application 50 times, with a fresh compiler context each time.
