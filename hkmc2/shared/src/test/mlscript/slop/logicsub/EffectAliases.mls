@@ -1,0 +1,20 @@
+:.
+
+type Action[E] = () ->{E} Int
+fun run(a: Action[Str]) = a()
+fun pure(a: Action[Nothing]) = a()
+//│ Signature of run: (Action[Str]) ->{Str} Int
+//│ Signature of pure: (Action[⊥]) -> Int
+
+:e
+fun reject(a: Action[Str]) = a as (() -> Int)
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type () -> Int
+//│ ║  l.+1: 	fun reject(a: Action[Str]) = a as (() -> Int)
+//│ ║        	                             ^
+//│ ╟── because: cannot constrain  () ->{Str} Int  <:  () -> Int
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of reject: (Action[Str]) -> () -> Int
+
+fun retain[E](a: Action[E]) = a()
+//│ Signature of retain: [E] -> (Action[E]) ->{E} Int

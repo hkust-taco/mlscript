@@ -78,10 +78,11 @@ object TypeShape:
           right = right.tail
         left.isEmpty && right.isEmpty
       case _ => false
-  final case class Function(params: Term, result: TypeResolution) extends TypeShape:
-    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(params), System.identityHashCode(result))
+  final case class Function(params: Term, result: TypeResolution, effect: Opt[TypeResolution]) extends TypeShape:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(params),
+      System.identityHashCode(result), effect.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
-      case that: Function => params == that.params && result == that.result
+      case that: Function => params == that.params && result == that.result && effect == that.effect
       case _ => false
   final case class Polymorphic(params: Ls[TypeQuantifier], outer: Opt[VarSymbol], body: TypeResolution) extends TypeShape:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), params.hashCode, outer.hashCode, body.hashCode)
