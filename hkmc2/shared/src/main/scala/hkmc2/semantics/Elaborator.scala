@@ -2743,8 +2743,13 @@ extends Importer:
     MutVal -> Mod,
   )
   
-  /** A pattern matches one value. A tuple input occupies one parameter,
-    * as in `([Int, Str]) -> Str`. */
+  /** Elaborate the signature that a pattern definition writes after its name and parameters, as in
+    * `pattern P: Input -> Output = …` (see `PatternDef.Signature`). `tree` is the written type.
+    * The result is `N`, with an error reported, unless `tree` is a function type that takes
+    * exactly one required input.
+    *
+    * A pattern matches one value. A tuple input occupies one parameter, as in
+    * `([Int, Str]) -> Str`, whereas `(Int, Str) -> Str` declares two inputs. */
   private def patternSignature(tree: Tree)(using Ctx): Opt[PatternDef.Signature] =
     term(tree, Tpe) match
       case arrow @ Term.FunTy(domain, result, _) =>

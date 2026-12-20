@@ -316,9 +316,12 @@ signature until observation also lets an empty slice supply its methods
 without waiting for a first element. The [slice tests](../hkmc2/shared/src/test/mlscript/slop/CompiledTupleSpreads.mls)
 cover both uses.
 
-Arrays use this same protocol through the prelude's symbol-keyed method. Direct
-Array element-bound observation remains useful for array patterns and rest
-constraints, where the operation describes Array storage rather than iteration.
+The iterator of the built-in `Array[T]` yields `T`, so a spread of an instance of
+this class reads the declared element bound into the operand's element host
+(`NewResolver.listenIterableElements`), without the selections and calls of the
+protocol. Instances of other classes use the protocol through their symbol-keyed
+method. Array patterns and rest constraints read the same bound, where the
+operation describes Array storage rather than iteration.
 The `appliedTypes` table interns synthesized applications by constructor symbol
 and contextual arguments, sharing the mechanism for `Array[T]` and `Awaited[T]`.
 It reifies symbolic argument references before observation; caching their current

@@ -174,7 +174,7 @@ if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then {
 :js
 :expect "Main.mls"
 #lang(strictResolution: true)
-import "../../mlscript-compile/PathParser.mls" as SignedPathParser
+import "../../mlscript-compile/slop/PathParser.mls" as SignedPathParser
 if ["src", "/", "Main.mls"] is SignedPathParser.Path([_, file]) then file.name
 //│ = "Main.mls"
 
