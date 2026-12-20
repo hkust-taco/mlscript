@@ -303,6 +303,45 @@ before reusing a node. The hand-written rewrite assumes a well-formed
 tree. The guarded tuple function has no recursion and its `@compile` body
 was identical in both versions.
 
+### Cost of unchanged tree rewrites
+
+The following experiment isolates the traversal of an unchanged tree of
+8,192 leaves. Times are µs per traversal, taking the median of seven
+fresh processes per variant in rotating order. Each process warmed up for
+24 batches and measured 27 batches of eight traversals. The runner checked
+root identity after each batch.
+
+| Generated JavaScript | Node 26.13.0 | Node 22.11.0 |
+|---|---:|---:|
+| Before (`b9e2f86b6e`) | 139.4 | 154.2 |
+| Remove wrappers on internal calls | 130.5 | 147.1 |
+| Also skip failure tests on guaranteed, total fields (`7b6a07ef94`) | 123.3 | 134.2 |
+| Hand-written recursion | 68.3 | 72.3 |
+
+For attribution, the next variants edit the earlier JavaScript directly.
+All omit helper wrappers. These shortcuts rely on the specific benchmark
+input and would give wrong results on other inputs.
+
+| Additional checks removed | Node 26.13.0 | Node 22.11.0 |
+|---|---:|---:|
+| All field failures | 120.3 | 130.9 |
+| Exact prototypes | 80.7 | 99.5 |
+| Both | 70.1 | 87.9 |
+
+On Node 26 the exact-class test cost about 50 µs and failure propagation
+about 10 µs. The compiler can prove that the leaf pattern `0 => 1 | _`
+always succeeds. Either child of a fork could fail to match, so the
+parent checks their results.
+
+Checking `input.constructor` after skipping the leaf failure test took
+89.4 µs on Node 26. However, `Object.create(Leaf(2))` inherits both the
+payload and the constructor from a leaf. Only the immediate prototype
+distinguishes it from a plain leaf in these tests. Returning the input
+would preserve the extra prototype layer, and returning a subclass
+instance could also preserve fields the rewrite should drop.
+The [object reuse tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternReuse.mls)
+cover both cases.
+
 ## JVM warm-up
 
 Each warm JVM compiles one application 50 times, with a fresh compiler context each time.

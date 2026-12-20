@@ -189,3 +189,13 @@ fun tryRewrite(t) = if t is @compile Rewrite as result then result else 'invalid
 :expect ["invalid", "invalid", true]
 [tryRewrite(Fork(0, kept)), tryRewrite(Fork(kept, 0)), tryRewrite(kept) === kept]
 //│ = ["invalid", "invalid", true]
+
+// This object inherits Leaf's constructor and payload through a Leaf instance.
+// Reconstructing it must produce a Leaf with its own field.
+:expect [true, false, 2]
+let inherited = Object.create(Leaf(2))
+let rebuilt = tryRewrite(inherited)
+[inherited is Leaf, rebuilt === inherited, if rebuilt is Leaf(n) then n else 'missing]
+//│ = [true, false, 2]
+//│ inherited = Leaf(2)
+//│ rebuilt = Leaf(2)
