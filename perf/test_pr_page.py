@@ -151,6 +151,17 @@ class CommentTests(unittest.TestCase):
         self.assertIn("| t1 |", text.split("Also confirmed")[1])
         self.assertNotIn("| t0 |", text)
 
+    def test_pattern_recheck_uses_fresh_medians_even_when_the_published_suite_differs(self):
+        name = "ordinary / patterns / run / JS (4 to 256)"
+        results = {"time": [bench(name, 22.449, "us")], "memory": []}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": name, "unit": "us", "base": [29.08, 29, 29.05, 29.03], "head": [22.54, 22.42, 22.42, 22.48]}]}
+        text = self.comment(results, {name: 103.3}, confirmation=confirmation)
+        self.assertIn("-78.3%", text)
+        self.assertIn("-22.7% (reproduced)", text)
+        self.assertIn("Pattern rechecks run this PR’s workloads on both revisions.", text)
+        self.assertIn(f"| {name} | 4 | 29.04 us | 22.45 us |", text)
+
     def test_lists_only_complete_confirmations_beside_the_selected_flags(self):
         values = {"flag": 90, "time": 95.4, "noise": 97, "unchanged": 100, "RSS": 90, "short": 97, "new": 90}
         results = {"time": [bench(k, v) for k, v in values.items()], "memory": []}
@@ -188,6 +199,8 @@ class CommentTests(unittest.TestCase):
         self.assertIn("+10.0% (not reproduced, stopped after 2 pairs)", text)
         self.assertIn("-20.0% (reproduced, 4 pairs)", text)
         self.assertNotIn("measured again 4 times", text)
+        self.assertIn("| t | 2 | 100.5 ms | 110.5 ms |", text)
+        self.assertIn("| u | 4 | 100 ms | 80 ms |", text)
 
     def test_short_run_with_separated_samples_cannot_confirm_a_flag(self):
         confirmation = pr_page.validate_confirmation({"base": self.base_commit["id"], "rounds": 4, "metrics": [

@@ -155,6 +155,13 @@ the superlinear ordinary matchers. All eight metrics participate in the usual
 regression checks. A runtime recheck compiles the needed modes once per revision and runs
 only the flagged groups.
 
+When a PR changes the workloads, the published base and the PR can have different
+workload mixes under the same metric name. Adding inexpensive cases can lower
+the geometric mean even with an unchanged compiler. The paired recheck uses
+the PR's workloads and scoring on both revisions. Use those medians to assess
+the compiler change. “Reproduced” confirms the direction and the threshold
+described below, without requiring the original percentage to recur.
+
 Each runtime metric uses three fresh Node processes. All implementations check the same
 expected outputs, including every list element and every node of the output trees.
 Input construction and result checks fall outside the timed batches.
