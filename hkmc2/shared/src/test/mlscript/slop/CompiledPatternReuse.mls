@@ -111,67 +111,67 @@ set count = 0
 fun visit(t, f: dyn) = if t is @compile Rewrite as tree then f(tree)
 //│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
 //│ let visit, matcher__Rewrite$1, noStep3;
-//│ matcher__Rewrite$1 = (undefined, function (input3) {
+//│ matcher__Rewrite$1 = (undefined, function (input1) {
 //│   runtime.checkArgs("", 1, arguments.length);
-//│   let left1, right1, left2, right2, sameField, sameField1, exactClass, matched10, matched11, value2, sameField2, exactClass1, tmp30, tmp31;
-//│   if (input3 instanceof Fork1.class) {
-//│     left1 = input3.left;
-//│     right1 = input3.right;
-//│     left2 = matcher__Rewrite$1(left1);
-//│     right2 = matcher__Rewrite$1(right1);
-//│     matched11 = left2 !== noStep3;
-//│     if (matched11 === true) {
-//│       matched10 = right2 !== noStep3;
-//│       if (matched10 === true) {
-//│         sameField1 = globalThis.Object.is(left1, left2) /* as!! Bool */;
+//│   let left, right, left1, right1, sameField, sameField1, exactClass, matched1, matched2, value, sameField2, exactClass1, tmp29, tmp30;
+//│   if (input1 instanceof Fork1.class) {
+//│     left = input1.left;
+//│     right = input1.right;
+//│     left1 = matcher__Rewrite$1(left);
+//│     right1 = matcher__Rewrite$1(right);
+//│     matched2 = left1 !== noStep3;
+//│     if (matched2 === true) {
+//│       matched1 = right1 !== noStep3;
+//│       if (matched1 === true) {
+//│         sameField1 = globalThis.Object.is(left, left1) /* as!! Bool */;
 //│         if (sameField1 === true) {
-//│           sameField = globalThis.Object.is(right1, right2) /* as!! Bool */;
+//│           sameField = globalThis.Object.is(right, right1) /* as!! Bool */;
 //│           if (sameField === true) {
-//│             tmp30 = globalThis.Object.getPrototypeOf(input3);
+//│             tmp29 = globalThis.Object.getPrototypeOf(input1);
 //│           } else {
-//│             tmp30 = null;
+//│             tmp29 = null;
 //│           }
 //│         } else {
-//│           tmp30 = null;
+//│           tmp29 = null;
 //│         }
-//│         exactClass = tmp30 === runtime.checkSelect(Fork1.class.prototype, "prototype", Fork1.class);
+//│         exactClass = tmp29 === runtime.checkSelect(Fork1.class.prototype, "prototype", Fork1.class);
 //│         if (exactClass === true) {
-//│           return input3
+//│           return input1
 //│         }
-//│         return globalThis.Object.freeze(new Fork1.class(left2, right2));
+//│         return globalThis.Object.freeze(new Fork1.class(left1, right1));
 //│       }
 //│       return noStep3;
 //│     }
 //│     return noStep3;
-//│   } else if (input3 instanceof Leaf1.class) {
-//│     let inlinedVal4;
-//│     value2 = input3.value;
-//│     if (value2 === 0) {
-//│       inlinedVal4 = 1;
+//│   } else if (input1 instanceof Leaf1.class) {
+//│     let inlinedVal;
+//│     value = input1.value;
+//│     if (value === 0) {
+//│       inlinedVal = 1;
 //│     } else {
-//│       inlinedVal4 = value2;
+//│       inlinedVal = value;
 //│     }
-//│     sameField2 = globalThis.Object.is(value2, inlinedVal4) /* as!! Bool */;
+//│     sameField2 = globalThis.Object.is(value, inlinedVal) /* as!! Bool */;
 //│     if (sameField2 === true) {
-//│       tmp31 = globalThis.Object.getPrototypeOf(input3);
+//│       tmp30 = globalThis.Object.getPrototypeOf(input1);
 //│     } else {
-//│       tmp31 = null;
+//│       tmp30 = null;
 //│     }
-//│     exactClass1 = tmp31 === runtime.checkSelect(Leaf1.class.prototype, "prototype", Leaf1.class);
+//│     exactClass1 = tmp30 === runtime.checkSelect(Leaf1.class.prototype, "prototype", Leaf1.class);
 //│     if (exactClass1 === true) {
-//│       return input3
+//│       return input1
 //│     }
-//│     return globalThis.Object.freeze(new Leaf1.class(inlinedVal4));
+//│     return globalThis.Object.freeze(new Leaf1.class(inlinedVal));
 //│   }
 //│   return noStep3;
 //│ });
 //│ noStep3 = {};
 //│ visit = function visit(t, f) {
 //│   runtime.checkArgs("visit", 2, arguments.length);
-//│   let tree, matchResult1, matched10;
+//│   let tree, matchResult1, matched1;
 //│   matchResult1 = matcher__Rewrite$1(t);
-//│   matched10 = matchResult1 !== noStep3;
-//│   if (matched10 === true) {
+//│   matched1 = matchResult1 !== noStep3;
+//│   if (matched1 === true) {
 //│     tree = matchResult1 /* as! Object */;
 //│     return runtime.safeCall(f(tree))
 //│   }

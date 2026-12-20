@@ -347,3 +347,28 @@ pattern Choose =
 fun choose(t) = if t is @compile Choose as result then result
 [choose(nested), choose(Pair(false, 3)), choose(Pair(false, false))]
 //│ = [2, 3, false]
+
+// The explicit match and Find.apply share the same recursive worker.
+// A failed call must reach the fallback and a second read must reuse the value.
+:ssjs
+fun lookup(t) = if t is @compile Find as value then [value, value] else 'missing
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
+//│ let lookup, matchPattern53;
+//│ matchPattern53 = globalThis.Symbol.for("mlscript.matchPattern");
+//│ lookup = function lookup(t1) {
+//│   runtime.checkArgs("lookup", 1, arguments.length);
+//│   let value, unapplyResult35, output19;
+//│   unapplyResult35 = Find1[matchPattern53](t1);
+//│   if (unapplyResult35 instanceof runtime.MatchSuccess.class) {
+//│     output19 = unapplyResult35.output;
+//│     value = output19() /* as! Int */;
+//│     return globalThis.Object.freeze([ value, value ])
+//│   }
+//│   return "missing";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [[2, 2], "missing", 1]
+set calls = 0
+[lookup(nested), lookup(Pair(false, false)), calls]
+//│ = [[2, 2], "missing", 1]

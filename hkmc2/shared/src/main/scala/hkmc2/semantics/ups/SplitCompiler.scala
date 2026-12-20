@@ -1532,6 +1532,15 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case S(group) => demand -> group
       case N => general(if demand is ResultMode.Eager then ResultMode.Once else demand)
 
+  private def directDefinition(name: PatternSymbol, pattern: SP): Bool =
+    // A definition that only forwards to another pattern has no
+    // tests of its own to combine with the callee's. Call the compiled
+    // method once, keeping specialization for enclosing matches.
+    val forwards = pattern match
+      case Constructor(target, _) => target.resolvedSym.flatMap(_.asPat).exists(_ isnt name)
+      case _ => false
+    forwards || directBody(pattern, step = true)
+
   /** Compile a non-backtracking match. Known pattern arguments specialize
     * their definitions. An enclosing unapply can also supply a pattern
     * object at runtime, which the matcher calls when it reaches that test.
@@ -1592,8 +1601,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         onMatch(resultSymbol, outputSymbol.symbol, N, consequent, alternative))
 
   private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool,
-      owner: Opt[PatternSymbol]): MakeSplit =
-  (makeConsequent, alternative) => scoped("ucs:ups:compilation"):
+      owner: Opt[PatternSymbol]): MakeSplit = (success, failure) => scoped("ucs:ups:compilation"):
+    compiledSplit(scrutinee, pattern, outputNeeded, owner, success, failure)
+
+  private def compiledSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool,
+      owner: Opt[PatternSymbol], makeConsequent: MakeConsequent, alternative: Split): Split =
     warnOnDiscardedExtractionOutputs(pattern)
     // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
     val variables = boundVariables(pattern)
@@ -1622,6 +1634,19 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val needsValues = used.nonEmpty || hasExplicitExtractionMatches(scrutinee, pattern) ||
       carriesExtractionSlots(context) ||
       (outputNeeded && !synonym.preservesOriginalScrutinee(using context, summon[Raise]))
+    // A bare @compile reference can use the same suspended result as
+    // the named worker. A predicate or eager rewrite can avoid that
+    // boundary entirely, so retain its specialized calling convention.
+    val erasure = summon[codegen.Erasure]
+    (pattern, synonym) match
+      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil)))
+          if newResolution && owner.isEmpty && needsValues && PatternAnalysis.localPattern(name) &&
+            erasure.deferredOutputs(name) && !erasure.requiresDirectMatch(name) &&
+            name.defn.exists(d => d.parameters.isEmpty && !directDefinition(name, d.pattern)) &&
+            !Compiler.canEvaluateEagerly(synonym)(using context, summon[Raise], erasure) =>
+        softAssert(consequentWithBindings.isEmpty, "A bare pattern reference cannot export bindings")
+        return makeMatchPatternSplit(scrutinee, target, name, N)(makeConsequent, alternative)
+      case _ => ()
     // Build the continuation before choosing the cache policy. Like a
     // worker output, a compiled output can be read again on backtracking.
     val consequent =
@@ -1712,13 +1737,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       def direct = makeMatchSplit(input, pattern, needed)
       owner match
         case name: PatternSymbol if newResolution && !name.defn.exists(_.naiveMatching) =>
-          // A definition that only forwards to another pattern has no
-          // tests of its own to combine with the callee's. Call the compiled
-          // method once, keeping specialization for enclosing matches.
-          val forwards = pattern match
-            case Constructor(target, _) => target.resolvedSym.flatMap(_.asPat).exists(_ isnt name)
-            case _ => false
-          if forwards || directBody(pattern, step = true) then direct
+          if directDefinition(name, pattern) then direct
           else if !summon[codegen.Erasure].requiresDirectMatch(name) then
             compilePatternImpl(input, pattern, needed, S(name))
           else if parameters.isEmpty && extractions.isEmpty then pattern match

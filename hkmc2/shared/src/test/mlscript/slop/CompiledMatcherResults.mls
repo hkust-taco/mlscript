@@ -74,19 +74,19 @@ fun evenDepth(t) = t is @compile EvenDepth
 //│   switch (id) {
 //│     case 0:
 //│       {
-//│         let element6, element7, tmp35;
+//│         let element3, element4, tmp32;
 //│         if (param0 === 0) {
 //│           if (runtime.Tuple.isArrayLike(param0) && param0.length === 1) {
-//│             element6 = runtime.Tuple.get(param0, 0);
-//│             matcher__EvenDepth$_matcher__OddDepth$(1, element6);
+//│             element3 = runtime.Tuple.get(param0, 0);
+//│             matcher__EvenDepth$_matcher__OddDepth$(1, element3);
 //│             return true
 //│           }
 //│           return true;
 //│         } else if (runtime.Tuple.isArrayLike(param0) && param0.length === 1) {
-//│           element7 = runtime.Tuple.get(param0, 0);
-//│           tmp35 = matcher__EvenDepth$_matcher__OddDepth$(1, element7);
+//│           element4 = runtime.Tuple.get(param0, 0);
+//│           tmp32 = matcher__EvenDepth$_matcher__OddDepth$(1, element4);
 //│           if (true === true) {
-//│             if (tmp35 === true) {
+//│             if (tmp32 === true) {
 //│               return true
 //│             }
 //│             return false;
@@ -97,12 +97,12 @@ fun evenDepth(t) = t is @compile EvenDepth
 //│       }
 //│     case 1:
 //│       {
-//│         let element6, tmp35;
+//│         let element3, tmp32;
 //│         if (runtime.Tuple.isArrayLike(param0) && param0.length === 1) {
-//│           element6 = runtime.Tuple.get(param0, 0);
-//│           tmp35 = matcher__EvenDepth$_matcher__OddDepth$(0, element6);
+//│           element3 = runtime.Tuple.get(param0, 0);
+//│           tmp32 = matcher__EvenDepth$_matcher__OddDepth$(0, element3);
 //│           if (true === true) {
-//│             if (tmp35 === true) {
+//│             if (tmp32 === true) {
 //│               return true
 //│             }
 //│             return false;
@@ -116,9 +116,9 @@ fun evenDepth(t) = t is @compile EvenDepth
 //│ };
 //│ evenDepth = function evenDepth(t) {
 //│   runtime.checkArgs("evenDepth", 1, arguments.length);
-//│   let matchSuccess1, inlinedVal3;
-//│   inlinedVal3 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
-//│   matchSuccess1 = inlinedVal3 /* as!! Bool */;
+//│   let matchSuccess1, inlinedVal2;
+//│   inlinedVal2 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
+//│   matchSuccess1 = inlinedVal2 /* as!! Bool */;
 //│   if (matchSuccess1 === true) { return true }
 //│   return false;
 //│ };
