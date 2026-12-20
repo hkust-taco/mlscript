@@ -169,7 +169,7 @@ def separated(entry, original_change):
 
 def remeasured(entry, original_change):
     """The change measured by perf/confirm.py for one metric, from the median of the alternating
-    base and head samples, and whether it is confirmed: larger than its threshold, and with every head
+    base and head samples, and whether it is confirmed: larger than THRESHOLD, and with every head
     sample on the side of every base sample indicated by the original change."""
     base, head = entry["base"], entry["head"]
     old = statistics.median(base)

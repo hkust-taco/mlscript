@@ -229,18 +229,18 @@ historical noise filter and alternating measurements. They appear in a separate 
 For published baselines a timing or memory value must also lie outside the range of that metric over the last 20 `hkmc2`
 commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
 when it leaves that range (see `compare.significant`). For a base measured in the same job,
-the worker uses the corresponding threshold alone to select rechecks. The same confirmation rules apply.
+the worker uses the 5% threshold alone to select rechecks. The same confirmation rules apply.
 
 When a PR's run flags timing or memory changes, `perf/confirm.py` uses the tested base in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
 and repeats only the steps behind the five largest flags. Each pair measures
 both revisions, reversing their order in the next pair to reduce the effect of drift.
-Confirmation requires four pairs, a difference beyond the metric's threshold between the medians, and
+Confirmation requires four pairs, a difference of more than 5% between the medians, and
 every head sample strictly beyond every base sample in the original direction.
 
 The same steps can confirm additional changes. For example, rechecking JVM allocation
 also measures compilation time. The PR comment lists a timing change separately if all
-four pairs confirm it, even when the initial difference was below the threshold or within the recent
+four pairs confirm it, even when the initial difference was below 5% or within the recent
 range. Only the selected flags determine which steps run and how long they continue.
 The same rule applies to regression checks on `hkmc2`, which exclude speedups and
 regressions already confirmed on the PR.
@@ -248,15 +248,14 @@ regressions already confirmed on the PR.
 After two pairs (base, head, head, base), a tie or overlap between the two sets of samples
 already rules out confirmation, as does separation in the opposite direction. The worker
 stops checking that metric and reports the two-pair estimate. A small difference alone
-does not trigger an early stop because two more pairs can move the medians across the threshold.
+does not trigger an early stop because two more pairs can move the medians across 5%.
 The manual JVM comparison always runs all four pairs.
 
 Each JVM step uses one fresh JVM per revision per pair, with all 50 compilations for the
-warm step. For a cold-only JS
-compilation check, each of the three Node processes exits after its first compilation.
-If the application also needs warm JS timings, those same processes run all four compilations.
-After the first two pairs, the worker checks which measurements each application needs again.
-Worksheet measurements run separately by platform.
+warm step. For a cold-only JS compilation check, each of the three Node processes exits
+after its first compilation. If the application also needs warm JS timings, those same
+processes run all four compilations. The worker checks which measurements each application
+needs again after the first two pairs. Worksheet measurements run separately by platform.
 For a published baseline, the build skips Scala.js linking unless a selected step loads the Scala.js compiler.
 
 ## Running it locally

@@ -12,7 +12,7 @@ It writes the samples to <results>/confirm.json, which perf/pr_page.py reports i
 JS sizes use one comparison. If the inputs changed, compile them once with the baseline
 compiler and pin those byte counts to its commit in size.json.
 With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
-and increases in memory, except the metrics named by the PR_CONFIRMATIONS environment variable (a
+and memory increases, except the metrics named by the PR_CONFIRMATIONS environment variable (a
 JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's report already
 confirmed. It fails if no baseline is published, and does nothing if the baseline is the
 checked-out commit itself; `perf/report_main.py --results` then reports the reproduced regressions.
@@ -253,7 +253,7 @@ def measure_again(flags, candidates, checkouts, rounds):
                     continue
                 metric[side].append(statistics.median(values))
 
-        # Later pairs can move the median across the threshold, but can never undo
+        # Later pairs can move the median across 5%, but can never undo
         # a tie or a crossing between the two sets of round medians.
         for name, metric in list(pending.items()):
             if len(metric["base"]) != pairs.stop or len(metric["head"]) != pairs.stop:
