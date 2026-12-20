@@ -459,6 +459,47 @@ would add `1` to the possible values of its own receiver's `x`. Public fields
 use structural labels. Private fields use declaration identity so a parent
 and a child can each store a different value named `x`.
 
+When a provisional constructor has inferred slots, each lookup records a
+request that pairs those slots with the written type arguments for this
+use. For example, in `class Checked[A](val x)` with `val checked: A = x`,
+a method that constructs `new Checked[Int](y)` requires `y <: Int`, even on
+a `Checked[Str]` receiver. After checking the bodies, the checker opens the
+input bounds once per request, substituting that request's arguments. It
+keeps the request variables of the whole component fixed during this step
+so that copying one constructor does not recursively copy all its callees.
+
+The resulting receiver still gets fresh field refinements. For example,
+`class Flip(x, y)` can define `val first = x` and compute its second field by reading
+`new Flip(y, x).first` on one branch. Opening that constructor can exchange
+the two field types. The fixed promise in the Lean symbolic algorithm
+covers both inputs and outputs. Its alternating constructor example shows
+how that restriction can lose precision. Scala's
+[alternating receiver tests](../hkmc2/shared/src/test/mlscript/slop/logicsub/AlternatingReceivers.mls)
+check that `new Flip(true, false).second` admits `false` and rejects `true`.
+
+A writable slot carries information in both directions. An initializer or
+a write in a constructor contributes a lower bound to the location returned
+by a recursive call. Otherwise even a field initialized to `1` could be read
+at type `Nothing`. For a nested location, such as the `x` in
+`val cell = { mut x: 1 }`, an instance also records a private row of
+captured locations. A method that closes over a local record can share a
+location with another method even if no public field exposes the record.
+The checker tracks these variables when copying and simplifying schemes.
+Selecting a member relates the variables it uses back to the row on the
+receiver. This also applies to a selection made before a cousin's body
+has been checked.
+
+The row uses private labels and adds no written type arguments or runtime
+fields. A zero-argument arrow with result `T` represents a covariant type
+witness for `T`. It stays inhabited even for `Nothing`, so a pending witness
+cannot make the entire receiver empty. Each captured location uses the
+same witness for its input and output, enforcing invariance. A plain
+nominal annotation forgets the row. An access that depends on a forgotten
+location can therefore be rejected. Separate constructions and allocations
+inside a method call still get fresh locations.
+
+[Recursive type arguments](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveTypeArguments.mls) · [Recursive writes](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Captured locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
+
 [Dependency analysis](../hkmc2/shared/src/main/scala/hkmc2/typing/DefinitionGroups.scala) · [Recursive groups](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveGroups.mls) · [Cross-level calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LevelExtrusion.mls) · [Inferred members](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Generic fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/GenericFields.mls)
 
 ### Curried constructors and anonymous subclasses
