@@ -80,7 +80,7 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
   <section id="summary" aria-label="Summary"></section>
   <nav class="toc" id="toc" aria-label="Contents"></nav>
   <main id="sections"></main>
-  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>. See <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a> for metric definitions. Lower is better everywhere. Times are medians. Change flags and geometric means exclude RSS and JVM compilations 4–11.</footer>
+  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>. See <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a> for metric definitions. Lower is better everywhere. Times are medians. Change flags use a 10% threshold for JS output size and 5% for time and memory. Change flags and geometric means exclude RSS and JVM compilations 4–11.</footer>
 </div>
 <div class="tip" id="tip" role="tooltip"></div>
 <script src="data.js"></script>
@@ -92,6 +92,7 @@ const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', ordinary: 'var(--s1)',
 const SECTIONS = [
   {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
   {id: 'memory', short: 'Memory', title: 'Memory: allocation, retained heap and peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
+  {id: 'size', short: 'JS size', title: 'JavaScript output · applications and their imports', test: m => m === 'JS output size'},
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
   {id: 'finger-tree', short: 'Finger tree', title: 'FingerTreeList_StressTest.mls · JVM compilation', test: m => m.startsWith('finger-tree-stress / ')},
   {id: 'patterns', short: 'Patterns', title: 'Recursive patterns · ordinary and compiled', test: m => m.startsWith('patterns / ')},
@@ -104,10 +105,10 @@ const HEADLINES = [
   ['Compile time, Scala.js warm', 'compile / JS warm', APPS],
   ['Run time, emitted JS', 'run / JS', APPS],
 ];
-// The rule of perf/compare.py: a change is marked only if it is larger than THRESHOLD and the new
+// The rule of perf/compare.py: a change is marked only if it exceeds its threshold and the new
 // value lies outside the range of the metric over the last NOISE_WINDOW hkmc2 commits up to the
 // compared one. The unsuffixed JVM series cover compilations 4–11.
-const THRESHOLD = 0.05;
+const threshold = unit => unit === 'B' ? 0.10 : 0.05;
 const NOISE_WINDOW = 20;
 const informational = n => /RSS|(?:^| \/ )compile \/ JVM (?:warm|allocated)$/.test(n);
 
@@ -138,6 +139,7 @@ function split(name) {
 }
 
 function scaleFor(unit, max) {
+  if (unit === 'B' && max >= 1000) return max >= 1e6 ? ['MB', 1e-6] : ['kB', 1e-3];
   if (unit === 'us') return max >= 1000 ? ['ms', 1 / 1000] : ['µs', 1];
   if (unit === 'ms' && max >= 1000) return ['s', 1 / 1000];
   if (unit === 'MB' && max >= 1000) return ['GB', 1 / 1024];
@@ -158,6 +160,7 @@ function chartHeading(metric) {
 
 const fmt = (v, unit) => {
   if (v == null || isNaN(v)) return '–';
+  if (unit === 'B') return v.toLocaleString('en-US') + ' B';
   if (unit === 'us') return v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(2) + ' µs';
   if (unit === 'ms' && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' s';
   if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
@@ -165,8 +168,8 @@ const fmt = (v, unit) => {
 };
 const pct = r => !Number.isFinite(r) ? '–' : (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
 // Allow for floating-point rounding of samples exactly at the threshold, as in compare.py.
-const exceedsThreshold = r => Math.abs(r) > THRESHOLD + Number.EPSILON;
-const cls = r => exceedsThreshold(r) ? (r > 0 ? 'worse' : 'better') : 'same';
+const exceedsThreshold = (r, unit) => Math.abs(r) > threshold(unit) + Number.EPSILON;
+const cls = (r, unit) => exceedsThreshold(r, unit) ? (r > 0 ? 'worse' : 'better') : 'same';
 const short = c => c.id.slice(0, 7);
 const title = c => (c.message || '').split('\n')[0];
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
@@ -216,8 +219,8 @@ function render() {
   const val = (r, n) => r?.values[n]?.value;
   const ranges = noiseRanges(prev);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
-  const flag = ({n, a, b, r}) => {
-    if (informational(n) || !exceedsThreshold(r)) return 'same';
+  const flag = ({n, a, b, r, u}) => {
+    if (informational(n) || !exceedsThreshold(r, u)) return 'same';
     const [lo, hi] = ranges.get(n) || [a, a];
     return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
   };
@@ -245,18 +248,20 @@ function render() {
     const lo = Math.min(...pts), hi = Math.max(...pts), w = 200, h = 34;
     const xy = series.map((v, i) => v == null || isNaN(v) ? null : [series.length > 1 ? i / (series.length - 1) * w : w / 2, hi > lo ? h - 3 - (v - lo) / (hi - lo) * (h - 6) : h / 2]).filter(Boolean);
     return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${latest}${note ? ` <span class="k">${esc(note)}</span>` : ''}</div>
-      <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
+      <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${series.length}</span></div>
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
   };
   const tiles = [];
-  for (const unit of ['ms', 'MB']) {
-    if (!counted(unit).length) continue;
-    const label = unit === 'ms' ? 'Time, geometric mean' : 'Memory, geometric mean';
-    const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
-    const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
-    // A partial publication can leave the first commit without any samples for this unit.
+  for (const [unit, label] of [['ms', 'Time'], ['MB', 'Memory'], ['B', 'JS output size']]) {
+    // A displayed history can start before this series was introduced.
+    const metrics = counted(unit);
+    const start = rows.findIndex(row => metrics.some(n => val(row, n) > 0));
+    if (start < 0) continue;
+    const base = rows[start];
+    const series = rows.slice(start).map(r => geomean(metrics.map(n => ratio(n, r, base)).filter(x => x > 0)) * 100);
+    const rp = prev ? index(unit, prev) : 1, rf = index(unit, base);
     const value = Number.isFinite(rf) ? (rf * 100).toFixed(1) : '–';
-    tiles.push(tile(label, value, rp, rf, series, cls, 'first shown = 100'));
+    tiles.push(tile(label + ', geometric mean', value, rp, rf, series, r => cls(r, unit), 'first sample = 100'));
   }
   // The JVM headline averages applications. Keep early-only history on the
   // charts without using it as a fallback for that geometric mean.

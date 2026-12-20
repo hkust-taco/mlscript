@@ -1,6 +1,6 @@
 name: Performance
 
-# Measures the time and memory of the compiler and of the code it emits on a dedicated self-hosted
+# Measures compiler and program performance and JS output size on a dedicated self-hosted
 # macOS runner (see perf/README.md), and publishes the results of `hkmc2` to
 # https://hkust-taco.github.io/mlscript-perf/dev/bench/. The results of PRs are published and
 # commented on by perf-pr.yml, which runs after this workflow.
@@ -75,7 +75,7 @@ jobs:
         # caffeinate keeps the machine awake while it measures.
         run: |
           caffeinate -dimsu python3 perf/bench.py --build --out perf/results
-          cat perf/results/patterns.md >> "$GITHUB_STEP_SUMMARY"
+          cat perf/results/patterns.md perf/results/size.md >> "$GITHUB_STEP_SUMMARY"
 
       # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
       - name: Find regressions already confirmed on the merged PR
@@ -182,6 +182,17 @@ jobs:
           name: Memory
           tool: customSmallerIsBetter
           output-file-path: perf/results/memory.json
+          gh-repository: github.com/hkust-taco/mlscript-perf
+          github-token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
+          auto-push: true
+          max-items-in-chart: 200
+      - run: rm -rf benchmark-data-repository
+      - name: Publish JS output size
+        uses: benchmark-action/github-action-benchmark@v1
+        with:
+          name: Size
+          tool: customSmallerIsBetter
+          output-file-path: perf/results/size.json
           gh-repository: github.com/hkust-taco/mlscript-perf
           github-token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
           auto-push: true

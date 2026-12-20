@@ -242,6 +242,7 @@ class ConfirmationPlanTests(unittest.TestCase):
                 patch.object(confirm, "recheck_plan", return_value=(names, {"id": "a" * 40}, candidates)), \
                 patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
                 patch.object(bench, "closure", return_value=["app.mls"]), \
+                patch.object(bench.Results, "js_output"), \
                 patch.object(bench.Checkout, "java", ["java"]), \
                 patch.object(bench.Checkout, "measure", measure), patch.object(subprocess, "run") as build:
             confirm.main()
@@ -272,6 +273,30 @@ class ConfirmationPlanTests(unittest.TestCase):
             ["java", "compile", "50", "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls"]
         ] * (2 * confirm.PAIRS))
 
+    def test_size_only_compiles_once_and_warm_flags_reuse_the_same_outputs(self):
+        app = "compiled"
+        size = "compiled / patterns / JS output size"
+        warm = "compiled / patterns / compile / JVM warm (40 warm-ups)"
+        with tempfile.TemporaryDirectory() as root, patch.object(bench.Checkout, "java", ["java"]):
+            checkout = bench.Checkout(root)
+
+            def emit(cmd):
+                for source in cmd[3:]:
+                    Path(root, source).with_suffix(".mjs").write_bytes(b"123")
+                return 0, 0, {"times_ms": [1] * int(cmd[2])}
+
+            for flags, count in [([size], "1"), ([size, warm], "50")]:
+                results = bench.Results()
+                [(step, mode, n)] = confirm.selected_steps(flags)
+                self.assertEqual(mode, app)
+                with patch.object(checkout, "measure", side_effect=emit) as measure:
+                    bench.run_step(checkout, results, step, app, n)
+                measure.assert_called_once()
+                cmd = measure.call_args.args[0]
+                self.assertEqual(cmd[:3], ["java", "compile", count])
+                self.assertEqual(results.samples[size], [3 * len(cmd[3:])])
+                self.assertCountEqual(results.samples, flags)
+
     def test_mixed_worksheet_flags_link_the_js_bundle(self):
         tasks, cmds = self.run_confirmation(["worksheet / load / JVM", "worksheet / load / JS"])
         self.assertIn("hkmc2PerfJS/fullLinkJS", tasks)
@@ -298,7 +323,7 @@ class FlaggedTests(unittest.TestCase):
         self.assertEqual(flags, [])
         self.assertEqual(candidates, {})
         self.assertEqual(compare.geomean_changes(results, {time: 100, memory: 100}),
-                         {"time": None, "memory": None})
+                         {"time": None, "memory": None, "size": None})
 
     def test_flags_only_changes_beyond_the_recent_range(self):
         def entry(commit, t, m):
@@ -359,6 +384,7 @@ class PRBaselineTests(unittest.TestCase):
         data = {"entries": {"Time": [partial], "Memory": []}}
         measured = bench.Results()
         measured.time, measured.memory = [self.TIME], [self.MEMORY]
+        measured.size = [{"name": "parsing / JS output size", "value": 123, "unit": "B"}]
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("sys.argv", ["confirm", "--results", tmp, "--pr-base", self.SHA, "--base-dir", "base"]), \
                 patch.object(compare, "load_results", return_value=results), \
@@ -371,7 +397,7 @@ class PRBaselineTests(unittest.TestCase):
             self.assertEqual(recheck.call_args.args[0], [self.TIME["name"]])
             self.assertIs(recheck.call_args.args[2]["base"], build.return_value)
             self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()),
-                             {"sha": self.SHA, "results": {"time": measured.time, "memory": measured.memory}})
+                             {"sha": self.SHA, "results": measured.series()})
             self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], self.SHA)
 
 

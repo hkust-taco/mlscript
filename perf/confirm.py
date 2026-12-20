@@ -5,12 +5,12 @@
         [--pr-base <sha> | --regressions-only]
 
 With --pr-base, use the exact base of the tested merge, measuring it if the dashboard lacks
-either series. Otherwise use the latest complete hkmc2 results. The worker builds the baseline
+time or memory results. Otherwise use the latest complete hkmc2 results. The worker builds the baseline
 in a Git worktree at <base-dir> if needed. It repeats the measurements flagged by compare.py
 on both checkouts in alternating order (base, head, then head, base, ...) with this harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
 With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
-and memory increases, except the metrics named by the PR_CONFIRMATIONS environment variable (a
+and increases in memory or output size, except the metrics named by the PR_CONFIRMATIONS environment variable (a
 JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's report already
 confirmed. It fails if no baseline is published, and does nothing if the baseline is the
 checked-out commit itself; `perf/report_main.py --results` then reports the reproduced regressions.
@@ -122,7 +122,7 @@ def pr_baseline(data, sha, directory, results_dir):
         bench.log(f"No complete dashboard results for PR base {sha[:8]}. Measuring it here.")
         checkout = build_base(sha, directory, scala_js=True)
         measured = bench.measure(checkout, bench.iterations(False))
-        record["results"] = {"time": measured.time, "memory": measured.memory}
+        record["results"] = measured.series()
         path.write_text(json.dumps(record))
         history = compare.measured_history({"id": sha}, record["results"])
     return history, checkout
@@ -159,8 +159,12 @@ def selected_steps(names):
     for step, app, metrics in bench.steps():
         selected = wanted.intersection(metrics)
         if selected:
-            cold_only = step is bench.js_compile and selected == {f"{app} / compile / JS cold"}
-            plan.append((step, app, dict(n, js_compile=1) if cold_only else n))
+            counts = n
+            if step is bench.js_compile and selected == {f"{app} / compile / JS cold"}:
+                counts = dict(n, js_compile=1)
+            elif step is bench.jvm_warm and selected == {bench.size_name(app)}:
+                counts = dict(n, size_only=True)
+            plan.append((step, app, counts))
     return plan
 
 
@@ -229,7 +233,7 @@ def measure_again(flags, candidates, checkouts, rounds):
                     continue
                 metric[side].append(statistics.median(values))
 
-        # Later pairs can move the median across 5%, but can never undo
+        # Later pairs can move the median across the threshold, but can never undo
         # a tie or a crossing between the two sets of round medians.
         for name, metric in list(pending.items()):
             if len(metric["base"]) != pairs.stop or len(metric["head"]) != pairs.stop:

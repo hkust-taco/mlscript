@@ -11,12 +11,13 @@ a comment summarizing the changes from the base of the merge that GitHub tested.
 These pages are kept after the PR is closed, as a record of how its commits performed.
 
 The worker records the pull request event's base SHA in `pr-base.json`. The PR can change
-targets or `hkmc2` can advance while the job runs. If both dashboard series include that SHA,
-the worker and publisher use the history through that commit. For an unpublished base, such
-as another branch in a stack, the worker runs the suite once on that checkout with the same
-harness and sampling plan, saves the measurements in `pr-base.json`, and reuses the build
-for rechecks. If the publisher cannot recover the tested baseline, it publishes the PR's
-measurements without attributing any changes to the PR.
+targets or `hkmc2` can advance while the job runs. If the time and memory series include that SHA,
+the worker and publisher use the history through that commit. Size comparisons require a size
+measurement for that same SHA. Older runs without sizes keep their other comparisons.
+For an unpublished base, such as another branch in a stack, the worker runs the suite once
+on that checkout with the same harness and sampling plan, saves the measurements in
+`pr-base.json`, and reuses the build for rechecks. If the publisher cannot recover the
+tested baseline, it publishes the PR's measurements without attributing any changes to the PR.
 
 If the target branch points to a different commit when the publisher writes the report,
 the PR comment, job summary and dashboard flag the difference and show both commits.
@@ -65,6 +66,7 @@ For each application:
 | `compile / JVM retained heap`, `JS retained heap` | Heap held by the compiler context of a compilation, after GC, excluding what a first compilation initializes |
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
 | `... peak RSS` | Peak resident memory of the process (median when several processes run) |
+| `JS output size` | Total bytes in the emitted driver and its transitive MLscript imports |
 | `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
 
 For JS retained heap, Node runs GC before and after an event-loop turn at each sampling
@@ -84,7 +86,7 @@ compiling `hkmc2Perf/bench/Worksheet.mls`.
 
 Times are medians. The warm JVM charts show the compilation numbers for each window,
 with the headline window first. Use the `parsing` and `nofib` checkboxes above the charts
-to isolate an application across time and memory. The axes and tooltips follow the visible
+to isolate an application across time, memory and output size. The axes and tooltips follow the visible
 series. The summary and regression checks always include both applications.
 
 Each point's tooltip includes the sample range when available.
@@ -92,6 +94,22 @@ Each point's tooltip includes the sample range when available.
 to each warm compilation time or JVM allocation median. Clearing the checkbox restores the
 median-only view. These bars describe the observed spread within a run. Compilations in one
 process share JVM state, so the bars cannot establish confidence in a difference between commits.
+
+## JavaScript output size
+
+The worker counts uncompressed bytes in the `.mjs` files emitted by the warm JVM step.
+It reads the file sizes after the compilation timer stops, using the exact source list
+passed to that step. Each application includes its imports once. The finger tree stress
+test counts only its fixture. Each pattern mode counts its own generated modules.
+The worksheet measures a live session and has no output size metric.
+
+The dashboard shows a separate size index and charts for the applications, finger tree
+and pattern modes. Chart axes use decimal kB and MB. Hover for exact byte counts.
+The Actions summary and `size.md` list each workload's modules from largest to smallest.
+`raw.json` stores the counts by workload and relative output path in `js_bytes`.
+Each workload, including each pattern mode, contributes one total to the size geometric
+mean and regression checks. Individual files help diagnose a change without counting
+the same bytes twice in the size index.
 
 ## Finger tree stress test
 
@@ -103,8 +121,8 @@ helpers explicit signatures.
 
 The harness passes only this file to the JVM compiler. Each compilation resolves its imports
 in a fresh context. The same compilations (41–50) supply both elapsed time and allocation
-for `finger-tree-stress`. PRs use one JVM and pushes to `hkmc2` use two. Both metrics count
-toward the overall geometric means and regression checks. A recheck of either or both metrics
+for `finger-tree-stress`. PRs use one JVM and pushes to `hkmc2` use two. Time, allocation and
+output size count toward their respective geometric means and regression checks. A recheck
 costs one JVM per revision per pair. There are no separate cold, retained heap, Scala.js
 or execution runs for this fixture.
 
@@ -186,22 +204,24 @@ app alternates between about 219 MB and 313 MB. RSS metrics are therefore shown 
 and are left out of the geometric means. The allocated and retained heap metrics track the memory
 use of the compiler without that noise.
 
-For published baselines the PR comments and dashboards flag a change only if it is larger than 5% relative
-to the baseline *and* the new value lies outside the range of that metric over the last 20 `hkmc2`
+PR comments and dashboards flag changes **over 5% for time and memory** and **over 10% for JS output size**
+in either direction. The larger size threshold leaves room for code growth from optimizations such as
+inlining. Smaller changes remain visible in the detailed tables. For published baselines the new
+value must also lie outside the range of that metric over the last 20 `hkmc2`
 commits up to the baseline. A metric that varies by 10% between runs of `hkmc2` is thus flagged only
 when it leaves that range (see `compare.significant`). For a base measured in the same job,
-the worker uses the 5% threshold alone to select rechecks. The same confirmation rules apply.
+the worker uses the corresponding threshold alone to select rechecks. The same confirmation rules apply.
 
 When a PR's run flags some metrics, `perf/confirm.py` uses the tested base in a worktree
 next to the repository (`../perf-base`, kept between jobs so that sbt compiles incrementally),
 and repeats only the steps behind the five largest flags. Each pair measures
 both revisions, reversing their order in the next pair to reduce the effect of drift.
-Confirmation requires four pairs, a difference of more than 5% between the medians, and
+Confirmation requires four pairs, a difference beyond the metric's threshold between the medians, and
 every head sample strictly beyond every base sample in the original direction.
 
 The same steps can confirm additional changes. For example, rechecking JVM allocation
 also measures compilation time. The PR comment lists a timing change separately if all
-four pairs confirm it, even when the initial difference was below 5% or within the recent
+four pairs confirm it, even when the initial difference was below the threshold or within the recent
 range. Only the selected flags determine which steps run and how long they continue.
 The same rule applies to regression checks on `hkmc2`, which exclude speedups and
 regressions already confirmed on the PR.
@@ -209,14 +229,16 @@ regressions already confirmed on the PR.
 After two pairs (base, head, head, base), a tie or overlap between the two sets of samples
 already rules out confirmation, as does separation in the opposite direction. The worker
 stops checking that metric and reports the two-pair estimate. A small difference alone
-does not trigger an early stop because two more pairs can move the medians across 5%.
+does not trigger an early stop because two more pairs can move the medians across the threshold.
 The manual JVM comparison always runs all four pairs.
 
 Each JVM step uses one fresh JVM per revision per pair, with all 50 compilations for the
-warm step. For a cold-only JS compilation check, each of the three Node processes exits
-after its first compilation. If the application also needs warm JS timings, those same
-processes run all four compilations. The worker checks which measurements each application
-needs again after the first two pairs. Worksheet measurements run separately by platform.
+warm step. A size-only recheck compiles once per revision per pair. When the same workload
+also needs warm JVM measurements, the worker reuses those outputs. For a cold-only JS
+compilation check, each of the three Node processes exits after its first compilation.
+If the application also needs warm JS timings, those same processes run all four compilations.
+After the first two pairs, the worker checks which measurements each application needs again.
+Worksheet measurements run separately by platform.
 For a published baseline, the build skips Scala.js linking unless a selected step loads the Scala.js compiler.
 
 ## Running it locally
@@ -230,7 +252,7 @@ python3 perf/bench.py --build          # full run with the hkmc2 sampling counts
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
 ```
 
-Results go to `perf/results/` (`time.json`, `memory.json`, `patterns.md` and every sample in `raw.json`).
+Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `patterns.md`, `size.md` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard, and
 `python3 perf/confirm.py --results perf/results` measures the flagged metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).

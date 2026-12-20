@@ -48,6 +48,14 @@ def pr_comment(sha, confirmation):
 
 
 class MainReportTests(unittest.TestCase):
+    def test_size_regressions_use_the_higher_threshold_on_push(self):
+        name = "nofib / JS output size"
+        metric = {"name": name, "unit": "B", "base": [1000] * 4, "head": [1100] * 4}
+        report = {"base": BASE, "rounds": 4, "metrics": [metric]}
+        self.assertFalse(report_main.regressions(report))
+        metric["head"] = [1101] * 4
+        self.assertEqual(report_main.regressions(report)[name], f"| {name} | 1,000 B | 1,101 B | +10.1% |")
+
     def test_incidental_slowdown_is_reported_once(self):
         report = result()
         report["metrics"].append({"name": "incidental", "unit": "ms", "base": [100] * 4, "head": [107] * 4})

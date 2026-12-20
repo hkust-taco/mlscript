@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import bench
+import compare
 import pr_page
 
 
@@ -45,6 +46,25 @@ class CheckoutTests(unittest.TestCase):
 
 
 class ResultsTests(unittest.TestCase):
+    def test_output_counts_only_emitted_modules_in_the_measured_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # A previous run left another module in the same directory.
+            Path(tmp, "driver.mjs").write_bytes(b"1234")
+            Path(tmp, "lib.mjs").write_text("λ", encoding="utf-8")
+            Path(tmp, "stale.mjs").write_bytes(b"x" * 1000)
+            result = bench.Results()
+            result.js_output(tmp, "parsing", ["driver.mls", "lib.mls", "lib.mls"])
+            bench.write(result, tmp, bench.iterations(True))
+            saved = pr_page.validate(compare.load_results(tmp))
+            self.assertEqual(saved["size"], [{"name": "parsing / JS output size", "unit": "B", "value": 6,
+                                               "extra": "2 emitted modules"}])
+            self.assertFalse(saved["time"] or saved["memory"])
+            self.assertEqual(json.loads(Path(tmp, "raw.json").read_text())["js_bytes"],
+                             {"parsing": {"driver.mjs": 4, "lib.mjs": 2}})
+            self.assertIn("| parsing | `lib.mjs` | 2 |", Path(tmp, "size.md").read_text())
+            with self.assertRaises(FileNotFoundError):
+                result.js_output(tmp, "parsing", ["missing.mls"])
+
     def test_new_measurement_invalidates_previous_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "confirm.json").write_text(json.dumps({"base": "a" * 40, "rounds": 1, "metrics": []}))
@@ -65,11 +85,16 @@ class WarmWindowTests(unittest.TestCase):
         checkout.measure.return_value = (0, 0, {"times_ms": times, "allocated_bytes": [t * bench.MB for t in times]})
         results = bench.Results()
         [(step, _, names)] = [s for s in bench.steps() if s[1] == app]
-        bench.run_step(checkout, results, step, app, bench.iterations(False))
+        with tempfile.TemporaryDirectory() as root:
+            checkout.root = root
+            output = Path(root, fixture).with_suffix(".mjs")
+            output.parent.mkdir(parents=True)
+            output.write_bytes(b"123")
+            bench.run_step(checkout, results, step, app, bench.iterations(False))
         checkout.measure.assert_called_once_with(["java", "compile", "50", fixture])
         self.assertEqual(results.jvm_times_ms[app], [times])
-        self.assertEqual(results.samples, {f"{app} / compile / JVM {metric} (40 warm-ups)": times[40:]
-                                           for metric in ("warm", "allocated")})
+        expected = {f"{app} / compile / JVM {metric} (40 warm-ups)": times[40:] for metric in ("warm", "allocated")}
+        self.assertEqual(results.samples, {**expected, f"{app} / JS output size": [3]})
         self.assertCountEqual(names, results.samples)
 
     @patch.dict(os.environ, GITHUB_EVENT_NAME="push")

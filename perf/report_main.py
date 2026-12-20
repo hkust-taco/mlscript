@@ -92,8 +92,9 @@ def regressions(report):
         change, reproduced = compare.remeasured(metric, 1)
         if reproduced:
             old, new = (statistics.median(metric[key]) for key in ("base", "head"))
-            rows[metric["name"]] = (f"| {metric['name']} | {old:.2f} {metric['unit']} | "
-                                    f"{new:.2f} {metric['unit']} | {change:+.1%} |")
+            unit = metric["unit"]
+            rows[metric["name"]] = (f"| {metric['name']} | {compare.display(old, unit, 2)} | "
+                                    f"{compare.display(new, unit, 2)} | {change:+.1%} |")
     return rows
 
 
@@ -209,7 +210,8 @@ def report_push(report, repo, sha, run_id):
         *scope(url, base, sha, *measured), "",
         "| Metric | Baseline | Head | Change |", "|---|---:|---:|---:|", *rows.values(), "",
         "The table shows medians across pairs. Every head measurement exceeded every baseline "
-        f"measurement, and the medians differed by more than {compare.THRESHOLD:.0%}.", "",
+        f"measurement, and the medians differed by more than {compare.THRESHOLD:.0%} "
+        f"({compare.SIZE_THRESHOLD:.0%} for JS output size).", "",
         f"[Measurement run]({url}/actions/runs/{run_id}) · [Dashboard]({compare.DASHBOARD_URL})",
         "", push_marker(sha),
     ])

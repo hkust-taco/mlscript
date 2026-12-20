@@ -7,6 +7,17 @@ import compare
 
 
 class BaselineTests(unittest.TestCase):
+    def test_size_must_come_from_the_tested_commit_and_can_be_absent_in_older_history(self):
+        name = "parsing / JS output size"
+        old = {"commit": {"id": "old"}, "benches": []}
+        new = {"commit": {"id": "new"}, "benches": []}
+        data = {"entries": {"Time": [old, new], "Memory": [old, new],
+                            "Size": [dict(new, benches=[{"name": name, "value": 100}])]}}
+        self.assertEqual(compare.baseline(data)[0], {name: 100})
+        self.assertEqual(compare.baseline(compare.history_at(data, "old")), ({}, old["commit"]))
+        data["entries"]["Size"][0]["commit"] = old["commit"]
+        self.assertEqual(compare.baseline(data), ({}, new["commit"]))
+
     def test_partial_publish_uses_last_complete_commit(self):
         def entry(commit, name, value):
             return {"commit": {"id": commit}, "benches": [{"name": name, "value": value}]}
@@ -19,6 +30,15 @@ class BaselineTests(unittest.TestCase):
 
 
 class NoiseTests(unittest.TestCase):
+    def test_output_size_threshold_applies_to_flags_and_rechecks_in_both_directions(self):
+        name = "compiled / patterns / JS output size"
+        for value, flagged in ((89, True), (90, False), (106, False), (110, False), (111, True)):
+            self.assertEqual(compare.significant(name, value, 100, None), flagged)
+            metric = {"name": name, "unit": "B", "base": [100] * 4, "head": [value] * 4}
+            self.assertEqual(compare.remeasured(metric, value - 100)[1], flagged)
+        self.assertFalse(compare.significant(name, 111, 100, (85, 112)))
+        self.assertTrue(compare.significant("parsing / compile / JVM cold", 106, 100, None))
+
     def test_ranges_cover_the_window_up_to_the_baseline(self):
         def entry(commit, value):
             return {"commit": {"id": commit}, "benches": [{"name": "t", "value": value}]}

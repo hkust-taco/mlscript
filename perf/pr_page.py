@@ -56,7 +56,9 @@ def validate(results):
     if not isinstance(results, dict):
         raise ValueError("Expected an object with time and memory measurements")
     clean = {}
-    for kind in ("time", "memory"):
+    for kind in compare.KINDS:
+        if kind == "size" and kind not in results:
+            continue
         benches = results.get(kind)
         if not isinstance(benches, list) or len(benches) > 500:
             raise ValueError(f"{kind}: expected a list of at most 500 benches")
@@ -71,6 +73,9 @@ def validate(results):
                     and math.isfinite(value) and value >= 0):
                 raise ValueError(f"{kind}: invalid bench {str(b)[:200]!r}")
             entry = {"name": b["name"], "unit": b["unit"], "value": value}
+            if kind == "size" and (b["unit"] != "B" or not isinstance(value, int)
+                                   or not b["name"].endswith(" / " + compare.JS_SIZE)):
+                raise ValueError("size: expected a JS output size in whole bytes")
             if isinstance(b.get("range"), str) and RANGE.fullmatch(b["range"]):
                 entry["range"] = b["range"]
             if isinstance(b.get("extra"), str):
@@ -209,8 +214,11 @@ def pr_data(history, runs, pr, base_commit, ranges):
     """Build the dashboard data with recent hkmc2 history and the comparison baseline, followed
     by the PR's runs marked with `"pr": true`."""
     entries = {}
-    for name, kind in (("Time", "time"), ("Memory", "memory")):
+    for kind in compare.KINDS:
+        name = kind.title()
         series = (history or {}).get("entries", {}).get(name, [])
+        if not series and not any(kind in r["benches"] for r in runs):
+            continue
         hk = series[-HISTORY:]
         # After a stretch of partial publications the baseline can lie outside one series' window.
         if base_commit and len(series) > HISTORY and not any(e["commit"]["id"] == base_commit["id"] for e in hk):
@@ -219,7 +227,7 @@ def pr_data(history, runs, pr, base_commit, ranges):
                     hk.insert(0, entry)
                     break
         entries[name] = hk + [{"commit": r["commit"], "date": r["date"], "pr": True, "benches": r["benches"][kind]}
-                              for r in runs]
+                              for r in runs if kind in r["benches"]]
     return {"lastUpdate": int(time.time() * 1000), "entries": entries,
             "pr": {"number": pr["number"], "title": pr["title"], "url": pr["html_url"],
                    "base": base_commit and base_commit["id"], "noiseRanges": ranges, "home": compare.DASHBOARD_URL}}
@@ -267,7 +275,7 @@ def confirmed_regressions(repo, pr, body):
 def metric_row(bench, old, change, marked):
     """Render the initial comparison so a recheck can be appended in the last column."""
     u = bench["unit"]
-    return (f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} | "
+    return (f"| {bench['name']} | {compare.display(old, u, 1)} | {compare.display(bench['value'], u, 1)} | "
             f"{change:+.1%}{compare.mark(change, marked)} |")
 
 
@@ -298,7 +306,8 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         base_label = "PR base" if measured else "hkmc2"
         target = "the PR base" if measured else "`hkmc2`"
         means = compare.geomean_changes(results, base)
-        parts = [f"{label} {means[kind]:+.1%}" for kind, label in (("time", "times"), ("memory", "memory"))
+        labels = (("time", "times"), ("memory", "memory"), ("size", "JS output size"))
+        parts = [f"{label} {means[kind]:+.1%}" for kind, label in labels
                  if means[kind] is not None]
         lines.append(f"Compared with {target} at [`{base_commit['id'][:8]}`]({base_commit['url']}).")
         if measured:
@@ -308,7 +317,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         changes = list(compare.changes(results, base, ranges))
         big = sorted((c for c in changes if c[3]), key=lambda c: -abs(c[2]))
         lines.append("")
-        criterion = compare.criterion(base_commit)
+        criterion = compare.criterion(base_commit, results)
         if not big:
             lines.append(f"No metric changed {criterion}.")
         else:

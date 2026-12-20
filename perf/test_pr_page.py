@@ -15,6 +15,12 @@ def bench(name, value, unit="ms", **extra):
 
 
 class ValidateTests(unittest.TestCase):
+    def test_size_requires_a_named_byte_count(self):
+        name = "parsing / JS output size"
+        for entry in (bench(name, 4, "ms"), bench(name, 1.5, "B"), bench("latency", 2, "B")):
+            with self.assertRaises(ValueError):
+                pr_page.validate({"time": [], "memory": [], "size": [entry]})
+
     def test_keeps_the_fields_of_the_dashboard_only(self):
         results = {"time": [bench("parsing / run / JS", 1.5, range="1.2 .. 1.9", extra="x", other="y")],
                    "memory": []}
@@ -102,6 +108,18 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("| t2 |", text)
         self.assertIn("memory +0.0%", text)
         self.assertIn("[Dashboard of this run](https://example.com/page)", text)
+
+    def test_size_has_its_own_mean_and_byte_formatted_rechecks(self):
+        name = "compiled / patterns / JS output size"
+        results = {"time": [bench("time", 100)], "memory": [bench("heap", 100, "MB")],
+                   "size": [bench(name, 12000, "B")]}
+        base = {"time": 100, "heap": 100, name: 10000}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4,
+                        "metrics": [{"name": name, "unit": "B", "base": [10000] * 4, "head": [12000] * 4}]}
+        text = self.comment(results, base, confirmation=confirmation)
+        self.assertIn("times +0.0%, memory +0.0%, JS output size +20.0%", text)
+        self.assertIn("10% for JS output size", text)
+        self.assertIn(f"| {name} | 10,000 B | 12,000 B | +20.0% ⚠️ | +20.0% (reproduced) |", text)
 
     def test_says_when_nothing_changed(self):
         text = self.comment({"time": [bench("t", 101)], "memory": []}, {"t": 100})
@@ -242,6 +260,15 @@ class ConfirmationTests(unittest.TestCase):
 
 
 class DataTests(unittest.TestCase):
+    def test_mixed_pr_history_publishes_sizes_only_for_commits_that_measured_them(self):
+        old = {"time": [], "memory": []}
+        new = dict(old, size=[bench("ordinary / patterns / JS output size", 12345, "B")])
+        runs = [{"commit": {"id": str(i)}, "date": i, "benches": result} for i, result in enumerate([old, new])]
+        history = pr_page.compare.measured_history({"id": "base"}, new)
+        page = pr_page.pr_data(history, runs, {"number": 1, "title": "T", "html_url": "u"}, {"id": "base"}, {})
+        self.assertEqual([e["commit"]["id"] for e in page["entries"]["Size"]], ["base", "1"])
+        self.assertEqual(page["entries"]["Size"][-1]["benches"], new["size"])
+
     def test_page_retains_both_baseline_measurements_after_partial_publications(self):
         def entry(sha, metric, value):
             return {"commit": {"id": sha}, "benches": [bench(metric, value)]}

@@ -104,6 +104,32 @@ test('A change of exactly five percent is neutral in either direction', () => {
   }
 });
 
+test('Output sizes have their own mean and a strict ten percent threshold', () => {
+  const name = 'parsing / JS output size';
+  for (const [bytes, cls] of [[8900, 'better'], [9000, 'same'], [10600, 'same'], [11000, 'same'], [11100, 'worse']]) {
+    const time = ['old', 'base', 'next'].map((id, i) => entry(id, i, 'time', 100, 'ms'));
+    const size = [entry('base', 1, name, 10000, 'B'), entry('next', 2, name, bytes, 'B')];
+    const {summary, sections} = renderData({entries: {Time: time, Size: size}});
+    assert.match(sections.innerHTML, /id="size"/);
+    assert.match(summary.innerHTML, /Time, geometric mean<\/div><div class="v">100\.0 /);
+    assert.ok(summary.innerHTML.includes(`JS output size, geometric mean</div><div class="v">${bytes / 100}.0 `));
+    assert.ok(summary.innerHTML.includes(`${bytes.toLocaleString('en-US')} B</td><td class="${cls}">`));
+    assert.doesNotMatch(summary.innerHTML, /Memory, geometric mean|NaN/);
+  }
+});
+
+test('Pattern size charts compare modes, scale axes and show exact bytes in tooltips', () => {
+  const metric = 'patterns / JS output size';
+  const row = entry('first', 1, 'ordinary / ' + metric, 12345, 'B');
+  row.benches.push({name: 'compiled / ' + metric, value: 54321, unit: 'B'});
+  const {sections} = renderData({entries: {Size: [row]}});
+  assert.match(sections.innerHTML, /data-metric="patterns \/ JS output size" data-apps="ordinary,compiled"/);
+  const {fig, unit, elements} = renderChart([row], metric, 'ordinary,compiled');
+  assert.equal(unit.textContent, 'kB');
+  fig.onmousemove({clientX: 50, clientY: 50});
+  assert.match(elements.tip.innerHTML, /ordinary: <b>12,345 B<\/b>.*compiled: <b>54,321 B<\/b>/);
+});
+
 test('The memory tile is omitted when only RSS memory metrics exist', () => {
   const time = [entry('h0', 0, 'latency', 100, 'ms')];
   const memory = [entry('h0', 0, 'run / peak RSS', 100, 'MB')];

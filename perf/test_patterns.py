@@ -43,7 +43,8 @@ class PatternTests(unittest.TestCase):
         for step, mode, metrics in bench.steps():
             if mode not in patterns.MODES:
                 continue
-            names.extend(metrics)
+            # This test covers the published timings. The output sizes use files on disk.
+            names.extend(name for name in metrics if name != bench.size_name(mode))
             if step is bench.jvm_warm:
                 checkout.measure.return_value = (0, 0, {"times_ms": list(range(1, 51))})
                 step(checkout, results, mode, [], n)

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Measures the time and memory of the MLscript compiler and of the code it emits.
+"""Measures compiler and program performance and the size of the emitted JavaScript.
 
 Run from the repository root:
 
     python3 perf/bench.py [--build] [--quick] [--out perf/results]
 
 It writes, in the output directory:
-  - time.json and memory.json, in the format of github-action-benchmark ("customSmallerIsBetter"),
+  - time.json, memory.json and size.json, in the format of github-action-benchmark ("customSmallerIsBetter"),
   - raw.json, with every sample, for inspection.
 
 See perf/README.md for what each measurement means. perf/confirm.py reuses the steps defined here
@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 
+import compare
 import patterns
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -185,9 +186,14 @@ class Results:
     """The metrics of a run: `add` records the samples of a metric under its name."""
 
     def __init__(self):
-        self.time, self.memory, self.samples = [], [], {}
+        self.time, self.memory, self.size = [], [], []
+        self.samples = {}
+        self.js_bytes = {}
         self.jvm_times_ms = {}
         self.pattern_runs = {}
+
+    def series(self):
+        return {"time": self.time, "memory": self.memory, "size": self.size}
 
     def add(self, name, unit, samples, extra=""):
         value = statistics.median(samples)
@@ -196,7 +202,8 @@ class Results:
             entry["range"] = f"{round(min(samples), 2)} .. {round(max(samples), 2)}"
         if extra:
             entry["extra"] = extra
-        (self.memory if unit == "MB" else self.time).append(entry)
+        series = {"ms": self.time, "us": self.time, "MB": self.memory, "B": self.size}
+        series[unit].append(entry)
         self.samples[name] = samples
         log(f"  {name}: {entry['value']} {unit}")
 
@@ -205,6 +212,34 @@ class Results:
 
     def mb(self, name, samples, extra=""):
         self.add(name, "MB", [s / MB for s in samples], extra)
+
+    def js_output(self, root, app, files):
+        """Count exactly the modules in this JVM compilation, outside the timed region.
+        Other applications and older runs can leave unrelated modules in the same directories."""
+        root = Path(root)
+        modules = (Path(f).with_suffix(".mjs") for f in files)
+        sizes = {str(m): (root / m).stat().st_size for m in modules}
+        self.js_bytes[app] = sizes
+        count = len(sizes)
+        self.add(size_name(app), "B", [sum(sizes.values())], f"{count} emitted module{'s' if count != 1 else ''}")
+
+    def size_report(self):
+        """Show which modules account for each total in the measurement job summary."""
+        lines = ["## JavaScript output", "", "Uncompressed bytes emitted by the JVM compiler.", "",
+                 "| Workload | Modules | Bytes |", "|---|---:|---:|"]
+        for app, sizes in self.js_bytes.items():
+            lines.append(f"| {app} | {len(sizes)} | {sum(sizes.values()):,} |")
+        lines += ["", "<details><summary>Modules by size within each workload</summary>", "",
+                  "| Workload | Module | Bytes |", "|---|---|---:|"]
+        for app, sizes in self.js_bytes.items():
+            for path, size in sorted(sizes.items(), key=lambda item: -item[1]):
+                lines.append(f"| {app} | `{Path(path).name}` | {size:,} |")
+        return "\n".join(lines + ["", "</details>", ""])
+
+
+def size_name(app):
+    group = f"{app} / patterns" if app in patterns.MODES else app
+    return f"{group} / {compare.JS_SIZE}"
 
 
 # Each step measures some metrics of an application (or of the worksheet, with app None) and
@@ -341,7 +376,7 @@ def js_worksheet(c, r, app, files, n):
     r.mb("worksheet / JS peak RSS", js_peak)
 
 
-WARM_METRICS = [f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}"]
+WARM_METRICS = [f"compile / JVM warm{LATE_SUFFIX}", f"compile / JVM allocated{LATE_SUFFIX}", compare.JS_SIZE]
 
 # In the order of a full run: `run` executes the modules written by the compilations before it.
 APP_STEPS = [
@@ -369,7 +404,7 @@ def steps():
     for app in COMPILE_ONLY:
         yield jvm_warm, app, [f"{app} / {m}" for m in WARM_METRICS]
     for mode in patterns.MODES:
-        yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}"]
+        yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}", size_name(mode)]
         yield run_patterns, mode, [patterns.run_name(mode, patterns.SHARED)]
     yield run_large_patterns, "compiled", [patterns.run_name("compiled", patterns.LARGE)]
 
@@ -381,7 +416,13 @@ def run_step(checkout, results, step, app, n):
         files = patterns.prepare(checkout.root, app) if step is jvm_warm else []
     else:
         files = closure([APPS[app]], checkout.root) if app else []
-    step(checkout, results, app, files, n)
+    if step is jvm_warm and n.get("size_only"):
+        # A size-only recheck needs one emission and has no warm timing samples.
+        checkout.measure(checkout.java + ["compile", "1"] + files)
+    else:
+        step(checkout, results, app, files, n)
+    if step is jvm_warm:
+        results.js_output(checkout.root, app, files)
 
 
 def measure(checkout, n):
@@ -408,13 +449,12 @@ def write(results, out, n):
     # baseline build or the recheck fails during this run.
     Path(out, "confirm.json").unlink(missing_ok=True)
     Path(out, "pr-base.json").unlink(missing_ok=True)
-    with open(os.path.join(out, "time.json"), "w") as f:
-        json.dump(results.time, f, indent=2)
-    with open(os.path.join(out, "memory.json"), "w") as f:
-        json.dump(results.memory, f, indent=2)
+    for kind, entries in results.series().items():
+        Path(out, f"{kind}.json").write_text(json.dumps(entries, indent=2))
+    Path(out, "size.md").write_text(results.size_report())
     with open(os.path.join(out, "raw.json"), "w") as f:
         json.dump({"meta": meta, "samples": results.samples, "jvm_times_ms": results.jvm_times_ms,
-                   "pattern_runs_us": results.pattern_runs}, f, indent=2)
+                   "pattern_runs_us": results.pattern_runs, "js_bytes": results.js_bytes}, f, indent=2)
     if results.pattern_runs:
         Path(out, "patterns.md").write_text(patterns.report(results))
 
