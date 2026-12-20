@@ -153,8 +153,8 @@ class Checkout:
             _, status, ru = os.wait4(proc.pid, 0)
             wall = (time.perf_counter() - start) * 1000
         proc.returncode = os.waitstatus_to_exitcode(status)
-        out = open(out_path).read()
-        err = open(err_path).read()
+        out = Path(out_path).read_text()
+        err = Path(err_path).read_text()
         os.remove(out_path)
         os.remove(err_path)
         if proc.returncode != 0:

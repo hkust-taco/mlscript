@@ -341,6 +341,26 @@ class FlaggedTests(unittest.TestCase):
         self.assertIn("speedup", flags)
 
 
+class IsolatedCompilationTests(unittest.TestCase):
+    def test_isolated_copy_emits_the_same_bytes_as_the_checkout(self):
+        # Runs the built compiler, which the mocked tests of compile_sizes cannot stand for.
+        # compile_sizes names the sources that the compiler reads without an import. A source
+        # missing from the copy fails every comparison of changed inputs with only a warning in
+        # the job log, and output that depended on its directory would bias those comparisons.
+        # The finger tree fixture imports the standard library. The pattern modules import nothing.
+        apps = ("finger-tree-stress", "ordinary")
+        files = {app: bench.step_files(bench.ROOT, bench.jvm_warm, app) for app in apps}
+        checkout = bench.Checkout()
+        checkout.measure(checkout.java + ["compile", "1"] + [f for app in apps for f in files[app]])
+        emitted = bench.Results()
+        for app in apps:
+            emitted.js_output(bench.ROOT, app, files[app])
+        for size in emitted.size:
+            self.assertGreater(size["value"], 0)
+            # One workload per copy. Together, the imports of the fixture would bring the runtime to the patterns.
+            self.assertEqual(confirm.compile_sizes(checkout, {size["name"]}), {size["name"]: size})
+
+
 class PRBaselineTests(unittest.TestCase):
     SHA = "a" * 40
     TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
