@@ -3313,12 +3313,10 @@ class NewResolver:
 
   private def checkArgumentArity(args: Term, arity: Arity, src: App | New,
       callable: TermShape)(matched: ShapeListener[(TupleShape, Marks)])(using ResolutionContext): Unit =
-    listenTermViews(args):
-      case Marked(tuple: TupleShape, marks) =>
+    listenArgumentTuples(args, src):
+      case input @ (tuple, _) =>
         val layout = tuple.layout
         if !layout.accepts(arity) then
-          val known = layout.known
-          val unknown = layout.variable
           // The arguments of a function application go to the declared parameters of the callee, so the
           // application remains meaningful code: it runs as in JavaScript, or fails a runtime arity check.
           // A constructor arity error invalidates the entire `new` expression. Lowering replaces it
@@ -3331,9 +3329,17 @@ class NewResolver:
             src match
               case nw: Term.New => rctx.markError(nw)
               case _: App => ()
-            val count = if unknown then msg"at least ${known}" else msg"${known}"
+            val count = argumentCount(layout)
             resolError(src, callable.arityDiagnostic(msg"${callable.describe.capitalize} expected ${arity.describe}, but got ${count}"))
-        else matched((tuple, marks))
+        else matched(input)
+
+  private def argumentCount(layout: TupleLayout): Message =
+    if layout.variable then msg"at least ${layout.known}" else msg"${layout.known}"
+
+  private def listenArgumentTuples(args: Term, src: App | New)(receive: ShapeListener[(TupleShape, Marks)])
+      (using ResolutionContext): Unit =
+    listenTermViews(args):
+      case Marked(tuple: TupleShape, marks) => receive((tuple, marks))
       case _ => resolError(src, msg"Expected an argument tuple." -> args.toLoc :: Nil)
   
   /** Resolve every constructor pattern through the same symbolic interpretation.
@@ -4501,6 +4507,119 @@ class NewResolver:
     // A call passes on the probe of its callee, without recording it as a callable target.
     ShapeObserver.dispatch(source)(applyValue(_, args, res, checked), probe => publishViewed(res, probe, rctx.instances))
 
+  /** Check the written arrows of one intersection together. A union delivers separate
+    * views, each of which must accept the call independently. A spread can deliver
+    * several argument tuples, each with a different set of applicable arrows.
+    * If no arrow accepts a tuple, report the arity error and use all declared results
+    * for subsequent member lookups without passing the tuple to any arrow.
+    */
+  private def applyIntersection(view: IntersectionView, marks: Marks, args: Term, res: App, checked: Bool)
+      (using ResolutionContext): Unit =
+    val overloads = List.newBuilder[Overload]
+    view.values.foreach: value =>
+      transportShape(value, marks :: Nil) match
+        case Marked(fn: CallableTypeShape, context) if checked => overloads += new Overload(fn, context)
+        case value: TermShape => applyShape(value, args, res, checked)
+        case NoShape => ()
+    overloads.result() match
+      case Nil => ()
+      case only :: Nil => applyShape(only.target, args, res, checked)
+      case alternatives =>
+        val callerInstances = rctx.instances
+        listenArgumentTuples(args, res): input =>
+          val layout = input._1.layout
+          var matched = false
+          alternatives.foreach: overload =>
+            if layout.accepts(overload.arity) then
+              matched = true
+              overload.applyTo(res, callerInstances, S(input))
+          if !matched then
+            if !res.isErroneous then
+              val expected = alternatives.flatMap: overload =>
+                overload.target.arityDiagnostic(msg"This overload expects ${overload.arity.describe}.")
+              val problem = msg"No overload accepts ${argumentCount(layout)} ${"argument".pluralized(layout.known)}."
+              resolError(res, (problem -> N) :: expected)
+            // The call runs the callee despite this error, and its result can be that of any arrow.
+            // A call that received no result would leave the selections on its value without a
+            // target, which lowering reports as a second error. The call of a single arrow likewise
+            // receives its result after an arity error (see checkArgumentArity and applyDeclaredCall).
+            alternatives.foreach(_.applyTo(res, callerInstances, N))
+
+  /** One arrow of a callable intersection, with the scope crossings of the callee. */
+  private final class Overload(fn: CallableTypeShape, context: Marks):
+    val target = Marked(fn, context)
+    val arity = Arity(fn.paramLists.head)
+
+    /** Connect this arrow to the call `res` in the caller's activation: its result reaches the call, and
+      * the argument tuple `input`, when there is one, reaches its parameters. The first use at a call and
+      * activation installs the result flow; later uses only deliver their `input`.
+      */
+    def applyTo(res: App, callerInstances: TypeSubstitution, input: Opt[(TupleShape, Marks)])(using ResolutionContext): Unit =
+      // The tuple can carry additional bindings. Instantiate the arrow in the
+      // caller's activation, then deliver the fields in the tuple's activation.
+      val caller = rctx.withInstances(callerInstances)
+      val key = (ShapeIdentity.key(target), res.resSym, callerInstances)
+      val inputs = rctx.state.overloadInputs
+      def deliver(receive: ShapeListener[(TupleShape, Marks)]): Unit = input.foreach(tuple => receive(tuple))
+      inputs.get(key)(using caller) match
+        case S(receive) => deliver(receive)
+        case N =>
+          applyDeclaredCall(fn, context, res, checked = true)((_, receive) =>
+            // Enter the listener before feeding it a potentially recursive argument.
+            inputs.update(key, receive)(using caller)
+            deliver(receive)
+          )(using caller)
+
+  /** Connect a declared function to a call. The argument source delivers only
+    * tuples that match this arrow. Implicit protocol observations have no inputs.
+    */
+  private def applyDeclaredCall(original: CallableTypeShape, context: Marks, res: App, checked: Bool)
+      (supply: (Arity, ShapeListener[(TupleShape, Marks)]) => Unit)(using ResolutionContext): Unit =
+    // A CallableTypeShape carries its captured bindings in its declared types.
+    // Only ContextualSource shapes have a separate lexical substitution.
+    val callerInstances = rctx.instances
+    def zipInputs(path: Ls[Marks])(publish: (Int, TermShape | NoShape) => ResolutionContext ?=> Unit): Unit =
+      val arity = Arity(original.paramLists.head)
+      supply(arity, { case (tuple, marks) => zipTupleShapes(path, arity, tuple, marks)(publish) })
+    if checked then res.callableTargets.currentShapes.add(Marked(original, context))
+    // Runtime.Pattern.apply delegates to this object's matcher. Use the call as
+    // the boundary site even for a stored method shared by several callers.
+    if checked then patternApplication(original, context) match
+      case S((pattern, results, outer)) =>
+        val path = ExitMark(ResolutionBoundary(pattern.sym), S(res.resSym), NoMarks) :: outer
+        zipInputs(path): (_, input) =>
+          input match
+            case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(TypeSubstitution.empty))
+            case NoShape => ()
+        listenPatternResult(results, path): output =>
+          transportShape(output, path) match
+            case value: TermShape => publishViewed(res, value, callerInstances)(using rctx.withInstances(callerInstances))
+            case NoShape => ()
+        return
+      case N => ()
+    val viewed = instantiateShape(original, callerInstances) match
+      case callable: CallableTypeShape => callable
+      case _ => lastWords("A callable view must remain callable")
+    val callable = instantiateCallable(viewed, res.resSym, lexicalBinders(res), context :: Nil)
+    val ps = callable.paramLists.head
+    if checked then
+      zipInputs(context :: Nil): (index, value) =>
+        ps.allParams(index).tpe match
+          case S(tpe) => value match
+            case value: TermShape => inferTypeArguments(tpe, value, context :: Nil, S(res))
+            case NoShape => ()
+          case N =>
+            // Only a source method can leave a parameter unannotated. Its body and
+            // overrides still receive this argument when the receiver has a written type.
+            val method = callable.declaration.getOrElse(lastWords("An unannotated parameter needs its source method"))
+            constrainParameterIn(method.remaining.head.allParams(index), value, context :: Nil,
+              callerInstances.withOverrides(method.instances), S(res), S(callable))
+    def publish(shape: TermShape)(using ResolutionContext): Unit = transportShape(shape, context :: Nil) match
+      case value: TermShape =>
+        publishViewed(res, value, TypeSubstitution.empty)(using rctx.withInstances(callerInstances))
+      case NoShape => ()
+    listenCallableResult(callable)(publish)
+
   private def applyValue(source: ShapeObserver.Value, args: Term, res: App, checked: Bool)(using ResolutionContext): Unit =
     val callerInstances = rctx.instances
     val ShapeParts(lhs, lexical, supplied) = shapeParts(source)
@@ -4515,10 +4634,7 @@ class NewResolver:
       publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
     lhs match
       case Marked(view: IntersectionView, marks) =>
-        view.values.foreach: value =>
-          transportShape(value, marks :: Nil) match
-            case value: TermShape => applyShape(value, args, res, checked)
-            case NoShape => ()
+        applyIntersection(view, marks, args, res, checked)
         return
       case Marked(_: InstanceShape, _) =>
         listenInstanceFlow(instantiateShape(lhs, instances), if checked then TypeView.Members else TypeView.Provided)(applyShape(_, args, res, checked))
@@ -4548,44 +4664,8 @@ class NewResolver:
         publish(UnknownValueShape(res, fromPublicInterface = false)(nominal.annotation.fold(provenance)(provenance.withTypeOrigin)))
         return
       case Marked(original: CallableTypeShape, context) =>
-        if checked then res.callableTargets.currentShapes.add(source)
-        // Runtime.Pattern.apply delegates to this object's matcher. Use the call as
-        // the boundary site even for a stored method shared by several callers.
-        if checked then patternApplication(original, context) match
-          case S((pattern, results, outer)) =>
-            val path = ExitMark(ResolutionBoundary(pattern.sym), S(res.resSym), NoMarks) :: outer
-            zipArgumentShapes(path, Arity(original.paramLists.head), args, res, lhs): (_, input) =>
-              input match
-                case value: TermShape => publishActivated(results.input, value)(using rctx.withInstances(lexical))
-                case NoShape => ()
-            listenPatternResult(results, path): output =>
-              transportShape(output, path) match
-                case value: TermShape => publishViewed(res, value, instances)(using rctx.withInstances(callerInstances))
-                case NoShape => ()
-            return
-          case N => ()
-        val viewed = instantiateShape(original, instances) match
-          case callable: CallableTypeShape => callable
-          case _ => lastWords("A callable view must remain callable")
-        val callable = instantiateCallable(viewed, res.resSym, lexicalBinders(res), context :: Nil)
-        val ps = callable.paramLists.head
-        if checked then
-          zipArgumentShapes(context :: Nil, Arity(ps), args, res, lhs): (index, value) =>
-            ps.allParams(index).tpe match
-              case S(tpe) => value match
-                case value: TermShape => inferTypeArguments(tpe, value, context :: Nil, S(res))
-                case NoShape => ()
-              case N =>
-                // Only a source method can leave a parameter unannotated. Its body and
-                // overrides still receive this argument when the receiver has a written type.
-                val method = callable.declaration.getOrElse(lastWords("An unannotated parameter needs its source method"))
-                constrainParameterIn(method.remaining.head.allParams(index), value, context :: Nil,
-                  instances.withOverrides(method.instances), S(res), S(callable))
-        def publish(shape: TermShape)(using ResolutionContext): Unit = transportShape(shape, context :: Nil) match
-          case value: TermShape =>
-            publishViewed(res, value, TypeSubstitution.empty)(using rctx.withInstances(callerInstances))
-          case NoShape => ()
-        listenCallableResult(callable)(publish)
+        applyDeclaredCall(original, context, res, checked): (arity, receive) =>
+          checkArgumentArity(args, arity, res, lhs)(receive)
         return
       case _ => ()
     val sh = appShapes.getOrElseUpdate((ShapeIdentity.key(lhs), res.resSym), {
