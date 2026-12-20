@@ -19,8 +19,8 @@ pattern Step =
 pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let matchPattern, matchPrefix, suspendPatternInput, suspendPatternInput1;
-//│ set matchPattern = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
-//│ set matchPrefix = globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
+//│ set matchPattern = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
+//│ set matchPrefix = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
 //│ @private
 //│ define suspendPatternInput1 as fun suspendPatternInput⁰(input) {
 //│   let lambda;
@@ -34,7 +34,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
 //│     let matched, matcher0$, mode, focus, stack, finalResult, lambda;
-//│     @private
+//│     @private @internalCall
 //│     define matcher0$ as fun matcher0$⁰(input1) {
 //│       let lhs, rhs, transform, bindings, bindings1, matched1, matched2, lambda1;
 //│       match input1
@@ -46,8 +46,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│             Lit⁰ =>
 //│               let tmp4, tmp5, tmp6, tmp7;
 //│               set value1 = lhs.value⁰;
-//│               set tmp4 = suspendPatternInput(value1);
-//│               set tmp5 = suspendPatternInput(value1);
+//│               set tmp4 = @internalCall suspendPatternInput(value1);
+//│               set tmp5 = @internalCall suspendPatternInput(value1);
 //│               set tmp6 = { "a": tmp5 };
 //│               set tmp7 = mut { "output": tmp4, "bindings": tmp6 };
 //│               set matched4 = !==⁰(tmp7, false);
@@ -55,7 +55,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                 true =>
 //│                   do tmp7.output⁰;
 //│                   set bindings3 = tmp7.bindings⁰;
-//│                   set tmp2 = suspendPatternInput(lhs);
+//│                   set tmp2 = @internalCall suspendPatternInput(lhs);
 //│                   set tmp3 = mut { "output": tmp2, "bindings": bindings3 };
 //│                   set inlinedVal = tmp3;
 //│                   end
@@ -70,8 +70,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│             Lit⁰ =>
 //│               let tmp4, tmp5, tmp6, tmp7;
 //│               set value = rhs.value⁰;
-//│               set tmp4 = suspendPatternInput(value);
-//│               set tmp5 = suspendPatternInput(value);
+//│               set tmp4 = @internalCall suspendPatternInput(value);
+//│               set tmp5 = @internalCall suspendPatternInput(value);
 //│               set tmp6 = { "b": tmp5 };
 //│               set tmp7 = mut { "output": tmp4, "bindings": tmp6 };
 //│               set matched3 = !==⁰(tmp7, false);
@@ -79,7 +79,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                 true =>
 //│                   do tmp7.output¹;
 //│                   set bindings2 = tmp7.bindings¹;
-//│                   set tmp = suspendPatternInput(rhs);
+//│                   set tmp = @internalCall suspendPatternInput(rhs);
 //│                   set tmp1 = mut { "output": tmp, "bindings": bindings2 };
 //│                   set inlinedVal1 = tmp1;
 //│                   end
@@ -92,8 +92,8 @@ pattern Steps = @compile (Step as Steps | _)
 //│               end
 //│           define lambda1 as fun lambda¹(args) {
 //│             let a, b, c, tmp4, tmp5, tmp6, tmp7, tmp8;
-//│             set a = args.a⁰();
-//│             set b = args.b⁰();
+//│             set a = @internalCall args.a⁰();
+//│             set b = @internalCall args.b⁰();
 //│             set c = (+⁰(a, b) as! Int⁰);
 //│             set tmp4 = +⁰("reduce ", a);
 //│             set tmp5 = +⁰(tmp4, " + ");
@@ -119,7 +119,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│                   define lambda2 as fun lambda²() {
 //│                     let tmp4;
 //│                     set tmp4 = { ...bindings, ...bindings1 };
-//│                     return transform(tmp4)
+//│                     return @internalCall transform(tmp4)
 //│                   };
 //│                   return lambda²
 //│                 else
@@ -140,11 +140,11 @@ pattern Steps = @compile (Step as Steps | _)
 //│       let scrut0, scrut1, stepResult, rewritten, matched1, frameChild0, frameChild1, frameInert0, frameInert1, frameNode, frameTail, frameHole, unchanged, stepResult1, rewritten1, matched2, unchanged1, stepResult2, rewritten2, matched3, tmp, tmp1, tmp2, tmp3, tmp4;
 //│       match mode
 //│         0 =>
-//│           set stepResult = matcher0$⁰(focus);
+//│           set stepResult = @internalCall matcher0$⁰(focus);
 //│           set matched1 = !==⁰(stepResult, false);
 //│           match matched1
 //│             true =>
-//│               set rewritten = stepResult();
+//│               set rewritten = @internalCall stepResult();
 //│               set focus = rewritten;
 //│               continue lbl
 //│             else
@@ -185,11 +185,11 @@ pattern Steps = @compile (Step as Steps | _)
 //│                     else
 //│                       set tmp1 = new Add⁰(focus, frameChild1);
 //│                       end
-//│                   set stepResult2 = matcher0$⁰(tmp1);
+//│                   set stepResult2 = @internalCall matcher0$⁰(tmp1);
 //│                   set matched3 = !==⁰(stepResult2, false);
 //│                   match matched3
 //│                     true =>
-//│                       set rewritten2 = stepResult2();
+//│                       set rewritten2 = @internalCall stepResult2();
 //│                       set stack = frameTail;
 //│                       set focus = rewritten2;
 //│                       set mode = 0;
@@ -222,11 +222,11 @@ pattern Steps = @compile (Step as Steps | _)
 //│                     else
 //│                       set tmp3 = new Add⁰(frameChild0, focus);
 //│                       end
-//│                   set stepResult1 = matcher0$⁰(tmp3);
+//│                   set stepResult1 = @internalCall matcher0$⁰(tmp3);
 //│                   set matched2 = !==⁰(stepResult1, false);
 //│                   match matched2
 //│                     true =>
-//│                       set rewritten1 = stepResult1();
+//│                       set rewritten1 = @internalCall stepResult1();
 //│                       set stack = frameTail;
 //│                       set focus = rewritten1;
 //│                       set mode = 0;
@@ -264,10 +264,10 @@ pattern Steps = @compile (Step as Steps | _)
 //│   }
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     let matched, tmp;
-//│     set matched = Steps¹.this.[matchPattern](input);
+//│     set matched = @internalCall Steps¹.this.[matchPattern](input);
 //│     match matched
 //│       MatchSuccess⁰ =>
-//│         set tmp = matched.output⁴();
+//│         set tmp = @internalCall matched.output⁴();
 //│         return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│       else
 //│         return matched
@@ -277,14 +277,14 @@ pattern Steps = @compile (Step as Steps | _)
 //│     let remaining, output, input1, unapplyResult, output1, unapplyResult1, outputPair, tmp, lambda, tmp1, lambda1, tmp2;
 //│     match input
 //│       Str⁰ =>
-//│         set unapplyResult1 = Step⁰.[matchPrefix](input);
+//│         set unapplyResult1 = @internalCall Step⁰.[matchPrefix](input);
 //│         match unapplyResult1
 //│           MatchSuccess⁰ =>
 //│             set outputPair = unapplyResult1.output⁴;
-//│             set output = runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│             set remaining = runtime⁰.Tuple⁰.get⁰(outputPair, 1);
-//│             set input1 = output();
-//│             set unapplyResult = Steps¹.[matchPattern](input1);
+//│             set output = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
+//│             set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│             set input1 = @internalCall output();
+//│             set unapplyResult = @internalCall Steps¹.[matchPattern](input1);
 //│             match unapplyResult
 //│               MatchSuccess⁰ =>
 //│                 set output1 = unapplyResult.output⁴;
@@ -309,16 +309,16 @@ pattern Steps = @compile (Step as Steps | _)
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
-//│     let matched, output, baseCall, tmp, tmp1, tmp2;
-//│     set matched = Steps¹.this.[matchPrefix](input);
+//│     let matched, output, tmp, tmp1, tmp2, tmp3;
+//│     set matched = @internalCall Steps¹.this.[matchPrefix](input);
 //│     match matched
 //│       MatchSuccess⁰ =>
 //│         set output = matched.output⁴;
-//│         set baseCall = runtime⁰.Tuple⁰.get⁰(output, 0);
-//│         set tmp = baseCall();
-//│         set tmp1 = runtime⁰.Tuple⁰.get⁰(output, 1);
-//│         set tmp2 = [tmp, tmp1];
-//│         return new runtime⁰.MatchSuccess⁰(tmp2, null)
+//│         set tmp = @internalCall runtime⁰.Tuple⁰.get⁰(output, 0);
+//│         set tmp1 = @internalCall tmp();
+//│         set tmp2 = @internalCall runtime⁰.Tuple⁰.get⁰(output, 1);
+//│         set tmp3 = [tmp1, tmp2];
+//│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│       else
 //│         return matched
 //│     end

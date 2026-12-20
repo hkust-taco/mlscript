@@ -131,8 +131,8 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│   let ys: Unknown, element0$: ?, middleElements: ?;
 //│   match xs
 //│     Array(1+) =>
-//│       set element0$ = runtime⁰.Tuple⁰.get⁰(xs, 0);
-//│       set middleElements = runtime⁰.Tuple⁰.lazySlice⁰(xs, 1, 0);
+//│       set element0$ = @internalCall runtime⁰.Tuple⁰.get⁰(xs, 0);
+//│       set middleElements = @internalCall runtime⁰.Tuple⁰.lazySlice⁰(xs, 1, 0);
 //│       set ys = middleElements;
 //│       return ys
 //│     else

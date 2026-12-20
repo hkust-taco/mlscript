@@ -65,11 +65,12 @@ pattern EvenDepth = 0 | [OddDepth]
 pattern OddDepth = [EvenDepth]
 
 :lift
-:sjs
+:ssjs
 fun evenDepth(t) = t is @compile EvenDepth
-//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
 //│ let evenDepth, matcher__EvenDepth$_matcher__OddDepth$;
 //│ matcher__EvenDepth$_matcher__OddDepth$ = function matcher__EvenDepth$_matcher__OddDepth$(id, param0) {
+//│   runtime.checkArgs("matcher__EvenDepth$_matcher__OddDepth$", 2, arguments.length);
 //│   switch (id) {
 //│     case 0:
 //│       {
@@ -111,8 +112,10 @@ fun evenDepth(t) = t is @compile EvenDepth
 //│         return false;
 //│       }
 //│   }
+//│   throw new Error("Reached 'unreachable' code (dispatch tag is always a merged member id)");
 //│ };
 //│ evenDepth = function evenDepth(t) {
+//│   runtime.checkArgs("evenDepth", 1, arguments.length);
 //│   let matchSuccess1, inlinedVal3;
 //│   inlinedVal3 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
 //│   matchSuccess1 = inlinedVal3 /* as!! Bool */;

@@ -75,6 +75,15 @@ trait TermSynthesizer(using State):
   protected final def app(l: Term, r: Term, label: Str): Term.App = app(l, r, FlowSymbol(label))
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =
     Term.App(l, r)(App(Dummy, Dummy), N, s)
+
+  /** Call a generated helper or a primitive whose result needs no JS conversion.
+    * Calls inside a user transformation retain their own boundary checks.
+    */
+  protected final def internalCall(l: Term, r: Term, label: Str): Term =
+    internalCall(l, r, FlowSymbol(label))
+  protected final def internalCall(l: Term, r: Term, s: FlowSymbol): Term =
+    Term.Annotated(Annot.Internal, app(l, r, s))
+
   protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
     Term.New(cls, args, N)(FlowSymbol.neww(), N)
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)
@@ -92,12 +101,12 @@ trait TermSynthesizer(using State):
     memoize(thunk(body))
 
   protected final def memoize(computation: Term): Term =
-    app(State.patternHelpers.memoize.safeRef, tup(fld(computation)), "memoize pattern result")
+    internalCall(State.patternHelpers.memoize.safeRef, tup(fld(computation)), "memoize pattern result")
 
   /** Suspend a computation that needs no cache, such as reading a matched input. */
   protected final def thunk(value: Term): Term = Term.erasedLambda(paramList(), value, N)
 
-  protected final def force(value: Term): Term = app(value, tup(), "delayed pattern result")
+  protected final def force(value: Term): Term = internalCall(value, tup(), "delayed pattern result")
     
   private lazy val runtimeRef: Term.SimpleRef = Term.SimpleRef(State.runtimeSymbol)(N)
 
@@ -170,30 +179,30 @@ trait TermSynthesizer(using State):
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, s: FlowSymbol): Term =
-    app(tupleGet, tup(fld(t), fld(int(i))), s)
+    internalCall(tupleGet, tup(fld(t), fld(int(i))), s)
   
   /** Pass the middle of a tuple to a spread pattern, dropping `i` leading
     * and `j` trailing elements. A lazy spread snapshots the middle at match time.
     */
   protected final def callTupleSlice(t: Term, kind: syntax.SpreadKind, i: Int, j: Int): Term =
     val slice = if kind.isEager then tupleSlice else tupleLazySlice
-    app(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
+    internalCall(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
 
   /** Make a term that looks like `runtime.StrOps.startsWith(t, p)`. */
   protected final def callStringStartsWith(t: Term.SimpleRef, p: Term, label: Str) =
-    app(stringStartsWith, tup(fld(t), fld(p)), label)
+    internalCall(stringStartsWith, tup(fld(t), fld(p)), label)
 
   /** Make a term that looks like `runtime.StrOps.get(t, i)`. */
   protected final def callStringGet(t: Term.SimpleRef, i: Int, label: Str) =
-    app(stringGet, tup(fld(t), fld(int(i))), label)
+    internalCall(stringGet, tup(fld(t), fld(int(i))), label)
 
   /** Make a term that looks like `runtime.StrOps.take(t, n)`. */
   protected final def callStringTake(t: Term.SimpleRef, n: Int, label: Str) =
-    app(stringTake, tup(fld(t), fld(int(n))), label)
+    internalCall(stringTake, tup(fld(t), fld(int(n))), label)
   
   /** Make a term that looks like `runtime.StrOps.leaveOut(t, n)`. */
   protected final def callStringDrop(t: Term.SimpleRef, n: Int, label: Str) =
-    app(stringLeaveOut, tup(fld(t), fld(int(n))), label)
+    internalCall(stringLeaveOut, tup(fld(t), fld(int(n))), label)
 
   protected final def tempLet(dbgName: Str, term: Term)(inner: TempSymbol => Split): Split =
     val s = TempSymbol(N, initErasedType = N, dbgName)
@@ -280,7 +289,7 @@ trait TermSynthesizer(using State):
       localPatternSymbol: LocalVarSymbol,
       inner: => Split,
   )(fallback: Split): Split =
-    val call = app(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
+    val call = internalCall(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
     tempLet("matchSuccess", call): resultSymbol =>
       Branch(resultSymbol.safeRef, matchSuccessPattern(N), inner) ~: fallback
   

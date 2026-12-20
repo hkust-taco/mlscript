@@ -56,7 +56,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       * speculative call here, leaving its direct return value intact.
       */
     def matchField(matcher: Matcher, input: LocalVarSymbol): Term =
-      val call = app(matcher.ref, tup(fld(input.safeRef)), "result")
+      val call = internalCall(matcher.ref, tup(fld(input.safeRef)), "result")
       if labels.sizeCompare(1) === 0 && orderedLabels(labels.head) then delayed(call) else call
   
   // Eager Boolean labels can share one integer. Use the label itself as
@@ -92,7 +92,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   // wraps it avoids lifting a separate copy of `() => input` at each success.
   private def preservedInput(scrutinee: LocalVarSymbol)(using ResultMode): Term =
     if eager then scrutinee.safeRef
-    else app(State.patternHelpers.suspendInput.safeRef, tup(fld(scrutinee.safeRef)), "suspend pattern input")
+    else internalCall(State.patternHelpers.suspendInput.safeRef, tup(fld(scrutinee.safeRef)), "suspend pattern input")
   
   extension (label: Label)
     /** This decides the the field name of each label in the match record. */
@@ -430,7 +430,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       case TuplePart.Slice(kind, left, right) => callTupleSlice(scrutinee.safeRef, kind, left, right)
     val shared = results.spreadSlots.get(part -> pattern.label)
     val matcher = buildMultiMatcher(Iterator.single(pattern))(using fieldMode(shared.nonEmpty))
-    val call = app(matcher.ref, tup(fld(input)), "tuple component match")
+    val call = internalCall(matcher.ref, tup(fld(input)), "tuple component match")
     shared match
       case N => call
       case S(slot) =>
@@ -563,7 +563,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     (makeConsequent, alternative) =>
       // Finish the inner choice before testing the condition. Calling
       // the matcher here also keeps skipped guards out of field dispatch.
-      val call = app(matcher.ref, tup(fld(scrutinee.safeRef)), "guarded match")
+      val call = internalCall(matcher.ref, tup(fld(scrutinee.safeRef)), "guarded match")
       tempLet("guarded", call): result =>
         def check(condition: Term, success: Split): Split =
           tempLet("condition", condition): accepted =>
@@ -613,11 +613,11 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         val cls = new Term.NewSel(Compiler.preservedReference(head.constructor), Ident("class"), N)(FlowSymbol.synthSel("class"))
         cls.resolvedTargets = head.symbol :: Nil
         def objectMethod(name: Str) = sel(ref(ctx.builtins.Object), name)
-        val prototype = app(objectMethod("getPrototypeOf"), tup(fld(input.safeRef)), "matched prototype")
+        val prototype = internalCall(objectMethod("getPrototypeOf"), tup(fld(input.safeRef)), "matched prototype")
         val unchanged = names.lazyZip(values).foldRight[Split](Split.Else(prototype)):
           case ((name, value), next) =>
             // Signed zero compares equal under === but changes the sign of a quotient.
-            val same = app(objectMethod("is"), tup(fld(originals(name).safeRef), fld(value.safeRef)), "same field")
+            val same = internalCall(objectMethod("is"), tup(fld(originals(name).safeRef), fld(value.safeRef)), "same field")
             plainTest(same, "sameField")(next)
         // A class prototype is never null. Join the failed checks here so
         // case-of-case cannot copy a wide constructor call into each arm.
@@ -743,7 +743,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     case Test(inner) =>
       val matcher = buildMultiMatcher(Iterator.single(inner))(using ResultMode.MatchOnly)
       (makeConsequent, alternative) =>
-        val call = app(matcher.ref, tup(fld(scrutinee.safeRef)), "component test")
+        val call = internalCall(matcher.ref, tup(fld(scrutinee.safeRef)), "component test")
         tempLet("accepted", call): result =>
           val output = if isMatchOnly then scrutinee.safeRef else preservedInput(scrutinee)
           Branch(result.safeRef, makeConsequent(output, rcd())) ~: alternative
@@ -790,9 +790,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               val result =
                 if !needsCache(aliases) then
                   if used.isEmpty then transform
-                  else thunk(app(transform, tup(fld(bindings.use)), "pattern transformation"))
+                  else thunk(internalCall(transform, tup(fld(bindings.use)), "pattern transformation"))
                 else if used.nonEmpty then
-                  app(State.patternHelpers.memoizeTransform.safeRef,
+                  internalCall(State.patternHelpers.memoizeTransform.safeRef,
                     tup(fld(transform), fld(thunk(bindings.use))), "memoize pattern transformation")
                 else if term.isInstanceOf[Term.Lit] then transform
                 else memoize(transform)
@@ -844,7 +844,7 @@ object Compiler:
     def define(body: Term): TermDefinition =
       val params = PlainParamList(Param.simple(input) :: Nil)(N)
       val definition = TermDefinition(syntax.Fun, member, symbol, params :: Nil, Nil, N, N, S(body),
-        TermDefFlags.empty, Modulefulness.none, Annot.Private :: Nil, N)(N, N, N)
+        TermDefFlags.empty, Modulefulness.none, Annot.Private :: Annot.Internal :: Nil, N)(N, N, N)
       symbol.defn = S(definition)
       member.complete()
       definition

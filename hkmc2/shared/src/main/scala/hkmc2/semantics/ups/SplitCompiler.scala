@@ -296,12 +296,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     */
   private[ups] def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
     val method = if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol
-    def call(fn: Term): Term = app(fn, tup(fld(input())), "pattern argument match")
-    val direct = adaptResult(call(sel(receiver, method)), prefix)(thunk)
+    val call = app(sel(receiver, method), tup(fld(input())), "pattern argument match")
+    val direct = adaptResult(call, prefix)(thunk)
     val key = workerKey(prefix)
     Term.SynthIf(tempLet("worker", Term.DynSel(receiver, key, arrayIdx = false, checked = false)): target =>
       Branch(target.safeRef, FlatPattern.Lit(Tree.UnitLit(false)), direct) ~:
-        Split.Else(call(worker(sel(receiver, method), key))))
+        Split.Else(internalCall(worker(sel(receiver, method), key), tup(fld(input())), "pattern worker")))
 
   /** Change the representation of a successful output without touching
     * the unmatched suffix of a prefix match or any failure.
@@ -828,7 +828,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val method =
         if deferred then worker(sel(patternTerm, patternSymbol.unapply.deferred), workerKey(prefix = false))
         else sel(patternTerm, patternSymbol.unapply)
-      val unapplyCall = app(method, tup(unapplyArguments*), "result of unapply")
+      val unapplyCall = internalCall(method, tup(unapplyArguments*), "result of unapply")
       val unapplyResult = TempSymbol(N, initErasedType = N, "unapplyResult")
       val wrapUnapply = Split.Let(unapplyResult, unapplyCall, _)
       // Then, we need to destruct the produced `MatchSuccess`.
@@ -955,7 +955,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         (output, bindings) =>
           val success = defer("transformResult", {
             val arguments = transformArguments(symbols, bindings)
-            app(function(), tup(arguments*), "the transform's result")
+            internalCall(function(), tup(arguments*), "the transform's result")
           })(next(_, output))
           if shared then success else bind(success),
         alternative)
@@ -1221,7 +1221,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val args = tup(patternBindings.map(_._1.safeRef) :+ scrutinee())
         val method = if deferred then worker(sel(patternTerm, patternSymbol.unapplyStringPrefix.deferred), workerKey(prefix = true))
           else sel(patternTerm, patternSymbol.unapplyStringPrefix)
-        app(method, args, "result of unapplyStringPrefix")
+        internalCall(method, args, "result of unapplyStringPrefix")
       val split = tempLet("unapplyResult", unapplyCall): matchSuccessSymbol =>
         val outputPairSymbol = TempSymbol(N, initErasedType = N, "outputPair")
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
@@ -1337,7 +1337,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           val size = app(State.builtinOpsMap("-").safeRef,
             tup(fld(sel(scrutinee(), "length")), fld(sel(leftRemains(), "length"))), "prefix length")
           val prefix = TempSymbol(N, initErasedType = S(ErasedType.Str), "prefix")
-          val consumed = app(stringTake, tup(fld(scrutinee()), fld(size)), "matched prefix")
+          val consumed = internalCall(stringTake, tup(fld(scrutinee()), fld(size)), "matched prefix")
           Split.Let(prefix, consumed, makeMatchSplit(prefix.toScrut, right)(
             (rightOutput, rightBindings) =>
               defer("product", tup(fld(read(leftOutput)), fld(read(rightOutput)))): output =>
@@ -1577,7 +1577,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val matcherSymbol = TempSymbol(N, initErasedType = N, "fixedPointMatcher")
     val matcherBody = Term.Blk(
       machine.prelude :+ Term.SynthWhile(machine.loop), machine.result)
-    val callTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "fixed-point match result")
+    val callTerm = internalCall(matcherSymbol.safeRef, tup(fld(scrutinee())), "fixed-point match result")
     Split.Let(matcherSymbol, Term.erasedLambda(machine.params, matcherBody, N),
       tempLet("fixedPointResult", callTerm): resultSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
@@ -1634,7 +1634,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       else ResultMode.Once
     val (resultMode, (matcher, implementations)) = buildMatcher(synonym, demand)(using context)
     implementations.foreach(d => log(d.showDbg))
-    val call = app(matcher.ref, tup(fld(scrutinee())), "result of matcher function")
+    val call = internalCall(matcher.ref, tup(fld(scrutinee())), "result of matcher function")
     val resultTerm = Term.Blk(implementations, call)
     resultMode match
       case ResultMode.MatchOnly =>
@@ -1697,7 +1697,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val method = owner match
           case named: PatternSymbol => sel(self, (if prefix then named.unapplyStringPrefix else named.unapply).deferred)
           case _ => sel(self, if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol)
-        val call = app(worker(method, workerKey(prefix)), args, "pattern result")
+        val call = internalCall(worker(method, workerKey(prefix)), args, "pattern result")
         val strict = adaptResult(call, prefix)(force)
         emit(prefix, S(State.patternHelpers.key(prefix)), params(scrut), split) ::
           emit(prefix, N, params(argument), strict) :: Nil

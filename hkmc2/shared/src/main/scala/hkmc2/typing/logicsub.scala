@@ -1216,6 +1216,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         sel.resolvedSym.get match
           case member: TermSymbol => reference(member.defn.fold[Symbol](member)(_.sym))
           case sym => reference(sym)
+      case Term.Annotated(Annot.InternalCall(), call) => synthesizeValue(call)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
         def isField(td: TermDefinition): Bool =

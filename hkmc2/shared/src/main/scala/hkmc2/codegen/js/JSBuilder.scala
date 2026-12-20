@@ -334,6 +334,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     case Value.MemberRef(_, Elaborator.ctx.builtins.wasm.module) => true
     case _ => false
 
+  private def wrapCall(call: Call, calls: Document)(using Scope): Document =
+    if call.metadata.annotations.exists(_.isInstanceOf[Annot.InternalCall]) then calls
+    else if !call.metadata.isMlsFun then doc"$runtimeVar.safeCall($calls)"
+    else if checkMLsCalls then doc"$runtimeVar.checkCall($calls)"
+    else calls
+
   def result(r: Result)(using Raise, Scope): Document = r match
     case Value.This(ts: semantics.ModuleOrObjectSymbol) if ts.asMod.isDefined =>
       // * Module self-references use the module name itself instead of `this`
@@ -386,9 +392,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       val base = doc"${result(fun)}.call(${(result(fun.qual) :: first).mkDocument(", ")})"
       val calls = argss.tail.foldLeft(base): (acc, args) =>
         doc"${acc}(${args.map(argument).mkDocument(", ")})"
-      if c.metadata.isMlsFun then
-        if checkMLsCalls then doc"$runtimeVar.checkCall($calls)" else calls
-      else doc"$runtimeVar.safeCall($calls)"
+      wrapCall(c, calls)
     case c @ Call(fun, _) if isWasmIntrinsic(fun) =>
       locatedErrExpr(msg"WebAssembly intrinsics are not available when targeting JavaScript", c.toLoc)
     case c @ Call(fun, argss) =>
@@ -396,11 +400,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       val calls = argss.foldLeft(base): (acc, args) =>
         val argsDoc = args.map(argument).mkDocument(", ")
         doc"${acc}(${argsDoc})"
-      if c.metadata.isMlsFun
-      then if checkMLsCalls
-        then doc"$runtimeVar.checkCall(${calls})"
-        else doc"${calls}"
-      else doc"$runtimeVar.safeCall(${calls})"
+      wrapCall(c, calls)
     case lam @ Lambda(ps, bod) => scope.nest givenIn:
       val (params, bodyDoc) = setupFunction(none, ps, bod, isLambda = true)
       if lam.annot.exists(_.isInstanceOf[Annot.Generator])

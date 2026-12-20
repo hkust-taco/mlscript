@@ -42,7 +42,7 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│         });
 //│         transform = lambda;
 //│         lambda1 = (undefined, function () {
-//│           return runtime.safeCall(transform(input))
+//│           return transform(input)
 //│         });
 //│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda1, null))
 //│       }
@@ -52,9 +52,9 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│   }
 //│   unapply(input) {
 //│     let matched, tmp;
-//│     matched = runtime.safeCall(this[matchPattern](input));
+//│     matched = this[matchPattern](input);
 //│     if (matched instanceof runtime.MatchSuccess.class) {
-//│       tmp = runtime.safeCall(matched.output());
+//│       tmp = matched.output();
 //│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp, null))
 //│     }
 //│     return matched;
@@ -63,18 +63,18 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│   }
 //│   unapplyStringPrefix(input) {
-//│     let matched, output, baseCall, tmp, tmp1, tmp2;
-//│     matched = runtime.safeCall(this[matchPrefix](input));
+//│     let matched, output, tmp, tmp1, tmp2, tmp3;
+//│     matched = this[matchPrefix](input);
 //│     if (matched instanceof runtime.MatchSuccess.class) {
 //│       output = matched.output;
-//│       baseCall = runtime.Tuple.get(output, 0);
-//│       tmp = runtime.safeCall(baseCall());
-//│       tmp1 = runtime.Tuple.get(output, 1);
-//│       tmp2 = globalThis.Object.freeze([
-//│         tmp,
-//│         tmp1
+//│       tmp = runtime.Tuple.get(output, 0);
+//│       tmp1 = tmp();
+//│       tmp2 = runtime.Tuple.get(output, 1);
+//│       tmp3 = globalThis.Object.freeze([
+//│         tmp1,
+//│         tmp2
 //│       ]);
-//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp2, null))
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp3, null))
 //│     }
 //│     return matched;
 //│   }

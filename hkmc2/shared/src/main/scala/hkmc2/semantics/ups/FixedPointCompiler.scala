@@ -674,7 +674,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
   private def intPattern(value: Int): FlatPattern = FlatPattern.Lit(IntLit(BigInt(value)))
 
   private def callMatcher(matcher: Compiler.Matcher, argument: Term, label: Str): Term =
-    app(matcher.ref, tup(fld(argument)), label)
+    internalCall(matcher.ref, tup(fld(argument)), label)
 
   private def refEq(left: Term, right: Term): Term =
     app(State.builtinOpsMap("===").safeRef, tup(fld(left), fld(right)), "reference equality")

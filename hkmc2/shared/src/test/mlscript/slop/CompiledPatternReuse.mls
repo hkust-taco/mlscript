@@ -103,3 +103,86 @@ pattern CopyChild = Child(x => x)
 set count = 0
 [CopyChild.apply(Child(1)).value, count]
 //│ = [1, 2]
+
+
+// Internal calls have a defined result. Keep the check on the caller's callback.
+:lift
+:ssjs
+fun visit(t, f: dyn) = if t is @compile Rewrite as tree then f(tree)
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
+//│ let visit, matcher__Rewrite$1, noStep3;
+//│ matcher__Rewrite$1 = (undefined, function (input3) {
+//│   runtime.checkArgs("", 1, arguments.length);
+//│   let left1, right1, left2, right2, sameField, sameField1, exactClass, matched11, matched12, value2, sameField2, exactClass1, matched13, tmp30, tmp31;
+//│   if (input3 instanceof Fork1.class) {
+//│     left1 = input3.left;
+//│     right1 = input3.right;
+//│     left2 = matcher__Rewrite$1(left1);
+//│     right2 = matcher__Rewrite$1(right1);
+//│     matched12 = left2 !== noStep3;
+//│     if (matched12 === true) {
+//│       matched11 = right2 !== noStep3;
+//│       if (matched11 === true) {
+//│         sameField1 = globalThis.Object.is(left1, left2) /* as!! Bool */;
+//│         if (sameField1 === true) {
+//│           sameField = globalThis.Object.is(right1, right2) /* as!! Bool */;
+//│           if (sameField === true) {
+//│             tmp30 = globalThis.Object.getPrototypeOf(input3);
+//│           } else {
+//│             tmp30 = null;
+//│           }
+//│         } else {
+//│           tmp30 = null;
+//│         }
+//│         exactClass = tmp30 === runtime.checkSelect(Fork1.class.prototype, "prototype", Fork1.class);
+//│         if (exactClass === true) {
+//│           return input3
+//│         }
+//│         return globalThis.Object.freeze(new Fork1.class(left2, right2));
+//│       }
+//│       return noStep3;
+//│     }
+//│     return noStep3;
+//│   } else if (input3 instanceof Leaf1.class) {
+//│     let inlinedVal4;
+//│     value2 = input3.value;
+//│     if (value2 === 0) {
+//│       inlinedVal4 = 1;
+//│     } else {
+//│       inlinedVal4 = value2;
+//│     }
+//│     matched13 = inlinedVal4 !== noStep3;
+//│     if (matched13 === true) {
+//│       sameField2 = globalThis.Object.is(value2, inlinedVal4) /* as!! Bool */;
+//│       if (sameField2 === true) {
+//│         tmp31 = globalThis.Object.getPrototypeOf(input3);
+//│       } else {
+//│         tmp31 = null;
+//│       }
+//│       exactClass1 = tmp31 === runtime.checkSelect(Leaf1.class.prototype, "prototype", Leaf1.class);
+//│       if (exactClass1 === true) {
+//│         return input3
+//│       }
+//│       return globalThis.Object.freeze(new Leaf1.class(inlinedVal4));
+//│     }
+//│     return noStep3;
+//│   }
+//│   return noStep3;
+//│ });
+//│ noStep3 = {};
+//│ visit = function visit(t, f) {
+//│   runtime.checkArgs("visit", 2, arguments.length);
+//│   let tree, matchResult1, matched11;
+//│   matchResult1 = matcher__Rewrite$1(t);
+//│   matched11 = matchResult1 !== noStep3;
+//│   if (matched11 === true) {
+//│     tree = matchResult1 /* as! Object */;
+//│     return runtime.safeCall(f(tree))
+//│   }
+//│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect true
+visit(kept, t => t === kept)
+//│ = true

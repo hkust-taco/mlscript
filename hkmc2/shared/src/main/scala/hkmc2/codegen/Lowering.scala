@@ -2226,7 +2226,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case S(value) => WarningReport(value -> annot.toLoc :: Nil)
         case N => WarningReport(msg"This annotation has no effect." -> annot.toLoc :: Nil)
     annotations.foreach:
-      case Annot.Untyped() => ()
+      case Annot.Untyped() | Annot.InternalCall() => ()
       case a: Annot.RequiresFunctionBody =>
         target match
           case TermDefinition(body = S(bod), k = syntax.Fun) => ()
@@ -2276,7 +2276,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case _ => false
 
     annotations.foreach:
-      case Annot.Untyped() => ()
+      case Annot.Untyped() | Annot.InternalCall() => ()
       case a: Annot.Unsafe => receiver match
         case _: Assgn => ()
         case _ => warn(a, S(msg"Only assignments may be marked @unsafe."))
