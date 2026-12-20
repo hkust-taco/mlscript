@@ -1670,6 +1670,31 @@ Patterns with combined constructors:
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
 
+#### Pattern Signatures
+
+In 0.3.x, a pattern can declare the input it matches and the output of a
+successful match with `pattern P: Input -> Output = …`. Resolution uses
+`Input` for the value matched by the body and `Output` at uses of the
+pattern, including recursive uses and calls to `P.apply`. The annotation
+does not insert a runtime test or change which inputs match.
+
+```mlscript
+class Directory(val name: Str)
+class File(val name: Str)
+pattern Path: Array[Str] -> [...Array[Directory], File] =
+  | [Str as file] => [File(file)]
+  | [Str as dir, "/", ..Path as rest] => [Directory(dir), ..rest]
+
+if ["src", "/", "Main.mls"] is Path([_, file]) then file.name
+```
+
+Here the output ends in a `File` after zero or more directories. In the
+two-element match, the second position therefore selects `File.name`.
+
+A pattern matches one input. Write `([Int, Str]) -> Str` for a tuple
+input. With one extraction parameter, the output describes its value.
+With several, it describes their tuple in declaration order.
+
 #### Match Results and Object Identity
 
 For a given input, ordinary matching and `@compile` must agree on whether a
