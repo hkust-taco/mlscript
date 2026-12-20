@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   BrowserCompiler, DummyFileSystem, InMemoryFileSystem, compiler, failNextWrite, files, paths, reads, setFile,
   virtualFs, writes,
@@ -14,6 +15,14 @@ assert.deepEqual(result.diagnostics, []);
 assert.equal(result.compiled, true);
 assert.ok(writes.includes("/Main.mjs"));
 assert.match(files.get("/Main.mjs"), /export default Main/);
+
+// Synchronous spread callbacks can exhaust the JavaScript stack even
+// when the JVM resolves this parser with its larger stack.
+const parser = new URL("../../../../shared/src/test/mlscript-compile/slop/FunctionParser.mls", import.meta.url);
+setFile("/FunctionParser.mls", readFileSync(parser, "utf8"));
+const parsed = compiler.compile("/FunctionParser.mls");
+assert.deepEqual(parsed.diagnostics, []);
+assert.equal(parsed.compiled, true);
 
 setFile("/Broken.mls", "#lang(0.3.x)\nval Broken = missingName\n");
 assert.ok(compiler.compile("/Broken.mls").diagnostics.length > 0);

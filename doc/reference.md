@@ -2448,6 +2448,14 @@ Resolution uses these approximations to collect member targets without searching
 alternative constraint sets. Ordinary member
 lookup still combines the fields of record intersections.
 
+A call through an intersection of function types uses the components whose parameter
+lists accept its number of arguments, and has the results of these components only.
+With `f: (() -> Int) & (Int -> Str)`, `f()` has the members of `Int` and `f(1)` those
+of `Str`. Components that accept the same number of arguments all contribute their
+results, whatever the types of the arguments. A spread of unknown length selects every
+component that some length fits. A call that no component accepts is an error, and
+each alternative of a union must accept the call by itself.
+
 ### Structural Record Types
 
 ```mlscript

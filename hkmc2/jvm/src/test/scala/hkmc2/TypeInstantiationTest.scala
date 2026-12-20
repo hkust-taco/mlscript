@@ -117,8 +117,8 @@ class TypeInstantiationTest extends AnyFunSuite:
     val initial = DynShape()
     val local = UnknownValueShape.at(Term.UnitVal())
     val imported = UnknownValueShape.at(Term.Error())
-    def inputs(context: ResolutionContext) = context.state.spreadInputs.get(key)(using context).get
-    source.state.spreadInputs.update(key, scala.collection.mutable.Set(initial))(using source)
+    def inputs(context: ResolutionContext) = context.spreadInputsOf(key).seen
+    inputs(source) += initial
     inputs(first) += local
     assert(inputs(second).toSet == Set.single(initial))
     val consumer = new Elaborator.State().newResolverState.context.inGraph(source)
