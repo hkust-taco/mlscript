@@ -89,6 +89,13 @@ set calls = 0
 if 2 is Guarded as output then [output] else calls
 //│ = 1
 
+// A single reader in the success branch does not make the first
+// component eager. The second component can discard the whole result.
+:expect 0
+set calls = 0
+if [1, 1] is [@compile Counted, 0] as result then result else calls
+//│ = 0
+
 // Two aliases read the output of a single transformation at one position.
 pattern Aliases = ((Counted as x) as y) => [x, y]
 

@@ -237,6 +237,15 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     private def | (second: MakeSplit): MakeSplit = (makeConsequent, alternative) =>
       first(makeConsequent, fallback(second(makeConsequent, alternative)))
 
+  // A sole read can run immediately only when it is the very next operation.
+  // Crossing even one more test could evaluate a discarded transformation.
+  private def immediateRead(symbol: SimpleRefSymbol, tail: Split)(value: => Term): Opt[Split] = tail match
+    case Split.Let(name, Term.App(SimpleRef(fn), Term.Tup(Nil)), rest) if fn is symbol =>
+      S(Split.Let(name, value, rest))
+    case Split.Else(Term.App(SimpleRef(fn), Term.Tup(Nil))) if fn is symbol =>
+      S(Split.Else(value))
+    case _ => N
+
   /** Suspend a computation for the consumers of one successful match. Omit
     * unused computations and cache the result if several consumers need it.
     */
@@ -248,7 +257,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // Cache at the point of reuse, including for thunks returned by workers.
     // Then each thunk body runs at most once and its reads count individually.
     val tail = next(output)
-    slot.toLet(if output.needsCache(openFallbacks) then delayed(body) else thunk(body), tail)
+    val cache = output.needsCache(openFallbacks)
+    val immediate = if cache || slot.isPending then N else immediateRead(slot().sym, tail)(body)
+    immediate.getOrElse(slot.toLet(if cache then delayed(body) else thunk(body), tail))
 
   /** Return the symbol to bind to a successful matcher's output and the
     * split that consumes it. A worker hands its caller a thunk that the
@@ -1488,23 +1499,39 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     eligible(pattern) && (step || hasInputs(pattern))
 
   /** Emit one function for a bounded match with no exported aliases.
-    * Steps consume their outputs immediately. Other callers can discard
-    * the result, so pass the winning transformation back suspended.
+    * Return the winning transformation directly when the continuation
+    * consumes it immediately. Other callers can discard the result.
     */
-  private[ups] def directMatcher(pattern: Pat, step: Bool, reusable: Bool): Opt[Compiler.Implementation] = pattern match
+  private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.Implementation] = pattern match
     case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
-      // Keep head-only dispatch in the multi-matcher. It can specialize
-      // literal branches against ranges without performing comparisons.
       symbol.defn.collect:
-        case d if d.parameters.isEmpty && directBody(d.pattern, step) =>
+        case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
           val body = d.pattern
           val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
-          val failure = if step then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
+          val eager = mode is ResultMode.Eager
+          val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
           val split = makeMatchSplit(input.toScrut, body, true)(
-            (output, _) => Split.Else(if step then read(output) else suspend(output, reusable)),
+            (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
             Split.Else(failure))
           (TempSymbol(N, initErasedType = N, "matcher"), paramList(param(input)), Term.SynthIf(split))
     case _ => N
+
+  /** Build an entry point for the requested use of its output. Return the
+    * actual calling convention with the matcher and its local definitions.
+    * A direct matcher runs only the winning transformation. Multi-matchers
+    * also run speculative field matchers, so even an immediate consumer
+    * may need to force a suspended result.
+    */
+  private[ups] def buildMatcher(pattern: Pat, demand: ResultMode)(using Context):
+      (ResultMode, (LocalVarSymbol, Ls[Compiler.Implementation])) =
+    def general(mode: ResultMode) = mode -> (new Compiler(this)).buildMatcher(pattern, mode)
+    // Keep head-only dispatch in the multi-matcher. It can specialize
+    // literal branches against ranges without performing comparisons.
+    if demand is ResultMode.MatchOnly then general(demand)
+    else if (demand isnt ResultMode.Full) && Compiler.canEvaluateEagerly(pattern) then general(ResultMode.Eager)
+    else directMatcher(pattern, demand) match
+      case S(impl) => demand -> (impl._1 -> (impl :: Nil))
+      case N => general(if demand is ResultMode.Eager then ResultMode.Once else demand)
 
   /** Compile a non-backtracking match. Known pattern arguments specialize
     * their definitions. An enclosing unapply can also supply a pattern
@@ -1592,21 +1619,32 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // worker output, a compiled output can be read again on backtracking.
     val consequent =
       if needsValues then consequentWithBindings.getOrElse(makeConsequent(output, SeqMap.empty))
+      // A branch built before choosing the matcher mode expects a suspended
+      // output even when it reads no variables. In this mode it returns the input.
       else consequentWithBindings.fold(makeConsequent(scrutinee, SeqMap.empty)):
         Split.Let(outputSymbol, thunk(scrutinee()), _)
-    val resultMode =
+    val shared = used.nonEmpty || output.needsCache(openFallbacks)
+    val immediate =
+      if !needsValues || shared then N else immediateRead(outputSymbol, consequent)(outputSymbol.safeRef)
+    val demand =
       if !needsValues then ResultMode.MatchOnly
-      else if used.nonEmpty || output.needsCache(openFallbacks) then ResultMode.Full
+      else if shared then ResultMode.Full
+      else if immediate.nonEmpty then ResultMode.Eager
       else ResultMode.Once
-    val direct = if needsValues then directMatcher(synonym, step = false, reusable = resultMode is ResultMode.Full) else N
-    val (matcherSymbol, implementations) = direct match
-      case S(impl) => impl._1 -> (impl :: Nil)
-      case N => (new Compiler(this)(using context)).buildMatcher(synonym, resultMode)
+    val (resultMode, (matcherSymbol, implementations)) = buildMatcher(synonym, demand)(using context)
     val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
     val innermostSplit = resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")
         Split.Let(resultSymbol, resultTerm, Branch(resultSymbol.safeRef, consequent) ~: alternative)
+      case ResultMode.Eager =>
+        immediate match
+          case S(body) => Split.Let(outputSymbol, resultTerm, onEagerMatch(outputSymbol, body, alternative))
+          case N =>
+            // A worker promises a suspended output. Wrap only the final
+            // value at this boundary, keeping all recursive calls eager.
+            tempLet("matchResult", resultTerm): result =>
+              onEagerMatch(result, Split.Let(outputSymbol, thunk(result.safeRef), consequent), alternative)
       case ResultMode.Full | ResultMode.Once =>
         tempLet("matchResult", resultTerm): result =>
           onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)

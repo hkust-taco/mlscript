@@ -685,22 +685,15 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
       Split.LetSplit(symbol, make(() => Split.UseSplit(symbol)))
     else make(() => rest)
 
-  /** Compile a single contraction. A direct step returns its value or the
-    * private failure marker. A general matcher can share speculative results,
-    * so force only its winning output, exactly once.
+  /** Compile a single contraction. Consume the winning result immediately,
+    * forcing it once if the matcher suspended speculative work.
     */
   private class Step(pattern: Pat)(using Context):
-    private val direct = splitCompiler.directMatcher(pattern, step = true, reusable = false)
-    private val (matcher, definitions) = direct match
-      case S(impl) => impl._1 -> (impl :: Nil)
-      case N => (new Compiler(splitCompiler)).buildMatcher(pattern, ResultMode.Once)
+    private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager)
     def implementations: Ls[Compiler.Implementation] = definitions
     def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
       tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
-        if direct.isDefined then
-          val missed = refEq(result.safeRef, State.patternHelpers.noStep.safeRef)
-          tempLet("missed", missed): test =>
-            Branch(test.safeRef, FlatPattern.Lit(BoolLit(false)), success(result)) ~: failure
+        if mode is ResultMode.Eager then onEagerMatch(result, success(result), failure)
         else
           val output = TempSymbol(N, initErasedType = N, "contractum")
           onMatch(result, output, N, tempLet("rewritten", force(output.safeRef))(success), failure)

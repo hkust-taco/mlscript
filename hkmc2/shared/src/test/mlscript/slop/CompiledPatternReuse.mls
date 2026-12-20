@@ -60,6 +60,15 @@ if Counted(0) is @compile Again as result then {
 }
 //│ = 2
 
+// Even a literal rewrite must wait when reconstruction runs user code.
+// Only the input constructor should execute on this failing path.
+pattern Attempt = [Counted(0 => 1), 0]
+
+:expect 1
+set count = 0
+if [Counted(0), 1] is @compile Attempt as result then result else count
+//│ = 1
+
 // A caller can supply a transformation that leaves both children alone.
 pattern Keep = x => x
 pattern Each(pattern P) = Fork(P, P)

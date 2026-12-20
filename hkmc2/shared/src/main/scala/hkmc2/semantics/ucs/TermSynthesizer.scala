@@ -254,6 +254,14 @@ trait TermSynthesizer(using State):
         Split.Let(fields, entry(result.safeRef, "bindings"), success))
     plainTest(accepted, "matched")(body) ~~: failure
 
+  /** Branch on an eager matcher's private failure marker. Every user value,
+    * including false, null and a function, is a valid success.
+    */
+  protected final def onEagerMatch(result: LocalVarSymbol, success: Split, failure: Split)(using Raise): Split =
+    val accepted = app(State.builtinOpsMap("!==").safeRef,
+      tup(fld(result.safeRef), fld(State.patternHelpers.noStep.safeRef)), "matcher succeeded")
+    plainTest(accepted, "matched")(success) ~~: failure
+
   protected final def makeMatchSuccess(output: Term) =
     `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
   

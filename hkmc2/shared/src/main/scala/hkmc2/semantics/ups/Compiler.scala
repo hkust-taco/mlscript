@@ -22,9 +22,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   import Compiler.*, tl.*
   import Pattern.*
 
-  /** One field's shared matcher results. A successful full match carries
-    * its output and each exported binding as a nullary function. Selecting
-    * a label decides the match without requesting any of these values.
+  /** One field's shared matcher results. Selecting a label decides the match
+    * without forcing a suspended output or any exported bindings.
     */
   private final case class MatcherResult(symbol: VarSymbol, labels: Set[Label])(using ResultMode):
     private val packed = labels.sizeCompare(1) > 0 && packable(labels.iterator)
@@ -44,7 +43,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       */
     def default: Term =
       def failure(label: Label): Term =
-        val empty = bool(false)
+        val empty = failureValue
         if orderedLabels(label) then thunk(empty) else empty
       if packed then int(0)
       else if labels.sizeCompare(1) === 0 then failure(labels.head)
@@ -70,23 +69,30 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   
   private def isMatchOnly(using mode: ResultMode): Bool = mode is ResultMode.MatchOnly
   
+  private def eager(using mode: ResultMode): Bool = mode is ResultMode.Eager
+
+  private def failureValue(using ResultMode): Term =
+    if eager then State.patternHelpers.noStep.safeRef else bool(false)
+
   // Only reconstruction consumes a field's whole output. Count requests
   // before deduplicating labels: both sides of Box(P) & Box(P) read P.
   // An exported alias can also share the output with a guard or caller.
   private def fieldMode(shared: Bool)(using mode: ResultMode): ResultMode =
-    if isMatchOnly then mode
+    if isMatchOnly || eager then mode
     else if shared then ResultMode.Full else ResultMode.Once
 
   private def needsCache(aliases: Ls[VarSymbol])(using mode: ResultMode): Bool =
     aliases.nonEmpty || (mode is ResultMode.Full)
 
-  private def suspendOutput(body: Term, aliases: Ls[VarSymbol])(using ResultMode): Term =
-    if needsCache(aliases) then delayed(body) else thunk(body)
+  private def buildOutput(body: Term, aliases: Ls[VarSymbol])(using ResultMode): Term =
+    if eager then body
+    else if needsCache(aliases) then delayed(body) else thunk(body)
 
   // The matcher parameter already holds the input. Sharing the function that
   // wraps it avoids lifting a separate copy of `() => input` at each success.
-  private def suspendInput(scrutinee: LocalVarSymbol): Term =
-    app(State.patternHelpers.suspendInput.safeRef, tup(fld(scrutinee.safeRef)), "suspend pattern input")
+  private def preservedInput(scrutinee: LocalVarSymbol)(using ResultMode): Term =
+    if eager then scrutinee.safeRef
+    else app(State.patternHelpers.suspendInput.safeRef, tup(fld(scrutinee.safeRef)), "suspend pattern input")
   
   extension (label: Label)
     /** This decides the the field name of each label in the match record. */
@@ -262,6 +268,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val z = (bindings, Nil: Ls[(Label, Term)])
     val (statements, resultTerms) = patterns.foldLeft(z):
       case ((stmts, results), (label, pattern)) =>
+        softAssert(!eager || (!bindingLabels(label) && !orderedLabels(label)),
+          "An eager field matcher cannot export bindings or run ordered tests")
         val symbol = TempSymbol(N, initErasedType = N, label.asFieldName + "$")
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         val split = makeSplit(
@@ -273,7 +281,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
             else if !bindingLabels(label) then output.use
             else Rcd(true, RcdField(str("output"), output.use) ::
               RcdField(str("bindings"), bindings.use) :: Nil),
-          alternative = Split.Else(if packed then int(0) else bool(false)))
+          alternative = Split.Else(if packed then int(0) else failureValue))
         val test = if patterns.tail.nonEmpty && orderedLabels(label) then delayed(SynthIf(split)) else SynthIf(split)
         (DefineVar(symbol, test)(N) :: LetDecl(symbol, Nil)(N) :: stmts, (label, symbol.safeRef) :: results)
     // Materialize the matcher's final return value. Singleton matchers return
@@ -481,9 +489,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                   .toList
                   makeBindings(spreads ::: currentBindings)
               makeConsequent(output, bindings)
-            if !rebuildNeeded then finish(suspendInput(scrutinee))
+            if !rebuildNeeded then finish(preservedInput(scrutinee))
             else
-              val output = suspendOutput(rebuild(outputs.reverseIterator), aliases)
+              val output = buildOutput(rebuild(outputs.reverseIterator), aliases)
               // An alias and the match result must refer to the same rebuilt value.
               if aliases.isEmpty then finish(output)
               else tempLet("rebuilt", output)(finish)
@@ -501,12 +509,18 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
                 if pattern.symbols.isEmpty then bindingsSymbols else bindingsSymbol :: bindingsSymbols
-              val outputs = if rebuildNeeded then force(outputSymbol.safeRef) :: outputFields else outputFields
+              val outputs =
+                if !rebuildNeeded then outputFields
+                else if eager then resultSymbol.safeRef :: outputFields
+                else force(outputSymbol.safeRef) :: outputFields
               val innerSplit =
                 makeInnerSplit(outputs, accumulatedBindings)
                   (makeConsequent, Split.End)
-              Split.Let(resultSymbol, target, onMatch(resultSymbol, outputSymbol,
-                Option.when(bindingLabels(label))(bindingsSymbol), innerSplit, alternative))): MakeSplit
+              val checked =
+                if eager then onEagerMatch(resultSymbol, innerSplit, alternative)
+                else onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
+                  innerSplit, alternative)
+              Split.Let(resultSymbol, target, checked)): MakeSplit
       makeMakeSplit(Nil, Nil)
 
   /** Keep only the outputs needed to bind the variables of a condition.
@@ -587,24 +601,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       originals: Map[Ident, LocalVarSymbol], arguments: Iterator[Term]): Term =
     def construct(values: Iterator[Term]): Term =
       `new`(Compiler.preservedReference(head.constructor), tup(values) :: Nil, s"rebuilt ${head.symbol.nme}")
-    // ADT constructors extend the enclosing data class. Its implicit
-    // super() is harmless only if the base adds no state or initialization.
-    def emptyBase(parent: Term.New): Bool =
-      parent.args.isEmpty && parent.rft.isEmpty &&
-        parent.cls.resolvedSym.flatMap(_.asCls).flatMap(_.defn).exists: base =>
-          base.isData.nonEmpty && base.ext.isEmpty && base.paramsOpt.isEmpty && base.auxParams.isEmpty &&
-            base.body.nonMethods.isEmpty && base.body.blk.res.isInstanceOf[Term.OmittedResult]
-    val plain = head.symbol.asCls.flatMap(_.defn).exists: cls =>
-      cls.isData.nonEmpty && cls.ext.forall(emptyBase) && cls.auxParams.isEmpty &&
-        cls.paramsOpt.exists: params =>
-          params.variadic.isEmpty && params.params.forall(p => p.flags.isVal && !p.flags.mut) &&
-            cls.body.nonMethods.size == params.params.size && cls.body.blk.res.isInstanceOf[Term.OmittedResult]
-    if !plain || config.target == CompilationTarget.Wasm then construct(arguments)
+    if !plainData(head) || config.target == CompilationTarget.Wasm then construct(arguments)
     else
       val names = fields.toList
       if !names.forall(originals.contains) then construct(arguments)
       else
-        // Evaluate outputs once, left to right, inside the delayed rebuild.
+        // Evaluate outputs once, left to right, inside the rebuild.
         // A subclass can satisfy the head but reconstruction discards its
         // extra fields. Check the prototype even when all arguments agree.
         val values = names.map(_ => TempSymbol(N, initErasedType = N, "field"))
@@ -675,8 +677,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     case And(Nil) => (makeConsequent, _) =>
       if isMatchOnly then makeConsequent(scrutinee, rcd()) else
         val bindings = aliases.map:
-          alias => RcdField(str(alias.name), suspendInput(scrutinee))
-        makeConsequent(suspendInput(scrutinee), makeBindings(bindings))
+          alias => RcdField(str(alias.name), preservedInput(scrutinee))
+        makeConsequent(preservedInput(scrutinee), makeBindings(bindings))
     // The never case should always fail.
     case Or(Nil) => (_, alternative) => alternative
     // The disjunction case should check the result from each pattern in order.
@@ -707,7 +709,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
             // Here, we need to make a tuple of all output values of patterns.
             // Then we merge the bindings of all patterns.
             val outputSymbol = TempSymbol(N, initErasedType = N, "combinedOutput")
-            val outputTerm = suspendOutput(tup(allOutputs.reverseIterator.map(output => force(output.use))), aliases)
+            val outputTerm = buildOutput(tup(allOutputs.reverseIterator.map(output => force(output.use))), aliases)
             val bindingsSymbol = TempSymbol(N, initErasedType = N, "combinedBindings")
             // An outer alias captures the combined output. Passing it to
             // the conjuncts would give two bindings with the same name.
@@ -746,7 +748,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       (makeConsequent, alternative) =>
         val call = app(matcher.safeRef, tup(fld(scrutinee.safeRef)), "component test")
         tempLet("accepted", call): result =>
-          val output = if isMatchOnly then scrutinee.safeRef else suspendInput(scrutinee)
+          val output = if isMatchOnly then scrutinee.safeRef else preservedInput(scrutinee)
           Branch(result.safeRef, makeConsequent(output, rcd())) ~: alternative
     case Parameter(symbol) => (makeConsequent, alternative) =>
       val call = splitCompiler.parameterMatch(symbol.safeRef, SplitCompiler.SymbolScrut(scrutinee), prefix = false)
@@ -762,6 +764,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               makeConsequent(output, makeBindings(aliases.map(a => RcdField(str(a.name), output.safeRef))))
         Branch(result.safeRef, matchSuccessPattern(S(raw :: Nil)), success) ~: alternative
     case guarded: Guarded => completeGuard(guarded, scrutinee, aliases)
+    case Extract(pattern, Nil, term: Term.Lit) if eager =>
+      val inner = completePattern(pattern, scrutinee, subScrutinees, Nil)
+      (makeConsequent, alternative) => inner((_, _) => makeConsequent(term.mkClone, rcd()), alternative)
     case Extract(pattern, used, term) =>
       if isMatchOnly then
         completePattern(pattern, scrutinee, subScrutinees, Nil)
@@ -813,10 +818,11 @@ object Compiler:
 
   /** Full and Once return false or a suspended output, paired with suspended
     * bindings when needed. In Once the caller consumes the output at most
-    * once. Aliases can share it in either mode. A test returns a Boolean.
+    * once. Aliases can share it in either mode. Eager returns a value or
+    * the private failure marker. A test returns a Boolean.
     */
   enum ResultMode:
-    case Full, Once, MatchOnly
+    case Full, Once, Eager, MatchOnly
   
   /** A multi-matcher implementation. */
   type Implementation = (LocalVarSymbol, ParamList, Term)
@@ -829,6 +835,38 @@ object Compiler:
   
   import Pattern.*
   
+  /** Can every field matcher return its value before the enclosing match
+    * succeeds? Restrict speculative work to literal results and construction
+    * with no user code. A guard, alias or arbitrary transformation needs
+    * the suspended convention throughout its matcher graph.
+    */
+  private[ups] def canEvaluateEagerly(pattern: Pat)(using Context, Raise, codegen.Erasure): Bool =
+    lazy val seen = collection.mutable.HashSet.empty[Instantiation]
+    def loop(p: Pat): Bool = p match
+      case And(Nil) | _: Literal | _: Range => true
+      case Or(ps) => ps.forall(loop)
+      case Synonym(key) => !seen.add(key) || loop(summon[Context].get(key))
+      case Extract(inner, Nil, _: Term.Lit) => loop(inner)
+      case ClassLike(head, args, rebuild) =>
+        (!rebuild || plainData(head)) && args.forall(_.valuesIterator.forall(loop))
+      case Tuple(fields, N, _) => fields.forall(loop)
+      case _ => false
+    loop(pattern)
+
+  private def plainData(head: ClassLikeHead)(using codegen.Erasure): Bool =
+    // ADT constructors extend the enclosing data class. Its implicit
+    // super() is harmless only if the base adds no state or initialization.
+    def emptyBase(parent: Term.New): Bool =
+      parent.args.isEmpty && parent.rft.isEmpty &&
+        parent.cls.resolvedSym.flatMap(_.asCls).flatMap(_.defn).exists: base =>
+          base.isData.nonEmpty && base.ext.isEmpty && base.paramsOpt.isEmpty && base.auxParams.isEmpty &&
+            base.body.nonMethods.isEmpty && base.body.blk.res.isInstanceOf[Term.OmittedResult]
+    head.symbol.asCls.flatMap(_.defn).exists: cls =>
+      cls.isData.nonEmpty && cls.ext.forall(emptyBase) && cls.auxParams.isEmpty &&
+        cls.paramsOpt.exists: params =>
+          params.variadic.isEmpty && params.params.forall(p => p.flags.isVal && !p.flags.mut) &&
+            cls.body.nonMethods.size == params.params.size && cls.body.blk.res.isInstanceOf[Term.OmittedResult]
+
   extension [X](xs: Iterator[X])
     /** Apply a function to each element of the iterator. If any of the calls
      *  returns `None`, then the whole function returns `None`. */

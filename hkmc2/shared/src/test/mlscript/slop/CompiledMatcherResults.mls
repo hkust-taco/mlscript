@@ -17,6 +17,17 @@ if [0, 1, 2] is @compile Results as [a, b, f] then [a, b, f(3)]
 [0, 1, 3] is @compile Results
 //│ = false
 
+// A field matcher can return these values directly. The second field
+// selects an alternative after both first-field tests have succeeded.
+pattern Pair = [0 => false | 1 => null | _, 0] | [0 => null, 1]
+let increment = x => x + 1
+fun pair(xs) = if xs is @compile Pair as [x, _] then x else 'miss
+//│ increment = fun increment
+
+:expect [false, null, null, true, "miss", "miss"]
+[pair([0, 0]), pair([1, 0]), pair([0, 1]), pair([increment, 0]) === increment, pair([1, 1]), pair([0])]
+//│ = [false, null, null, true, "miss", "miss"]
+
 // Each step consumes the previous result, including false and null.
 pattern Step = 0 => false | false => null | null => 'done
 pattern Steps = Step as Steps | _

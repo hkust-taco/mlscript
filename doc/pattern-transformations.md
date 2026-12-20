@@ -82,6 +82,12 @@ cover both positions and nested joins.
   when the caller requests the result at most once and no alias shares
   it. A repeated request for the same field, as in `Box(P) & Box(P)`,
   needs a shared result even after the compiler merges the two labels.
+  `Eager` passes values directly between matchers. A direct match can
+  run the winning transformation when the next operation reads its result.
+  Field matchers can run before that choice, so the compiler checks the
+  whole pattern graph for literal transformations and construction of
+  tuples or plain immutable data without user initialization. The worker
+  suspends the final value once at its boundary.
 * [FixedPointCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/FixedPointCompiler.scala)
   consumes each winning step immediately. A simple step can return its
   transformed value directly. A private failure marker keeps every user
