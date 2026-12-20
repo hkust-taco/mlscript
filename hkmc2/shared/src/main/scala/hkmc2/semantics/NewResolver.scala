@@ -4501,8 +4501,8 @@ class NewResolver:
   /** Check the written arrows of one intersection together. A union delivers separate
     * views, each of which must accept the call independently. A spread can deliver
     * several argument tuples, each with a different set of applicable arrows.
-    * An argument tuple that no arrow accepts is an error. The call then receives the
-    * results of all the arrows, so that this error is the only one reported for it.
+    * If no arrow accepts a tuple, report the arity error and use all declared results
+    * for subsequent member lookups without passing the tuple to any arrow.
     */
   private def applyIntersection(view: IntersectionView, marks: Marks, args: Term, res: App, checked: Bool)
       (using ResolutionContext): Unit =
