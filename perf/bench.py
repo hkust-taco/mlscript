@@ -46,6 +46,10 @@ COMPILE_ONLY = {
     "finger-tree-stress": "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls",
 }
 
+# The compiler reads these two files even when no source imports them. The Prelude declares
+# what one compiler revision builds in, so the workload fingerprints leave it out. The
+# fingerprints include the runtime for the workloads that import or execute it.
+PRELUDE = "hkmc2/shared/src/test/mlscript/decls/Prelude.mls"
 RUNTIME = "hkmc2/shared/src/test/mlscript-compile/Runtime.mls"
 WORKSHEET = "hkmc2Perf/bench/Worksheet.mls"
 

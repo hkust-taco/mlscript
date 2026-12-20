@@ -114,14 +114,14 @@ def build_base(sha, directory, *, scala_js):
     return bench.Checkout(directory)
 
 
-def copy_inputs(root, files):
-    """Stage the current sources, including imports, under a dedicated benchmark root."""
-    for path in bench.source_files(files, bench.ROOT):
+def copy_inputs(source, root, files):
+    """Stage `files` of the checkout at `source`, including imports, under the benchmark root `root`."""
+    for path in bench.source_files(files, source):
         dest = Path(root, path)
         if Path(path).is_absolute() or not dest.resolve().is_relative_to(Path(root).resolve()):
             raise ValueError(f"Benchmark source outside checkout: {path}")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path(bench.ROOT, path), dest)
+        shutil.copyfile(Path(source, path), dest)
 
 
 def needs_js(plan):
@@ -133,7 +133,7 @@ def refresh(checkout, plan):
     """Measure missing baseline steps with the initial run's sampling plan. The dedicated
     worktree keeps these inputs for alternating rechecks until checkout_base resets it."""
     files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
-    copy_inputs(checkout.root, files)
+    copy_inputs(bench.ROOT, checkout.root, files)
     measured = bench.Results()
     emitted = set()
     failed = set()
@@ -243,13 +243,19 @@ def recheck_plan(results, data, *, regressions_only, confirmed):
 
 def compile_sizes(baseline, changed):
     """Compile the current inputs in one batch with the baseline JVM when possible.
-    Stage sources separately so neither checkout's runtime benchmarks can pick up these outputs."""
+    Stage sources separately so neither checkout's runtime benchmarks can pick up these outputs.
+    The copy holds the files that the baseline worktree would hold for these workloads after
+    `refresh` staged them, so sizes and timings come from the same compiler inputs."""
     workloads = {app: bench.step_files(bench.ROOT, step, app) for step, app, _ in bench.steps()
                  if step is bench.jvm_warm and bench.size_name(app) in changed}
     files = list(dict.fromkeys(f for sources in workloads.values() for f in sources))
-    support = ["hkmc2/shared/src/test/mlscript/decls/Prelude.mls", bench.RUNTIME]
     with tempfile.TemporaryDirectory() as root:
-        copy_inputs(root, files + support)
+        # The compiler reads the Prelude and the runtime even when no workload imports them.
+        # The baseline compiler gets its own: it can reject the declarations of a later
+        # revision, which would cost every size comparison of this run. The current sources
+        # come second, so a workload that imports the runtime compiles the current one.
+        copy_inputs(baseline.root, root, [bench.PRELUDE, bench.RUNTIME])
+        copy_inputs(bench.ROOT, root, files)
         try:
             bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
         except SystemExit:

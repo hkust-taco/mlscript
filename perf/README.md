@@ -138,8 +138,10 @@ inputs reuse the published size without a baseline build or any rechecks.
 
 When the inputs differ, the worker counts the output of the fresh JVM timing step if
 available. For remaining size comparisons it runs the baseline JVM compiler on an isolated
-copy of the changed workloads, even if their raw size changes are small. Shared modules
-compile once in the batch. If the compiler rejects the batch, the worker retries each
+copy of the changed workloads, even if their raw size changes are small. As in the baseline
+worktree, the compiler finds the baseline's Prelude and runtime sources there, which it reads
+without an import, unless a workload imports them. Shared modules compile once in the batch.
+If the compiler rejects the batch, the worker retries each
 workload separately in a clean directory so valid counts survive.
 The worker records the comparison count and exact base SHA alongside the
 fingerprint in `size.json`. The dashboard keeps the original historical points and uses

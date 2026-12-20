@@ -372,8 +372,7 @@ class PRBaselineTests(unittest.TestCase):
     def test_changed_sources_compile_once_on_the_base_even_with_no_initial_size_delta(self):
         apps = {"one": "one.mls", "two": "two.mls", "same": "same.mls"}
         with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), patch.object(bench, "APPS", apps):
-            for path in ("hkmc2/shared/src/test/mlscript/decls/Prelude.mls",
-                         "hkmc2/shared/src/test/mlscript-compile/Runtime.mls"):
+            for path in (bench.PRELUDE, bench.RUNTIME):
                 Path(tmp, path).parent.mkdir(parents=True)
                 Path(tmp, path).touch()
             Path(tmp, "shared.mls").write_text('import "./external.mjs"')
@@ -401,6 +400,7 @@ class PRBaselineTests(unittest.TestCase):
                     patch.object(confirm, "build_base") as build, patch.object(confirm, "measure_again") as recheck, \
                     patch.object(bench.Checkout, "measure", autospec=True, side_effect=emit) as compile_once:
                 build.return_value.java = ["base-java"]
+                build.return_value.root = tmp
                 confirm.main()
                 build.assert_called_once()
                 self.assertFalse(build.call_args.kwargs["scala_js"])
@@ -416,7 +416,7 @@ class PRBaselineTests(unittest.TestCase):
     def test_a_rejected_module_cannot_hide_other_sizes_or_leave_partial_output(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), \
                 patch.object(bench, "APPS", {"good": "good.mls", "bad": "bad.mls"}):
-            for path in ("good.mls", "bad.mls", "hkmc2/shared/src/test/mlscript/decls/Prelude.mls", bench.RUNTIME):
+            for path in ("good.mls", "bad.mls", bench.PRELUDE, bench.RUNTIME):
                 Path(tmp, path).parent.mkdir(parents=True, exist_ok=True)
                 Path(tmp, path).touch()
 
@@ -433,6 +433,33 @@ class PRBaselineTests(unittest.TestCase):
                 sizes = confirm.compile_sizes(bench.Checkout(tmp), {bench.size_name(app) for app in bench.APPS})
             self.assertEqual(compile_js.call_count, 3)
             self.assertEqual({name: b["value"] for name, b in sizes.items()}, {bench.size_name("good"): 3})
+
+    def test_the_isolated_size_compilation_reads_what_the_base_compiler_supplies_itself(self):
+        # The compiler reads the Prelude and the runtime even when no workload imports them. In its
+        # worktree, where `refresh` measures time and memory, the base compiler finds its own unless
+        # a staged workload imports them. It can reject the declarations of a later revision.
+        apps = {"plain": "plain.mls", "importing": "importing.mls"}
+        with tempfile.TemporaryDirectory() as head, tempfile.TemporaryDirectory() as base, \
+                patch.object(bench, "ROOT", head), patch.object(bench, "APPS", apps):
+            for root, revision in ((head, "head"), (base, "base")):
+                for path in (bench.PRELUDE, bench.RUNTIME):
+                    Path(root, path).parent.mkdir(parents=True)
+                    Path(root, path).write_text(revision)
+            Path(head, "plain.mls").touch()
+            Path(head, "importing.mls").write_text(f'import "./{bench.RUNTIME}"')
+            staged = []
+
+            def emit(checkout, cmd):
+                staged.append([Path(checkout.root, path).read_text() for path in (bench.PRELUDE, bench.RUNTIME)])
+                for source in cmd[3:]:
+                    Path(checkout.root, source).with_suffix(".mjs").write_bytes(b"123")
+
+            with patch.object(bench.Checkout, "java", ["java"]), \
+                    patch.object(bench.Checkout, "measure", autospec=True, side_effect=emit):
+                for app in apps:
+                    self.assertEqual(list(confirm.compile_sizes(bench.Checkout(base), {bench.size_name(app)})),
+                                     [bench.size_name(app)])
+            self.assertEqual(staged, [["base", "base"], ["base", "head"]])
 
     def test_unavailable_baseline_preserves_the_tested_commit_for_the_warning(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(confirm, "build_base", side_effect=SystemExit):
