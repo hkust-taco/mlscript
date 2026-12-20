@@ -118,6 +118,7 @@ class CommentTests(unittest.TestCase):
         self.assertIn("times +0.0%, memory +0.0%, JS output size +20.0%", text)
         self.assertIn("JS output size changes over 10%", text)
         self.assertIn(f"| {name} | 10,000 B | 12,000 B | +20.0% ⚠️ |", text)
+        self.assertIn("No timing or memory metric changed by more than 5%", text)
         self.assertNotIn("measured again", text.lower())
         self.assertNotIn("reproduced", text)
         results["time"] = [bench(f"t{i}", 110) for i in range(5)]

@@ -327,9 +327,9 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         sizes = [c for c in changes if c[3] and compare.js_size(c[0]["name"])]
         criterion = compare.criterion(base_commit)
         if not big:
-            if not sizes:
-                subject = "timing or memory metric" if results.get("size") else "metric"
-                lines += ["", f"No {subject} changed {criterion}."]
+            # A size table below says nothing about time and memory. State their outcome in every report.
+            subject = "timing or memory metric" if results.get("size") else "metric"
+            lines += ["", f"No {subject} changed {criterion}."]
         else:
             lines.append("")
             shown = big[:compare.MAX_FLAGS]
