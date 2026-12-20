@@ -25,7 +25,18 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   /** One field's shared matcher results. Selecting a label decides the match
     * without forcing a suspended output or any exported bindings.
     */
-  private final case class MatcherResult(symbol: VarSymbol, labels: Set[Label], present: Bool)(using ResultMode):
+  private final class MatcherResult(val symbol: VarSymbol, requests: Ls[Pat], val present: Bool)(using ResultMode):
+    // A sole alias can bind the field output in the caller. Its local
+    // symbol would otherwise specialize a recursive callee at every use.
+    // Keep the original requests when stripping aliases would merge two
+    // tests of the same field, which could share their guards or effects.
+    private def unalias(p: Pat): Pat = p match
+      case Rename(inner, _) if inner.symbols.isEmpty => inner
+      case _ => p
+    private val canLift = requests.tail.isEmpty || requests.iterator.map(unalias).distinct.size == requests.size
+    def matched(p: Pat): Pat = if canLift then unalias(p) else p
+    private val patterns = if canLift then requests.map(unalias) else requests
+    private val labels = patterns.iterator.map(_.label).toSet
     private val packed = labels.sizeCompare(1) > 0 && packable(labels.iterator)
 
     /** Read the result for one label, forcing an ordered test on demand. */
@@ -55,7 +66,10 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       * A single-label matcher also serves direct calls, so delay its
       * speculative call here, leaving its direct return value intact.
       */
-    def matchField(matcher: Matcher, input: LocalVarSymbol): Term =
+    def matchField(input: LocalVarSymbol): Term =
+      // An alias and the enclosing reconstruction can both read this output.
+      val shared = requests.tail.nonEmpty || (patterns.head isnt requests.head)
+      val matcher = buildMultiMatcher(patterns.iterator)(using fieldMode(shared))
       val call = internalCall(matcher.ref, tup(fld(input.safeRef)), "result")
       if labels.sizeCompare(1) === 0 && orderedLabels(labels.head) then delayed(call) else call
   
@@ -240,21 +254,20 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       field -> patterns.iterator.flatMap((_, p) => p.collectSubPatterns(field)).toList
     val named = Map.from(subPatternsByField.iterator.map: (field, subPatterns) =>
       field -> MatcherResult(VarSymbol(field, erasedType = N, mut = false),
-        subPatterns.iterator.map(_.label).toSet, knownFields.contains(field)))
+        subPatterns, knownFields.contains(field)))
     // Let bindings that bind the sub-scrutinee to the result of each matcher.
     val namedBindings = subPatternsByField.foldLeft(Ls.empty[Statement]): (statements, entry) =>
       val (field, subPatterns) = entry
       val subScrutinee = named(field)
       log(dbg"subPattern for field ${field.name}: ${
         subPatterns.iterator.map(_.showDbg).mkString("{", ", ", "}")}")
-      val subMatcherSymbol = buildMultiMatcher(subPatterns.iterator)(using fieldMode(subPatterns.tail.nonEmpty))
       val result = knownFields.get(field) match
-        case S(fieldSymbol) => subScrutinee.matchField(subMatcherSymbol, fieldSymbol)
+        case S(fieldSymbol) => subScrutinee.matchField(fieldSymbol)
         case N =>
           // Check the presence of the field, and call the matcher if it exists.
           val fieldSymbol = TempSymbol(N, initErasedType = N, field.name)
           val fieldTest = FlatPattern.Record((field -> fieldSymbol) :: Nil)
-          val consequent = Split.Else(subScrutinee.matchField(subMatcherSymbol, fieldSymbol))
+          val consequent = Split.Else(subScrutinee.matchField(fieldSymbol))
           val branch = Branch(scrutinee.safeRef, fieldTest, consequent)
           SynthIf(branch ~: Split.Else(subScrutinee.default))
       DefineVar(subScrutinee.symbol, result)(N) :: LetDecl(subScrutinee.symbol, Nil)(N) :: statements
@@ -396,13 +409,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       bind(matches, SynthIf(Branch(scrutinee.safeRef, shape, Split.Else(bool(true))) ~: Split.Else(bool(false))))
       val columns = group.iterator.map(_.leading).toList.transpose
       val elements = columns.iterator.zipWithIndex.map: (patterns, index) =>
-        val matcher = buildMultiMatcher(patterns.iterator)(using fieldMode(patterns.tail.nonEmpty))
         val symbol = VarSymbol(Ident(s"element$index"), erasedType = N, mut = false)
-        val element = MatcherResult(symbol, patterns.iterator.map(_.label).toSet, present = true)
+        val element = MatcherResult(symbol, patterns, present = true)
         // Reading the element or running its transforms on a mismatched
         // tuple can throw or produce effects from an impossible alternative.
         val success = tempLet("element", callTupleGet(scrutinee.safeRef, index, s"tuple element $index")): input =>
-          Split.Else(element.matchField(matcher, input))
+          Split.Else(element.matchField(input))
         bind(symbol, SynthIf(Branch(matches.safeRef, success) ~: Split.Else(element.default)))
         element
       .toList
@@ -415,9 +427,11 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     */
   private type Component = (MatcherResult | Term, Pat)
 
-  private def selectedResult(field: MatcherResult | Term, label: Label): Term = field match
-    case field: MatcherResult => field.select(label)
-    case call: Term => call
+  private def selectedResult(field: MatcherResult | Term, pattern: Pat): (Pat, Term) = field match
+    case field: MatcherResult =>
+      val matched = field.matched(pattern)
+      matched -> field.select(matched.label)
+    case call: Term => pattern -> call
 
   /** Match one element or the whole middle slice after the enclosing shape
     * and all preceding components have matched. A recursive matcher may
@@ -448,8 +462,8 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val acceptAll: MakeSplit = (makeConsequent, _) => makeConsequent(scrutinee, rcd())
     fields.foldRight(acceptAll):
       case ((field, pattern), makeInnerSplit) =>
-        val label = pattern.label
-        val target = selectedResult(field, label)
+        val (matched, target) = selectedResult(field, pattern)
+        val label = matched.label
         val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
         (makeConsequent, alternative) =>
           Split.Let(resultSymbol, target,
@@ -496,12 +510,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           ): MakeSplit
       ):
         case ((field, pattern), makeInnerSplit) =>
-          val label = pattern.label
-          val target = selectedResult(field, label)
+          val (matched, target) = selectedResult(field, pattern)
+          val label = matched.label
           val resultSymbol = TempSymbol(N, initErasedType = N, s"result$label$$")
           val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
-          // The submatcher exports its aliases with the other bindings.
-          // Only reconstruction consumes the component's whole output.
+          // A lifted alias and reconstruction both consume the component's
+          // whole output. Nested aliases arrive in the submatcher's bindings.
           (outputFields: Ls[Term], bindingsSymbols: Ls[TempSymbol]) =>
             ((makeConsequent, alternative) =>
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
@@ -521,6 +535,10 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                   // Without a branch here, later fields must reach the fallback directly.
                   case m: MatcherResult if m.present && pattern.isTotal => innerSplit ~~: alternative
                   case _ => onEagerMatch(resultSymbol, innerSplit, alternative)
+                else if matched isnt pattern then
+                  val binding = RcdField(str(pattern.symbols.head.name), outputSymbol.safeRef)
+                  onMatch(resultSymbol, outputSymbol, N,
+                    Split.Let(bindingsSymbol, makeBindings(binding :: Nil), innerSplit), alternative)
                 else onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
                   innerSplit, alternative)
               Split.Let(resultSymbol, target, checked)): MakeSplit
