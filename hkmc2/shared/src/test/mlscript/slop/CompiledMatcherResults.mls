@@ -127,3 +127,25 @@ fun evenDepth(t) = t is @compile EvenDepth
 :expect [true, false, true, false]
 [evenDepth(0), evenDepth([0]), evenDepth([[0]]), evenDepth([[1]])]
 //│ = [true, false, true, false]
+
+// A value-producing matcher can consume Boolean field tests. A failed
+// second test must leave the first field's other results available.
+data class Tagged(value, tag)
+pattern Classify =
+  | (Tagged(0, _) & Tagged(Int, 1)) => false
+  | Tagged(Int, 2) => null
+  | Tagged(Str, _) => 'text
+  | _ => 'miss
+
+:expect [false, null, "text", "miss"]
+fun classify(t) = if t is @compile Classify as r then r
+[classify(Tagged(0, 1)), classify(Tagged(0, 2)), classify(Tagged("x", 1)), classify(Tagged(1, 1))]
+//│ = [false, null, "text", "miss"]
+
+// One alternative needs a transformed value. The whole field group
+// must keep its value representation even when another arm only tests.
+pattern Mixed = Tagged(Int, 1) => false | Tagged(0 => 2, _)
+
+:expect [false, Tagged(2, 0)]
+[Mixed.apply(Tagged(0, 1)), Mixed.apply(Tagged(0, 0))]
+//│ = [false, Tagged(2, 0)]

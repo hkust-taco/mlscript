@@ -37,6 +37,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     def matched(p: Pat): Pat = if canLift then unalias(p) else p
     private val patterns = if canLift then requests.map(unalias) else requests
     private val labels = patterns.iterator.map(_.label).toSet
+    val testOnly = isMatchOnly
     private val packed = labels.sizeCompare(1) > 0 && packable(labels.iterator)
 
     /** Read the result for one label, forcing an ordered test on demand. */
@@ -262,9 +263,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       val tests = if knownFields.contains(field) then requests.filterNot(usesInput) else requests
       val subPatterns = tests.toList
       Option.when(subPatterns.nonEmpty)(field -> subPatterns)
+    // All requests for a field share one result layout. When no enclosing
+    // structure rebuilds or exports bindings, only the tests can be observed.
+    val namedMode =
+      if isMatchOnly || subPatternsByField.nonEmpty && patterns.forall(_._2.testsFieldsOnly) then ResultMode.MatchOnly
+      else summon[ResultMode]
     val named = Map.from(subPatternsByField.iterator.map: (field, subPatterns) =>
       field -> MatcherResult(VarSymbol(field, erasedType = N, mut = false),
-        subPatterns, knownFields.contains(field)))
+        subPatterns, knownFields.contains(field))(using namedMode))
     // Let bindings that bind the sub-scrutinee to the result of each matcher.
     val namedBindings = subPatternsByField.foldLeft(Ls.empty[Statement]): (statements, entry) =>
       val (field, subPatterns) = entry
@@ -553,18 +559,20 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
               val innerSplit =
                 makeInnerSplit(outputs, accumulatedBindings)
                   (makeConsequent, Split.End)
-              val checked =
-                if eager then field match
-                  // The tuple shape or constructor test guarantees these fields.
-                  // A missing structural field can fail even for a wildcard.
-                  // Without a branch here, later fields must reach the fallback directly.
-                  case m: MatcherResult if m.present && pattern.isTotal => innerSplit ~~: alternative
-                  case _ => onEagerMatch(resultSymbol, innerSplit, alternative)
-                else if matched isnt pattern then
+              val checked = field match
+                case field: MatcherResult if field.testOnly =>
+                  softAssert(!rebuildNeeded && pattern.symbols.isEmpty, "A field test cannot supply outputs")
+                  Branch(resultSymbol.safeRef, innerSplit) ~: alternative
+                // The tuple shape or constructor test guarantees these fields.
+                // A missing structural field can fail even for a wildcard.
+                // Without a branch here, later fields must reach the fallback directly.
+                case m: MatcherResult if eager && m.present && pattern.isTotal => innerSplit ~~: alternative
+                case _ if eager => onEagerMatch(resultSymbol, innerSplit, alternative)
+                case _ if matched isnt pattern =>
                   val binding = RcdField(str(pattern.symbols.head.name), outputSymbol.safeRef)
                   onMatch(resultSymbol, outputSymbol, N,
                     Split.Let(bindingsSymbol, makeBindings(binding :: Nil), innerSplit), alternative)
-                else onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
+                case _ => onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
                   innerSplit, alternative)
               Split.Let(resultSymbol, target, checked)): MakeSplit
       makeMakeSplit(Nil, Nil)

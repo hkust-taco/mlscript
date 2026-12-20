@@ -230,6 +230,13 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case range: Range => range.domain
     case ClassLike(head = head) => head
 
+  /** Can every named field matcher return only success or failure?
+    * A parent needs field outputs to rebuild itself or to supply bindings.
+    */
+  def testsFieldsOnly: Bool = components.forall:
+    case p: (MatchedClassLike | Record) => !p.rebuild && p.symbols.isEmpty
+    case _ => true
+
   def fields: Iterator[Ident] = components.flatMap:
     case MatchedClassLike(entries = entries) => entries.keysIterator
     case Record(entries = entries) => entries.keysIterator
