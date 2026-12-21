@@ -176,6 +176,12 @@ alternative recurses on the children of a constructor. For example, in
 result to the parent. If the right child fails, the parent discards
 the left result without forcing it. A recursive arm can also match
 nonrecursive fields directly, as in `Cons(h, Sum as t) => h + t`.
+A local function handles direct recursive calls. It returns the output
+thunk on success and `false` on failure, so each parent can check the
+result without unpacking a `MatchSuccess`. A successful transformation
+can itself return `false` when the parent forces the thunk. Calls through
+a different receiver use that receiver's matcher.
+
 The remaining alternatives must qualify for direct matching on their
 own. Competing recursive alternatives need the multi-matcher to avoid
 visiting the same child repeatedly after a failure. See the [fold tests](../hkmc2/shared/src/test/mlscript/slop/CompiledBindingMerges.mls)

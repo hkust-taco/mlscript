@@ -190,8 +190,9 @@ object Nil
 data class Node(value, left, right)
 object Leaf
 
-// The worker calls itself on the tail and passes h to the transformation
-// without building an intermediate record of field bindings.
+// The local fold calls itself on the tail and passes h to the transformation
+// without building an intermediate record of field bindings. Only the
+// outer worker wraps a successful output in MatchSuccess.
 :soir
 pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
@@ -200,47 +201,60 @@ pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
 //│ set matchPrefix = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
 //│ define Sum⁰ as pattern Sum¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
-//│     let arg$Cons$0$, arg$Cons$1$, unapplyResult, output, transform, transform1;
-//│     match input
-//│       Nil⁰ =>
-//│         let lambda, lambda1;
-//│         @private
-//│         define lambda as fun lambda⁰() {
-//│           return 0
-//│         };
-//│         set transform1 = lambda⁰;
-//│         @private
-//│         define lambda1 as fun lambda¹() {
-//│           return @internalCall transform1()
-//│         };
-//│         return new mut runtime⁰.MatchSuccess⁰(lambda¹, null)
-//│       Cons⁰ =>
-//│         set arg$Cons$0$ = input.head⁰;
-//│         set arg$Cons$1$ = input.tail⁰;
-//│         set unapplyResult = @internalCall Sum¹.[matchPattern](arg$Cons$1$);
-//│         match unapplyResult
-//│           MatchSuccess⁰ =>
-//│             let lambda, lambda1;
-//│             set output = unapplyResult.output⁰;
-//│             @private
-//│             define lambda as fun lambda²(t, h) {
-//│               let tmp, tmp1;
-//│               set tmp = +⁰(h, t);
-//│               set tmp1 = +⁰("cons ", tmp);
-//│               do Predef⁰.print⁰(tmp1);
-//│               return tmp
-//│             };
-//│             set transform = lambda²;
-//│             @private
-//│             define lambda1 as fun lambda³() {
-//│               let tmp;
-//│               set tmp = @internalCall output();
-//│               return @internalCall transform(tmp, arg$Cons$0$)
-//│             };
-//│             return new mut runtime⁰.MatchSuccess⁰(lambda³, null)
-//│           else
-//│             return false
-//│         end
+//│     let fold, foldResult, matched;
+//│     @private @internalCall
+//│     define fold as fun fold⁰(input1) {
+//│       let arg$Cons$0$, arg$Cons$1$, output, transform, foldResult1, matched1, transform1;
+//│       match input1
+//│         Nil⁰ =>
+//│           let lambda, lambda1;
+//│           @private
+//│           define lambda as fun lambda⁰() {
+//│             return 0
+//│           };
+//│           set transform1 = lambda⁰;
+//│           @private
+//│           define lambda1 as fun lambda¹() {
+//│             return @internalCall transform1()
+//│           };
+//│           return lambda¹
+//│         Cons⁰ =>
+//│           set arg$Cons$0$ = input1.head⁰;
+//│           set arg$Cons$1$ = input1.tail⁰;
+//│           set foldResult1 = @internalCall fold⁰(arg$Cons$1$);
+//│           set matched1 = !==⁰(foldResult1, false);
+//│           match matched1
+//│             true =>
+//│               let lambda, lambda1;
+//│               set output = foldResult1;
+//│               @private
+//│               define lambda as fun lambda²(t, h) {
+//│                 let tmp, tmp1;
+//│                 set tmp = +⁰(h, t);
+//│                 set tmp1 = +⁰("cons ", tmp);
+//│                 do Predef⁰.print⁰(tmp1);
+//│                 return tmp
+//│               };
+//│               set transform = lambda²;
+//│               @private
+//│               define lambda1 as fun lambda³() {
+//│                 let tmp;
+//│                 set tmp = @internalCall output();
+//│                 return @internalCall transform(tmp, arg$Cons$0$)
+//│               };
+//│               return lambda³
+//│             else
+//│               return false
+//│           end
+//│         else
+//│           return false
+//│       end
+//│     };
+//│     set foldResult = @internalCall fold⁰(input);
+//│     set matched = !==⁰(foldResult, false);
+//│     match matched
+//│       true =>
+//│         return new mut runtime⁰.MatchSuccess⁰(foldResult, null)
 //│       else
 //│         return false
 //│     end
@@ -331,3 +345,27 @@ fun leftDeep(n, t) = if n == 0 then t else leftDeep(n - 1, Add(t, Lit(1)))
 :expect [false, false]
 [rightDeep(2000, 0) is Count, leftDeep(2000, 0) is Count]
 //│ = [false, false]
+
+
+// A successful recursive call can return false when forced. Only the
+// failure marker outside the thunk should select the fallback.
+pattern Last = Nil => false | Cons(_, Last as t) => t
+fun last(xs) = if xs is @compile Last as value then value else 'miss
+
+:expect [false, "miss"]
+[last(Cons(1, Cons(2, Nil))), last(Cons(1, Cons(2, false)))]
+//│ = [false, "miss"]
+
+
+// The recursive reference has the same declaration on a different receiver.
+// Each step must evaluate next() and use the seed of the resulting object.
+class Offset(seed) {
+  fun next(): Offset = new Offset(seed + 1)
+  object Ops {
+    pattern SumFrom = Nil => seed | Cons(h, next().Ops.SumFrom as t) => h + t
+  }
+}
+
+:expect 15
+new Offset(10).Ops.SumFrom.apply(Cons(1, Cons(2, Nil)))
+//│ = 15

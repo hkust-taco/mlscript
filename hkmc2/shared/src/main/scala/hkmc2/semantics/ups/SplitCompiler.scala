@@ -211,8 +211,13 @@ object SplitCompiler:
 
 import SplitCompiler.*
 
-/** This class compiles a pattern to a split that matches the pattern. */
-class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
+/** Compile patterns into splits that test an input and supply the winning
+  * output and bindings. Only a named matcher can inline local predicates.
+  * Within a recursive fold, `fold` identifies the declaration and the local
+  * function that can handle direct references to it.
+  */
+class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.Matcher)])
+    (using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import tl.*, SP.*
   import PatternAnalysis.preservesOriginalScrutinee
   
@@ -825,14 +830,10 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         case _ => withInput(output): input =>
           makeTupleBranch(input(), slots.map(_._1), matchArguments(input, SeqMap.empty), Split.End, N)
   
-  /** Can a generated matcher test this definition directly and reuse the
-    * scrutinee as the successful output?
-    * Only expand direct references to local definitions. Following a
-    * selection through a different receiver could skip its evaluation
-    * or use a different instance of a nested class.
-    */
-  private def canInlinePredicate(target: Term, definition: PatternDef): Bool =
-    def direct(term: Term, member: BlockMemberSymbol): Bool = term.withoutCaptures match
+  // Following a selection through a different receiver could skip its
+  // evaluation or use a different instance of a nested class.
+  private def directReference(term: Term, member: BlockMemberSymbol, definition: PatternDef): Bool =
+    term.withoutCaptures match
       case Term.MemberRef(sym) => sym is member
       case sel @ Term.NewSel(Term.SelfRef(owner: ModuleOrObjectSymbol), _, N) =>
         sel.resolvedMembers match
@@ -840,12 +841,16 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           case _ => false
       case _ => false
 
+  /** Can a generated matcher test this local definition directly and reuse
+    * the scrutinee as the successful output?
+    */
+  private def canInlinePredicate(target: Term, definition: PatternDef): Bool =
     // Match the operand that the split will use. A class may need a
     // projection from its constructor function. An object uses the target
     // itself. Never follow another named pattern.
     def directConstructor(ctor: Constructor): Bool = ctor.resolvedTargets match
-      case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => direct(ctor.classOperand, d.bsym))
-      case (obj: ModuleOrObjectSymbol) :: Nil => obj.defn.exists(d => direct(ctor.target, d.bsym))
+      case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => directReference(ctor.classOperand, d.bsym, definition))
+      case (obj: ModuleOrObjectSymbol) :: Nil => obj.defn.exists(d => directReference(ctor.target, d.bsym, definition))
       case _ => false
 
     // Bound code growth per call by the number of tests. A bound on the
@@ -869,7 +874,7 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         case _ => -1
 
     definition.parameters.isEmpty && !definition.naiveMatching &&
-      PatternAnalysis.localPattern(definition.sym) && direct(target, definition.bsym) &&
+      PatternAnalysis.localPattern(definition.sym) && directReference(target, definition.bsym, definition) &&
       unused(definition.pattern, 4) >= 0
 
   /**
@@ -1132,7 +1137,13 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           case S(objectSymbol: ModuleOrObjectSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
-            makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
+            fold match
+              // Even a reference to this declaration can call through a
+              // different receiver, with different captured values.
+              case S((name, matcher)) if (patternSymbol is name) && arguments.isEmpty &&
+                  name.defn.exists(d => directReference(target, d.bsym, d)) =>
+                callFold(scrutinee, matcher, Nil)
+              case _ => makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
           case S(symbol: VarSymbol) =>
             makeMatchPatternParameterSplit(scrutinee, target, symbol, arguments, pattern.toLoc)
           case _ => RejectSplit
@@ -1587,21 +1598,47 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
       case _ => Option.when(directBody(p, step = true))(0)
     recursiveArms(pattern).contains(1)
 
-  /** Emit one function for a bounded match with no exported aliases.
-    * Return the winning transformation directly when the continuation
-    * consumes it immediately. Other callers can discard the result.
+  /** Call a local fold, which returns false or a suspended output. Only the
+    * outer call introduces the function. Recursive calls use its local name.
     */
+  private def callFold(input: Scrut, matcher: Compiler.Matcher, definitions: Ls[TermDefinition]): MakeSplit =
+    (success, failure) =>
+      val call = internalCall(matcher.ref, tup(fld(input())), "fold result")
+      val term = if definitions.isEmpty then call else Term.Blk(definitions, call)
+      val (output, next) = workerOutput(deferred = true)(success(_, SeqMap.empty))
+      tempLet("foldResult", term): result =>
+        onMatch(result, output, N, next, failure)
+
+  /** Keep the named worker's MatchSuccess wrapper outside the recursion.
+    * The local function returns the winning output thunk directly.
+    */
+  private def makeFoldSplit(input: Scrut, name: PatternSymbol, pattern: SP): MakeSplit =
+    val matcher = Compiler.Matcher("fold", N)
+    // Scope the recursive binding to this function. The prefix matcher
+    // and calls outside the fold use the named pattern's methods.
+    val compiler = new SplitCompiler(inlinePredicates, S(name -> matcher))
+    val definition = compiler.defineDirectMatcher(matcher, pattern, ResultMode.Once)
+    callFold(input, matcher, definition :: Nil)
+
+  /** Define a matcher with no exported aliases. Return the winning
+    * transformation directly when the continuation consumes it immediately.
+    * Other callers can discard the suspended result.
+    */
+  private def defineDirectMatcher(matcher: Compiler.Matcher, pattern: SP, mode: ResultMode): TermDefinition =
+    val eager = mode is ResultMode.Eager
+    val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
+    val split = makeMatchSplit(matcher.input.toScrut, pattern, true)(
+      (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
+      Split.Else(failure))
+    matcher.define(Term.SynthIf(split))
+
+  /** Use a single local function for a bounded match without exported aliases. */
   private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] = pattern match
     case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
       symbol.defn.collect:
         case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
           val matcher = Compiler.Matcher("matcher", N)
-          val eager = mode is ResultMode.Eager
-          val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
-          val split = makeMatchSplit(matcher.input.toScrut, d.pattern, true)(
-            (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
-            Split.Else(failure))
-          matcher -> (matcher.define(Term.SynthIf(split)) :: Nil)
+          matcher -> (defineDirectMatcher(matcher, d.pattern, mode) :: Nil)
     case _ => N
 
   /** Build an entry point for the requested use of its output. Return the
@@ -1878,7 +1915,8 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
               RejectSplit
             case N if !newResolution || naive || directDefinition(name, pattern) => direct
             case N if !summon[codegen.Erasure].requiresDirectMatch(name) =>
-              if parameters.isEmpty && extractions.isEmpty && directFold(name, pattern) then direct
+              if parameters.isEmpty && extractions.isEmpty && directFold(name, pattern) then
+                makeFoldSplit(input, name, pattern)
               else compilePatternImpl(input, pattern, needed, S(name))
             case N if parameters.isEmpty && extractions.isEmpty => pattern match
               case _: (Chain | Composition) => compilePattern(input, pattern, needed, Request.Automatic)
