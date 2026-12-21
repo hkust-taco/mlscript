@@ -10,6 +10,7 @@ import "../../mlscript-compile/patterns/Parity.mls"
 import "../../mlscript-compile/patterns/Rewrite.mls"
 import "../../mlscript-compile/patterns/Search.mls"
 import "../../mlscript-compile/patterns/FilePlan.mls"
+import "../../mlscript-compile/patterns/Invoice.mls"
 
 :expect [4, 4, 4, 4]
 fun evaluate(term) =
@@ -111,3 +112,13 @@ decisions(FilePlan.schedule)
 :expect ["reads", "commit", Denied("target", "parallel"), Denied("old", "unlocked")]
 decisions(FilePlan.Recursive.schedule)
 //│ = ["reads", "commit", Denied("target", "parallel"), Denied("old", "unlocked")]
+
+
+fun invoiceTotal(total: Function) = {
+  open Invoice.{ Batch, Line, Quantity, Price }
+  total(Batch(Line(Quantity(3), Price(7)), Batch(Line(Quantity(2), Price(5)), Line(Quantity(4), Price(9)))))
+}
+
+:expect [67, 67]
+[invoiceTotal(Invoice.total), invoiceTotal(Invoice.Recursive.total)]
+//│ = [67, 67]

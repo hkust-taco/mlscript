@@ -14,6 +14,7 @@ const parity = await load("Parity");
 const rewrite = await load("Rewrite");
 const search = await load("Search");
 const files = await load("FilePlan");
+const invoice = await load("Invoice");
 
 function checkItems(n, list) {
   for (let i = n - 1; i >= 0; --i) {
@@ -154,6 +155,12 @@ for (const size of sizes) {
   for (const pair of pairs) assert.equal(rewrite.distance(pair), Math.abs(pair[0] - pair[1]));
   assert.equal(parity.odd(odd), true);
   assert.equal(parity.odd(even), false);
+  let cents = 0;
+  const bill = balanced(n, invoice.Batch, i => {
+    const units = 1 + i % 7, price = 100 + i % 31;
+    cents += units * price;
+    return invoice.Line(invoice.Quantity(units), invoice.Price(price));
+  });
   const checkInt = v => assert.equal(v, n);
   result[size] = {
     search: measure(reps, () => queries.map(q => search.plan(q)),
@@ -172,6 +179,7 @@ for (const size of sizes) {
     fusion: measure(reps, () => fusion.run(list), xs => checkItems(n, xs)),
     flat: measure(reps, () => parser.parse(flat), t => checkParse(n, false, t)),
     nested: measure(reps, () => parser.parse(nested), t => checkParse(n, true, t)),
+    invoice: measure(reps, () => invoice.total(bill), value => assert.equal(value, cents)),
     parity: measure(reps, () => Number(parity.odd(odd)) - Number(parity.odd(even)),
       difference => assert.equal(difference, 1)),
   };
