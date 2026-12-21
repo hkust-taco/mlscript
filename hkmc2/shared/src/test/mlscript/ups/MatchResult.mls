@@ -63,7 +63,7 @@ fun isCompiledCross(x) = x is @compile Cross
 //│         return p_0$1
 //│     end
 //│   };
-//│   set matchSuccess = (@internalCall matcher__Cross$⁰(x) as!! Bool⁰);
+//│   set matchSuccess = @internalCall matcher__Cross$⁰(x);
 //│   match matchSuccess
 //│     true =>
 //│       return true

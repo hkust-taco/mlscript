@@ -14,7 +14,7 @@ pattern Bit = 0 | 1
 pattern ZeroToOne = 0 => 1
 pattern CaptureBit(value) = Bit as value
 
-pattern Steps = UnBox as Steps | _
+pattern Steps = UnBox >> Steps | _
 
 // The match-site shorthand sub-pattern is matched naively, so its
 // diagnostics fire there — exactly once.
@@ -30,13 +30,13 @@ if Box(0) is @compile Steps(CaptureBit(ZeroToOne)) then "matched" else "no match
 // The step uses an extraction argument, which requires ordinary matching.
 // Falling back must report the discarded extraction result exactly once.
 :w
-pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) as FastSteps | _)
+pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) >> FastSteps | _)
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
-//│ ║  l.+1: 	pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) as FastSteps | _)
+//│ ║  l.+1: 	pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) >> FastSteps | _)
 //│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A step or trailing alternative requires ordinary matching.
 //│ ╙── Falling back to the naive translation.
 //│ ╔══[WARNING] This extraction argument's transformation result is discarded by pattern `CaptureBit`.
-//│ ║  l.+1: 	pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) as FastSteps | _)
+//│ ║  l.+1: 	pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) >> FastSteps | _)
 //│ ║        	                                              ^^^^^^^^^
 //│ ╙── Write `... as _` to discard it explicitly.

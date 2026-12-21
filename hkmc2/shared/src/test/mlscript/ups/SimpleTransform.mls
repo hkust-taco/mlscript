@@ -133,7 +133,7 @@ get_output_through_param of 2
 //│ > 1 is equivalent to true
 //│ > 2 is equivalent to true
 
-pattern TrueLike = BoolLike as true
+pattern TrueLike = BoolLike >> true
 
 :expect true
 true is TrueLike
@@ -306,8 +306,8 @@ testTransformTwice of 2
 testTransformTwice of 17
 //│ = Some(42)
 
-// We can easily define predicative patterns using `as true`.
-pattern Positive = ((Int as x) => x > 0) as true
+// Use `>> true` to accept only positive integers.
+pattern Positive = ((Int as x) => x > 0) >> true
 
 print of -100 is Positive
 print of 0 is Positive
@@ -321,7 +321,7 @@ Positive.unapply(100)
 //│ = MatchSuccess(true, null)
 
 // Just use conjunction patterns.
-pattern Positive = (x & (((Int as x) => x > 0) as true)) => x
+pattern Positive = (x & (((Int as x) => x > 0) >> true)) => x
 
 Positive.unapply(100)
 //│ = MatchSuccess(100, null)

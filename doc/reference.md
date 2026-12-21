@@ -1150,10 +1150,14 @@ See [Variadic Parameters](#variadic-parameters).
 
 Under new resolution, an annotation on a rest parameter describes the whole rest
 array. Tuple values support precise zero-based projections such as `xs.0` and
-inherit the declared Array interface.
+expose `Array[out E]`, where `E` is the union of their element types.
+A tuple type spread uses only the source's output bound. For example, the
+elements of `[...Array[in Child out Base]]` have type `Base`. The source's
+restriction on writes does not apply to the copied elements.
 
-Mutable array literals collect element shapes from their initializer and later
-writes. Statically resolved element reads are checked against all those shapes.
+Mutable array literals retain an invariant element type. The resolver collects
+element shapes from the initializer and later writes. It checks statically
+resolved element reads against all those shapes.
 For example,
 after `let xs = mut [First(1)]` followed by `xs.push(Second(2))`, resolution
 considers both `First` and `Second` when checking `xs.0`, even though the runtime
@@ -1520,7 +1524,11 @@ if r is { "x": x } then x
 if r is { 'x: x } then x
 ```
 
-### `as` Pattern Alias
+### Pattern Binding (`as`) and Chaining (`>>`)
+
+In a pattern, `p >> q` matches the result of `p` against `q`. Use `as` to
+name the result or unpack a known shape. For example, `Half >> Half as n`
+applies `Half` twice and binds the final result to `n`.
 
 With `newResolution` enabled, capitalization distinguishes binding from matching:
 `p as name` binds the result of `p` to the lowercase name, even if that name is
@@ -1662,7 +1670,7 @@ pattern Bin = | 0 | 1
 
 The `=> result` part is the *extractor* — what gets bound when the pattern succeeds:
 ```mlscript
-Pair(1, 2) is OrderedPair as 1    // true, and result = 1
+Pair(1, 2) is OrderedPair >> 1    // true, the result matches 1
 ```
 
 Patterns with combined constructors:
@@ -1933,7 +1941,7 @@ if term is refined(Term) and term is
 With the new resolver, the compiler specializes the whole-value `unapply` of a
 named pattern by default. Calls through `apply`, `lift` and pattern arguments
 benefit too. Simple cases use direct tests. For supported recursive chains
-such as `pattern Steps = Step as Steps | _`, an iterative machine applies the
+such as `pattern Steps = Step >> Steps | _`, an iterative machine applies the
 step until it fails. String prefix matching and patterns that require
 backtracking keep the ordinary translation.
 
@@ -1942,7 +1950,7 @@ Use `@naiveMatching` to request ordinary matching on a definition.
 ```mlscript
 open annotations.{ naiveMatching }
 pattern Unbox = Box(x) => x
-@naiveMatching pattern Peel = Unbox as Peel | _
+@naiveMatching pattern Peel = Unbox >> Peel | _
 ```
 
 An explicit `@compile` requests expansion at a particular use, even for a
@@ -1972,20 +1980,20 @@ eitherPositive([0, 2])   // 2
 
 #### Fixed points and root-first rewriting
 
-For `pattern S = Step as S | A`, write `P(x)` for matching `x` against
+For `pattern S = Step >> S | A`, write `P(x)` for matching `x` against
 `P` and producing its output, with failure distinct from every output.
 Write `orElse` for ordered choice, which evaluates its right operand on
 failure of the entire left operand. The two forms of iteration mean
 
 ```text
-Step as S | A     S(x) = (let y = Step(x) in S(y)) orElse A(x)
-Step as (S | A)   S(x) = let y = Step(x) in (S(y) orElse A(y))
+Step >> S | A     S(x) = (let y = Step(x) in S(y)) orElse A(x)
+Step >> (S | A)   S(x) = let y = Step(x) in (S(y) orElse A(y))
 ```
 
 A failed binding fails the enclosing `let`. The first form allows zero
 steps. The second requires at least one. Both try the final alternatives
-on the latest result first. When a later match fails, `P as S | Q as S`
-can try `Q` on the original input. In `(P | Q) as S`, a successful `P`
+on the latest result first. When a later match fails, `P >> S | Q >> S`
+can try `Q` on the original input. In `(P | Q) >> S`, a successful `P`
 commits the choice before `S` runs. Retrying a chain uses its original
 input. The usual [purity requirement](#when-transformations-run) applies.
 
@@ -2010,7 +2018,7 @@ open annotations.{ refocus }
 data class Box(value)
 pattern Context(pattern Hole) = Hole | Box(Context(Hole))
 pattern Step = Context(0 => 1 | 1 => 2)
-@refocus pattern Steps = Step as Steps | _
+@refocus pattern Steps = Step >> Steps | _
 Steps.lift(Box(Box(0)))    // Box(Box(2))
 ```
 
@@ -2018,11 +2026,11 @@ The compiler recognizes the following class of contexts. In the grammar,
 `S` is the pattern being defined, `A` is a nonempty list of ordered final
 alternatives, and `R` is a single recursive pattern instance obtained by
 following the step's forwarding definitions and substituting pattern
-arguments. A chain may also be written with `>>`.
+arguments. The older spelling `as` also works for these chains.
 
 ```text
-body(S) ::= R "as" S "|" A                 (zero or more)
-          | R "as" "(" S "|" A ")"         (one or more)
+body(S) ::= R ">>" S "|" A                 (zero or more)
+          | R ">>" "(" S "|" A ")"         (one or more)
 A       ::= final ("|" final)*
 body(R) ::= rule ("|" rule)* "|" descent ("|" descent)*
 descent ::= K(side₁, …, sideᵢ₋₁, R, sideᵢ₊₁, …, sideₖ)

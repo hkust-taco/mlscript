@@ -168,11 +168,11 @@ module Helper {
     | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Reduce as rest] => ["(", ..rest]
-  pattern Parse = Reduce as Parse | _
+  pattern Parse = Reduce >> Parse | _
 }
 if ["x", "+", "(", "x", "+", "x", ")"] is Helper.Parse([n]) then n
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+9: 	  pattern Parse = Reduce as Parse | _
+//│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
 //│ ╙── Redex alternatives must precede all recursive context alternatives.
 //│ = 3

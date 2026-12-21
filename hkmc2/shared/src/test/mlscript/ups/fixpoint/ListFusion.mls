@@ -72,7 +72,7 @@ pattern Redex =
 
 pattern Step = Ctx(Redex)
 
-@annotations.naiveMatching pattern Steps = Step as Steps | _
+@annotations.naiveMatching pattern Steps = Step >> Steps | _
 
 fun runSlow(ops) = if ops is Steps(result) then result
 

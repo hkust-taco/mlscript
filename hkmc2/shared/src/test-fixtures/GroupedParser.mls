@@ -9,5 +9,5 @@ module GroupedParser {
   pattern Group =
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Sum as rest] => ["(", ..rest]
-  pattern Parse = Sum as Parse | _
+  pattern Parse = Sum >> Parse | _
 }

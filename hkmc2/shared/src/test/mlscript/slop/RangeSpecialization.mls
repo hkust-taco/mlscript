@@ -29,7 +29,7 @@ pattern Numeric = (1 ..< 3) => 'range | 2.5 => 'fraction | 2.0000000000000001 =>
 // The step rewrites 5 and the trailing literal 5.0 accepts it.
 // Testing the literal only at the final value 0 loses that match.
 pattern Decrement = ((1 ..= 10) as n) => n - 1
-pattern StopAtFive = Decrement as StopAtFive | 5.0
+pattern StopAtFive = Decrement >> StopAtFive | 5.0
 
 :w
 :expect [5, 5]
@@ -38,10 +38,10 @@ pattern StopAtFive = Decrement as StopAtFive | 5.0
 //│ ║  l.+1: 	[StopAtFive.apply(8), if 8 is @compile StopAtFive as r then r else 'none]
 //│ ║        	                                       ^^^^^^^^^^
 //│ ╟── A term this pattern can still rewrite
-//│ ║  l.XX: 	pattern StopAtFive = Decrement as StopAtFive | 5.0
+//│ ║  l.XX: 	pattern StopAtFive = Decrement >> StopAtFive | 5.0
 //│ ║        	                     ^^^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
-//│ ║  l.XX: 	pattern StopAtFive = Decrement as StopAtFive | 5.0
+//│ ║  l.XX: 	pattern StopAtFive = Decrement >> StopAtFive | 5.0
 //│ ║        	                                               ^^^
 //│ ╙── Falling back to the naive translation.
 //│ = [5, 5]

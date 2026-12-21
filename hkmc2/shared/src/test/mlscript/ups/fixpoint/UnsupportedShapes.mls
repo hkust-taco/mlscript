@@ -23,7 +23,7 @@ pattern UnTag = Tag(x) => x
 // `Rest` is an ordinary pattern, so `PeelOnce` is a chain, not a fixed
 // point; under `@compile` it falls back to the naive translation.
 pattern Rest = Lit(_)
-pattern PeelOnce = UnBox as Rest | _
+pattern PeelOnce = UnBox >> Rest | _
 
 :expect Lit(7)
 if Box(Lit(7)) is PeelOnce(r) then r else "<no match>"
@@ -46,9 +46,9 @@ if Box(Lit(7)) is @compile PeelOnce(r) then r else "<no match>"
 // argument, so a two-hole alternative is rejected with a warning.
 :w
 pattern TwoHoles(pattern H) = H | Pair(TwoHoles(H), TwoHoles(H))
-pattern SumLits = TwoHoles(Pair(Lit(a), Lit(b)) => Lit(a + b)) as SumLits | _
+pattern SumLits = TwoHoles(Pair(Lit(a), Lit(b)) => Lit(a + b)) >> SumLits | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+2: 	pattern SumLits = TwoHoles(Pair(Lit(a), Lit(b)) => Lit(a + b)) as SumLits | _
+//│ ║  l.+2: 	pattern SumLits = TwoHoles(Pair(Lit(a), Lit(b)) => Lit(a + b)) >> SumLits | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── The recursive context must occur as exactly one direct constructor argument.
 
@@ -84,9 +84,9 @@ pattern NoRedex(pattern H) =
 pattern Sum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 
 :w
-pattern Reduce = NoRedex(Sum) as Reduce | _
+pattern Reduce = NoRedex(Sum) >> Reduce | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+1: 	pattern Reduce = NoRedex(Sum) as Reduce | _
+//│ ║  l.+1: 	pattern Reduce = NoRedex(Sum) >> Reduce | _
 //│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── The recursive context has no redex alternative, so no rewriting step can apply.
 
@@ -117,7 +117,7 @@ if Pair(Lit(1), Lit(2)) is @compile Reduce(r) then r else "<no match>"
 
 // With nothing but recursive alternatives there is no way to finish a match:
 // `OnlyRecursive` matches nothing at all.
-pattern OnlyRecursive = UnBox as OnlyRecursive
+pattern OnlyRecursive = UnBox >> OnlyRecursive
 
 :expect "<no match>"
 if Box(Box(7)) is OnlyRecursive(r) then r else "<no match>"
@@ -135,7 +135,7 @@ if Box(Box(7)) is @compile OnlyRecursive(r) then r else "<no match>"
 
 
 // A wildcard before the end hides every alternative after it.
-pattern EarlyWildcard = UnBox as EarlyWildcard | _ | Lit(_)
+pattern EarlyWildcard = UnBox >> EarlyWildcard | _ | Lit(_)
 
 :w
 :expect 7
@@ -149,7 +149,7 @@ if Box(7) is @compile EarlyWildcard(r) then r else "<no match>"
 
 
 // The recursive alternatives have to lead; here one trails `Rest`.
-pattern LateRecursion = UnBox as LateRecursion | UnTag as Rest | _
+pattern LateRecursion = UnBox >> LateRecursion | UnTag >> Rest | _
 
 :w
 :expect 7
@@ -164,7 +164,7 @@ if Box(7) is @compile LateRecursion(r) then r else "<no match>"
 
 // The recursion reaches a definition that takes parameters.
 pattern Extracting(first, second) = Pair(first, second)
-pattern ToExtracting = UnBox as Extracting | _
+pattern ToExtracting = UnBox >> Extracting | _
 
 :w
 :expect Box(7)
@@ -178,9 +178,9 @@ if Box(7) is @compile ToExtracting(r) then r else "<no match>"
 
 
 // The recursion wanders into a cycle that leaves out where it started.
-pattern WanderA = UnBox as WanderB | _
-pattern WanderB = UnTag as WanderC | _
-pattern WanderC = UnBox as WanderB | _
+pattern WanderA = UnBox >> WanderB | _
+pattern WanderB = UnTag >> WanderC | _
+pattern WanderC = UnBox >> WanderB | _
 
 :w
 :expect 7
@@ -196,10 +196,10 @@ if Box(7) is @compile WanderA(r) then r else "<no match>"
 // `@compile` on a single alternative of a definition that takes part in a
 // cycle: it has to cover the whole body.
 :w
-pattern PartOfCycleA = @compile (UnBox as PartOfCycleB) | _
-pattern PartOfCycleB = UnTag as PartOfCycleA | _
+pattern PartOfCycleA = @compile (UnBox >> PartOfCycleB) | _
+pattern PartOfCycleB = UnTag >> PartOfCycleA | _
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
-//│ ║  l.+1: 	pattern PartOfCycleA = @compile (UnBox as PartOfCycleB) | _
+//│ ║  l.+1: 	pattern PartOfCycleA = @compile (UnBox >> PartOfCycleB) | _
 //│ ║        	                                 ^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── `PartOfCycleA` does not recurse back, so this pattern applies once rather than repeatedly.
 //│ ╙── Falling back to the naive translation.
@@ -223,14 +223,14 @@ if Box(Tag(7)) is PartOfCycleA(r) then r else "<no match>"
 pattern SideUnBox = Box(x) => x
 pattern SideSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern SideCtx(pattern H) = H | Pair(SideCtx(H), SideUnBox)
-pattern SideGo = SideCtx(SideSum) as SideGo | _
+pattern SideGo = SideCtx(SideSum) >> SideGo | _
 fun sideGo(x) = if x is @compile SideGo(r) then r else "<no match>"
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+5: 	fun sideGo(x) = if x is @compile SideGo(r) then r else "<no match>"
 //│ ║        	                                 ^^^^^^^^^
 //│ ╙── Side patterns of a context alternative must be transform-free.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+4: 	pattern SideGo = SideCtx(SideSum) as SideGo | _
+//│ ║  l.+4: 	pattern SideGo = SideCtx(SideSum) >> SideGo | _
 //│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── Side patterns of a context alternative must be transform-free.
 
@@ -240,14 +240,14 @@ fun sideGo(x) = if x is @compile SideGo(r) then r else "<no match>"
 :w
 pattern TupleSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern TupleCtx(pattern H) = H | [TupleCtx(H), _]
-pattern TupleGo = TupleCtx(TupleSum) as TupleGo | _
+pattern TupleGo = TupleCtx(TupleSum) >> TupleGo | _
 fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+4: 	fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^
 //│ ╙── This alternative is not supported by fixed-point pattern compilation.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+3: 	pattern TupleGo = TupleCtx(TupleSum) as TupleGo | _
+//│ ║  l.+3: 	pattern TupleGo = TupleCtx(TupleSum) >> TupleGo | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── This alternative is not supported by fixed-point pattern compilation.
 
@@ -259,7 +259,7 @@ fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
 :w
 pattern AritySum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
-pattern ArityGo = ArityCtx(AritySum) as ArityGo | _
+pattern ArityGo = ArityCtx(AritySum) >> ArityGo | _
 fun arityGo(x) = if x is @compile ArityGo(r) then r else "<no match>"
 //│ ╔══[COMPILATION ERROR] Resolution error in constructor
 //│ ║  l.+2: 	pattern ArityCtx(pattern H) = H | Pair(ArityCtx(H))
@@ -272,7 +272,7 @@ fun arityGo(x) = if x is @compile ArityGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^
 //│ ╙── A step or trailing alternative requires ordinary matching.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+3: 	pattern ArityGo = ArityCtx(AritySum) as ArityGo | _
+//│ ║  l.+3: 	pattern ArityGo = ArityCtx(AritySum) >> ArityGo | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── A step or trailing alternative requires ordinary matching.
 
@@ -281,14 +281,14 @@ fun arityGo(x) = if x is @compile ArityGo(r) then r else "<no match>"
 :w
 pattern OrderSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern OrderCtx(pattern H) = H | Pair(OrderCtx(H), _) | Lit(_)
-pattern OrderGo = OrderCtx(OrderSum) as OrderGo | _
+pattern OrderGo = OrderCtx(OrderSum) >> OrderGo | _
 fun orderGo(x) = if x is @compile OrderGo(r) then r else "<no match>"
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+4: 	fun orderGo(x) = if x is @compile OrderGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^
 //│ ╙── Redex alternatives must precede all recursive context alternatives.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+3: 	pattern OrderGo = OrderCtx(OrderSum) as OrderGo | _
+//│ ║  l.+3: 	pattern OrderGo = OrderCtx(OrderSum) >> OrderGo | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── Redex alternatives must precede all recursive context alternatives.
 
@@ -301,13 +301,13 @@ pattern CrashUnBox = Box(x) => x
 :w
 pattern CrashSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern CrashCtx(pattern H) = H | Pair(CrashCtx(H), CrashUnBox)
-pattern CrashGo = CrashCtx(CrashSum) as CrashGo | _
+pattern CrashGo = CrashCtx(CrashSum) >> CrashGo | _
 fun crashGo(x) = if x is @compile CrashGo(r) then r else "<no match>"
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+4: 	fun crashGo(x) = if x is @compile CrashGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^
 //│ ╙── Side patterns of a context alternative must be transform-free.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+3: 	pattern CrashGo = CrashCtx(CrashSum) as CrashGo | _
+//│ ║  l.+3: 	pattern CrashGo = CrashCtx(CrashSum) >> CrashGo | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── Side patterns of a context alternative must be transform-free.

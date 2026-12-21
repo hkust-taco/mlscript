@@ -1490,7 +1490,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
       symbol.defn.collect:
         case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
-          val matcher = Compiler.Matcher("matcher")
+          val matcher = Compiler.Matcher("matcher", N)
           val eager = mode is ResultMode.Eager
           val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
           val split = makeMatchSplit(matcher.input.toScrut, d.pattern, true)(

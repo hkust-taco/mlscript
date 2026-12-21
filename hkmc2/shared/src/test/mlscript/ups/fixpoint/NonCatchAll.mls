@@ -3,9 +3,9 @@
 
 // A fixed-point pattern need not end in a catch-all wildcard:
 //
-//     pattern P = Q as P | a
+//     pattern P = Q >> P | a
 //
-// reads `(Q as P) | a`. The machine normalizes the scrutinee and matches
+// reads `(Q >> P) | a`. The machine normalizes the scrutinee and matches
 // `a` against the final normal form. The naive semantics is subtler: when
 // `a` fails on the normal form, the latest *intermediate* result matching
 // `a` is returned instead, and the whole match fails when there is none.
@@ -40,7 +40,7 @@ data class Tag(val value) with
 pattern UnBox = Box(x) => x
 
 // Peel boxes; the result must be a tag.
-@annotations.naiveMatching pattern PeelToTag = UnBox as PeelToTag | Tag(_)
+@annotations.naiveMatching pattern PeelToTag = UnBox >> PeelToTag | Tag(_)
 
 fun peelSlow(x) = if x is PeelToTag(x') then Some(x') else None
 
@@ -129,7 +129,7 @@ peelFast(excessiveWrapped42)
 // naive translation.
 
 pattern IntToStr = Int => "done"
-pattern KeepOriginalInt = IntToStr as KeepOriginalInt | Num
+pattern KeepOriginalInt = IntToStr >> KeepOriginalInt | Num
 
 :expect 42
 if 42 is KeepOriginalInt(r) then r else "<no match>"
@@ -142,10 +142,10 @@ if 42 is @compile KeepOriginalInt(r) then r else "<no match>"
 //│ ║  l.+1: 	if 42 is @compile KeepOriginalInt(r) then r else "<no match>"
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^
 //│ ╟── A term this pattern can still rewrite
-//│ ║  l.XX: 	pattern KeepOriginalInt = IntToStr as KeepOriginalInt | Num
+//│ ║  l.XX: 	pattern KeepOriginalInt = IntToStr >> KeepOriginalInt | Num
 //│ ║        	                          ^^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
-//│ ║  l.XX: 	pattern KeepOriginalInt = IntToStr as KeepOriginalInt | Num
+//│ ║  l.XX: 	pattern KeepOriginalInt = IntToStr >> KeepOriginalInt | Num
 //│ ║        	                                                        ^^^
 //│ ╙── Falling back to the naive translation.
 //│ = 42
@@ -169,7 +169,7 @@ pattern Ctx(pattern Hole) =
 pattern Redex = Add(Lit(a), Lit(b)) => Lit(a + b)
 
 // Evaluation must reach a value; getting stuck is a match failure.
-@annotations.refocus pattern EvalValue = Ctx(Redex) as EvalValue | Value
+@annotations.refocus pattern EvalValue = Ctx(Redex) >> EvalValue | Value
 
 fun slowEvalToValue(t) = if t is EvalValue(Lit(v)) then Some(v) else None
 
@@ -246,15 +246,15 @@ pattern AddStep =
   | Add(Lit, AddStep)
 
 :w
-pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
+pattern AddSteps = @compile ((AddStep >> AddSteps) | Add(Lit, Lit))
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
+//│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep >> AddSteps) | Add(Lit, Lit))
 //│ ║        	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A term this pattern can still rewrite
-//│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
+//│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep >> AddSteps) | Add(Lit, Lit))
 //│ ║        	                              ^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
-//│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
+//│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep >> AddSteps) | Add(Lit, Lit))
 //│ ╙──      	                                                     ^^^^^^^^^^^^^
 
 

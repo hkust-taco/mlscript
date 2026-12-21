@@ -27,7 +27,7 @@ if Entry('a) is Named as text then text.toUpperCase()
 // Each alternative tests one member of a union input.
 :expect [3, 2]
 private pattern Size: (Str | Array[Int]) -> Int =
-  | Str as text => text.length
+  | Str >> (text => text.length)
   | [..items] => items.length
 [if 'abc is Size as n then n, if [1, 2] is Size as n then n]
 //│ = [3, 2]

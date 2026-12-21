@@ -190,7 +190,7 @@ pattern Nested = (([x, y] where y == 0) | ([y, x] where y == 0)) where x > 0
 
 // A guard can stop a compiled fixed-point rewrite on a matching class.
 pattern Step = (Int as n where n > 0) => n - 1
-pattern Steps = @compile (Step as Steps | _)
+pattern Steps = @compile (Step >> Steps | _)
 
 :expect [0, -1]
 [Steps.apply(3), Steps.apply(-1)]

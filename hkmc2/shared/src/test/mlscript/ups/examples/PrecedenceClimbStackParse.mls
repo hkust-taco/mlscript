@@ -16,7 +16,7 @@ data class Subexpr with
 data class Expr(sub: Subexpr, prec: Int)
 
 
-pattern AtPrec(str, prec) = str as (
+pattern AtPrec(str, prec) = str >> (
   | ( "+" => 5 )
   | ( "*" => 2 )
   ) as prec
@@ -46,7 +46,7 @@ pattern ParseStep =
 
 // The step uses string prefixes and extraction arguments, so both
 // versions of the parser use ordinary matching.
-@annotations.naiveMatching pattern Parse = ParseStep as Parse |
+@annotations.naiveMatching pattern Parse = ParseStep >> Parse |
   | ((Expr as e) :: Nil) => ["Success:", e]
   | toks => ["Failure: can't parse:", toks]
 
@@ -98,7 +98,7 @@ parse(input)
 // * These also work:
 
 
-@annotations.naiveMatching pattern Parse = (ParseStep as Parse) | _
+@annotations.naiveMatching pattern Parse = (ParseStep >> Parse) | _
 fun parse(tokens) = print of ...
   if tokens is Parse(res) and res is
     (Expr as e) :: Nil then ["Success:", e]
@@ -131,7 +131,7 @@ assert "+" is AtPrec(n), n
 //│ = 5
 
 fun f(x) =
-  assert x is str as AtPrec as prec
+  assert x is str >> AtPrec as prec
   [str, prec]
 
 f("+")
@@ -141,17 +141,17 @@ f("*")
 
 // * Note: this fails due to `,` terminating the function scope...
 :e
-fun f(x) = assert x is str as AtPrec as prec, [str, prec]
+fun f(x) = assert x is str >> AtPrec as prec, [str, prec]
 //│ ╔══[COMPILATION ERROR] Name not found: str
-//│ ║  l.+1: 	fun f(x) = assert x is str as AtPrec as prec, [str, prec]
+//│ ║  l.+1: 	fun f(x) = assert x is str >> AtPrec as prec, [str, prec]
 //│ ╙──      	                                               ^^^
 //│ ╔══[COMPILATION ERROR] Name not found: prec
-//│ ║  l.+1: 	fun f(x) = assert x is str as AtPrec as prec, [str, prec]
+//│ ║  l.+1: 	fun f(x) = assert x is str >> AtPrec as prec, [str, prec]
 //│ ╙──      	                                                    ^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-pattern Oper(str, prec) = str as AtPrec as prec
+pattern Oper(str, prec) = str >> AtPrec as prec
 
 assert "+" is Oper as p, p
 //│ = ["+", 5]

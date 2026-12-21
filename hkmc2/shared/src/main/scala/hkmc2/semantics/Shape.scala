@@ -17,8 +17,11 @@ sealed trait ShapeEvent extends IdentityEquality:
   private[semantics] lazy val comparison: ShapeIdentity.Key = ShapeIdentity.comparison(this)
 
 object ShapeEvent:
+  // The host retains the candidate alongside its key, so it already owns
+  // the portable comparison view. Interning it again on each publication
+  // adds a second hash lookup even when the host rejects a duplicate.
   given [A <: ShapeEvent]: CandidateKey[A] with
-    def apply(value: A)(using ResolutionContext): Any = ShapeIdentity.key(value)
+    def apply(value: A)(using ResolutionContext): Any = value.comparison
 
 
 sealed trait Shape extends ShapeEvent:
@@ -834,7 +837,9 @@ final class NominalInstanceView(val defn: ClassLikeDef, val bindings: Map[VarSym
   override def toString: Str = s"NominalInstanceView(${defn.sym}, $bindings, $parent)"
   def toLoc: Opt[Loc] = defn.headerLoc
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
-    (defn is cls) || parent.exists(_.isInstanceOfClass(cls))
+    if defn is cls then true else parent match
+      case S(value) => value.isInstanceOfClass(cls)
+      case N => false
   def ancestor(cls: ClassLikeDef): Opt[NominalInstanceView] =
     if defn is cls then S(this)
     else parent.flatMap:
@@ -1480,7 +1485,9 @@ class IntroShape(val trm: IntroTerm, val primitive: Opt[NominalInstanceView]) ex
   override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     primitive.fold[MemberLookup](MemberLookup.Missing)(_.getMemberThrough(name, receiver))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
-    primitive.exists(_.isInstanceOfClass(cls))
+    primitive match
+      case S(value) => value.isInstanceOfClass(cls)
+      case N => false
   def toLoc: Opt[Loc] = trm.toLoc
   override def toString: Str = s"IntroShape(${trm})"
 

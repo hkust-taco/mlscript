@@ -28,8 +28,8 @@ pattern Action =
   | Pending(x, Result(y)) => Result(x - y)
 
 pattern Step = Context(Action)
-@naiveMatching pattern Ordinary = Step as Ordinary | _
-@refocus pattern Parse = Step as Parse | _
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Parse = Step >> Parse | _
 
 fun compare(n) = {
   let input = Token(n, End)

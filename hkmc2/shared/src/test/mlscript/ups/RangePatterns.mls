@@ -99,7 +99,7 @@ if [0.75, 1.5] is @compile BoundedPair as pair then pair
 
 // A fixed-point matcher must recheck the interval on each new value.
 pattern Advance = (Fraction as x) => x + 1
-pattern AdvanceAll = @compile (Advance as AdvanceAll | _)
+pattern AdvanceAll = @compile (Advance >> AdvanceAll | _)
 
 :expect [2.5, 2, 3.5]
 [AdvanceAll.apply(0.5), AdvanceAll.apply(1), AdvanceAll.apply(3.5)]
