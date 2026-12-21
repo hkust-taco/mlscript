@@ -95,6 +95,22 @@ pattern Counting = Count >> Counting | _
 [Counting.apply(Box(0)), CountingOrdinary.apply(Box(0))]
 //│ = ["won", "won"]
 
+// The next step starts at the root in both cases. When the descent comes
+// first, it changes the child again before the rule on Box(1) can run.
+pattern Down = 0 => 1 | 1 => 2 | Box(Down) | Box(1) => "won"
+@naiveMatching pattern DescendOrdinary = Down >> DescendOrdinary | _
+
+:w
+pattern Descend = Down >> Descend | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Descend = Down >> Descend | _
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╙── Redex alternatives must precede all recursive context alternatives.
+
+:expect [Box(2), Box(2)]
+[Descend.apply(Box(0)), DescendOrdinary.apply(Box(0))]
+//│ = [Box(2), Box(2)]
+
 :e
 @refocus pattern CountingChecked = Count >> CountingChecked | _
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.

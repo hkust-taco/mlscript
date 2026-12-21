@@ -2049,10 +2049,10 @@ looks for an addition inside the left operand, then inside the right one.
 When it changes an operand, its result is a new `Add` around the changed
 operand. `Simplify` repeats `Step` until no addition is left.
 
-**Each step searches the whole value again, from the top.** Alternatives
-are tried in the order they are written, so a rule that matches higher
-up comes before a change further down. The difference shows when a change
-inside a value makes a rule match around it.
+**Each step starts at the root of the previous result.** At each level,
+matching tries the alternatives in the order they are written. A rule
+at the root takes priority over a descent that follows it. The difference
+shows when a change inside a value makes a rule match around it.
 
 ```mlscript
 pattern Count = 0 => 1 | 1 => 2 | Box(1) => "won" | Box(Count)
@@ -2064,6 +2064,17 @@ Counting.apply(Box(0))    // "won"
 The first step turns `Box(0)` into `Box(1)`. The second step starts from
 the top, where `Box(1) => "won"` matches. It does not continue inside
 the box, which would give `Box(2)`.
+
+Swapping the last two alternatives changes the result. The second step
+still starts at `Box(1)`, but it tries the descent first. The child can
+change to `2`, so the rule for `Box(1)` never runs.
+
+```mlscript
+pattern Down = 0 => 1 | 1 => 2 | Box(Down) | Box(1) => "won"
+pattern Descend = Down >> Descend | _
+
+Descend.apply(Box(0))    // Box(2)
+```
 
 #### Continuing from the last change with `@refocus`
 
