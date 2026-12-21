@@ -13,8 +13,94 @@ import scala.collection.mutable
   */
 private[js] object StringPatternJS:
   def emit(machine: Machine): Opt[Str] =
+    val literals = machine match
+      case p: Parser => literalCases(p)
+      case _: Matcher => N
+    literals.orElse(emitMachine(machine))
+
+  private def emitMachine(machine: Machine): Opt[Str] =
     try S(new Emitter().body(machine))
     catch case TooLarge => N
+
+  // For a small finite language, try complete words in DFS order. Testing
+  // a whole path before committing preserves ordered choice even when an
+  // earlier branch matches the first few characters but fails later.
+  private def literalCases(p: Parser): Opt[Str] = scala.util.boundary:
+    import scala.util.boundary.break
+    val prefix = p.mode == Mode.Prefix
+    if p.states.size > 64 || p.slots > 8 || (prefix && p.limit.isEmpty) then break(N)
+    val out = new StringBuilder
+    var offset = 0
+    // An acyclic graph can describe exponentially many words. Limit the
+    // total traversal, including replaying shared operations at each leaf.
+    var remaining = 256
+    def spend(): Unit =
+      remaining -= 1
+      if remaining < 0 || out.length > 4096 then break(N)
+
+    type Path = Ls[(Int, Ls[Op])]
+    def emit(word: Str, path: Path): Unit =
+      val literal = JSBuilder.makeStringLiteral(word.substring(offset))
+      val test =
+        if !prefix then s"s===$literal"
+        else if offset == 0 then s"s.startsWith($literal)"
+        else s"s.startsWith($literal,$offset)"
+      // Every slice on this path is known. Only specialize transforms
+      // applied to constants at the end, retaining the ordinary lazy call.
+      val bindings = Array.fill(p.slots)("U")
+      var marks = List.empty[Int]
+      var values = List.empty[Str]
+      var action: Opt[Str] = N
+      path.reverseIterator.foreach: (pos, ops) =>
+        ops.foreach: op =>
+          spend()
+          op match
+            case Op.Rem if prefix && pos == word.length => ()
+            case _ if action.nonEmpty => break(N)
+            case Op.Mark => marks = pos :: marks
+            case Op.Slice if marks.nonEmpty =>
+              values = JSBuilder.makeStringLiteral(word.substring(marks.head, pos)) :: values
+              marks = marks.tail
+            case Op.Bind(slot) if values.nonEmpty => bindings(slot) = values.head
+            case Op.Drop if values.nonEmpty => values = values.tail
+            case Op.Call(id, slots) if slots.sizeIs <= 8 =>
+              val args = slots.iterator.map(bindings(_)).mkString(",")
+              action = S(s"R.suspendCall(a[$id],[$args])")
+            case _ => break(N)
+      val result = action.getOrElse(s"()=>${values.headOption.getOrElse("s")}")
+      out ++= s"if($test)return [$result"
+      if prefix then out ++= s",s.slice(${word.length})"
+      bindings.foreach(value => out ++= s",()=>$value")
+      out ++= "];\n"
+      spend()
+
+    def visit(state: Int, word: Str, path: Path, depth: Int, unique: Bool): Unit =
+      if depth > p.states.size then break(N) // cycle
+      if state == p.accept then emit(word, path)
+      else
+        val edges = p.states(state)
+        // Before the first fork every candidate has consumed the same
+        // word. Test it once, keeping absolute offsets for captures.
+        if unique && edges.size > 1 && word.nonEmpty && p.limit.exists(_ > word.length) then
+          offset = word.length
+          out ++= s"if(!s.startsWith(${JSBuilder.makeStringLiteral(word)}))return null;\n"
+        val linear = unique && edges.size == 1
+        var i = 0
+        while i < edges.size do
+          spend()
+          edges(i) match
+            case Edge.Chr((lo, hi) :: Nil, target) if lo == hi =>
+              visit(target, word + lo.toChar, path, depth + 1, linear)
+            case Edge.Chr(_, _) => break(N)
+            case Edge.Eps(target, ops) =>
+              val next = if ops.isEmpty then path else (word.length, ops) :: path
+              visit(target, word, next, depth + 1, linear)
+              // The padding loop exits before consuming any remainder.
+              if prefix && target == p.accept then return
+          i += 1
+    visit(p.start, "", Nil, 0, unique = prefix)
+    out ++= "return null;"
+    S(out.result())
 
   // Reaching the same epsilon closure from several character edges can
   // duplicate work and code. Bound both, independently of the construction

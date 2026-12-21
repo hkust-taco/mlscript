@@ -342,6 +342,25 @@ module StrPat with
     mut val result: Any = null
   }
 
+  fun checkedResult(value) =
+    // The parser has no effect continuation. Reject a suspended action
+    // before a later transform can observe its placeholder result.
+    if curEffect !== null do
+      set curEffect = null
+      throw Error("Effects cannot escape a compiled string pattern transform.")
+    value
+
+  // Literal paths know all arguments up front. Their single transform
+  // needs a cache but no dependency stack. Null is a valid cached value.
+  fun suspendCall(action: Function, args: Array[Any]) =
+    let ready = false
+    let result = null
+    () =>
+      if ready is false do
+        set result = checkedResult(action.apply(null, args))
+        set ready = true
+      result
+
   // Force dependencies left to right on an explicit stack. A tail-recursive
   // pattern can build a chain as deep as the input. A negative cursor means
   // the result is cached, including a null or function-valued result.
@@ -362,12 +381,7 @@ module StrPat with
       else
         let action = node.action
         let value = if action is null then args.[0] + args.[1] else action.apply(null, args)
-        // The parser has no effect continuation. Reject a suspended action
-        // before a later transform can observe its placeholder result.
-        if curEffect !== null do
-          set curEffect = null
-          throw Error("Effects cannot escape a compiled string pattern transform.")
-        set node.result = value
+        set node.result = checkedResult(value)
         set node.next = -1
         stack.pop()
     root.result

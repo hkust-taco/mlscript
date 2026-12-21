@@ -45,7 +45,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     var uses = 0
     var runner: Opt[StringRunner] = N
 
-    // Only machine integers and fixed JS syntax enter the function body.
+    // The emitter embeds machine integers and escaped string literals.
     // Evaluate actions and input once, outside its private variable scope.
     def direct(code: Document, actuals: Document)(using Raise, Scope): Document = program match
       case _: ups.StringCompiler.Matcher => doc"((s) => $code)($actuals)"
