@@ -35,3 +35,26 @@ pattern Fold = Lit(value) => value | Add(Fold as a, Fold as b) => a + b
 :expect 10
 if Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4))) is @compile Fold as r then r
 //│ = 10
+
+
+// A valid left subtree can have an undefined transformation. Rejecting
+// the right subtree must discard the suspended result all the way down.
+pattern Checked =
+  | Lit(x) => Zero.apply(x)
+  | Add(Checked as l, Checked as r) => l + r
+fun checked(t) = if t is @compile Checked as result then result else 'invalid
+
+:expect [0, "invalid", "invalid"]
+[checked(Add(Lit(0), Lit(0))), checked(Add(Add(Lit(1), Lit(0)), false)), checked(Add(false, Lit(1)))]
+//│ = [0, "invalid", "invalid"]
+
+
+// A parent that reads a child's output twice must see the same object.
+pattern Share =
+  | Lit(x) => [x]
+  | Add(Share as l, Share as r) => [l, r, l]
+
+:expect [true, false, true]
+if Add(Add(Lit(1), Lit(2)), Lit(3)) is @compile Share as [a, b, c] then
+  [a === c, a === b, a.(0) === a.(2)]
+//│ = [true, false, true]

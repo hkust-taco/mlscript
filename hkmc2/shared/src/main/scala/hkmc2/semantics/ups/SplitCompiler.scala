@@ -1535,6 +1535,29 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
       case _ => false
     eligible(pattern) && (step || hasInputs(pattern))
 
+  /** A fold with one recursive arm can call its own worker once per
+    * child and pass the suspended results straight to its transformation.
+    * Keep competing recursive arms in the multi-matcher. If a later test
+    * rejects a branch, retrying the same child can double work per level.
+    */
+  private def directFold(name: PatternSymbol, pattern: SP): Bool =
+    def child(p: SP): Bool = p match
+      case Alias(call @ Constructor(_, N), _) => call.resolvedTargets match
+        case (target: PatternSymbol) :: Nil => target is name
+        case _ => false
+      case _ => false
+    var recursive = false
+    def eligible(p: SP): Bool = p match
+      case Composition(true, l, r) => eligible(l) && eligible(r)
+      case Transform(ctor @ Constructor(_, S(fields)), _, _)
+          if fields.nonEmpty && fields.forall(child) && ctor.classOperand.resolvedSym.exists(_.asCls.nonEmpty) =>
+        if recursive then false
+        else
+          recursive = true
+          true
+      case _ => directBody(p, step = true)
+    eligible(pattern) && recursive
+
   /** Emit one function for a bounded match with no exported aliases.
     * Return the winning transformation directly when the continuation
     * consumes it immediately. Other callers can discard the result.
@@ -1776,7 +1799,8 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         case name: PatternSymbol if newResolution && !name.defn.exists(_.naiveMatching) =>
           if directDefinition(name, pattern) then direct
           else if !summon[codegen.Erasure].requiresDirectMatch(name) then
-            compilePatternImpl(input, pattern, needed, S(name))
+            if parameters.isEmpty && extractions.isEmpty && directFold(name, pattern) then direct
+            else compilePatternImpl(input, pattern, needed, S(name))
           else if parameters.isEmpty && extractions.isEmpty then pattern match
             case _: (Chain | Composition) =>
               compilePattern(input, pattern, needed, explicit = false)
