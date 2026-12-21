@@ -4,7 +4,7 @@ package ups
 
 import hkmc2.utils.*, shorthands.*
 import Elaborator.{Ctx, State, ctx}
-import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef, warn}
+import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef}
 import semantics.Pattern as SP, Pattern.*
 import syntax.Tree, Tree.Ident
 import collection.mutable.{Map as MutMap, Queue as MutQueue}
@@ -258,23 +258,9 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
       val used = SplitCompiler.transformParameters(parameters, transform)
       val exported = readBindings(pattern, used.iterator.map(_._1))
       Extract(inScope(pattern, exported), used, close(transform))
-    case SP.Annotated(pattern, annotations) =>
-      // Currently, we only support `@compile` annotation, so here we only
-      // check whether this annotation exists, and report an error for all
-      // other annotations.
-      val shouldCompile = annotations.foldLeft(true): (acc, termOrLoc) =>
-        val res = termOrLoc match
-          case R(term) => term.resolvedSym match
-            case S(symbol) if symbol.asBlkMember.exists(_ is ctx.builtins.annotations.compile) => N
-            case S(_) | N => S(term.toLoc)
-          case L(loc) => S(loc)
-        res match
-          case S(loc) =>
-            warn(msg"This annotation is not supported here." -> loc,
-              msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
-            acc
-          case N => true
-      loop(pattern)
+    case annotated: SP.Annotated =>
+      SplitCompiler.checkPatternAnnotations(annotated)
+      loop(annotated.pattern)
     case SP.Guarded(inner, guard) =>
       // Every site of a joined binding has the same destination. A guard
       // can also read bindings that do not escape its alternative.
