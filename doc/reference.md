@@ -2192,18 +2192,21 @@ the root.
   alternatives. The *rules* come first and do not use the step. The
   *recursive alternatives* come after them and apply the step to one
   field, as `Add(Step, _)` does.
-* A recursive alternative is a class pattern in which exactly one
-  argument is the step itself, written directly: `Add(Step, _)` qualifies
-  and `Add([Step], _)` does not. The other arguments only test their
-  fields. They contain no `=>` and no use of the step.
+* A recursive alternative reaches exactly one occurrence of the step
+  through class arguments or fixed-length tuples. In `Add([Step], _)`,
+  the left operand must be a singleton tuple. The step applies to its
+  element. The loop rebuilds the tuple and the addition without trying
+  the step on the tuple itself. Other fields can test values but must
+  preserve them. Two descents into the same outer field must follow the
+  same path with the same tests inside that field.
 * No rule matches a value in which a recursive alternative can still
   find a step. In `Counting`, `Box(1) => "won"` matches `Box(1)` while
   `Box(Count)` can still change the `1`. In `Simplify`, the rule needs
   both operands to be `Lit`, and no step applies to a `Lit`.
 * When two recursive alternatives on the same class go into different
   fields, the earlier one does not depend on the field that the later one
-  changes. Its pattern for that field is `_`, or rejects every value that
-  the step matches. `Add(Step, _) | Add(_, Step)` is fine, since its
+  changes. Its pattern for that field is `_`, or, for a direct descent,
+  rejects every value that the step matches. `Add(Step, _) | Add(_, Step)` is fine, since its
   first alternative accepts any right operand. With the rules `0 => 1`
   and `1 => 2`, `Pair(Step, 1) | Pair(_, Step)` is not: once the right
   field becomes `1`, a search from the root goes back to the left field,
