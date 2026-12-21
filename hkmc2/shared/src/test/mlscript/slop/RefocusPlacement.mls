@@ -115,10 +115,12 @@ fun earlyFlat(x) = if x is @compile LaterFlat(y) then y
 pattern LaterFlat = Step >> LaterFlat | Unbox >> LaterFlat | _
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	fun earlyFlat(x) = if x is @compile LaterFlat(y) then y
-//│ ╙──      	                                    ^^^^^^^^^^^^
+//│ ║        	                                    ^^^^^^^^^^^^
+//│ ╙── Annotate `LaterFlat` with `@unfocused` to accept restarting at the root.
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+2: 	pattern LaterFlat = Step >> LaterFlat | Unbox >> LaterFlat | _
-//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `LaterFlat` with `@unfocused` to accept restarting at the root.
 
 :expect 2
 earlyFlat(Box(0))

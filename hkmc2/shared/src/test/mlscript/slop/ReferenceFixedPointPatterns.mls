@@ -1,9 +1,9 @@
 :.
 
-// The examples and claims of the reference on patterns that repeat a step
-// (doc/reference.md, "Compiled patterns, `@naiveMatching` and `@refocus`").
+// The examples and claims of the reference on fixed-point patterns
+// (doc/reference.md, "Ordinary and Compiled Matching").
 
-open annotations.{ naiveMatching, refocus }
+open annotations.{ naiveMatching, refocus, unfocused }
 
 data class Box(value)
 pattern Unbox = Box(x) => x
@@ -83,17 +83,19 @@ SimplifyInside.apply(sum)
 // A rule that matches around a place that can still change.
 pattern Count = 0 => 1 | 1 => 2 | Box(1) => "won" | Box(Count)
 @naiveMatching pattern CountingOrdinary = Count >> CountingOrdinary | _
+@unfocused pattern CountingAccepted = Count >> CountingAccepted | _
 
 :w
 pattern Counting = Count >> Counting | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Counting = Count >> Counting | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Counting` with `@unfocused` to accept restarting at the root.
 
-:expect ["won", "won"]
-[Counting.apply(Box(0)), CountingOrdinary.apply(Box(0))]
-//│ = ["won", "won"]
+:expect ["won", "won", "won"]
+[Counting.apply(Box(0)), CountingOrdinary.apply(Box(0)), CountingAccepted.apply(Box(0))]
+//│ = ["won", "won", "won"]
 
 // The next step starts at the root in both cases. When the descent comes
 // first, it changes the child again before the rule on Box(1) can run.
@@ -105,7 +107,8 @@ pattern Descend = Down >> Descend | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Descend = Down >> Descend | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
-//│ ╙── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── Annotate `Descend` with `@unfocused` to accept restarting at the root.
 
 :expect [Box(2), Box(2)]
 [Descend.apply(Box(0)), DescendOrdinary.apply(Box(0))]

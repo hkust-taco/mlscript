@@ -604,6 +604,7 @@ declare module annotations {
   object compile
   object naiveMatching
   object refocus
+  object unfocused
   object buffered
   object bufferable
   object generator

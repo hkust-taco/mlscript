@@ -31,7 +31,8 @@ pattern Searches = Search >> Searches | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Searches = Search >> Searches | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Searches` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won"]
 let derived = Derived(0)
@@ -60,7 +61,8 @@ pattern Walks = Walk >> Walks | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Walks = Walk >> Walks | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^
-//│ ╙── A value may match the recursive alternatives through both `Wrapped` and `Base`.
+//│ ╟── A value may match the recursive alternatives through both `Wrapped` and `Base`.
+//│ ╙── Annotate `Walks` with `@unfocused` to accept restarting at the root.
 
 :expect [Base(1), Base(1)]
 let wrapped = Wrapped(5)

@@ -21,13 +21,15 @@ One.lift(Box(0))
 pattern Direct = Step >> Direct | Unbox >> Direct | _
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	pattern Direct = Step >> Direct | Unbox >> Direct | _
-//│ ╙──      	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Direct` with `@unfocused` to accept restarting at the root.
 
 :w
 pattern Indirect = Forward(Step) >> Indirect | Unbox >> Indirect | _
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	pattern Indirect = Forward(Step) >> Indirect | Unbox >> Indirect | _
-//│ ╙──      	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Indirect` with `@unfocused` to accept restarting at the root.
 
 :expect [2, 2]
 [Direct.lift(Box(0)), Indirect.lift(Box(0))]
@@ -42,14 +44,16 @@ pattern Fallback = Step >> Fallback | Finish
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Fallback = Step >> Fallback | Finish
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A step or trailing alternative requires ordinary matching.
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Fallback` with `@unfocused` to accept restarting at the root.
 
 :w
 pattern Via = Forward(Step) >> Via | Finish
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Via = Forward(Step) >> Via | Finish
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A step or trailing alternative requires ordinary matching.
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Via` with `@unfocused` to accept restarting at the root.
 
 :expect [Box(2), Box(2)]
 [Fallback.lift(Box(0)), Via.lift(Box(0))]
@@ -63,7 +67,8 @@ pattern Nested = Choose(Unbox, Step) >> Nested | Unbox >> Nested | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Nested = Choose(Unbox, Step) >> Nested | Unbox >> Nested | _
 //│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A step or trailing alternative requires ordinary matching.
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Nested` with `@unfocused` to accept restarting at the root.
 
 // An unused recursive argument must not make a flat step look recursive.
 pattern Flat = Choose(Step, Unbox) >> Flat | _

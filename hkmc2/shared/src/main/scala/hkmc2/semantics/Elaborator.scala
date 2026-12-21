@@ -467,6 +467,7 @@ object Elaborator:
         val compile = assumeObject("compile")
         lazy val naiveMatching = assumeObject("naiveMatching")
         lazy val refocus = assumeObject("refocus")
+        lazy val unfocused = assumeObject("unfocused")
         val buffered = assumeObject("buffered")
         val bufferable = assumeObject("bufferable")
         val pure = assumeObject("pure")

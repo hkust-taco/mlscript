@@ -15,13 +15,16 @@ fun second(x) = if x is @compile Steps(y) then y
 pattern Steps = Step >> Steps | Unbox >> Steps | _
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	fun first(x) = if x is @compile Steps(y) then y
-//│ ╙──      	                                ^^^^^^^^
+//│ ║        	                                ^^^^^^^^
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+2: 	fun second(x) = if x is @compile Steps(y) then y
-//│ ╙──      	                                 ^^^^^^^^
+//│ ║        	                                 ^^^^^^^^
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+3: 	pattern Steps = Step >> Steps | Unbox >> Steps | _
-//│ ╙──      	                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 
 :expect [2, 2]
 [first(Box(0)), second(Box(0))]
@@ -33,13 +36,15 @@ pattern Steps = Step >> Steps | Unbox >> Steps | _
 pattern DefinedFirst = Step >> DefinedFirst | Unbox >> DefinedFirst | _
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	pattern DefinedFirst = Step >> DefinedFirst | Unbox >> DefinedFirst | _
-//│ ╙──      	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `DefinedFirst` with `@unfocused` to accept restarting at the root.
 
 :w
 fun after(x) = if x is @compile DefinedFirst(y) then y
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	fun after(x) = if x is @compile DefinedFirst(y) then y
-//│ ╙──      	                                ^^^^^^^^^^^^^^^
+//│ ║        	                                ^^^^^^^^^^^^^^^
+//│ ╙── Annotate `DefinedFirst` with `@unfocused` to accept restarting at the root.
 
 // A flat loop without a recursive search needs no warning on any use.
 pattern Peel = Unbox >> Peel | _

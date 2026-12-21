@@ -1207,10 +1207,16 @@ case class PatternDef(
     annot.symbol.contains(ctx.builtins.annotations.naiveMatching)
   private def requiresRefocusing(annot: Annot)(using Ctx): Bool =
     annot.symbol.contains(ctx.builtins.annotations.refocus)
+  private def waivesRefocusing(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.unfocused)
   def naiveMatching(using Ctx): Bool = annotations.exists(naive)
   def refocusAnnotation(using Ctx): Opt[Annot] = annotations.find(requiresRefocusing)
+  /** The `@unfocused` annotation of the definition, if any. It states that a fixed-point pattern
+    * can search from the root of the value for each step, which is what a matcher does when it
+    * cannot refocus. The compiler then does not warn about a matcher that cannot refocus. */
+  def unfocusedAnnotation(using Ctx): Opt[Annot] = annotations.find(waivesRefocusing)
   override def extraAnnotations(using Ctx): Ls[Annot] =
-    super.extraAnnotations.filterNot(a => naive(a) || requiresRefocusing(a))
+    super.extraAnnotations.filterNot(a => naive(a) || requiresRefocusing(a) || waivesRefocusing(a))
   /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
     * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
     * match can pass the object as a pattern argument. The methods of a definition with pattern parameters

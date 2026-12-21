@@ -173,7 +173,8 @@ object SplitCompiler:
       case L(_) => false
   
   /** Validate annotations on a pattern expression before translating it.
-    * A definition-level guarantee cannot be checked by specializing one use.
+    * `@refocus` and `@unfocused` describe the matcher of a whole definition,
+    * which specializing one use cannot check or change.
     */
   private[ups] def checkPatternAnnotations(annotated: SP.Annotated)(using codegen.Erasure, Ctx, Raise): Unit =
     def unsupported(loc: Opt[Loc]): Unit =
@@ -184,6 +185,8 @@ object SplitCompiler:
         case S(symbol) if symbol is ctx.builtins.annotations.compile => ()
         case S(symbol) if symbol is ctx.builtins.annotations.refocus =>
           error(msg"Place `@refocus` on the pattern definition." -> term.toLoc)
+        case S(symbol) if symbol is ctx.builtins.annotations.unfocused =>
+          error(msg"Place `@unfocused` on the pattern definition." -> term.toLoc)
         case _ => unsupported(term.toLoc)
       case L(loc) => unsupported(loc)
 
@@ -1566,9 +1569,6 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case _ => ()
     outcome match
       case S(FixedPointCompiler.Outcome.Compiled(plan, outputPattern)) =>
-        // Report the cost at each request, even when another site built the plan.
-        if plan.search == Search.Restart then
-          warn(msg"This loop cannot refocus. Each iteration searches from the root." -> pattern.toLoc)
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
         // site, the shorthand sub-pattern is matched naively and warns on
@@ -1753,9 +1753,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       owner match
         case name: PatternSymbol =>
           val naive = name.defn.exists(_.naiveMatching)
+          val waiver = name.defn.flatMap(_.unfocusedAnnotation)
           name.defn.flatMap(_.refocusAnnotation) match
             case S(annotation) if naive =>
               error(msg"`@refocus` and `@naiveMatching` cannot be used together." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if waiver.isDefined =>
+              error(msg"`@refocus` and `@unfocused` cannot be used together." -> annotation.toLoc)
               RejectSplit
             case S(annotation) if parameters.nonEmpty || extractions.nonEmpty =>
               error(msg"`@refocus` requires a definition without pattern or extraction parameters." -> annotation.toLoc)
@@ -1776,6 +1780,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                   annotated.pattern
                 case _ => pattern
               compilePattern(input, body, needed, Request.Refocus(annotation))
+            case N if naive && waiver.isDefined =>
+              // `@unfocused` describes the loop of a compiled matcher, and `@naiveMatching`
+              // asks for a matcher without one.
+              error(msg"`@unfocused` and `@naiveMatching` cannot be used together." -> waiver.flatMap(_.toLoc))
+              RejectSplit
             case N if !newResolution || naive || directDefinition(name, pattern) => direct
             case N if !summon[codegen.Erasure].requiresDirectMatch(name) =>
               compilePatternImpl(input, pattern, needed, S(name))

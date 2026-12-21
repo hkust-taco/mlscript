@@ -16,14 +16,16 @@ pattern Steps = Step >> Steps | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+5: 	pattern Steps = Step >> Steps | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 
 :w
 fun explicit(x) = if x is @compile Steps(result) then result
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun explicit(x) = if x is @compile Steps(result) then result
 //│ ║        	                                   ^^^^^^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won", "won"]
 let start = Box(0)
@@ -48,14 +50,16 @@ pattern Moves = Move >> Moves | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+2: 	pattern Moves = Move >> Moves | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^
-//│ ╙── Rewriting one child may give another child priority.
+//│ ╟── Rewriting one child may give another child priority.
+//│ ╙── Annotate `Moves` with `@unfocused` to accept restarting at the root.
 
 :w
 pattern Requested = @compile (Move >> Requested | _)
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Requested = @compile (Move >> Requested | _)
 //│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── Rewriting one child may give another child priority.
+//│ ╟── Rewriting one child may give another child priority.
+//│ ╙── Annotate `Requested` with `@unfocused` to accept restarting at the root.
 
 :expect [Pair(2, 2), Pair(2, 2), Pair(2, 2)]
 let pair = Pair(0, 0)

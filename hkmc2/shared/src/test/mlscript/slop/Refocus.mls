@@ -88,14 +88,16 @@ pattern Fallback = SlowStep >> Fallback | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Fallback = SlowStep >> Fallback | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A step or trailing alternative requires ordinary matching.
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Fallback` with `@unfocused` to accept restarting at the root.
 
 :w
 fun fallback(x) = x is @compile Fallback
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun fallback(x) = x is @compile Fallback
 //│ ║        	                                ^^^^^^^^
-//│ ╙── A step or trailing alternative requires ordinary matching.
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Fallback` with `@unfocused` to accept restarting at the root.
 
 :e
 @refocus pattern Required = SlowStep >> Required | _
@@ -116,7 +118,8 @@ fun fallback(x) = x is @compile Fallback
 pattern Several = Step >> Several | Unbox >> Several | _
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+1: 	pattern Several = Step >> Several | Unbox >> Several | _
-//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Several` with `@unfocused` to accept restarting at the root.
 
 :e
 @refocus pattern CheckedSeveral = Step >> CheckedSeveral | Unbox >> CheckedSeveral | _
@@ -139,7 +142,8 @@ pattern Second = Unbox >> First | _
 //│ ╙──      	                         ^^^^^^^^^^^^^^^^^^
 //│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
 //│ ║  l.+2: 	pattern Second = Unbox >> First | _
-//│ ╙──      	                 ^^^^^^^^^^^^^^^^^^
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Second` with `@unfocused` to accept restarting at the root.
 
 // Finishing can require retrying an intermediate term.
 :e
@@ -162,4 +166,5 @@ pattern Late = Step >> Late | Change >> Unbox | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Late = Step >> Late | Change >> Unbox | _
 //│ ║        	               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── Its recursive alternatives must come before its other alternatives.
+//│ ╟── Its recursive alternatives must come before its other alternatives.
+//│ ╙── Annotate `Late` with `@unfocused` to accept restarting at the root.

@@ -174,7 +174,8 @@ if ["x", "+", "(", "x", "+", "x", ")"] is Helper.Parse([n]) then n
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
-//│ ╙── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
 // A parser written entirely with functions has no pattern call graph.

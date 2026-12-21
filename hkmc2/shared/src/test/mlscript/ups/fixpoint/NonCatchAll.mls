@@ -255,7 +255,8 @@ pattern AddSteps = @compile ((AddStep >> AddSteps) | Add(Lit, Lit))
 //│ ║        	                              ^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
 //│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep >> AddSteps) | Add(Lit, Lit))
-//│ ╙──      	                                                     ^^^^^^^^^^^^^
+//│ ║        	                                                     ^^^^^^^^^^^^^
+//│ ╙── Annotate `AddSteps` with `@unfocused` to accept restarting at the root.
 
 
 let t1 = Add(Add(Lit(2), Lit(3)), Lit(1))

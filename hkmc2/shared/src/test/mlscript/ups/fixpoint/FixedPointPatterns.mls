@@ -354,7 +354,8 @@ pattern EvalAnnotated = Ctx(Redex) >> EvalAnnotated | (@compile _)
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern EvalAnnotated = Ctx(Redex) >> EvalAnnotated | (@compile _)
 //│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── A step or trailing alternative requires ordinary matching.
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `EvalAnnotated` with `@unfocused` to accept restarting at the root.
 
 :expect 15
 // There are still visible unnecessary object constructions.
