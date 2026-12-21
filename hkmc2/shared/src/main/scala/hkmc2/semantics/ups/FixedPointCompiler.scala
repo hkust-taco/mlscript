@@ -237,7 +237,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     S(Outcome.Compiled(plan, output))
 
   private def needsDirect(steps: Ls[Ls[SP]], rest: Ls[SP]): Bool =
-    def check(p: SP) = PatternAnalysis.needsDirect(p, summon[codegen.Erasure].requiresDirectMatch, Nil)
+    def check(p: SP) = PatternAnalysis.needsDirect(p, summon[codegen.Erasure].requiresDirectMatch, Nil, _ => false)
     steps.exists(_.exists(check)) || rest.exists(check)
 
   /** Find the method that will run an already validated machine, if any.
@@ -512,7 +512,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     case Extract(pattern, _, _) => mentions(pattern, target)
     case guarded: Guarded => mentions(guarded.pattern, target)
     case Test(pattern) => mentions(pattern, target)
-    case Literal(_) | _: Range | Parameter(_) => false
+    case Literal(_) | _: Range | RuntimeCall(_) => false
 
   /** The post pattern processes the final normal form; the definition's
     * trailing wildcard, when present, makes it total. */
@@ -543,8 +543,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
 
   /** Instantiate the halves of each definition, sharing one `Instantiator`
     * across all groups so shared higher-order definitions get one instance. */
-  private def instantiateHalves(groups: Ls[(Ls[Ls[SP]], Ls[SP], Bool)], bindings: Ls[(Param, SP)]): (Ls[Halves], Context) =
-    val (instantiated, context) = new Instantiator(splitCompiler).fixedPoint(
+  private def instantiateHalves(groups: Ls[(Ls[Ls[SP]], Ls[SP], Bool)], bindings: Ls[(Param, SP)],
+      ordinary: Set[Identity[SP]]): (Ls[Halves], Context) =
+    val (instantiated, context) = new Instantiator(splitCompiler, ordinary).fixedPoint(
       groups.map((steps, middles, _) => steps.flatten ::: middles), bindings)
     val halves = instantiated.zip(groups).map: (patterns, group) =>
       val (steps, middles, catchAll) = group
@@ -739,10 +740,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       case L(reason) =>
         reject(recursiveStep(steps), origin, reason -> N :: Nil)
         return N
-    if needsDirect(steps, middles) || bindings.exists((_, p) => needsDirect(Nil, p :: Nil)) then
+    val ordinary =
+      if !needsDirect(steps, middles) && !bindings.exists((_, p) => needsDirect(Nil, p :: Nil)) then S(Set.empty[Identity[SP]])
+      else PatternAnalysis.ordinaryCalls(steps.iterator.flatten ++ middles.iterator, bindings.iterator.map(_._2))
+    if ordinary.isEmpty then
       reject(recursiveStep(steps), origin, msg"A step or trailing alternative requires ordinary matching." -> N :: Nil)
       return N
-    val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil, bindings)
+    val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil, bindings, ordinary.get)
     val definition = halves.head
     val entry = definition.entry
     val post = definition.post
@@ -931,7 +935,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       reject(contextual, origin, msg"A pattern in this cycle requires ordinary matching." -> N :: Nil)
       return N
     val (halves, context) =
-      instantiateHalves(links.map((_, steps, middles, catchAll) => (steps, middles, catchAll)), Nil)
+      instantiateHalves(links.map((_, steps, middles, catchAll) => (steps, middles, catchAll)), Nil, Set.empty)
     val compiled = halves.map(link => (link.entry, link.post))
     given Context = context
     // The naive translation of a cycle tries link `i`'s alternatives against

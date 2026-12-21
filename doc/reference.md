@@ -2175,10 +2175,13 @@ matching. The compiler warns about this when the step searches, unless
   qualifies, since no step applies to a `Lit`.
 * If the final alternatives can fail and there are several steps, no
   two steps match the same value.
-* The step and the final alternatives contain nothing that needs
-  ordinary matching: no nested `>>`, no annotation, no pattern marked
-  `@naiveMatching`, and no pattern defined in a class or in another
-  file.
+* The step and each final alternative must themselves compile. A named
+  pattern they use can call a separate matcher without arguments. This
+  lets a rule such as `Wrap(Word as w) => w` use a pattern `Word` defined
+  by a string concatenation or a chain, marked `@naiveMatching`, or
+  defined in a class or another file. The compiler assumes that the call
+  could match any value. Here the enclosing `Wrap` can still rule out
+  overlap with a descent through `Box`.
 * Where a pattern with pattern parameters uses itself, it passes its
   parameters on unchanged, or passes arguments that do not mention them.
   `pattern Growing(pattern P) = P | Box(Growing([P]))` does not qualify,

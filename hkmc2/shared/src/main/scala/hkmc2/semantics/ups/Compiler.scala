@@ -818,7 +818,15 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         tempLet("accepted", call): result =>
           val output = if isMatchOnly then scrutinee.safeRef else preservedInput(scrutinee)
           Branch(result.safeRef, makeConsequent(output, rcd())) ~: alternative
-    case Parameter(symbol) => (makeConsequent, alternative) =>
+    case RuntimeCall(ctor: semantics.Pattern.Constructor) => (makeConsequent, alternative) =>
+      val input = SplitCompiler.SymbolScrut(scrutinee)
+      splitCompiler.makeMatchSplit(input, ctor, !isMatchOnly)(
+        (output, _) =>
+          if isMatchOnly then makeConsequent(scrutinee, rcd())
+          else tempLet("matched", splitCompiler.suspend(output, needsCache(aliases))): result =>
+            makeConsequent(result, makeBindings(aliases.map(a => RcdField(str(a.name), result.safeRef)))),
+        alternative)
+    case RuntimeCall(symbol: VarSymbol) => (makeConsequent, alternative) =>
       val call = splitCompiler.parameterMatch(symbol.safeRef, SplitCompiler.SymbolScrut(scrutinee), prefix = false)
       tempLet("argumentMatch", call): result =>
         val raw = TempSymbol(N, initErasedType = N, "argumentOutput")

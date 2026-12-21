@@ -26,10 +26,38 @@ private[hkmc2] object PatternAnalysis:
     * opt-out also applies when compiling callers. Cache across definitions
     * so mutual recursion and shared dependencies need one graph walk.
     */
-  def requiresDirectMatch(using codegen.Erasure, Ctx, State): PatternSymbol => Bool =
+  def requiresDirectMatch(call: SP.Constructor => Bool)(using codegen.Erasure, Ctx, State): PatternSymbol => Bool =
     reachable[PatternSymbol]: (symbol, visit) =>
       symbol.defn.forall: d =>
-        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams)
+        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams, call)
+
+  /** A named submatcher returns a single result, even when it uses a
+    * chain or a prefix internally. Keep its receiver and call it normally.
+    * The traversal itself must remain visible for the priority checks.
+    */
+  private[ups] def ordinaryCalls(roots: Iterator[SP], arguments: Iterator[SP])
+      (using codegen.Erasure, Ctx, State): Opt[Set[Identity[SP]]] =
+    val calls = Set.newBuilder[Identity[SP]]
+    def separate(p: SP): Bool = p match
+      case _: (SP.Chain | SP.Concatenation | SP.Annotated | SP.Negation) => true
+      case SP.Transform(inner, _, _) => separate(inner)
+      case SP.Guarded(inner, _) => separate(inner)
+      case _ => false
+    def call(ctor: SP.Constructor): Bool =
+      // No pattern arguments to close over and no extraction arguments
+      // whose bindings would have to escape the ordinary matcher.
+      ctor.arguments.isEmpty && !ctor.isErroneous && ctor.target.resolvedSym.flatMap(_.asPat).exists: name =>
+        name.defn.exists: d =>
+          val use = d.patternParams.isEmpty &&
+            (!localPattern(name) || d.naiveMatching || separate(d.pattern))
+          if use then calls += Identity[SP](ctor)
+          use
+    val visit = requiresDirectMatch(call)
+    // A whole step or final alternative must itself qualify. Its arguments
+    // and the bodies of named patterns can contain independent calls.
+    def check(p: SP) = needsDirect(p, visit, Nil, ctor => (ctor isnt p) && call(ctor))
+    if roots.exists(check) || arguments.exists(p => needsDirect(p, visit, Nil, call)) then N
+    else S(calls.result())
 
   // Specializations are keyed by a declaration and its pattern arguments.
   // Two receivers can give the same declaration different captured values.
@@ -40,8 +68,10 @@ private[hkmc2] object PatternAnalysis:
   /** The multi-matcher specializes each named reference it encounters.
     * Keep calls that need prefix, extraction or chaining semantics in
     * the ordinary splitter, which already handles these constructs.
+    * Stop at any call that the caller will emit as a separate match.
     */
-  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, parameters: Ls[Param])(using codegen.Erasure, State): Bool =
+  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, parameters: Ls[Param],
+      call: SP.Constructor => Bool)(using codegen.Erasure, State): Bool =
     import SP.*
     def argument(p: SP): Bool = p match
       // Forwarded parameters and fixed arguments such as Step(1 => 2)
@@ -52,8 +82,9 @@ private[hkmc2] object PatternAnalysis:
       case _ if parameters.isEmpty => loop(p)
       case _ =>
         val references = SplitCompiler.referencedSymbols(p.subTerms)
-        parameters.exists(param => references.contains(param.sym)) || needsDirect(p, visit, Nil)
+        parameters.exists(param => references.contains(param.sym)) || needsDirect(p, visit, Nil, call)
     def loop(p: SP): Bool = p match
+      case ctor: Constructor if call(ctor) => false
       case ctor @ Constructor(_, args) =>
         ctor.isErroneous || (ctor.classOperand.resolvedSym match
           case S(sym: VarSymbol) => args.isDefined

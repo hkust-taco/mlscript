@@ -60,7 +60,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Rename(pattern, name) => Vector.single(pattern)
     case Extract(pattern, _, term) => Vector.double(pattern, term)
     case Guarded(pattern, _, _, guard) => Vector.double(pattern, guard)
-    case Parameter(symbol) => Vector.single(symbol)
+    case RuntimeCall(symbol) => Vector.single(symbol)
     case Test(pattern) => Vector.single(pattern)
     case Synonym(pattern) => pattern.symbol +: pattern.arguments.toVector
   
@@ -72,7 +72,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Record(entries = entries) => entries.values.flatMap(_.symbols).toList
     case Tuple(leading, spread, _) => leading.flatMap(_.symbols) ::: spread.fold(Nil):
       case (_, middle, trailing) => middle.symbols ::: trailing.flatMap(_.symbols)
-    case Parameter(_) | Synonym(_) => Nil
+    case RuntimeCall(_) | Synonym(_) => Nil
     case And(patterns) => patterns.flatMap(_.symbols)
     case Or(patterns) =>
       // Instantiation projects each alternative to the same join symbols
@@ -106,7 +106,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       case Rename(pattern, _) => loop(pattern)
       case Extract(_, _, _) => false
       case guarded: Guarded => loop(guarded.pattern)
-      case _: Parameter => false
+      case _: RuntimeCall => false
       case _: Test => true
       case Synonym(instantiation) =>
         !seen.add(instantiation) || loop(instantiation.body)
@@ -136,7 +136,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         // A pattern that is total only through a cycle matches nothing.
         !visiting.contains(instantiation) &&
           loop(instantiation.body, visiting + instantiation)
-      case Literal(_) | _: Range | _: Structured[?] | Not(_) | Parameter(_) => false
+      case Literal(_) | _: Range | _: Structured[?] | Not(_) | RuntimeCall(_) => false
     loop(this, Set.empty)
 
   /** An over-approximation of the heads of the values this pattern can match:
@@ -188,7 +188,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         // are closed downwards, and that does not commute with intersection.
         // The smallest cover is the most precise of the sound choices.
         patterns.iterator.flatMap(loop(_, visiting)).minByOption(_.size)
-      case Not(_) | Parameter(_) => N
+      case Not(_) | RuntimeCall(_) => N
       case Rename(pattern, _) => loop(pattern, visiting)
       // The condition can narrow this cover but cannot add any heads.
       case guarded: Guarded => loop(guarded.pattern, visiting)
@@ -259,7 +259,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     */
   private[ups] def needsControl(named: Instantiation => Bool): Bool =
     components.exists:
-      case _: (Guarded | Test | Parameter) => true
+      case _: (Guarded | Test | RuntimeCall) => true
       case Synonym(instantiation) => named(instantiation)
       case ClassLike(arguments = args) => args.exists(_.valuesIterator.exists(_.needsControl(named)))
       case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(_.needsControl(named))
@@ -320,7 +320,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Extract(pattern, correspondence, term) => pattern.simplify match
       case `Never` => Never // Lift up `Never`. Let the caller reduce it.
       case simplified => Extract(simplified, correspondence, term)
-    case _: (Guarded | Test | Parameter) => this
+    case _: (Guarded | Test | RuntimeCall) => this
     case Synonym(sym) => this
   
   /** Expand the pattern by replacing any top-level synonym with its body.
@@ -343,7 +343,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case pattern: ClassLike => pattern
     case pattern: Record => pattern
     case pattern: Tuple => pattern
-    case pattern: (Literal | Range | Parameter) => pattern
+    case pattern: (Literal | Range | RuntimeCall) => pattern
     case _: MatchedClassLike => lastWords("MatchedClassLike encountered during expansion")
   
   /** Unwrap `Rename` patterns until we reach a non-`Rename` pattern. Collect
@@ -391,7 +391,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Rename(pattern, name) => s"${pattern.showDbg} as $name"
     case Extract(pattern, _, term) => s"${pattern.showDbg} => ${term.showDbg}"
     case Guarded(pattern, _, _, guard) => s"${pattern.showDbg} where ${guard.showDbg}"
-    case Parameter(symbol) => symbol.nme
+    case RuntimeCall(symbol: VarSymbol) => symbol.nme
+    case RuntimeCall(pattern: SP.Constructor) => pattern.showDbg
     case Test(pattern) => s"test(${pattern.showDbg})"
     case Synonym(sym) => sym.showDbg
 
@@ -532,10 +533,10 @@ object Pattern:
     */
   final case class Test(pattern: Pat) extends NonCompositional[Kind.Specialized]
 
-  /** A pattern argument supplied at runtime to the enclosing unapply.
-    * Its match can execute user code, so only test it on the selected path.
+  /** An opaque call to a pattern parameter or a named matcher. The call
+    * can execute user code, so only test it on the selected path.
     */
-  final case class Parameter(symbol: VarSymbol) extends NonCompositional[Kind.Specialized]
+  final case class RuntimeCall(target: VarSymbol | SP.Constructor) extends NonCompositional[Kind.Specialized]
 
   /** Represents a pattern synonym.
     * @param sym the pattern symbol corresponding
@@ -626,5 +627,5 @@ extension (pattern: ExPat)
     case ClassLike(cls, arguments, rebuild) if matchedClasses.contains(cls) =>
       arguments.fold(Wildcard)(MatchedClassLike(cls, _, rebuild))
     case _: ClassLike => Never
-    case pattern: (Record | Tuple | Guarded | Test | Parameter) => pattern
+    case pattern: (Record | Tuple | Guarded | Test | RuntimeCall) => pattern
     case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize")

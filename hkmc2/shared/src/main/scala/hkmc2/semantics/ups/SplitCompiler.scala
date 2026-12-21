@@ -247,7 +247,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private def deferredBindings(slots: Ls[(VarSymbol, LazyScrut)]): BindingMap =
     SeqMap.from(slots.iterator.map((v, slot) => v -> Deferred(slot)))
 
-  private def suspend(output: Output, reusable: Bool): Term = output match
+  private[ups] def suspend(output: Output, reusable: Bool): Term = output match
     case value: Deferred => value.ref(openFallbacks, reusable)
     case input: Scrut => thunk(input())
 
@@ -1637,7 +1637,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case ((symbol, value), tail) => value.toLet(entry(bindingsSymbol.safeRef, symbol.nme), tail)
     val used = bindings.iterator.collect { case (symbol, value) if !value.isPending => symbol }.toSet
     // Instantiate the pattern and all patterns used in it.
-    val instantiator = new Instantiator(this)
+    val instantiator = new Instantiator(this, Set.empty)
     val (synonym, context) = owner match
       case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
       case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))

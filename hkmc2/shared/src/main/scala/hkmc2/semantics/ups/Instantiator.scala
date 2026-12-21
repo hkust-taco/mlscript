@@ -19,7 +19,7 @@ object Instantiator:
     lazy val value: Term = matcher
   type Subst = Map[VarSymbol, Argument]
 
-class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
+class Instantiator(splitCompiler: SplitCompiler, ordinary: Set[Identity[SP]])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -169,6 +169,7 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     pattern.variables.varMap.valuesIterator.filter(binding => symbols.contains(binding.symbol))
 
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
+    case ctor: SP.Constructor if ordinary.nonEmpty && ordinary.contains(Identity(pattern)) => RuntimeCall(ctor)
     // A term can denote a local variable whose value is a constructor.
     // Match the class selected by resolution while keeping the source path.
     case ctor @ SP.Constructor(target, arguments) =>
@@ -176,7 +177,7 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
       // Look up the corresponding pattern from the substitution.
       case S(symbol: VarSymbol) =>
         splitCompiler.validatePatternParameter[Pat](target, symbol, arguments, pattern.toLoc, Never):
-          subst.get(symbol).fold[Pat](Parameter(symbol))(_.pattern)
+          subst.get(symbol).fold[Pat](RuntimeCall(symbol))(_.pattern)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
