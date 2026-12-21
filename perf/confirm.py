@@ -4,11 +4,14 @@
     python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
         [--pr-base <sha> | --regressions-only]
 
-With --pr-base, use the exact base of the tested merge, measuring it if the dashboard lacks
-either series. Otherwise use the latest complete hkmc2 results. The worker builds the baseline
-in a Git worktree at <base-dir> if needed. It repeats the measurements flagged by compare.py
-on both checkouts in alternating order (base, head, then head, base, ...) with this harness.
+With --pr-base, use the exact base of the tested merge and refresh missing or changed
+measurements with this run's inputs. Otherwise use the latest complete hkmc2 results.
+The worker builds the baseline in a Git worktree at <base-dir> if needed. It repeats
+the measurements flagged by compare.py on both checkouts in alternating order
+(base, head, then head, base, ...) with this harness.
 It writes the samples to <results>/confirm.json, which perf/pr_page.py reports in the PR comment.
+Pin fresh values to the baseline commit in each results file. JS sizes use one comparison,
+reusing the output of the JVM timing step whenever possible.
 With --regressions-only, used on pushes to hkmc2, it measures again only the flagged slowdowns
 and memory increases, except the metrics named by the PR_CONFIRMATIONS environment variable (a
 JSON list from `perf/report_main.py --pr-confirmations`), which the merged PR's report already
@@ -28,6 +31,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 
 import bench
 import compare
@@ -37,6 +41,7 @@ import patterns
 REASON = "MLscript performance baseline"
 # An even number of pairs balances which revision runs first.
 PAIRS = 4
+RUN_STEPS = (bench.run, bench.run_patterns, bench.run_large_patterns)
 
 
 def git(*args):
@@ -109,30 +114,120 @@ def build_base(sha, directory, *, scala_js):
     return bench.Checkout(directory)
 
 
-def pr_baseline(data, sha, directory, results_dir):
-    """Pin the tested base for publication even when no metrics warrant a recheck.
-    Return its comparison history and any checkout already built for this run."""
-    history = compare.history_at(data, sha)
-    checkout = None
-    record = {"sha": sha}
-    # The publisher can detect a changed target even if measuring the base fails.
-    path = Path(results_dir, "pr-base.json")
-    path.write_text(json.dumps(record))
-    if history is None:
-        bench.log(f"No complete dashboard results for PR base {sha[:8]}. Measuring it here.")
-        checkout = build_base(sha, directory, scala_js=True)
-        measured = bench.measure(checkout, bench.iterations(False))
-        record["results"] = {"time": measured.time, "memory": measured.memory}
-        path.write_text(json.dumps(record))
-        history = compare.measured_history({"id": sha}, record["results"])
-    return history, checkout
+def copy_inputs(source, root, files):
+    """Stage `files` of the checkout at `source`, including imports, under the benchmark root `root`."""
+    for path in bench.source_files(files, source):
+        dest = Path(root, path)
+        if Path(path).is_absolute() or not dest.resolve().is_relative_to(Path(root).resolve()):
+            raise ValueError(f"Benchmark source outside checkout: {path}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(source, path), dest)
+
+
+def needs_js(plan):
+    """Only steps loading the Scala.js compiler need its linked bundle."""
+    return any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet) for step, _, _ in plan)
+
+
+def refresh(checkout, plan):
+    """Measure missing baseline steps with the initial run's sampling plan. The dedicated
+    worktree keeps these inputs for alternating rechecks until checkout_base resets it."""
+    files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
+    copy_inputs(bench.ROOT, checkout.root, files)
+    measured = bench.Results()
+    emitted = set()
+    failed = set()
+    runtime_ready = False
+    for step, app, n in plan:
+        try:
+            if step in RUN_STEPS:
+                if app in failed:
+                    continue
+                if app not in emitted:
+                    compile_for_run(checkout, app)
+                    emitted.add(app)
+                elif app in patterns.MODES and not runtime_ready:
+                    # The pattern timing step emits only its own modules.
+                    checkout.measure(checkout.java + ["compile", "1"] + bench.closure([bench.RUNTIME], checkout.root))
+                runtime_ready = True
+            sources = bench.run_step(checkout, measured, step, app, n)
+            if step is bench.jvm_warm:
+                measured.js_output(checkout.root, app, sources)
+                emitted.add(app)
+                if app in bench.APPS:
+                    runtime_ready = True
+        except SystemExit as e:
+            # The base compiler may predate the syntax of one workload. Other workloads
+            # remain comparable. Never execute the partial output of a failed compilation.
+            if step not in RUN_STEPS or app not in emitted:
+                failed.add(app)
+            bench.log(f"::warning::Skipping baseline for {app or 'worksheet'} / {step.__name__}: {e}")
+    return {b["name"]: b for series in measured.series().values() for b in series}
+
+
+def update_baseline(results, data, args):
+    """Reuse matching published values and pin replacements to this exact base.
+    A completely unpublished base travels with the results as a separate comparison point."""
+    if args.pr_base:
+        path = Path(args.results, "pr-base.json")
+        # The publisher can detect a changed target even if measuring the base fails.
+        path.write_text(json.dumps({"sha": args.pr_base}))
+        data = compare.history_at(data, args.pr_base)
+    base, commit = compare.baseline(data, results)
+    if commit is None and not args.pr_base:
+        return data, None, False
+    sha = args.pr_base or commit["id"]
+    changed = {b["name"] for series in results.values() for b in series if base.get(b["name"]) is None}
+    if not changed:
+        return data, None, False
+
+    bench.log(f"Measuring changed or missing metrics at {sha[:8]}: " + ", ".join(sorted(changed)))
+    plan = selected_steps(changed, initial=True)
+    linked = needs_js(plan)
+    checkout = build_base(sha, args.base_dir, scala_js=linked)
+    measured = refresh(checkout, plan) if plan else {}
+    # A compiler-specific pattern variant can have the same behaviour but different
+    # annotations. Count bytes only for the exact sources that produced the head output.
+    sizes = {b["name"] for b in results.get("size", []) if b["name"] in changed
+             and (b["name"] not in measured or not compare.compatible(measured[b["name"]], b))}
+    for name in sizes:
+        measured.pop(name, None)
+    if sizes:
+        try:
+            measured.update(compile_sizes(checkout, sizes))
+        except SystemExit as e:
+            bench.log(f"::warning::Cannot compare sizes for changed inputs: {e}")
+
+    local = {}
+    for kind, series in results.items():
+        local[kind] = []
+        for b in series:
+            name = b["name"]
+            old = measured.get(name)
+            if name not in changed or not old or old["unit"] != b["unit"]:
+                continue
+            tag = compare.workload(b)
+            if kind == "size" and compare.workload(old) != tag:
+                raise SystemExit(f"Benchmark sources changed during measurement: {name}")
+            if commit is None:
+                local[kind].append(dict(old, extra=tag))
+            elif tag:
+                # Keep descriptions after the tag and pinned value in the dashboard's extra field.
+                description = b["extra"].partition(" ")[2]
+                b["extra"] = f"{tag} {sha}:{old['value']} {description}".rstrip()
+        if commit is not None:
+            Path(args.results, kind + ".json").write_text(json.dumps(series, indent=2))
+    if commit is None:
+        path.write_text(json.dumps({"sha": sha, "results": local}))
+        data = compare.measured_history({"id": sha}, local)
+    return data, checkout, linked
 
 
 def recheck_plan(results, data, *, regressions_only, confirmed):
-    """Return the flags that schedule work, the baseline commit and the signed changes
-    and units of all metrics eligible for confirmation, including those measured incidentally."""
-    base, commit = compare.baseline(data)
-    ranges = compare.noise_ranges(data, commit)
+    """Return the flags, baseline commit, candidates for confirmation (including incidental
+    measurements) and the baseline values used for the direct size comparison."""
+    base, commit = compare.baseline(data, results)
+    ranges = compare.noise_ranges(data, commit, results)
     candidates = {}
     flags = []
     for metric, _, change, flagged in compare.changes(results, base, ranges):
@@ -143,7 +238,42 @@ def recheck_plan(results, data, *, regressions_only, confirmed):
         if flagged:
             flags.append(name)
     flags.sort(key=lambda name: -abs(candidates[name][0]))
-    return flags[:compare.MAX_FLAGS], commit, candidates
+    return flags[:compare.MAX_FLAGS], commit, candidates, base
+
+
+def compile_sizes(baseline, changed):
+    """Compile the current inputs in one batch with the baseline JVM when possible.
+    Stage sources separately so neither checkout's runtime benchmarks can pick up these outputs.
+    The copy holds the files that the baseline worktree would hold for these workloads after
+    `refresh` staged them, so sizes and timings come from the same compiler inputs."""
+    workloads = {app: bench.step_files(bench.ROOT, step, app) for step, app, _ in bench.steps()
+                 if step is bench.jvm_warm and bench.size_name(app) in changed}
+    files = list(dict.fromkeys(f for sources in workloads.values() for f in sources))
+    with tempfile.TemporaryDirectory() as root:
+        # The compiler reads the Prelude and the runtime even when no workload imports them.
+        # The baseline compiler gets its own: it can reject the declarations of a later
+        # revision, which would cost every size comparison of this run. The current sources
+        # come second, so a workload that imports the runtime compiles the current one.
+        copy_inputs(baseline.root, root, [bench.PRELUDE, bench.RUNTIME])
+        copy_inputs(bench.ROOT, root, files)
+        try:
+            bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
+        except SystemExit:
+            if len(workloads) < 2:
+                raise
+            # PerfCore can emit files even for modules that reported errors. Retry each
+            # workload in its own clean directory so only rejected workloads lose a count.
+            counts = {}
+            for app in workloads:
+                try:
+                    counts.update(compile_sizes(baseline, {bench.size_name(app)}))
+                except SystemExit as e:
+                    bench.log(f"::warning::Cannot compare JS size for {app}: {e}")
+            return counts
+        measured = bench.Results()
+        for app, sources in workloads.items():
+            measured.js_output(root, app, sources)
+        return {b["name"]: b for b in measured.size}
 
 
 def iterations():
@@ -151,10 +281,10 @@ def iterations():
     return dict(bench.iterations(False), jvm_warm_procs=1, jvm_cold=1, jvm_retain=1, jvm_worksheet=1)
 
 
-def selected_steps(names):
+def selected_steps(names, *, initial):
     """Select each step once per application and keep only the iterations its metrics need."""
     wanted = set(names)
-    n = iterations()
+    n = bench.iterations(False) if initial else iterations()
     plan = []
     for step, app, metrics in bench.steps():
         selected = wanted.intersection(metrics)
@@ -164,37 +294,38 @@ def selected_steps(names):
     return plan
 
 
+def compile_for_run(checkout, app):
+    """Emit one runtime workload when its compilation was not part of the run."""
+    if app in patterns.MODES:
+        files = bench.closure([bench.RUNTIME], checkout.root) + patterns.prepare(checkout.root, app)
+    else:
+        files = bench.closure([bench.APPS[app]], checkout.root)
+    checkout.measure(checkout.java + ["compile", "1"] + files)
+
+
 def alternating_runs(plan, checkouts, pairs):
     """Yield each side and its results for a range of zero-based pairs, alternating the order."""
+    failed = set()
     if pairs.start == 0:
         # Prepare emitted modules only once, even if the execution benchmark continues past pair two.
-        modes = {app for step, app, _ in plan if step in (bench.run_patterns, bench.run_large_patterns)}
-        if modes:
-            # Unlike a full run, a runtime-only recheck may start without the MLscript runtime.
-            for side, c in checkouts.items():
-                files = bench.closure(["hkmc2/shared/src/test/mlscript-compile/Runtime.mls"], c.root)
-                for mode in sorted(modes):
-                    files.extend(patterns.prepare(c.root, mode))
+        apps = {app for step, app, _ in plan if step in RUN_STEPS}
+        for app in sorted(apps):
+            for side, checkout in checkouts.items():
                 try:
-                    c.measure(c.java + ["compile", "1"] + files)
+                    compile_for_run(checkout, app)
                 except SystemExit as e:
-                    # Both sides compile this checkout's pattern sources, which may use syntax that the
-                    # baseline's compiler predates. The compiler writes every module, including those
-                    # that report errors. Discard them so that the runs of that side fail and each round
-                    # leaves out its samples, without abandoning the other flagged metrics.
-                    bench.log(f"  Compiling the pattern workloads failed on {side}: {e}")
-                    for mode in modes:
-                        shutil.rmtree(Path(c.root, patterns.directory(mode)), ignore_errors=True)
-        for step, app, _ in plan:
-            if step is bench.run:
-                for c in checkouts.values():
-                    c.measure(c.java + ["compile", "1"] + bench.closure([bench.APPS[app]], c.root))
+                    # The compiler writes modules even when it reports errors. Never execute those
+                    # files or abandon other workloads when an older compiler rejects new syntax.
+                    bench.log(f"  Compiling {app} failed on {side}: {e}")
+                    failed.add((side, app))
     sides = list(checkouts)
     for i in pairs:
         for side in (sides if i % 2 == 0 else sides[::-1]):
             bench.log(f"Round {i + 1}: {side}")
             results = bench.Results()
             for step, app, n in plan:
+                if (side, app) in failed and step in RUN_STEPS:
+                    continue
                 try:
                     bench.run_step(checkouts[side], results, step, app, n)
                 except SystemExit as e:
@@ -217,7 +348,7 @@ def measure_again(flags, candidates, checkouts, rounds):
             break
         # Several flags can share a step. If only a cold JS flag remains
         # after the first two pairs, the next pairs can skip warm compilations.
-        for side, results in alternating_runs(selected_steps(pending), checkouts, pairs):
+        for side, results in alternating_runs(selected_steps(pending, initial=False), checkouts, pairs):
             for name, values in results.samples.items():
                 if name in pending:
                     metric = pending[name]
@@ -263,31 +394,41 @@ def main():
     if confirmed:
         bench.log("Already confirmed on the PR: " + ", ".join(sorted(confirmed)))
     data = compare.fetch_data()
-    baseline = None
-    if args.pr_base:
-        data, baseline = pr_baseline(data, args.pr_base, args.base_dir, args.results)
-    flags, commit, candidates = recheck_plan(results, data,
-                                            regressions_only=args.regressions_only, confirmed=confirmed)
-    if args.regressions_only and not commit:
-        raise SystemExit("No published baseline available for the hkmc2 regression check.")
-    if args.regressions_only and commit["id"] == git("rev-parse", "HEAD").strip():
-        bench.log("The dashboard already includes this commit.")
-        return
+    if args.regressions_only:
+        _, latest = compare.baseline(data, results)
+        if not latest:
+            raise SystemExit("No published baseline available for the hkmc2 regression check.")
+        if latest["id"] == git("rev-parse", "HEAD").strip():
+            bench.log("The dashboard already includes this commit.")
+            return
+    data, baseline, linked = update_baseline(results, data, args)
+    flags, commit, candidates, base = recheck_plan(results, data,
+                                                  regressions_only=args.regressions_only, confirmed=confirmed)
+
+    def save(metrics):
+        with open(os.path.join(args.results, "confirm.json"), "w") as f:
+            json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
+
+    sizes = []
+    if args.regressions_only:
+        # Preserve direct push alerts even if a later timing recheck fails.
+        sizes = [{"name": b["name"], "unit": "B", "base": [old], "head": [b["value"]]}
+                 for b, old, change, flagged in compare.changes({"size": results.get("size", [])}, base, {})
+                 if flagged and change > 0 and b["name"] not in confirmed]
+        if sizes:
+            save(sizes)
     if not flags:
-        bench.log("No metric is flagged; nothing to measure again.")
+        bench.log("No timing or memory changes need rechecking.")
         return
     bench.log(f"Measuring again, alternating with {commit['id'][:8]}: {', '.join(flags)}")
-
+    scala_js = needs_js(selected_steps(flags, initial=False))
     if baseline is None:
-        # The run step uses JavaScript emitted by the JVM compiler. Only steps that
-        # load the Scala.js compiler under Node need its linked bundle.
-        scala_js = any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet)
-                       for step, _, _ in selected_steps(flags))
         baseline = build_base(commit["id"], args.base_dir, scala_js=scala_js)
+    elif scala_js and not linked:
+        bench.build(baseline.root, scala_js=True)
     checkouts = {"base": baseline, "head": bench.Checkout()}
     metrics = measure_again(flags, candidates, checkouts, args.rounds)
-    with open(os.path.join(args.results, "confirm.json"), "w") as f:
-        json.dump({"base": commit["id"], "rounds": args.rounds, "metrics": metrics}, f, indent=2)
+    save(metrics + sizes)
     for m in metrics:
         change, confirmed = compare.remeasured(m, candidates[m["name"]][0])
         bench.log(f"  {m['name']}: {change:+.1%} after {len(m['base'])} pairs "
