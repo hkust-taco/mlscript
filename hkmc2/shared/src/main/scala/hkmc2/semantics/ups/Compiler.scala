@@ -515,8 +515,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
             Branch(resultSymbol.safeRef,
               makeInnerSplit(makeConsequent, Split.End)) ~: alternative)
 
-  // Instantiation projects every alternative to the same exported names.
-  // Keep these names with the record until we know whether it needs copying.
+  // Every successful alternative supplies the exported names. Its record
+  // can also contain bindings local to that arm, such as a guard's inputs.
+  // Keep the exports with the record so a field copy reads only those names.
   private final case class BindingGroup(record: LocalVarSymbol, exports: Ls[VarSymbol])
   private type Binding = RcdField | BindingGroup
 
@@ -531,8 +532,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         case (tail, BindingGroup(record, exports)) =>
           // Bound the code per spread. Expanding a growing set of names
           // at every level of a nested match can generate quadratic code.
-          // JS treats a literal __proto__ key specially in an object literal.
-          if exports.lengthCompare(4) > 0 || exports.exists(_.name == "__proto__") then
+          if exports.lengthCompare(4) > 0 then
             RcdSpread(record.safeRef) :: tail
           else exports.foldRight(tail): (symbol, rest) =>
             // Copy each thunk without forcing an unused transformation.
