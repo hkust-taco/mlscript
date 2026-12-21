@@ -81,3 +81,95 @@ pattern Scan = [Ident as name, ..rest] => [Id(name), ..rest] | ["(", ..Scan]
 //│ ║  l.+1: 	@refocus pattern Scanned = Scan >> Scanned | _
 //│ ║        	^^^^^^^^
 //│ ╙── A descent must use class patterns or fixed-length tuples.
+
+
+// BasicStackParse uses a hand-written loop over a single stack of tokens.
+// Move the parenthesis rule above the descent past "+" (their heads are
+// disjoint) and let each constructor rebuild its prefix automatically.
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+pattern StackReduce =
+  | ((Ident as name) :: rest)                     => Id(name) :: rest
+  | ((Expr as e1) :: "+" :: (Expr as e2) :: rest) => Op(e1, "+", e2) :: rest
+  | ("(" :: (Expr as e) :: ")" :: rest)           => e :: rest
+  | Expr :: "+" :: StackReduce
+  | "(" :: StackReduce
+
+:e
+@refocus pattern ForcedStack = StackReduce >> ForcedStack | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern ForcedStack = StackReduce >> ForcedStack | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+:w
+pattern StackParse = StackReduce >> StackParse | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern StackParse = StackReduce >> StackParse | _
+//│ ║        	                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `StackParse` with `@unfocused` to accept restarting at the root.
+
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+if Stack.fromArray(chain) is StackParse(e :: Nil) then e
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+if Stack.fromArray(tokens) is StackParse(e :: Nil) then e
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+
+// Only descend into an open parenthesis. Record a pending left operand
+// on the opening token, so its addition waits for the closing token.
+data class Open(lhs)
+
+// The explicit Str test lets the compiler rule out Atom on an Expr.
+// In particular, no step can change the suffix Expr :: ")" :: rest.
+pattern Atom = ((Str as name) where name is Ident) => Id(name)
+pattern Inner =
+  | Atom :: _
+  | ("(" :: rest)                                   => Open(Nil) :: rest
+  | ((Expr as l) :: "+" :: (Atom as r) :: rest)     => Op(l, "+", r) :: rest
+  | ((Expr as l) :: "+" :: "(" :: rest)             => Open(l) :: rest
+  | (Open(Nil) :: (Expr as e) :: ")" :: rest)       => e :: rest
+  | (Open(Expr as l) :: (Expr as r) :: ")" :: rest) => Op(l, "+", r) :: rest
+  | Open :: Inner
+
+@refocus pattern Focused = Inner >> Focused | _
+
+fun parseFocused(xs) = if Stack.fromArray(xs) is Focused((Expr as e) :: Nil) then e else false
+
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+parseFocused(chain)
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+parseFocused(tokens)
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+:expect Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+parseFocused(["(", "a", "+", "b", ")", "+", "c"])
+//│ = Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+
+:expect [false, false]
+[parseFocused(["a", "+", "(", "b"]), parseFocused(["a", "+", "b1"])]
+//│ = [false, false]
+
+// Parsing nested parentheses needs one frame per opening token.
+fun nested(n) = {
+  let xs = Nil
+  let i = 0
+  while i < n do
+    set xs = ")" :: xs
+    set i += 1
+  set xs = "a" :: xs
+  while i > 0 do
+    set xs = "(" :: xs
+    set i -= 1
+  if xs is Focused((Expr as e) :: Nil) then e
+}
+
+:expect Id("a")
+nested(10000)
+//│ = Id("a")
