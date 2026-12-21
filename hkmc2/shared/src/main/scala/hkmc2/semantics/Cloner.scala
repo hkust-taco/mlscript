@@ -43,6 +43,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   override def mapClassCtorSym(s: ClassCtorSymbol): ClassCtorSymbol = constructors.getOrElse(s, outer.mapClassCtorSym(s))
 
   private def nested = new Cloner(this)
+  override def receiverFor(owner: ThisSymbol): Opt[Term] = outer.receiverFor(owner)
 
   private def mapSimple(s: SimpleRefSymbol): SimpleRefSymbol = s match
     case s: LocalVarSymbol => s.subst
@@ -433,7 +434,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   /** Register the bindings as their sites are copied, before copying
     * their enclosing guards, transformations or match continuations.
     */
-  private def pattern(source: Pattern): Pattern =
+  def pattern(source: Pattern): Pattern =
     import Pattern.*
     val copy = source match
       case source @ Constructor(target, arguments) =>
@@ -581,7 +582,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case Missing => return Missing
       case Lit(lit) => Lit(lit)
       case term @ SimpleRef(sym) => SimpleRef(mapSimple(sym))(term.tree)
-      case term @ SelfRef(sym) => SelfRef(sym.subst)(term.tree)
+      case term @ SelfRef(sym) => receiverFor(sym) match
+        // The receiver belongs to the caller. Preserve its identity so a
+        // recursive reference specializes to the same pattern instance.
+        case S(receiver) => return receiver
+        case N => SelfRef(sym.subst)(term.tree)
       case term @ MemberRef(sym) => copyNewResolution(term, MemberRef(sym.subst)(term.tree, term.resSym))
       case term @ Super(receiver, owner, id) =>
         return copyMetadata(term, copyNewResolution(term,

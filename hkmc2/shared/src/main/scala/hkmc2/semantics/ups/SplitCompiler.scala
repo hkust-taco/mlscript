@@ -1769,7 +1769,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * consumes it immediately. Other callers can discard the result.
     */
   private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] = pattern match
-    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
+    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil, N)) =>
       symbol.defn.collect:
         case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
           val matcher = Compiler.Matcher("matcher", N)
@@ -1922,7 +1922,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // boundary entirely, so retain its specialized calling convention.
     val erasure = summon[codegen.Erasure]
     (pattern, synonym) match
-      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil)))
+      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil, N)))
           if newResolution && owner.isEmpty && needsValues && PatternAnalysis.localPattern(name) &&
             erasure.deferredOutputs(name) && !erasure.requiresDirectMatch(name) &&
             name.defn.exists(d => d.parameters.isEmpty && !directDefinition(name, d.pattern)) &&

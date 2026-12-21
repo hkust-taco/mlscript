@@ -31,7 +31,7 @@ private[hkmc2] object PatternAnalysis:
       symbol.defn.forall: d =>
         d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams.nonEmpty)
 
-  // Specializations are keyed by a declaration and its pattern arguments.
+  // The direct matcher calls a definition without a selected receiver.
   // Two receivers can give the same declaration different captured values.
   // An imported body can also use names private to its compilation unit.
   def localPattern(symbol: PatternSymbol)(using State): Bool =

@@ -649,10 +649,13 @@ object Pattern:
   
   type Head = syntax.Literal | ClassLikeHead
   
-  /** A representation of fully instantiated first-order patterns. */
+  /** A specialization includes the selected class receiver. Two selections
+    * of the same declaration can close over different fields.
+    */
   final case class Instantiation(
       symbol: PatternSymbol,
-      arguments: Ls[Pat]
+      arguments: Ls[Pat],
+      receiver: Opt[(ClassSymbol, Term)]
   )(val toLoc: Opt[Loc]) extends Located:
     def showDbg(using DebugPrinter): Str =
       val argumentsText = if arguments.isEmpty then "" else

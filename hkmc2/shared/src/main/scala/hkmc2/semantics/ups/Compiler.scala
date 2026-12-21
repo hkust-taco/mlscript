@@ -1099,7 +1099,7 @@ object Compiler:
         entries.iterator.mapOption:
           case (_, pat) => pat.shortName(0)
         .map(_.reverse.mkString(head.symbol.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
-      case Synonym(Instantiation(symbol, patterns)) =>
+      case Synonym(Instantiation(symbol, patterns, _)) =>
         if patterns.isEmpty then S(symbol.nme) else
           patterns.iterator.mapOption(_.shortName(0)).map:
             _.reverse.mkString(symbol.nme + FAKE_LEFT_ANGLE, FAKE_COMMA, FAKE_RIGHT_ANGLE)
