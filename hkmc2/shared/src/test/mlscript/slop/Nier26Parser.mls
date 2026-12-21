@@ -24,7 +24,7 @@ pattern Parse = Reduce >> Parse | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Parse = Reduce >> Parse | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── A descent must use class patterns or fixed-length tuples.
 //│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 
 :expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
@@ -40,7 +40,7 @@ fun compiled(xs) = if xs is @compile Parse([e]) then e else false
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun compiled(xs) = if xs is @compile Parse([e]) then e else false
 //│ ║        	                                     ^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── A descent must use class patterns or fixed-length tuples.
 //│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 
 // Once the second operand is an expression, the parent addition wins
@@ -68,7 +68,7 @@ compiled(chain)
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern Forced = Reduce >> Forced | _
 //│ ║        	^^^^^^^^
-//│ ╙── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── A descent must use class patterns or fixed-length tuples.
 
 // Isolate the spread from the interleaved alternatives in Reduce.
 // Here the only rule precedes the descent. The recursive argument

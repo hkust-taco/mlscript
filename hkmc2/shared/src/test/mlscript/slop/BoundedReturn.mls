@@ -77,15 +77,36 @@ pattern Late =
   | (0 :: xs) => 1 :: xs
   | 7 :: Late
   | (7 :: 0 :: xs) => 9 :: xs
+  | (7 :: 2 :: xs) => 0 :: xs
+
+@refocus pattern Ordered = Late >> Ordered | _
+
+:expect [7, 1]
+Stack.toReverseArray(Ordered.apply(7 :: 0 :: Nil))
+//│ = [7, 1]
+
+// A failed descent enables the final rule. Its output must be
+// considered by the leading rules on the next iteration.
+:expect [1]
+Stack.toReverseArray(Ordered.apply(7 :: 2 :: Nil))
+//│ = [1]
+
+// This rule cannot move before the first descent. Moving it after the
+// second descent would also put it on the wrong side of a recursive call.
+pattern Between =
+  | (0 :: xs) => 1 :: xs
+  | 7 :: Between
+  | (Int :: 0 :: xs) => 9 :: xs
+  | 8 :: Between
 
 :e
-@refocus pattern Reordered = Late >> Reordered | _
+@refocus pattern AmbiguousOrder = Between >> AmbiguousOrder | _
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
-//│ ║  l.+1: 	@refocus pattern Reordered = Late >> Reordered | _
+//│ ║  l.+1: 	@refocus pattern AmbiguousOrder = Between >> AmbiguousOrder | _
 //│ ║        	^^^^^^^^
-//│ ╙── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
 
-// The guard can inspect arbitrarily far into the changing tail.
+// A guard that reads the remaining tail has no structural bound.
 pattern Guarded =
   | (0 :: xs) => 1 :: xs
   | (7 :: xs where xs is 1 :: _) => 9 :: xs

@@ -28,25 +28,25 @@ f("*")
 //│ = ["*", 2]
 
 
+// Bind the pair returned by AtPrec so the guards only read the tested
+// tokens. The descent preserves the operator and leaves the suffix to
+// ParseStep. Raise the right operand's precedence only if that search fails.
+pattern Operator = Str as op where op is AtPrec
 pattern ParseStep =
-  | (Ident(name) :: rest) =>
+  | ((Ident as name) :: rest) =>
       Expr(Id(name), 0) :: rest
-  | (Expr(e1, p1) :: AtPrec(op, p) :: rest where p1 < p) =>
-      Expr(e1, p) :: op :: rest
-  | (Expr(e1, p1) :: AtPrec(op, p) :: Expr(e2, p2) :: rest where p1 >= p and p2 >= p) =>
-      Expr(Op(e1, op, e2), p) :: rest
-  | ((Expr as e1) :: AtPrec(op, _) :: ParseStep(rest)) =>
-      e1 :: op :: rest
-  | ((Expr as e1) :: AtPrec(op, p) :: Expr(e2, p2) :: rest where p2 < p) =>
-      e1 :: op :: Expr(e2, p) :: rest
-  | ("(" :: Expr(e, p) :: ")" :: rest) =>
+  | (Expr(e1, p1) :: (AtPrec as info) :: rest where p1 < info.1) =>
+      Expr(e1, info.1) :: info.0 :: rest
+  | (Expr(e1, p1) :: (AtPrec as info) :: Expr(e2, p2) :: rest where p1 >= info.1 and p2 >= info.1) =>
+      Expr(Op(e1, info.0, e2), info.1) :: rest
+  | ("(" :: Expr(e, _) :: ")" :: rest) =>
       Expr(e, 0) :: rest
-  | ("(" :: ParseStep(rest)) =>
-      "(" :: rest
+  | Expr :: Operator :: ParseStep
+  | "(" :: ParseStep
+  | ((Expr as e1) :: (AtPrec as info) :: Expr(e2, p2) :: rest where p2 < info.1) =>
+      e1 :: info.0 :: Expr(e2, info.1) :: rest
 
-// The step uses string prefixes and extraction arguments, so both
-// versions of the parser use ordinary matching.
-@annotations.naiveMatching pattern Parse = ParseStep >> Parse |
+@annotations.refocus pattern Parse = ParseStep >> Parse |
   | ((Expr as e) :: Nil) => ["Success:", e]
   | toks => ["Failure: can't parse:", toks]
 
@@ -98,7 +98,7 @@ parse(input)
 // * These also work:
 
 
-@annotations.naiveMatching pattern Parse = (ParseStep >> Parse) | _
+@annotations.refocus pattern Parse = (ParseStep >> Parse) | _
 fun parse(tokens) = print of ...
   if tokens is Parse(res) and res is
     (Expr as e) :: Nil then ["Success:", e]
@@ -107,6 +107,45 @@ fun parse(tokens) = print of ...
 parse(input)
 //│ > Success: Expr(Op(Id("a"), "+", Op(Id("b"), "+", Op(Id("x"), "+", Id("y")))), 5)
 
+
+// Keep the extraction-based step as an independent reference for the
+// guards and for the priority of the recursive operator alternative.
+import "../../../mlscript-compile/Runtime.mls"
+
+@annotations.naiveMatching pattern OrdinaryStep =
+  | (Ident(name) :: rest) =>
+      Expr(Id(name), 0) :: rest
+  | (Expr(e1, p1) :: AtPrec(op, p) :: rest where p1 < p) =>
+      Expr(e1, p) :: op :: rest
+  | (Expr(e1, p1) :: AtPrec(op, p) :: Expr(e2, p2) :: rest where p1 >= p and p2 >= p) =>
+      Expr(Op(e1, op, e2), p) :: rest
+  | ((Expr as e1) :: AtPrec(op, _) :: OrdinaryStep(rest)) =>
+      e1 :: op :: rest
+  | ((Expr as e1) :: AtPrec(op, p) :: Expr(e2, p2) :: rest where p2 < p) =>
+      e1 :: op :: Expr(e2, p) :: rest
+  | ("(" :: Expr(e, p) :: ")" :: rest) =>
+      Expr(e, 0) :: rest
+  | ("(" :: OrdinaryStep(rest)) =>
+      "(" :: rest
+
+// Include incomplete inputs. Compare each step before comparing the
+// compiled loop's final stack with the result of repeated root searches.
+fun check(xs, depth) = {
+  let current = xs
+  while current is OrdinaryStep as next do
+    assert Runtime.render(ParseStep.apply(current)) == Runtime.render(next)
+    set current = next
+  assert (current is ParseStep) == false
+  assert Runtime.render(Parse.apply(xs)) == Runtime.render(current)
+  if depth == 0 then 1 else
+    1 + check("a" :: xs, depth - 1) + check("bc" :: xs, depth - 1)
+      + check("+" :: xs, depth - 1) + check("*" :: xs, depth - 1)
+      + check("(" :: xs, depth - 1) + check(")" :: xs, depth - 1)
+}
+
+:expect 9331
+check(Nil, 5)
+//│ = 9331
 
 fun parse(tokens) =
   fun go = case

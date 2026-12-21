@@ -17,7 +17,7 @@ parse(["x", "+", "(", "x", "+", "x", ")"])
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+7: 	pattern Parse = Reduce >> Parse | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── A descent must use class patterns or fixed-length tuples.
 //│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
@@ -138,7 +138,7 @@ if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+10: 	  pattern Parse = Reduce >> Parse | _
 //│ ║         	                  ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── A descent must use class patterns or fixed-length tuples.
 //│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
@@ -230,6 +230,6 @@ T40.result
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── A descent must use class patterns or fixed-length tuples.
 //│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 40

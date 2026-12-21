@@ -287,12 +287,12 @@ fun orderGo(x) = if x is @compile OrderGo(r) then r else "<no match>"
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+4: 	fun orderGo(x) = if x is @compile OrderGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
 //│ ╙── Annotate `OrderGo` with `@unfocused` to accept restarting at the root.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+3: 	pattern OrderGo = OrderCtx(OrderSum) >> OrderGo | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
 //│ ╙── Annotate `OrderGo` with `@unfocused` to accept restarting at the root.
 
 

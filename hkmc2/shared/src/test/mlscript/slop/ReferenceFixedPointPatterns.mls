@@ -107,7 +107,7 @@ pattern Descend = Down >> Descend | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Descend = Down >> Descend | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
 //│ ╙── Annotate `Descend` with `@unfocused` to accept restarting at the root.
 
 :expect [Box(2), Box(2)]

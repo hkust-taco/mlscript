@@ -2160,13 +2160,13 @@ must be able to finish without trying a final alternative on an earlier
 value or going back to try a different step. In `Halving`, for example,
 keeping only the final value `3` would lose the answer `6`.
 
-To resume the search at the last change, the loop also needs two
+To resume the search near the last change, the loop also needs two
 guarantees.
 
-* **The next step has the same priority.** As long as another step is
-  possible there, a search from the root would follow the same path.
-  A rule on a parent or an earlier alternative in a sibling could
-  otherwise take precedence.
+* **The next step has the same priority.** Along the part of the path
+  the loop skips, a search from the root would make the same choices.
+  If a rule on a parent or an earlier alternative in a sibling could
+  take precedence, the loop must return far enough to reconsider it.
 * **The loop can rebuild the result locally.** At each level it can
   put the changed part back into its surroundings using the information
   saved on the way down. The parts it skips must remain valid.
@@ -2203,7 +2203,8 @@ matching. The compiler warns about this when the step searches, unless
   since each level of the value would need a new version of the pattern.
 
 **Further conditions for refocusing.** A loop refocuses when `S` has a
-single step and the step also meets the conditions below. Several steps,
+single step that meets the conditions for immediate refocusing below
+or for bounded return at the end of this section. Several steps,
 and two definitions that continue with each other, as in
 `pattern A = P >> B | _` and `pattern B = Q >> A | _`, always search from
 the root.
@@ -2298,16 +2299,24 @@ second descent would skip four tokens and no rule tests more than three.
 The compiler also accepts overlapping rules and descents of this form
 when all of the following hold.
 
-* Every alternative follows the same field of the same data class for
-  one or more cells. Rules may bind the untested remainder and use it
-  in their output. Recursive alternatives end in the step itself.
+* Each descent and each rule before the last descent follows the same
+  field of the same data class for one or more cells. These rules may
+  bind the remaining suffix and use it in their output. A `where` guard
+  may read bindings from the other fields, such as an operator and its
+  precedence, but may not read the suffix itself.
 * Distinct descents have disjoint tests on the other fields of the first
-  cell. A rule following a descent must also be disjoint from that descent
-  there. For example, a rule starting with `"("` can follow a descent
-  starting with `Expr`.
-* The recursive alternatives preserve all the other fields. The loop
-  returns only to a place where the step applies, never into the middle
-  of a multi-cell descent.
+  cell. A rule between two descents must be disjoint from each earlier
+  descent there. For example, a rule starting with `"("` can follow a
+  descent starting with `Expr`.
+* The recursive alternatives end in the step itself and preserve all
+  the other fields. The loop returns only to a place where the step
+  applies, never into the middle of a multi-cell descent.
+
+Rules after the last descent keep their original priority. The loop tries
+them only if no earlier rule or recursive search succeeds at that position.
+For example, a precedence-climbing parser can raise the precedence of a
+right operand once the suffix has no further step. At least one rule must
+occur before the last descent.
 
 A rule reading *k* cells cannot see past *k* unchanged cells. The
 compiler counts how many complete descents can fit before the last
