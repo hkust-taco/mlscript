@@ -10,7 +10,7 @@ pattern Reduce =
   | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
   | ["(", Int as x, ")", ..rest] => [x, ..rest]
   | ["(", ..Reduce as rest] => ["(", ..rest]
-pattern Parse = Reduce as Parse | _
+pattern Parse = Reduce >> Parse | _
 fun parse(tokens) = if tokens is Parse([e]) then e
 parse(["x", "+", "(", "x", "+", "x", ")"])
 //│ = 3
@@ -125,7 +125,7 @@ module ViaHelper {
     | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Reduce as rest] => ["(", ..rest]
-  pattern Parse = Reduce as Parse | _
+  pattern Parse = Reduce >> Parse | _
 }
 if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
 //│ = 3
@@ -203,7 +203,7 @@ module T40 {
     | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Reduce as rest] => ["(", ..rest]
-  pattern Parse = Reduce as Parse | _
+  pattern Parse = Reduce >> Parse | _
   fun parse(tokens) = if tokens is Parse([e]) then e
   val result = parse([
     "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",

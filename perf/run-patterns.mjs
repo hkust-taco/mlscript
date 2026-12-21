@@ -28,21 +28,7 @@ function checkItems(n, list) {
 
 const identifier = i => String.fromCharCode(97 + i % 26);
 
-// The same n operands in a+b+c and a+(b+(c)). Build tokens and inspect the
-// resulting spine iteratively so the harness doesn't limit the parser's depth.
-function tokens(n, nested) {
-  const { End } = parser;
-  let input = End;
-  const push = t => { input = parser.More(t, input); };
-  if (nested) for (let i = 1; i < n; ++i) push(")");
-  for (let i = n - 1; i >= 0; --i) {
-    push(identifier(i));
-    if (i && nested) push("(");
-    if (i) push("+");
-  }
-  return parser.State(End, input);
-}
-
+// Inspect the spine iteratively so the checker does not limit parser depth.
 function checkParse(n, nested, tree) {
   for (let i = 1; i < n; ++i) {
     assert.ok(tree instanceof parser.Op.class);
@@ -157,7 +143,7 @@ for (const size of sizes) {
   const reps = Math.max(1, 2048 / n);
   const term = evaluator.input(n), list = fusion.input(n);
   const queries = searchWorkload(n), plans = fileWorkload(n);
-  const flat = tokens(n, false), nested = tokens(n, true);
+  const flat = parser.input(n, false), nested = parser.input(n, true);
   const odd = tree(n, true), even = tree(n, false);
   const normalize = edits => {
     const t = rewriteTree(n, edits);

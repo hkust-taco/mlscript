@@ -30,7 +30,7 @@ fun pair(xs) = if xs is @compile Pair as [x, _] then x else 'miss
 
 // Each step consumes the previous result, including false and null.
 pattern Step = 0 => false | false => null | null => 'done
-pattern Steps = Step as Steps | _
+pattern Steps = Step >> Steps | _
 
 :expect "done"
 if 0 is @compile Steps as answer then answer
@@ -40,7 +40,7 @@ if 0 is @compile Steps as answer then answer
 pattern First = 0 => 1 | 0 => 2
 
 :expect false
-0 is (@compile First) as 2
+0 is (@compile First) >> 2
 //│ = false
 
 // A single field can satisfy several predicates. Its sibling decides
@@ -116,10 +116,9 @@ fun evenDepth(t) = t is @compile EvenDepth
 //│ };
 //│ evenDepth = function evenDepth(t) {
 //│   runtime.checkArgs("evenDepth", 1, arguments.length);
-//│   let matchSuccess1, inlinedVal2;
-//│   inlinedVal2 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
-//│   matchSuccess1 = inlinedVal2 /* as!! Bool */;
-//│   if (matchSuccess1 === true) { return true }
+//│   let inlinedVal1;
+//│   inlinedVal1 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
+//│   if (inlinedVal1 === true) { return true }
 //│   return false;
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -163,7 +162,7 @@ pattern Letter = "a" => 1
 
 // The fixed-point worker produces a normal form. The caller then matches
 // the shorthand argument, whose own transformation supplies the result.
-pattern Drain = (2 => 1 | 1 => 0) as Drain | _
+pattern Drain = (2 => 1 | 1 => 0) >> Drain | _
 fun drain(t) = if t is @compile Drain(0 => 'empty) as result then result else 'other
 
 :expect ["empty", "empty", "other"]

@@ -6,7 +6,8 @@ from statistics import geometric_mean, median
 from textwrap import dedent, indent
 
 PRELUDE = Path("hkmc2/shared/src/test/mlscript/decls/Prelude.mls")
-SOURCES = Path("hkmc2Perf/bench/patterns")
+SOURCES = Path("hkmc2/shared/src/test/mlscript-compile/patterns")
+GENERATED = Path("hkmc2Perf/bench/patterns/generated")
 MODES = ("recursive", "ordinary", "compiled")
 # The ordinary evaluators repeatedly walk the enclosing term after each step.
 LARGE_MODES = ("recursive", "compiled")
@@ -20,7 +21,7 @@ RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
 
 def directory(mode):
-    return SOURCES / "generated" / mode
+    return GENERATED / mode
 
 
 def prepare(root, mode):

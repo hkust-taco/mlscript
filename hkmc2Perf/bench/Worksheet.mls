@@ -18,7 +18,7 @@ let p = Point(1, 2)
 
 fun findFirst(xs, f) = if xs is
   Nil then None
-  Cons(x, xs') and
+  x :: xs' and
     f(x) then Some(x)
     else findFirst(xs', f)
 

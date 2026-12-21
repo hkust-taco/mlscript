@@ -11,7 +11,7 @@ pattern Sum =
 pattern Group =
   | ["(", Int as x, ")", ..rest] => [x, ..rest]
   | ["(", ..Sum as rest] => ["(", ..rest]
-pattern Parse = Sum as Parse | _
+pattern Parse = Sum >> Parse | _
 
 :expect 1
 if [1, "+", "(", "x", ")"] is Parse([_, _, n]) then n
