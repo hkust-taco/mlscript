@@ -1761,8 +1761,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             case S(annotation) if waiver.isDefined =>
               error(msg"`@refocus` and `@unfocused` cannot be used together." -> annotation.toLoc)
               RejectSplit
-            case S(annotation) if parameters.nonEmpty || extractions.nonEmpty =>
-              error(msg"`@refocus` requires a definition without pattern or extraction parameters." -> annotation.toLoc)
+            case S(annotation) if extractions.nonEmpty =>
+              error(msg"`@refocus` requires a definition without extraction parameters." -> annotation.toLoc)
               RejectSplit
             case S(annotation) if !PatternAnalysis.localPattern(name) =>
               // The machine specializes the definitions that the step refers to. A member
@@ -1788,7 +1788,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             case N if !newResolution || naive || directDefinition(name, pattern) => direct
             case N if !summon[codegen.Erasure].requiresDirectMatch(name) =>
               compilePatternImpl(input, pattern, needed, S(name))
-            case N if parameters.isEmpty && extractions.isEmpty => pattern match
+            case N if extractions.isEmpty => pattern match
               case _: (Chain | Composition) => compilePattern(input, pattern, needed, Request.Automatic)
               case _ => direct
             case N => direct

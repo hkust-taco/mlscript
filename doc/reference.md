@@ -2163,7 +2163,9 @@ matching. The compiler warns about this when the step searches, unless
 `S` is marked `@unfocused`. It also warns when the body of `S` is marked
 `@compile`, with or without `@unfocused`.
 
-* `S` has no parameters and is not a member of a class.
+* `S` has no extraction parameters and is not a member of a class.
+  It can take pattern parameters if each recursive call passes them
+  on unchanged, in declaration order.
 * No final alternative contains `>>`, and `_` can only be the last one.
 * The final alternatives accept every value, or reject every value that
   the step matches. A loop keeps only the latest value, so it cannot go
@@ -2226,6 +2228,20 @@ pattern Inside(pattern Rule) =
   | Add(_, Inside(Rule))
 pattern Step = Inside(Sum)
 ```
+
+A definition marked `@refocus` must qualify for every argument. Here the
+rule needs a `Wrap` and the descent needs a `Box`, whatever `P` matches.
+
+```mlscript
+data class Wrap(value)
+pattern Unwrap(pattern P) = Wrap(P as v) => v | Box(Unwrap(P))
+@refocus pattern Run(pattern P) = Unwrap(P) >> Run(P) | _
+```
+
+In contrast, `Inside(P) >> Normalize(P) | _` could let `P` change a
+parent while a child can still change. An explicit match such as
+`x is @compile Normalize(Sum)` can use the known argument to prove
+that this use is safe. It makes no promise about other uses.
 
 To decide whether two patterns can match the same value, the compiler
 compares classes, literals and number ranges. It also compares arguments

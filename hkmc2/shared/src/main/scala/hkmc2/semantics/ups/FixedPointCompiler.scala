@@ -250,7 +250,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       // of a cached plan only proves that some specialization succeeded.
       target.resolvedSym.flatMap(_.asPat).filter: name =>
         name.defn.exists: d =>
-          !d.naiveMatching && PatternAnalysis.localPattern(name) && recognizeShape(d.pattern).exists:
+          d.patternParams.isEmpty && !d.naiveMatching && PatternAnalysis.localPattern(name) && recognizeShape(d.pattern).exists:
             (tail, _, _, _) => tail is name
       .map(target -> _)
     case _ => N
@@ -271,15 +271,17 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     case SP.Constructor(target, arguments) if explicit =>
       target.resolvedSym.flatMap(_.asPat).flatMap: patternSymbol =>
         patternSymbol.defn match
-          case S(defn) if defn.patternParams.isEmpty && defn.extractionParams.isEmpty =>
-            val outputPattern = arguments match
-              case N | S(Nil) => S(N)
-              case S(sole :: Nil) => S(S(sole))
-              // Several arguments are not understood by fixed-point
-              // patterns; let the regular path report the mismatch.
-              case S(_) => N
-            outputPattern.flatMap: outputPattern =>
-              patternSymbol.fixedPointPlan match
+          case S(defn) if defn.extractionParams.isEmpty &&
+              (defn.patternParams.isEmpty || PatternAnalysis.localPattern(patternSymbol)) =>
+            val args = defn.useArguments(arguments) match
+              case PatternDef.UseArguments.Accepted(ps, outputs) =>
+                S((defn.patternParams.lazyZip(ps).map((p, arg) => p -> arg), outputs.flatMap(_.headOption)))
+              case _ => N
+            args.flatMap: (bindings, outputPattern) =>
+              // A plan specialized with actual arguments belongs to this
+              // use. Neither share it nor reuse the generic plan for it.
+              val cached = if bindings.isEmpty then patternSymbol.fixedPointPlan else N
+              cached match
                 case S(plan) => compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
                 case N =>
                   // A self-recursive body is the definition's own fixed point;
@@ -290,12 +292,12 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                       (tailSymbol, steps, rest, requireProgress) =>
                         if tailSymbol is patternSymbol then
                           R(scoped("ucs:fixpoint")(
-                            compileMachine(steps, rest, requireProgress, Origin(patternSymbol, pattern.toLoc))))
+                            compileMachine(steps, rest, requireProgress, Origin(patternSymbol, pattern.toLoc), bindings)))
                         else recognizeCycle(patternSymbol).map: links =>
                           scoped("ucs:fixpoint")(compileAlternatingMachine(links, Origin(patternSymbol, pattern.toLoc)))
                   plan match
                     case S(R(S(plan))) =>
-                      patternSymbol.fixedPointPlan = S(plan)
+                      if bindings.isEmpty then patternSymbol.fixedPointPlan = S(plan)
                       compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
                     // A failed analysis has already reported its own diagnostic.
                     case S(R(N)) => S(Outcome.Unsupported)
@@ -311,10 +313,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       def isOwnBody(patternSymbol: PatternSymbol): Bool =
         patternSymbol.defn.exists(defn =>
           (stripAnnotations(defn.pattern) eq body) &&
-            defn.patternParams.isEmpty && defn.extractionParams.isEmpty)
+            defn.extractionParams.isEmpty)
       val plan: Attempt[(PatternSymbol, Plan)] = recognizeShape(body).map:
         case (patternSymbol, steps, rest, requireProgress) if isOwnBody(patternSymbol) =>
-          R(scoped("ucs:fixpoint")(compileMachine(steps, rest, requireProgress, Origin(patternSymbol, body.toLoc)))
+          R(scoped("ucs:fixpoint")(compileMachine(steps, rest, requireProgress, Origin(patternSymbol, body.toLoc), Nil))
             .map((patternSymbol, _)))
         case (tailSymbol, _, _, _) =>
           // The body may be a link of an indirect recursion cycle; its tail
@@ -334,7 +336,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                   .map((owner, _)))
       plan match
         case S(R(S((owner, plan)))) =>
-          owner.fixedPointPlan = S(plan)
+          if owner.defn.exists(_.patternParams.isEmpty) then owner.fixedPointPlan = S(plan)
           compiled(plan, Origin(owner, body.toLoc), N)
         case S(R(N)) => S(Outcome.Unsupported)
         case S(L(reason)) => unsupported(reason, body.toLoc)
@@ -418,23 +420,32 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * search — a step written as a disjunction commits to the first of its
     * alternatives that applies (see `unmatchedIntermediates`). */
   private def recognizeShape(pattern: SP): Opt[(PatternSymbol, Ls[Ls[SP]], Ls[SP], Bool)] =
-    def tailPattern(target: Term): Opt[PatternSymbol] =
-      target.resolvedSym.flatMap(_.asPat).filter(symbol => explicit || PatternAnalysis.localPattern(symbol))
+    // A recursive call can reuse the same machine only if every argument
+    // is its own formal parameter. Compare symbols, including through
+    // shadowing, before discarding the call.
+    object Tail:
+      def unapply(p: SP): Opt[PatternSymbol] = p match
+        case SP.Constructor(target, args) =>
+          target.resolvedSym.flatMap(_.asPat).filter: name =>
+            (explicit || PatternAnalysis.localPattern(name)) && (args match
+              case N => name.defn.forall(_.patternParams.isEmpty)
+              case S(actuals) => name.defn.exists: d =>
+                d.patternParams.nonEmpty && actuals.size == d.patternParams.size &&
+                  d.patternParams.lazyZip(actuals).forall:
+                    case (param, SP.Constructor(arg, N)) => arg.resolvedSym.contains(param.sym)
+                    case _ => false)
+        case _ => N
     pattern match
       case SP.Chain(stepPattern, tail) => disjuncts(tail) match
-        case SP.Constructor(target, N) :: rest =>
-          tailPattern(target).map((_, disjuncts(stepPattern) :: Nil, rest, true))
+        case Tail(name) :: rest => S((name, disjuncts(stepPattern) :: Nil, rest, true))
         case _ => N
       case composition: SP.Composition => disjuncts(composition) match
-        case SP.Chain(_, SP.Constructor(target, N)) :: _ =>
-          tailPattern(target).map: symbol =>
-            def isSelf(target: Term): Bool =
-              target.resolvedSym.flatMap(_.asPat).exists(_ is symbol)
-            val (selfChains, rest) = disjuncts(composition).span:
-              case SP.Chain(_, SP.Constructor(target, N)) => isSelf(target)
-              case _ => false
-            val steps = selfChains.collect { case SP.Chain(step, _) => step }
-            (symbol, steps.map(disjuncts), rest, false)
+        case SP.Chain(_, Tail(symbol)) :: _ =>
+          val (selfChains, rest) = disjuncts(composition).span:
+            case SP.Chain(_, Tail(other)) => other is symbol
+            case _ => false
+          val steps = selfChains.collect { case SP.Chain(step, _) => step }
+          S((symbol, steps.map(disjuncts), rest, false))
         case _ => N
       case _ => N
 
@@ -503,18 +514,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     case Test(pattern) => mentions(pattern, target)
     case Literal(_) | _: Range | Parameter(_) => false
 
-  /** Instantiate the pattern groups with a shared `Instantiator`,
-    * monomorphizing higher-order patterns such as `Ctx(Redex)` into
-    * first-order synonyms. Each instantiation returns a context built from
-    * the instantiator's cumulative progress, so the context of the last one
-    * — which is returned — covers them all. */
-  private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
-    val instantiator = new Instantiator(splitCompiler)
-    // No alias escapes a machine step or its final alternatives. Guards
-    // and transformations request their own inputs during instantiation.
-    val results = groups.map(_.map(pattern => instantiator(pattern, Iterator.empty)))
-    (results.map(_.map(_._1)), results.flatten.last._2)
-
   /** The post pattern processes the final normal form; the definition's
     * trailing wildcard, when present, makes it total. */
   private def postPattern(middles: Ls[Pat], catchAll: Bool): Opt[Pat] =
@@ -543,10 +542,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       group :: regroup(rest, remaining)
 
   /** Instantiate the halves of each definition, sharing one `Instantiator`
-    * across them all as `instantiateGroups` does. */
-  private def instantiateHalves(groups: Ls[(Ls[Ls[SP]], Ls[SP], Bool)]): (Ls[Halves], Context) =
-    val (instantiated, context) =
-      instantiateGroups(groups.map((steps, middles, _) => steps.flatten ::: middles))
+    * across all groups so shared higher-order definitions get one instance. */
+  private def instantiateHalves(groups: Ls[(Ls[Ls[SP]], Ls[SP], Bool)], bindings: Ls[(Param, SP)]): (Ls[Halves], Context) =
+    val (instantiated, context) = new Instantiator(splitCompiler).fixedPoint(
+      groups.map((steps, middles, _) => steps.flatten ::: middles), bindings)
     val halves = instantiated.zip(groups).map: (patterns, group) =>
       val (steps, middles, catchAll) = group
       val sizes = steps.map(_.size)
@@ -734,16 +733,16 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     Plan(if contextual then Search.Restart(N) else Search.Flat, build)
 
   private def compileMachine(steps: Ls[Ls[SP]], rest: Ls[SP],
-      requireProgress: Bool, origin: Origin): Opt[Plan] =
+      requireProgress: Bool, origin: Origin, bindings: Ls[(Param, SP)]): Opt[Plan] =
     val (middles, catchAll) = classifyRest(rest) match
       case R(result) => result
       case L(reason) =>
         reject(recursiveStep(steps), origin, reason -> N :: Nil)
         return N
-    if needsDirect(steps, middles) then
+    if needsDirect(steps, middles) || bindings.exists((_, p) => needsDirect(Nil, p :: Nil)) then
       reject(recursiveStep(steps), origin, msg"A step or trailing alternative requires ordinary matching." -> N :: Nil)
       return N
-    val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil)
+    val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil, bindings)
     val definition = halves.head
     val entry = definition.entry
     val post = definition.post
@@ -932,7 +931,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       reject(contextual, origin, msg"A pattern in this cycle requires ordinary matching." -> N :: Nil)
       return N
     val (halves, context) =
-      instantiateHalves(links.map((_, steps, middles, catchAll) => (steps, middles, catchAll)))
+      instantiateHalves(links.map((_, steps, middles, catchAll) => (steps, middles, catchAll)), Nil)
     val compiled = halves.map(link => (link.entry, link.post))
     given Context = context
     // The naive translation of a cycle tries link `i`'s alternatives against

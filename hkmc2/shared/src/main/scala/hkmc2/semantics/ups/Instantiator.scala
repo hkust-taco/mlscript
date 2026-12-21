@@ -79,6 +79,17 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     val entryPoint = inScope(pattern, exported)(using Map.empty)
     (entryPoint, runInstantiationLoop)
   
+  /** Instantiate the steps and final alternatives of a fixed point under
+    * the same pattern arguments. Aliases do not escape these matches.
+    */
+  def fixedPoint(groups: Ls[Ls[SP]], arguments: Ls[(Param, SP)]): (Ls[Ls[Pat]], Context) =
+    val subst = arguments.iterator.map: (param, arg) =>
+      val p = inScope(arg, Iterator.empty)(using Map.empty)
+      param.sym -> new Instantiator.Argument(p, splitCompiler.compileAnonymousPattern(arg))
+    .toMap
+    val patterns = groups.map(_.map(p => inScope(p, Iterator.empty)(using subst)))
+    (patterns, runInstantiationLoop)
+
   /** Give a parameterless definition the same entry as its recursive
     * references, so one matcher can handle the root and its children.
     */
