@@ -580,10 +580,49 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       case (left: Head, right: Head) => disjointHeads(left, right)
     def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
       range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
-    (left.matchableHeads, right.matchableHeads) match
-      case (S(leftHeads), S(rightHeads)) => leftHeads.exists: leftHead =>
-        rightHeads.exists(rightHead => !disjoint(leftHead, rightHead))
-      case _ => true
+    // A shared or recursive synonym can revisit the same pair. Treat a
+    // back edge or an exhausted budget as possible overlap. A proof of
+    // disjointness needs a concrete mismatch along every alternative.
+    val compared = collection.mutable.HashMap.empty[(Identity[Pat], Identity[Pat]), Bool]
+    def loop(a: Pat, b: Pat): Bool =
+      if compared.size >= 256 then true
+      else
+        val key = Identity(a) -> Identity(b)
+        compared.getOrElse(key, {
+          compared(key) = true
+          val answer = compare(a, b)
+          compared(key) = answer
+          answer
+        })
+    def compare(a: Pat, b: Pat): Bool = (a, b) match
+      case (Synonym(i), _) => loop(i.body, b)
+      case (_, Synonym(i)) => loop(a, i.body)
+      case (Extract(pattern = p), _) => loop(p, b)
+      case (_, Extract(pattern = p)) => loop(a, p)
+      case (Rename(p, _), _) => loop(p, b)
+      case (_, Rename(p, _)) => loop(a, p)
+      case (Guarded(pattern = p), _) => loop(p, b)
+      case (_, Guarded(pattern = p)) => loop(a, p)
+      case (Test(p), _) => loop(p, b)
+      case (_, Test(p)) => loop(a, p)
+      case (Or(ps), _) => ps.exists(loop(_, b))
+      case (_, Or(ps)) => ps.exists(loop(a, _))
+      case (And(ps), _) => ps.forall(loop(_, b))
+      case (_, And(ps)) => ps.forall(loop(a, _))
+      case (ClassLike(x, S(xs), _), ClassLike(y, S(ys), _)) if x == y =>
+        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
+      case (Record(xs, _), Record(ys, _)) =>
+        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
+      case (Tuple(xs, N, _), Tuple(ys, N, _)) =>
+        xs.size == ys.size && xs.lazyZip(ys).forall(loop)
+      case (_: Tuple, _: Literal | _: Range) | (_: Literal | _: Range, _: Tuple) => false
+      case (c: ClassLike, _: Tuple) => loop(b, c)
+      case (_: Tuple, ClassLike(head = h)) =>
+        !h.symbol.asCls.flatMap(_.defn).exists(d => d.isData.nonEmpty && d.ext.isEmpty)
+      case _ => (a.matchableHeads, b.matchableHeads) match
+        case (S(xs), S(ys)) => xs.exists(x => ys.exists(y => !disjoint(x, y)))
+        case _ => true
+    loop(left, right)
 
   /** Whether the single post-pattern test the machine performs — against the
     * final normal form — accounts for the whole naive search, and if it does
@@ -747,25 +786,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
               case Request.Automatic | Request.Explicit =>
                 S(Plan(Search.Restart(S(reason)), _.assemble(entry, Nil, post, requireProgress)(using context)))
 
-  /** Can an earlier alternative match while this descent leads to a rewrite?
-    * Compare one level of fields for a shared constructor. In a call-by-value
-    * context, for example, both alternatives can require an application, but
-    * a value and a reducible expression have disjoint heads. Stopping at
-    * field heads bounds the analysis even for recursive contexts.
-    */
-  private def competes(rule: Pat, descent: Pat)(using Context): Bool = rule match
-    case Or(ps) => ps.exists(competes(_, descent))
-    case And(ps) => ps.forall(competes(_, descent))
-    case Extract(pattern = p) => competes(p, descent)
-    case Rename(p, _) => competes(p, descent)
-    case Guarded(pattern = p) => competes(p, descent)
-    case Test(p) => competes(p, descent)
-    case ClassLike(head, S(fields), _) => descent match
-      case ClassLike(`head`, S(other), _) =>
-        fields.forall((id, p) => other.get(id).forall(mayOverlap(p, _)))
-      case _ => mayOverlap(rule, descent)
-    case _ => mayOverlap(rule, descent)
-
   /** Can rewriting one child enable an earlier descent into another child?
     * In `Pair(Step, _) | Pair(_, Step)` the left child stays exhausted while
     * the right one changes. In `Pair(Step, 1) | Pair(_, Step)` reaching 1 on
@@ -825,7 +845,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           L(msg"This alternative is not supported by fixed-point pattern compilation.")
       case _ =>
         L(msg"This alternative is not supported by fixed-point pattern compilation.")
-    lazy val rules = Or(redexAlternatives).expand(Set.empty)
+    lazy val rules = Or(redexAlternatives)
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
@@ -836,7 +856,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     else
       val (errors, flat) = descentAlternatives.partitionMap(parse)
       if errors.nonEmpty then L(errors.head)
-      else if descentAlternatives.exists(competes(rules, _)) then
+      else if descentAlternatives.exists(mayOverlap(rules, _)) then
         L(msg"A parent and its child may both admit a rewrite.")
       else if canSwitchChild(descentAlternatives, Synonym(ctxInst)) then
         L(msg"Rewriting one child may give another child priority.")

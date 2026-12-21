@@ -2224,14 +2224,14 @@ pattern Inside(pattern Rule) =
 pattern Step = Inside(Sum)
 ```
 
-To decide that two patterns never match the same value, the compiler
-compares only their outermost form: which classes, literals and number
-ranges they accept. It looks through named patterns, takes every
-alternative of `|` into account, and ignores `where` guards. It looks at
-class arguments in one case only: a rule and a recursive alternative on
-the same class never match the same value when their patterns for one of
-the fields never do. When the compiler cannot tell, as with tuple and
-record patterns, it assumes that both can match.
+To decide whether two patterns can match the same value, the compiler
+compares classes, literals and number ranges. It also compares arguments
+of the same class, fixed tuple lengths and elements, and fields shared
+by two record patterns. For example, `Node([0])` and `Node([_, _])`
+cannot match the same value. The compiler looks through named patterns
+and checks each alternative of `|`. It ignores `where` guards. If the
+comparison reaches a cycle or its work limit without finding a mismatch,
+the compiler allows for the possibility that both patterns match.
 
 `@refocus` is an error on every definition that does not refocus. This
 includes a definition whose step does not search, such as `Peel`.
