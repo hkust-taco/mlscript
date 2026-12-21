@@ -573,7 +573,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   /** Can a single value match both patterns? Conservatively `true` whenever
     * disjointness cannot be proved, reusing the same subtyping knowledge the
     * UCS normalizer applies to branch elimination. */
-  private def mayOverlap(left: Pat, right: Pat)(using Context): Bool =
+  private[ups] def mayOverlap(left: Pat, right: Pat)(using Context): Bool =
     // Only the symbol and the literal matter to `areProvablyDisjoint`; the
     // constructor term of a `FlatPattern.ClassLike` is never inspected by it.
     def flatten(head: Head): FlatPattern = head match

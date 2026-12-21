@@ -1621,6 +1621,51 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         arms.iterator.mapOption(rule).map(_.reverse.reduceLeft(Composition(true, _, _)))
       case single => rule(single)
 
+  /** Recognize a parameterized scan with at most one recursive call per step.
+    * A multi-matcher would specialize that call for each combination of tests
+    * on the remaining input, even when the first rule already succeeded.
+    */
+  private def directScan(defn: PatternDef, body: Pat)(using Context): Bool =
+    import Pattern.*
+    // Only the rules can invoke a parameter. Repeated calls on the same
+    // input need the multi-matcher to share their result.
+    var seenCall = false
+    def test(p: Pat, inRule: Bool): Bool = p match
+      case And(Nil) | _: Pattern.Literal | _: Pattern.Range => true
+      case ClassLike(_, fields, _) => fields.forall(_.valuesIterator.forall(test(_, inRule)))
+      case Rename(inner: Structured[?], _) if inner.rebuild => false
+      case Rename(inner, _) => test(inner, inRule)
+      case RuntimeCall(_: VarSymbol) if inRule && !seenCall =>
+        seenCall = true
+        true
+      case _ => false
+    // All side tests must precede the recursive call. Keep the multi-matcher
+    // where it can reuse a node whose reconstructed fields are unchanged.
+    def descent(p: Pat): Bool = p match
+      case Synonym(key) => (key.symbol is defn.sym) &&
+        key.arguments.corresponds(defn.patternParams)((arg, param) => arg == RuntimeCall(param.sym))
+      case ClassLike(h, S(fields), _) if fields.nonEmpty && !Compiler.plainData(h) =>
+        fields.valuesIterator.take(fields.size - 1).forall(test(_, inRule = false)) && descent(fields.last._2)
+      case _ => false
+    body match
+      case Or(arms) if defn.patternParams.nonEmpty && defn.extractionParams.isEmpty &&
+          PatternAnalysis.localPattern(defn.sym) =>
+        val (rules, paths) = arms.partitionMap:
+          case Extract(pattern = p) => L(p)
+          case path => R(path)
+        // Bound the pairwise check. Disjointness must follow from tests
+        // before recursion, or failure could retry a suffix exponentially.
+        if rules.isEmpty || paths.isEmpty || paths.sizeCompare(4) > 0 then return false
+        val prefixes = paths.collect:
+          case path @ ClassLike(h, S(fields), _) if fields.nonEmpty && descent(path) =>
+            ClassLike(h, S(fields.updated(fields.last._1, Pattern.Wildcard)), rebuild = false)
+        lazy val check = FixedPointCompiler(this, Request.Automatic)
+        paths.size == prefixes.size && rules.forall(test(_, inRule = true)) &&
+          prefixes.tails.forall:
+            case first :: rest => !rest.exists(check.mayOverlap(first, _))
+            case Nil => true
+      case _ => false
+
   /** Recognize a fold with one transforming constructor arm that binds the
     * results of recursive calls on individual fields. All other fields and
     * arms must qualify for direct matching on their own.
@@ -1830,6 +1875,8 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     val (synonym, context) = owner match
       case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
       case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
+    if variables.isEmpty && owner.flatMap(_.defn).exists(d => directScan(d, synonym)(using context)) then
+      return makeMatchSplit(scrutinee, pattern, outputNeeded)(makeConsequent, alternative)
     // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
     //

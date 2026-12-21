@@ -995,7 +995,7 @@ object Compiler:
       case _ => false
     loop(pattern)
 
-  private def plainData(head: ClassLikeHead)(using codegen.Erasure): Bool =
+  private[ups] def plainData(head: ClassLikeHead)(using codegen.Erasure): Bool =
     // ADT constructors extend the enclosing data class. Its implicit
     // super() is harmless only if the base adds no state or initialization.
     def emptyBase(parent: Term.New): Bool =

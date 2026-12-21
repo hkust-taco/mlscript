@@ -114,6 +114,51 @@ let incomplete = ["a", "+", "(", "b"]
 //│ incomplete = ["a", "+", "(", "b"]
 
 
+// Exercise the generic one-step matcher directly. Both fixed points
+// specialize the step and bypass this entry point.
+import "../../mlscript-compile/patterns/Nier26.mls"
+import "../../mlscript-compile/patterns/ShiftReduce.mls"
+
+fun step(xs) = Stack.toReverseArray(Nier26.Reduce.apply(Nier26.Ident, Stack.fromArray(xs)))
+
+:expect ["(", Id("a"), "+", Id("bc"), ")", "+", "d"]
+step(["(", ShiftReduce.Id("a"), "+", "bc", ")", "+", "d"])
+//│ = ["(", Id("a"), "+", Id("bc"), ")", "+", "d"]
+
+:expect [Op(Id("a"), "+", Id("b")), "+", "c"]
+step([ShiftReduce.Id("a"), "+", ShiftReduce.Id("b"), "+", "c"])
+//│ = [Op(Id("a"), "+", Id("b")), "+", "c"]
+
+// A pattern argument can also transform the token that the rule binds.
+pattern Replacement = "bc" => "changed"
+
+:expect ["(", Id("changed"), ")"]
+Stack.toReverseArray(Nier26.Reduce.apply(Replacement, Stack.fromArray(["(", "bc", ")"])))
+//│ = ["(", Id("changed"), ")"]
+
+// On failure both descents can reach the same suffix. Calling the worker
+// independently on each path would visit the last token exponentially often.
+let visits = 0
+fun visit() = {
+  set visits += 1
+  false
+}
+pattern Probe = _ where visit()
+pattern Overlap(pattern P) =
+  | ((P as value) :: rest) => value :: rest
+  | "x" :: Overlap(P)
+  | "x" :: "x" :: Overlap(P)
+//│ visits = 0
+
+:expect false
+Stack.fromArray(["x", "x", "x", "x", "x"]) is Overlap(Probe)
+//│ = false
+
+:expect 5
+visits
+//│ = 5
+
+
 // Only descend into an open parenthesis. Record a pending left operand
 // on the opening token, so its addition waits for the closing token.
 data class Open(lhs)
