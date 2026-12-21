@@ -1045,13 +1045,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           case S(objectSymbol: ModuleOrObjectSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
-            if isParametricStringSite(patternSymbol, arguments) then
-              makeStringRegionSplit(scrutinee, pattern, outputNeeded)
-            else makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
+            matchDefinition(scrutinee, ctor, patternSymbol, outputNeeded)
           case S(symbol: VarSymbol) =>
             makeMatchPatternParameterSplit(scrutinee, target, symbol, arguments, pattern.toLoc)
           case _ => RejectSplit
-      case Constructor(target, arguments) => target.resolvedSym match
+      case ctor @ Constructor(target, arguments) => target.resolvedSym match
         case S(symbol: VarSymbol) =>
           makeMatchPatternParameterSplit(scrutinee, target, symbol, arguments, pattern.toLoc)
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
@@ -1060,9 +1058,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           case S(objectSymbol: ModuleOrObjectSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
-            if isParametricStringSite(patternSymbol, arguments) then
-              makeStringRegionSplit(scrutinee, pattern, outputNeeded)
-            else makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
+            matchDefinition(scrutinee, ctor, patternSymbol, outputNeeded)
           case N =>
             error(msg"Cannot use this ${target.describe} as a pattern." -> target.toLoc)
             RejectSplit
@@ -1453,25 +1449,23 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         msg"String patterns are not yet supported by efficient compilation." -> pattern.toLoc
       makeStringPrefixMatchSplit(scrutinee, pattern)
   
-  /** Whether the pattern transitively contains a string sequencing construct
-    * (`~`), looking through the definitions of referenced pattern symbols.
-    * Such patterns are compiled to finite automata (see `StringCompiler`).
+  /** Whether the current input participates in a string sequence, including
+    * through a referenced definition. Fields and pattern arguments get their
+    * own matchers. A sequence inside one of them says nothing about the type
+    * of the enclosing input.
     */
   private def containsStringSeq(pattern: SP): Bool =
     val visited = collection.mutable.Set.empty[PatternSymbol]
     def loop(pattern: SP): Bool = pattern match
       case Concatenation(_, _) => true
-      case Constructor(target, arguments) =>
-        arguments.exists(_.exists(loop)) ||
+      case Constructor(target, _) =>
         target.resolvedSym.flatMap(_.asPat).exists: patternSymbol =>
           visited.add(patternSymbol) &&
             patternSymbol.defn.exists(defn => loop(defn.pattern))
       case Composition(_, left, right) => loop(left) || loop(right)
       case Negation(pattern) => loop(pattern)
       case Wildcard() | Literal(_) | Range(_, _, _) => false
-      case Tuple(leading, spread) => leading.exists(loop) || spread.exists:
-        case (_, middle, trailing) => loop(middle) || trailing.exists(loop)
-      case Record(fields) => fields.exists((_, pattern) => loop(pattern))
+      case _: (Tuple | Record) => false
       case Chain(first, second) => loop(first) || loop(second)
       case Alias(pattern, _) => loop(pattern)
       case Transform(pattern, _, _) => loop(pattern)
@@ -1594,13 +1588,23 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private def regionSupported(pattern: SP, boundParams: Set[VarSymbol]): Bool =
     regionSupport(pattern, boundParams) == RegionSupport.Supported
 
+  private def matchDefinition(input: Scrut, ctor: Constructor, symbol: PatternSymbol, needed: Bool): MakeSplit =
+    if !isParametricStringSite(symbol, ctor.arguments) then
+      makeMatchPatternSplit(input, ctor.target, symbol, ctor.arguments)
+    else if symbol.defn.exists(d => stringOnlyAlternatives(d.pattern)) then
+      makeStringRegionSplit(input, ctor, needed)
+    else
+      // Specialize the entire choice. The general matcher dispatches on
+      // the input before sending only the string alternatives to the scanner.
+      compilePattern(input, ctor, needed, explicit = true)
+
   /** Parametric pattern definitions cannot precompile their matcher methods —
     * the pattern arguments are only known at the use site — so use sites of
     * parametric string patterns compile the fully instantiated pattern into an
     * automaton in place. (Non-parametric definitions keep calling their
     * automaton-backed `unapply` instead, avoiding per-site code duplication.)
     * This is the case exactly when every argument is a pattern argument and
-    * a string sequence occurs in the definition or the arguments.
+    * the definition matches the input with a string sequence.
     */
   private def isParametricStringSite(patternSymbol: PatternSymbol, arguments: Opt[Ls[SP]]): Bool =
     patternSymbol.defn.exists: defn =>
@@ -1612,7 +1616,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // knows the region's own output, so it would return the whole match.
       defn.extractionParams.isEmpty &&
       arguments.fold(0)(_.length) == defn.patternParams.length &&
-      (containsStringSeq(defn.pattern) || arguments.getOrElse(Nil).exists(containsStringSeq)) &&
+      containsStringSeq(defn.pattern) &&
       // The definition body is checked with its own parameters considered
       // bound (instantiation will substitute them); the arguments themselves
       // must be closed, which also rules out references like `Rep(S)` inside
