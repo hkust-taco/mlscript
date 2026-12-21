@@ -220,16 +220,50 @@ private[js] object StringPatternJS:
         s"($mask & 1<<$r)!==0"
       else s""""$bits"[$r]==="1""""
 
+    // A value-producing path pushes exactly one result. With only
+    // nullary calls and the stack-neutral deferred step below, the path
+    // must have exactly one seed. Each step writes the sole slot before
+    // reading it and captures nothing. All frame orders therefore amount
+    // to the same number of applications of a single unary function.
+    private def unaryFold(machine: Parser): Opt[Int] = scala.util.boundary:
+      import scala.util.boundary.break
+      if machine.slots != 1 then break(N)
+      var step: Opt[Int] = N
+      machine.states.foreach: edges =>
+        edges.foreach:
+          case Edge.Chr(_, _) => ()
+          case Edge.Eps(_, ops) => ops.foreach:
+            case Op.Enter | Op.Exit | Op.Rem | Op.Call(_, Nil) => ()
+            case Op.Defer(Op.Bind(0) :: Op.Drop :: Op.Call(id, 0 :: Nil) :: Nil, Nil) =>
+              if step.exists(_ != id) then break(N)
+              step = S(id)
+            case _ => break(N)
+      step
+
+    private def foldOps(ops: Ls[Op]): Unit =
+      ops.foreach: op =>
+        spend(1)
+        op match
+          case Op.Enter | Op.Exit => ()
+          case Op.Rem => out ++= "rem=p;"
+          case Op.Call(id, Nil) => out ++= s"seed=a[$id];"
+          case Op.Defer(_, _) => out ++= "++depth;"
+          case _ => lastWords("Unexpected operation in unary string fold")
+
     private def forward(machine: Parser): Unit =
       val prefix = machine.mode == Mode.Prefix
+      val fold = unaryFold(machine)
       def viable(target: Int, rev: Str): Str =
         spend(machine.viable.size)
         member(machine.viable.iterator.map(set => if set(target) then '1' else '0').mkString, rev)
 
       out ++= s"if(!(${viable(machine.start, "r")}))return null;\n"
-      out ++= s"let q=${machine.start},p=0,rem=n;const v=[],m=[],f=[];\n"
-      // A missing Map entry in the interpreter crosses safeCall as Unit.
-      if machine.slots > 0 then out ++= s"const b=globalThis.Array(${machine.slots}).fill(U);\n"
+      out ++= s"let q=${machine.start},p=0,rem=n;"
+      if fold.isDefined then out ++= "let seed,depth=0;\n"
+      else
+        out ++= "const v=[],m=[],f=[];\n"
+        // A missing Map entry in the interpreter crosses safeCall as Unit.
+        if machine.slots > 0 then out ++= s"const b=globalThis.Array(${machine.slots}).fill(U);\n"
       out ++= s"walk:while(q!==${machine.accept}){const c=s.charCodeAt(p);switch(q){\n"
 
       // The search restarts only at entry and after consumption. Enumerate
@@ -256,7 +290,8 @@ private[js] object StringPatternJS:
           edges.reverseIterator.foreach(edge => todo += ((edge, path)))
         def commit(test: Str, path: PathOps, target: Int, consume: Bool): Unit =
           out ++= s"if($test){"
-          path.reverseIterator.foreach(operations(_, Set.empty))
+          if fold.isDefined then path.reverseIterator.foreach(foldOps)
+          else path.reverseIterator.foreach(operations(_, Set.empty))
           if consume then out ++= "++p;"
           out ++= s"q=$target;continue walk;}\n"
         visit(root, Nil)
@@ -285,12 +320,17 @@ private[js] object StringPatternJS:
               else if seen(target) != root then visit(target, next)
         out ++= "break;\n"
       out ++= """}throw globalThis.Error("StrPat: no viable transition (this is a compiler bug)");}""" + "\n"
-      out ++= "const result=[R.suspendValue(v.length?v.pop():s)"
-      if prefix then out ++= ",s.slice(rem)"
-      out ++= "];"
-      if machine.slots > 0 then
-        out ++= s"for(let i=0;i<${machine.slots};++i)result.push(R.suspendValue(b[i]));"
-      out ++= "return result;"
+      fold match
+        case S(id) =>
+          val tail = if prefix then "s.slice(rem)" else "null"
+          out ++= s"return R.suspendFold(seed,a[$id],depth,$tail);"
+        case N =>
+          out ++= "const result=[R.suspendValue(v.length?v.pop():s)"
+          if prefix then out ++= ",s.slice(rem)"
+          out ++= "];"
+          if machine.slots > 0 then
+            out ++= s"for(let i=0;i<${machine.slots};++i)result.push(R.suspendValue(b[i]));"
+          out ++= "return result;"
 
     // Each frame closes over the slots read before its first writes.
     // Writes themselves must reach the caller's bindings. All frames

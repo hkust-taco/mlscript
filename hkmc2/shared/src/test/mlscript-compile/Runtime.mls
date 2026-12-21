@@ -361,6 +361,29 @@ module StrPat with
         set ready = true
       result
 
+  // Repeating one unary transform needs the final and penultimate
+  // results only. The binding holds the value before the last step.
+  // Either thunk can run first, and a zero-depth match leaves the
+  // binding untouched even when the caller forces it before the output.
+  fun suspendFold(seed: Function, step: Function, depth: Int, remaining: Str | null) =
+    let done = -1
+    let value = null
+    let previous = ()
+    fun forceTo(limit) =
+      if done < 0 do
+        set value = checkedResult(seed.apply(null, mut []))
+        set done = 0
+      while done < limit do
+        let next = checkedResult(step.apply(null, mut [value]))
+        set previous = value
+        set value = next
+        set done += 1
+      if done == limit then value else previous
+    let output = () => forceTo(depth)
+    let binding = () => if depth == 0 then () else forceTo(depth - 1)
+    if remaining is null then mut [output, binding]
+    else mut [output, remaining, binding]
+
   // Force dependencies left to right on an explicit stack. A tail-recursive
   // pattern can build a chain as deep as the input. A negative cursor means
   // the result is cached, including a null or function-valued result.

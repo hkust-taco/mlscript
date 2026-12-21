@@ -1,0 +1,35 @@
+:.
+:js
+
+// The same step runs after either seed. An earlier two-unit choice
+// wins when both paths succeed, so the step count need not equal the
+// number of consumed units. Recognition and rejection run no actions.
+let calls = 0
+fun record(n) =
+  set calls += 1
+  n
+//│ calls = 0
+
+pattern Layers = ((("aa" | "a") ~ (Layers as inner)) => record(inner + 1)) | ("!" => record(10)) | ("?" => record(20))
+
+:expect [true, false, 0]
+["aaa!" is Layers, "aaa." is Layers, calls]
+//│ = [true, false, 0]
+
+:expect [10, 1]
+[Layers.unapply("!").output, calls]
+//│ = [10, 1]
+
+:expect [[22, "tail"], 4]
+[Layers.unapplyStringPrefix("aaa?tail").output, calls]
+//│ = [[22, "tail"], 4]
+
+:expect MatchFailure(null)
+Layers.unapply("aaa?tail")
+//│ = MatchFailure(null)
+
+// Each forced level runs once, including the innermost seed, without
+// growing the JS stack.
+:expect [25010, 25005]
+[Layers.unapply("aa".repeat(25000) + "!").output, calls]
+//│ = [25010, 25005]
