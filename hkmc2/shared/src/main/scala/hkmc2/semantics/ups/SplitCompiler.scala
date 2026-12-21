@@ -12,6 +12,7 @@ import Elaborator.{Ctx, State, ctx}, utils.TL
 import semantics.Pattern as SP // "SP" is short for "semantic patterns"
 import Term.SimpleRef
 import ups.Compiler.ResultMode
+import ups.FixedPointCompiler.{Request, Search}
 
 object SplitCompiler:
   /** A class that can generate `SimpleRef` to the scrutinee. It also comes with a few
@@ -160,6 +161,34 @@ object SplitCompiler:
     else
       val referenced = referencedSymbols(Iterator.single(transform))
       parameters.filter((_, parameterSymbol) => referenced.contains(parameterSymbol))
+
+  /** Whether `@compile` is one of the annotations of a pattern expression.
+    * It is the only annotation that changes how the expression is translated:
+    * `checkPatternAnnotations` warns about or rejects every other one, and
+    * the expression then keeps its ordinary translation.
+    */
+  private[ups] def requestsCompilation(annotated: SP.Annotated)(using codegen.Erasure, Ctx): Bool =
+    annotated.annotations.exists:
+      case R(term) => term.resolvedSym.flatMap(_.asBlkMember).exists(_ is ctx.builtins.annotations.compile)
+      case L(_) => false
+  
+  /** Validate annotations on a pattern expression before translating it.
+    * `@refocus` and `@unfocused` describe the matcher of a whole definition,
+    * which specializing one use cannot check or change.
+    */
+  private[ups] def checkPatternAnnotations(annotated: SP.Annotated)(using codegen.Erasure, Ctx, Raise): Unit =
+    def unsupported(loc: Opt[Loc]): Unit =
+      warn(msg"This annotation is not supported here." -> loc,
+        msg"Note: Patterns only support the `@compile` annotation." -> annotated.pattern.toLoc)
+    annotated.annotations.foreach:
+      case R(term) => term.resolvedSym.flatMap(_.asBlkMember) match
+        case S(symbol) if symbol is ctx.builtins.annotations.compile => ()
+        case S(symbol) if symbol is ctx.builtins.annotations.refocus =>
+          error(msg"Place `@refocus` on the pattern definition." -> term.toLoc)
+        case S(symbol) if symbol is ctx.builtins.annotations.unfocused =>
+          error(msg"Place `@unfocused` on the pattern definition." -> term.toLoc)
+        case _ => unsupported(term.toLoc)
+      case L(loc) => unsupported(loc)
 
   /** A lazily created scrutinee. `toLet` binds it only if the split it wraps reads it. */
   class LazyScrut(nameHint: Opt[Str] = N)(using State) extends Scrut:
@@ -1189,26 +1218,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         else
           val make = transformed(spec, makeMatchSplit(scrutinee, pattern, true), prefix = false)
           (success, failure) => make((result, _) => success(result, SeqMap.empty), failure)
-      case Annotated(pattern, annotations) =>
-        // Currently, we only support `@compile` annotation, so here we only
-        // check whether this annotation exists, and report an error for all
-        // other annotations.
-        val shouldCompile = annotations.foldLeft(true): (acc, termOrLoc) =>
-          val res = termOrLoc match
-            case R(term) => term.resolvedSym match
-              case S(symbol) if symbol.asBlkMember.exists(_  is ctx.builtins.annotations.compile) => N
-              case S(_) | N => S(term.toLoc)
-            case L(loc) => S(loc)
-          res match
-            case S(loc) =>
-              warn(msg"This annotation is not supported here." -> loc,
-                msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
-              acc
-            case N => true
-        if shouldCompile then
-          compilePattern(scrutinee, pattern, outputNeeded, explicit = true)
-        else
-          makeMatchSplit(scrutinee, pattern, outputNeeded)
+      case annotated: Annotated =>
+        checkPatternAnnotations(annotated)
+        if requestsCompilation(annotated)
+        then compilePattern(scrutinee, annotated.pattern, outputNeeded, Request.Explicit)
+        else makeMatchSplit(scrutinee, annotated.pattern, outputNeeded)
       case Guarded(pattern, guard) =>
         guarded[Output](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded), prefix = false):
           outputs => Deferred(outputs.request("guardOutput")(suspend(_, reusable = true)))
@@ -1429,25 +1443,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           (Deferred(outputs.request("guardOutput")(pair => suspend(pair._1, reusable = true))),
             outputs.request("guardSuffix")(pair => pair._2()))
         (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
-    case Annotated(pattern, annotations) =>
-      // Currently, we only support `@compile` annotation, so here we only
-      // check whether this annotation exists, and report an error for all
-      // other annotations.
-      val shouldCompile = annotations.foldLeft(true): (acc, termOrLoc) =>
-        val res = termOrLoc match
-          case R(term) => term.resolvedSym match
-            case S(symbol) if symbol is ctx.builtins.annotations.compile => N
-            case S(_) | N => S(term.toLoc)
-          case L(loc) => S(loc)
-        res match
-          case S(loc) =>
-            warn(msg"This annotation is not supported here." -> loc,
-              msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
-            acc
-          case N => true
-      if shouldCompile then error:
-        msg"String patterns are not yet supported by efficient compilation." -> pattern.toLoc
-      makeStringPrefixMatchSplit(scrutinee, pattern)
+    case annotated: Annotated =>
+      checkPatternAnnotations(annotated)
+      if requestsCompilation(annotated) then
+        error(msg"String patterns are not yet supported by efficient compilation." -> annotated.pattern.toLoc)
+      makeStringPrefixMatchSplit(scrutinee, annotated.pattern)
   
   /** Whether the current input participates in a string sequence, including
     * through a referenced definition. Fields and pattern arguments get their
@@ -1596,7 +1596,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     else
       // Specialize the entire choice. The general matcher dispatches on
       // the input before sending only the string alternatives to the scanner.
-      compilePattern(input, ctor, needed, explicit = true)
+      compilePattern(input, ctor, needed, Request.Explicit)
 
   /** Parametric pattern definitions cannot precompile their matcher methods —
     * the pattern arguments are only known at the use site — so use sites of
@@ -1673,6 +1673,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   // for this split compiler and only for that occurrence. Other regions
   // can have independent prefix errors.
   private var failedWholeRegions = Set.empty[Identity[SP]]
+
+  // Whole and prefix automata instantiate the same pattern separately.
+  // Validate each annotated source occurrence once across those traversals.
+  // Both automata must still report their own compilation failures.
+  private var checkedAnnotations = Set.empty[Identity[SP.Annotated]]
+
+  private[ups] def checkInstantiatedAnnotations(annotated: SP.Annotated)(using Raise): Unit =
+    val key = Identity(annotated)
+    if !checkedAnnotations.contains(key) then
+      checkedAnnotations += key
+      checkPatternAnnotations(annotated)
 
   private def makeStringRegionSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
     val diagnostics = new Diagnostic.Reporter(summon[Raise])
@@ -1808,7 +1819,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * their definitions. An enclosing unapply can also supply a pattern
     * object at runtime, which the matcher calls when it reaches that test.
     */
-  private def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool, explicit: Bool): MakeSplit =
+  private def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool, request: Request): MakeSplit =
     val budget = new PatternCompilationWorkBudget("patternMatcherWorkLimit", config.patternMatcherWorkLimit)
     // Fixed-point preparation is eager, whereas ordinary matcher generation
     // runs when the returned split builder is invoked. Abort either phase at
@@ -1819,20 +1830,35 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         limit.report(pattern.toLoc)
         fallback
     guarded[MakeSplit](RejectSplit):
-      val makeSplit = prepareCompiledPattern(scrutinee, pattern, outputNeeded, explicit, budget)
+      val makeSplit = prepareCompiledPattern(scrutinee, pattern, outputNeeded, request, budget)
       (makeConsequent, alternative) => guarded(alternative):
         makeSplit(makeConsequent, alternative)
 
   private def prepareCompiledPattern(
-      scrutinee: Scrut, pattern: SP, outputNeeded: Bool, explicit: Bool, budget: PatternCompilationWorkBudget
+      scrutinee: Scrut, pattern: SP, outputNeeded: Bool, request: Request, budget: PatternCompilationWorkBudget
   ): MakeSplit =
     // Fixed-point patterns — patterns piping their own output back into
     // themselves, such as `pattern S = P as S | _` — are compiled to an
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
-    val compiler = FixedPointCompiler(this, explicit, budget)
-    compiler.compile(pattern) match
+    val compiler = FixedPointCompiler(this, request, budget)
+    val outcome = compiler.compile(pattern)
+    // Check the plan selected for this body. A specialization at another
+    // site can populate the symbol's cache before we lower the definition.
+    request match
+      case Request.Refocus(annotation) => outcome match
+        case S(FixedPointCompiler.Outcome.Compiled(plan, _)) if plan.search != Search.Refocus =>
+          error(msg"`@refocus` requires a recursive evaluation context." -> annotation.toLoc,
+            msg"This loop would search from the root on every step." -> pattern.toLoc)
+          return RejectSplit
+        case S(FixedPointCompiler.Outcome.Compiled(_, _)) => ()
+        case S(FixedPointCompiler.Outcome.Unsupported) => return RejectSplit
+        case N =>
+          error(msg"`@refocus` requires a fixed-point pattern definition." -> annotation.toLoc)
+          return RejectSplit
+      case _ => ()
+    outcome match
       case S(FixedPointCompiler.Outcome.Compiled(plan, outputPattern)) =>
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
@@ -1842,7 +1868,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           warnOnDiscardedExtractionOutputs(pattern)
         val run = compiler.reusableMethod(pattern) match
           case S((target, name)) => makeMatchPatternSplit(scrutinee, target, name, N)
-          case N => makeFixedPointMatchSplit(scrutinee, plan(compiler))
+          case N => makeFixedPointMatchSplit(scrutinee, plan.build(compiler))
         // The shorthand P(Q) matches Q against the machine's output and
         // forwards Q's result. Keep this continuation at the match site.
         outputPattern match
@@ -1853,7 +1879,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
               alternative)
       case S(FixedPointCompiler.Outcome.Unsupported) =>
         makeMatchSplit(scrutinee, pattern, outputNeeded)
-      case N if explicit => compilePatternImpl(scrutinee, pattern, outputNeeded, N, budget)
+      case N if request == Request.Explicit => compilePatternImpl(scrutinee, pattern, outputNeeded, N, budget)
       case N => makeMatchSplit(scrutinee, pattern, outputNeeded)
 
   /** Embed a compiled fixed-point machine at a match site: bind the machine
@@ -2016,30 +2042,64 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     def wholeMatcher(input: Scrut): MakeSplit =
       val needed = extractions.isEmpty
       def direct = makeMatchSplit(input, pattern, needed)
-      if stringRegion then
+      def strings: MakeSplit =
         // A transformation around a recursive sequence belongs inside
         // its automaton so each activation captures its own bindings.
-        val strings = makeStringRegionSplit(input, pattern, needed)
-        if stringOnlyAlternatives(pattern) then strings
+        val region = makeStringRegionSplit(input, pattern, needed)
+        if stringOnlyAlternatives(pattern) then region
         else (success, failure) =>
           // A failed string parse must not retry the general matcher.
           softAssert(failure.isFull, "definition matcher requires a complete failure continuation")
-          Branch(input(), stringTest, strings(success, failure)) ~: direct(success, failure)
-      else owner match
-        case name: PatternSymbol if newResolution && !name.defn.exists(_.naiveMatching) =>
-          if directDefinition(name, pattern) then direct
-          else if !summon[codegen.Erasure].requiresDirectMatch(name) then
-            val budget = new PatternCompilationWorkBudget("patternMatcherWorkLimit", config.patternMatcherWorkLimit)
-            (success, failure) =>
-              try compilePatternImpl(input, pattern, needed, S(name), budget)(success, failure)
-              catch case limit: PatternCompilationLimit =>
-                limit.report(pattern.toLoc)
-                failure
-          else if parameters.isEmpty && extractions.isEmpty then pattern match
-            case _: (Chain | Composition) =>
-              compilePattern(input, pattern, needed, explicit = false)
-            case _ => direct
-          else direct
+          Branch(input(), stringTest, region(success, failure)) ~: direct(success, failure)
+      owner match
+        case name: PatternSymbol =>
+          val naive = name.defn.exists(_.naiveMatching)
+          val waiver = name.defn.flatMap(_.unfocusedAnnotation)
+          name.defn.flatMap(_.refocusAnnotation) match
+            case S(annotation) if naive =>
+              error(msg"`@refocus` and `@naiveMatching` cannot be used together." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if waiver.isDefined =>
+              error(msg"`@refocus` and `@unfocused` cannot be used together." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if parameters.nonEmpty || extractions.nonEmpty =>
+              error(msg"`@refocus` requires a definition without pattern or extraction parameters." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if !PatternAnalysis.localPattern(name) =>
+              // The machine specializes the definitions that the step refers to. A member
+              // of a class keeps ordinary matching, since each instance of the class can
+              // give these definitions different captured values.
+              error(msg"`@refocus` requires a definition outside of a class." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) =>
+              // The requirement concerns the body whether or not it also carries `@compile`.
+              // Validate its annotations here, since this path does not go through the case
+              // of `makeMatchSplit` that handles an annotated pattern.
+              val body = pattern match
+                case annotated: Annotated =>
+                  checkPatternAnnotations(annotated)
+                  annotated.pattern
+                case _ => pattern
+              compilePattern(input, body, needed, Request.Refocus(annotation))
+            case N if naive && waiver.isDefined =>
+              // `@unfocused` describes the loop of a compiled matcher, and `@naiveMatching`
+              // asks for a matcher without one.
+              error(msg"`@unfocused` and `@naiveMatching` cannot be used together." -> waiver.flatMap(_.toLoc))
+              RejectSplit
+            case N if stringRegion => strings
+            case N if !newResolution || naive || directDefinition(name, pattern) => direct
+            case N if !summon[codegen.Erasure].requiresDirectMatch(name) =>
+              val budget = new PatternCompilationWorkBudget("patternMatcherWorkLimit", config.patternMatcherWorkLimit)
+              (success, failure) =>
+                try compilePatternImpl(input, pattern, needed, S(name), budget)(success, failure)
+                catch case limit: PatternCompilationLimit =>
+                  limit.report(pattern.toLoc)
+                  failure
+            case N if parameters.isEmpty && extractions.isEmpty => pattern match
+              case _: (Chain | Composition) => compilePattern(input, pattern, needed, Request.Automatic)
+              case _ => direct
+            case N => direct
+        case _ if stringRegion => strings
         case _ => direct
     // Only the internal worker returns the suspended value. Its callers
     // unpack the success immediately and the public adapter constructs its

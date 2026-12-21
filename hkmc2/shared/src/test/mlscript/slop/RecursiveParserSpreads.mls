@@ -3,6 +3,7 @@
 // Each step replaces a token or an expression by an integer. The recursive
 // alternatives step the suffix and rebuild the unchanged prefix. Resolving
 // the parser should terminate without expanding every possible prefix.
+:w
 :expect 3
 pattern Reduce =
   | ["x", ..rest] => [1, ..rest]
@@ -13,6 +14,11 @@ pattern Reduce =
 pattern Parse = Reduce >> Parse | _
 fun parse(tokens) = if tokens is Parse([e]) then e
 parse(["x", "+", "(", "x", "+", "x", ")"])
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+7: 	pattern Parse = Reduce >> Parse | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
 // Recursive results supply every element of the spread, including elements
@@ -115,6 +121,7 @@ if [0] is Tagged([_, last]) then {
 
 // A result annotation on the helper gives the recursive pattern one
 // interface for all the prefixes that the helper can rebuild.
+:w
 :expect 3
 module ViaHelper {
   type Tokens = Array[Int | Str]
@@ -128,6 +135,11 @@ module ViaHelper {
   pattern Parse = Reduce >> Parse | _
 }
 if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+10: 	  pattern Parse = Reduce >> Parse | _
+//│ ║         	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
 // When both steps are functions, the result type of reduce also covers
@@ -194,6 +206,7 @@ let last = if SignedPathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file]
 // T40 uses the same 79 tokens as the resolver growth test. The signature
 // on Reduce gives every recursive step the same token sequence interface.
 // Parse remains unannotated.
+:w
 :expect 40
 module T40 {
   type Tokens = Array[Int | Str]
@@ -214,4 +227,9 @@ module T40 {
   ])
 }
 T40.result
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Redex alternatives must precede all recursive context alternatives.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 40

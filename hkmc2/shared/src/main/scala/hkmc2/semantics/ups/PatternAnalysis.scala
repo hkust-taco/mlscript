@@ -29,7 +29,7 @@ private[hkmc2] object PatternAnalysis:
   def requiresDirectMatch(using codegen.Erasure, Ctx, State): PatternSymbol => Bool =
     reachable[PatternSymbol]: (symbol, visit) =>
       symbol.defn.forall: d =>
-        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams.nonEmpty)
+        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams)
 
   // The direct matcher calls a definition without a selected receiver.
   // Two receivers can give the same declaration different captured values.
@@ -41,13 +41,18 @@ private[hkmc2] object PatternAnalysis:
     * Keep calls that need prefix, extraction or chaining semantics in
     * the ordinary splitter, which already handles these constructs.
     */
-  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, forwardingOnly: Bool)(using codegen.Erasure, State): Bool =
+  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, parameters: Ls[Param])(using codegen.Erasure, State): Bool =
     import SP.*
     def argument(p: SP): Bool = p match
-      // Forwarding a parameter preserves a finite set of instances.
-      // Nesting it in a new pattern on each recursive call need not.
+      // Forwarded parameters and fixed arguments such as Step(1 => 2)
+      // give a finite set of instances. Wrapping a parameter in a new
+      // pattern or capturing it in a transformation can grow that set
+      // on every call. Once independent, nested arguments are independent too.
       case Constructor(_, N) => loop(p)
-      case _ => forwardingOnly || loop(p)
+      case _ if parameters.isEmpty => loop(p)
+      case _ =>
+        val references = SplitCompiler.referencedSymbols(p.subTerms)
+        parameters.exists(param => references.contains(param.sym)) || needsDirect(p, visit, Nil)
     def loop(p: SP): Bool = p match
       case ctor @ Constructor(_, args) =>
         ctor.isErroneous || (ctor.classOperand.resolvedSym match

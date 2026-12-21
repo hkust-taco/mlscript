@@ -14,8 +14,8 @@ LARGE_MODES = ("recursive", "compiled")
 SHARED = ("4", "32", "256")
 LARGE = ("8192",)
 PARSERS = ("flat", "nested")
-OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files")
-MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1}
+OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files", "invoice")
+MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1, "Invoice": 1}
 CASES = OTHERS + PARSERS
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
@@ -29,9 +29,9 @@ def prepare(root, mode):
     target = directory(mode)
     (Path(root) / target).mkdir(parents=True, exist_ok=True)
     prelude = Path(root) / PRELUDE
-    # PR comparisons run this harness against both compiler revisions. Older
-    # compilers already generate ordinary unapply and lack the opt-out.
-    opt_out = mode == "ordinary" and prelude.exists() and "object naiveMatching" in prelude.read_text()
+    # Both revisions run the PR's sources. Their compilers may predate
+    # either annotation, and only the compiled variant requires refocusing.
+    annotations = prelude.read_text() if prelude.exists() else ""
     files = []
     for module, matches in MODULES.items():
         name = module + ".mls"
@@ -43,11 +43,13 @@ def prepare(root, mode):
         recursive, body = implementations.split("\n  }\n", 1)
         if source.count("@compile") != matches or body.count(" is @compile ") != matches:
             raise ValueError(f"Expected {matches} annotated matches in {name}")
+        if mode != "compiled" or "object refocus" not in annotations:
+            body = body.replace("@annotations.refocus ", "")
         if mode == "recursive":
             body = indent(dedent(recursive), "  ") + "\n}\n"
         elif mode == "ordinary":
             body = body.replace(" is @compile ", " is ")
-            if opt_out:
+            if "object naiveMatching" in annotations:
                 body = body.replace("  pattern ", "  @annotations.naiveMatching pattern ")
         (Path(root) / target / name).write_text(shared + body.lstrip("\n"))
         files.append(str(target / name))

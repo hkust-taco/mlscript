@@ -23,13 +23,14 @@ class PatternTests(unittest.TestCase):
             for plain, annotated in zip(ordinary, compiled):
                 source = Path(root, annotated).read_text()
                 matches += source.count("@compile")
+                self.assertNotIn("@annotations.refocus", source)
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
-            self.assertEqual(matches, 9)
+            self.assertEqual(matches, 10)
 
     def test_only_the_selected_implementation_contributes_to_compilation_time(self):
         with tempfile.TemporaryDirectory() as root:
             baseline = patterns.prepare(root, "recursive")
-            self.assertEqual(len(baseline), 7)
+            self.assertEqual(len(baseline), 8)
             for file in baseline:
                 functions = Path(root, file).read_text()
                 self.assertNotRegex(functions, r"(?m)^\s*pattern ")
@@ -47,14 +48,31 @@ class PatternTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             prelude = Path(root, patterns.PRELUDE)
             prelude.parent.mkdir(parents=True)
-            prelude.write_text("object naiveMatching")
+            prelude.write_text("object naiveMatching\nobject refocus")
             for file in patterns.prepare(root, "ordinary"):
                 source = Path(root, file).read_text()
                 self.assertNotIn("@compile", source)
+                self.assertNotIn("@annotations.refocus", source)
                 for line in source.splitlines():
                     if line.strip().startswith("pattern "):
                         self.fail(f"missing opt-out in {file}: {line}")
                 self.assertIn("@annotations.naiveMatching pattern ", source)
+
+    def test_compiled_evaluators_and_fusion_require_refocusing_when_available(self):
+        with tempfile.TemporaryDirectory() as root:
+            prelude = Path(root, patterns.PRELUDE)
+            prelude.parent.mkdir(parents=True)
+            for has_refocus in (False, True):
+                prelude.write_text("object naiveMatching" + ("\nobject refocus" if has_refocus else ""))
+                checked = []
+                for file in patterns.prepare(root, "compiled"):
+                    source = Path(root, file).read_text()
+                    self.assertNotIn("@annotations.naiveMatching", source)
+                    for line in source.splitlines():
+                        if "@annotations.refocus pattern " in line:
+                            checked.append((Path(file).stem, line.split()[2]))
+                expected = [("Evaluator", "ByValue"), ("Evaluator", "ByName"), ("Fusion", "Steps")]
+                self.assertEqual(checked, expected if has_refocus else [])
 
     def test_equal_weight_per_size_and_workload_after_batch_medians(self):
         process = samples(patterns.SHARED, 3, 1)
@@ -94,6 +112,8 @@ class PatternTests(unittest.TestCase):
         self.assertNotIn(patterns.run_name("ordinary", patterns.LARGE), names)
         report = patterns.report(results)
         self.assertIn("| compile / JVM warm (40 warm-ups) | 45.500 ms |", report)
+        self.assertIn("| invoice | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
+        self.assertIn("| invoice | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
         self.assertIn("| flat | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
         self.assertIn("| flat | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
 
