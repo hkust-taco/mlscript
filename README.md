@@ -261,6 +261,12 @@ a split that lets the whole sequence succeed. Guards, chained patterns and
 extraction arguments require a separate prefix check. The compiler warns
 when that check can commit to a greedy split before testing the suffix.
 
+Character ranges with both bounds in the Basic Multilingual Plane match
+one UTF-16 code unit. A range with a supplementary bound, such as
+`"z" ..= "😀"`, matches one Unicode scalar value. It consumes both halves
+of a matching surrogate pair and rejects isolated surrogates. This also
+applies when the supplementary upper bound is exclusive.
+
 Compiled string transforms currently cannot suspend for an algebraic effect.
 Handler constructs and known effect operations are compilation errors, including
 through statically resolved helper calls. Ordinary unannotated helpers remain

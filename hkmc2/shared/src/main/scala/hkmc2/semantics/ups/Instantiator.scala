@@ -344,8 +344,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
     case SP.Range(StrLit(lower), StrLit(upper), rightInclusive) if lower.nonEmpty && upper.nonEmpty &&
         (stringPosition || lower.length > 1 || upper.length > 1) =>
       // Keep character classes compact, splitting supplementary code points into surrogate pairs.
-      val included = upper.codePointAt(0)
-      codePointRange(lower.codePointAt(0), if rightInclusive then included else included - 1).withLocOf(pattern)
+      codePointRange(lower.codePointAt(0), upper.codePointAt(0), rightInclusive).withLocOf(pattern)
     case SP.Range(lower, upper, rightInclusive) =>
       // A range stays one node, which tests its domain and both bounds. Expanding it into the
       // literals that it contains would make the matcher as large as the range.
@@ -414,16 +413,18 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
       val read = readBindings(inner, inputs.iterator ++ exports.iterator.map(_._1))
       Guarded(inScope(inner, read), inputs, exports, close(guard))
 
-  /** The inclusive code-point range `lo` to `hi` as a pattern over UTF-16
-    * code units. A range within the Basic Multilingual Plane is a single
-    * character class; a range of astral code points becomes high-surrogate/
+  /** Compile a character range to a pattern over UTF-16 code units.
+    * Two BMP bounds describe one code unit. A supplementary bound makes
+    * the range match one Unicode scalar, excluding isolated surrogates.
+    * A range of astral code points becomes high-surrogate/
     * low-surrogate pairs, split into at most three alternatives (a partial
     * first high surrogate, the full middle high surrogates, and a partial
     * last high surrogate) — the standard decomposition used by regular
     * expression engines. A range spanning both planes is the disjunction of
     * its two halves.
     */
-  private def codePointRange(lo: Int, hi: Int): Pat =
+  private def codePointRange(lo: Int, upper: Int, rightInclusive: Bool): Pat =
+    val hi = if rightInclusive then upper else upper - 1
     def surrogates(cp: Int): (Int, Int) =
       (0xD800 + ((cp - 0x10000) >> 10), 0xDC00 + ((cp - 0x10000) & 0x3FF))
     def pairRange(highLo: Int, highHi: Int, lowLo: Int, lowHi: Int): Pat =
@@ -431,9 +432,14 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
     // An empty range matches nothing. This must be a fresh node (not the
     // shared `Never` singleton) because the caller attaches a location to it.
     if hi < lo then Or(Nil)
-    else if hi <= 0xFFFF then CharClass(lo, hi)
+    // Inspect the written bound even when excluding U+10000 leaves U+FFFF.
+    else if upper <= 0xFFFF then CharClass(lo, hi)
     else if lo <= 0xFFFF then
-      CharClass(lo, 0xFFFF) or codePointRange(0x10000, hi)
+      // A one-unit alternative containing a high surrogate could accept
+      // half of a pair, even when the full code point exceeds the bound.
+      val after = CharClass(lo.max(0xE000), 0xFFFF)
+      val bmp = if lo < 0xD800 then CharClass(lo, 0xD7FF) or after else after
+      if hi == 0xFFFF then bmp else bmp or codePointRange(0x10000, upper, rightInclusive)
     else
       val (loHigh, loLow) = surrogates(lo)
       val (hiHigh, hiLow) = surrogates(hi)
