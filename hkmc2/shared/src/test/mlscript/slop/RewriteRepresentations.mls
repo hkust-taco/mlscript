@@ -136,7 +136,7 @@ pattern Lower = "a"..="z"
 //│     match input
 //│       Str⁰ =>
 //│         set tmp2 = [];
-//│         set prefixResult = runtime⁰.StrPat⁰.parsePrefix⁰("FEAADDAB;hD7D;ACBAAABBA///BBBBBBACBhD6DBBDC;CCBIBA;BCBBCBBCB;4x4", tmp2, input);
+//│         set prefixResult = parsePrefixString⁰(tmp2, input);
 //│         match prefixResult
 //│           Array(2+) =>
 //│             set consumed = @internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 0);

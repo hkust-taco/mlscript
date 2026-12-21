@@ -368,6 +368,24 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
           val name = escapeStringCharacters(target.describe).replace("*/", "* /")
           doc"${valueDoc} /* as${if check then "!" else "!!"} $name */"
         case _ => valueDoc
+    case Call(Value.SimpleRef(op: BuiltinSymbol.StringPattern), args :: Nil) =>
+      val actuals = args.map(argument).mkDocument(", ")
+      val program = op.program
+      // Only machine integers and fixed JS syntax enter the function body.
+      // Evaluate actions and input once, outside its private variable scope.
+      StringPatternJS.emit(program) match
+        case S(body) =>
+          val code = braced(Document.text(body))
+          program match
+            case _: ups.StringCompiler.Matcher => doc"((s) => $code)($actuals)"
+            case p: ups.StringCompiler.Parser =>
+              if p.slots > 0 then doc"((a,s,R,U) => $code)($actuals, $runtimeVar.StrPat, $unitValue)"
+              else doc"((a,s,R) => $code)($actuals, $runtimeVar.StrPat)"
+        case N =>
+          val method = program match
+            case _: ups.StringCompiler.Matcher => "matchWhole"
+            case p: ups.StringCompiler.Parser => if p.mode == ups.StringCompiler.Mode.Whole then "parseWhole" else "parsePrefix"
+          doc"$runtimeVar.StrPat.$method(${makeStringLiteral(program.table)}, $actuals)"
     case Call(Value.SimpleRef(l: BuiltinSymbol), (lhs :: rhs :: Nil) :: Nil) if !l.functionLike =>
       if l.binary then
         val res = doc"${operand(lhs)} ${l.nme} ${operand(rhs)}"

@@ -172,9 +172,31 @@ trait TermSynthesizer(using State):
   protected lazy val stringGet = sel(sel(runtimeRef, State.strSymbol), State.strGetSymbol)
   protected lazy val stringTake = sel(sel(runtimeRef, State.strSymbol), State.strTakeSymbol)
   protected lazy val stringLeaveOut = sel(sel(runtimeRef, State.strSymbol), State.strLeaveOutSymbol)
-  protected lazy val strPatMatchWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatMatchWholeSymbol)
-  protected lazy val strPatParseWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParseWholeSymbol)
-  protected lazy val strPatParsePrefix = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParsePrefixSymbol)
+  private lazy val strPatMatchWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatMatchWholeSymbol)
+  private lazy val strPatParseWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParseWholeSymbol)
+  private lazy val strPatParsePrefix = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParsePrefixSymbol)
+
+  /** Run the minimized scanner on a scrutinee guarded by a string test. */
+  protected final def matchString(program: ups.StringCompiler.Matcher, input: Term)(using Config): Term =
+    config.target match
+      case CompilationTarget.JS(_) =>
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(input)), "whole string match")
+      case CompilationTarget.Wasm =>
+        app(strPatMatchWhole, tup(fld(str(program.table)), fld(input)), "whole string match")
+
+  /** Parse a string, returning suspended output and bindings plus the strict
+    * remainder for prefix matches. Actions stay ordinary MLscript functions.
+    */
+  protected final def parseString(compiled: ups.StringCompiler.Compiled, input: Term, loc: Opt[Loc])
+      (using Config): Term =
+    val program = compiled.parser
+    val actions = actionsTuple(compiled.actions, loc)
+    config.target match
+      case CompilationTarget.JS(_) =>
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(actions), fld(input)), "string parse")
+      case CompilationTarget.Wasm =>
+        val parse = if program.mode == ups.StringCompiler.Mode.Whole then strPatParseWhole else strPatParsePrefix
+        app(parse, tup(fld(str(program.table)), fld(actions), fld(input)), "string parse")
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, label: Str): Term =

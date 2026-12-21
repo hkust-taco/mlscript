@@ -14,7 +14,7 @@ import collection.mutable.{Buffer, Map as MutMap, LinkedHashMap, Set as MutSet}
 /** Compiles the string fragment of patterns — sequential compositions (`~`),
   * character classes, string literals, alternations, bindings, transforms, and
   * (mutually) tail-recursive pattern references — into a finite automaton that
-  * is executed by the runtime engine `Runtime.StrPat`.
+  * the JS backend can specialize or the runtime engine `Runtime.StrPat` can execute.
   *
   * ## Semantics implemented
   *
@@ -64,8 +64,8 @@ object StringCompiler:
 
   /** Measurement hook for table-size experiments. When a sink is installed
     * (the JVM test runner does so when the `HKMC2_STRPAT_STATS` environment
-    * variable names an output file), every table literal embedded in
-    * generated code is reported as a `file,blockLine,kind,length` line.
+    * variable names an output file), each selected program in its packed form
+    * (including programs later specialized to JS) is reported as a `file,blockLine,kind,length` line.
     * A no-op otherwise. Shared code must not touch the file system directly:
     * this file also compiles under Scala.js, hence the pluggable sink.
     */
@@ -119,13 +119,30 @@ object StringCompiler:
   enum Mode:
     case Whole, Prefix
 
+  enum Edge:
+    case Chr(ranges: Ls[CharRange], target: Int)
+    case Eps(target: Int, ops: Ls[Op])
+
+  /** Reverse DFA over UTF-16 intervals. Transitions are in state-major order. */
+  final case class Scan(bounds: Vector[Int], transitions: IndexedSeq[Int], seed: Int)
+
+  /** An immutable automaton for code generation. The packed equivalent allows
+    * the backend to decline specialization without repeating construction.
+    */
+  sealed trait Program:
+    def scan: Scan
+    def table: Str
+
+  final case class Matcher(scan: Scan, starts: Str, table: Str) extends Program
+  final case class Parser(
+      scan: Scan, viable: Vector[Set[Int]], states: Vector[Vector[Edge]],
+      start: Int, accept: Int, slots: Int, mode: Mode, limit: Opt[Int], table: Str,
+  ) extends Program
+
   /** The result of compiling one string region.
     *
-    * @param table the encoded automaton program (see `encode` for the layout)
-    * @param matchTable the recognition-only program for `matchWhole`: just
-    *        the reverse scan, omitting the NFA, the operation pool, and the
-    *        viability matrix — call sites that only ask *whether* the
-    *        scrutinee matches should embed this much smaller table
+    * @param parser full automaton for producing values and bindings
+    * @param matcher minimized reverse scan for recognition alone
     * @param actions transform closures and generated value plans, in `actionId` order
     * @param visibleSlots the root-visible bindings and their slot indices, in
     *        the order the caller should destructure them
@@ -134,8 +151,8 @@ object StringCompiler:
     *        recognition suffices and a whole-match output is the scrutinee
     */
   final case class Compiled(
-      table: Str,
-      matchTable: Str,
+      parser: Parser,
+      matcher: Matcher,
       actions: Ls[Term],
       visibleSlots: Ls[(VarSymbol, Int)],
       pure: Bool,
@@ -282,10 +299,6 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
   // ------------------------------------------------------------------------
   // NFA construction
   // ------------------------------------------------------------------------
-
-  private enum Edge:
-    case Chr(ranges: Ls[CharRange], target: Int)
-    case Eps(target: Int, ops: Ls[Op])
 
   private val states = Buffer.empty[Buffer[Edge]]
 
@@ -711,9 +724,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           case S(compiled) =>
             softAssert(!compiled.hasTransforms && compiled.visibleSlots.isEmpty,
               "pure conjunction constraint unexpectedly has transforms or bindings")
-            val parsed = app(strPatParseWhole,
-              tup(fld(str(compiled.table)), fld(actionsTuple(compiled.actions, pattern.diagnosticLoc)), fld(input.safeRef)),
-              "conjunction value")
+            val parsed = parseString(compiled, input.safeRef, pattern.diagnosticLoc)
             // Recognition has already proved this exact span satisfies the
             // constraint, so its whole parse must succeed.
             val result = TempSymbol(N, initErasedType = N, "conjunctParse")
@@ -1305,9 +1316,9 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     * runtime caches the decoded program keyed by this very string: the table
     * is built once per program, not once per call.
     *
-    * @return (the full parsing table, the recognition-only table)
+    * @return the full parser and recognition-only matcher, each with its packed table
     */
-  private def encode(start: Int, accept: Int, mode: Mode): (Str, Str) =
+  private def encode(start: Int, accept: Int, mode: Mode): (Parser, Matcher) =
     val bounds = computeBounds()
     val (revTransitions, revSets, seedId) = reverseDeterminize(accept, bounds)
     val classes = classCount(bounds)
@@ -1360,7 +1371,11 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       packInts(minTransitions),
       minStarts,
     ).mkString(";")
-    (table, matchTable)
+    val boundaries = bounds.toVector
+    val parser = Parser(Scan(boundaries, revTransitions.toVector, seedId), revSets.toVector,
+      states.iterator.map(_.toVector).toVector, start, accept, slots.size, mode, limit, table)
+    val matcher = Matcher(Scan(boundaries, minTransitions, minSeedId), minStarts, matchTable)
+    (parser, matcher)
 
   /** Log the automaton and its reverse DFA in a readable form. With packed
     * tables, this dump is the debugging surface the comma-separated encoding
@@ -1439,9 +1454,9 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         val (reducedEntry, reducedAccept) = reduceStates(entry, accept)
         log(s"String region: ${states.size} states (built $builtCount), " +
           s"${slots.size} slots, ${actions.size} actions")
-        val (table, matchTable) = encode(reducedEntry, reducedAccept, mode)
-        log(s"Encoded table (${table.length} characters): $table")
-        log(s"Encoded match table (${matchTable.length} characters): $matchTable")
-        S(Compiled(table, matchTable, actions.toList, visible,
+        val (parser, matcher) = encode(reducedEntry, reducedAccept, mode)
+        log(s"Encoded table (${parser.table.length} characters): ${parser.table}")
+        log(s"Encoded match table (${matcher.table.length} characters): ${matcher.table}")
+        S(Compiled(parser, matcher, actions.toList, visible,
           pure = !anyOps && slots.isEmpty && actions.isEmpty,
           hasTransforms = actionIds.nonEmpty))

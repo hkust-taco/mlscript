@@ -18,7 +18,7 @@ pattern Oops = "" ~ (Oops | "")
 //│   Str⁰ =>
 //│     match ""
 //│       Str⁰ =>
-//│         set stringMatched = runtime⁰.StrPat⁰.matchWhole⁰("BA;;BB;10", "");
+//│         set stringMatched = matchString⁰("");
 //│         match stringMatched
 //│           true =>
 //│             return true
@@ -47,7 +47,7 @@ pattern Funny = "" ~ "" ~ ""
 //│   Str⁰ =>
 //│     match ""
 //│       Str⁰ =>
-//│         set stringMatched = runtime⁰.StrPat⁰.matchWhole⁰("BA;;BB;10", "");
+//│         set stringMatched = matchString¹("");
 //│         match stringMatched
 //│           true =>
 //│             return true
