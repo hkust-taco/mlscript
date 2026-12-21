@@ -515,7 +515,7 @@ module StrPat with
       while i >= 0 do
         stack.push([state, edges.[i]])
         set i -= 1
-    while (cur === prog.accept && pos === n) is false do
+    while cur !== prog.accept do
       set gen += 1
       visited.set(cur, gen)
       val stack: Array[SearchEntry] = mut []
@@ -544,9 +544,11 @@ module StrPat with
         else
           let target = edge.1
           if target === prog.accept then
-            // Acceptance is only viable once the input is exhausted (in
-            // prefix mode, the trailing lazy star pads the difference).
-            if pos === n do
+            // In prefix mode only the padding loop leads to acceptance.
+            // Its first edge exits, and the loop can consume any remainder
+            // without producing values. Commit the path through Rem here
+            // so the preceding captures and deferred operations still run.
+            if prefix || pos === n do
               parentState.set(target, source)
               parentOps.set(target, edge.2)
               execChain(target)

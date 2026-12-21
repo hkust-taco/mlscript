@@ -1388,10 +1388,10 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         case Mode.Whole =>
           build(root, accept, needValue = !rootIsPure, Nil, N)
         case Mode.Prefix =>
-          // A prefix match is a whole match of `root ~ lazy-Σ*`: the trailing
-          // star prefers not to consume, so the split point is exactly the
-          // committed greedy parse of `root` alone. The boundary is recorded
-          // as the start of the remaining string.
+          // The reverse scan treats a prefix as `root ~ lazy-Σ*`. Only
+          // the trailing star can reach accept, and its first edge exits.
+          // The forward walk can therefore take that exit immediately
+          // after recording the boundary, regardless of the remaining input.
           val star = newState()
           addEps(star, accept, Nil)
           addChr(star, AnyChar, star)
