@@ -68,3 +68,21 @@ pattern Read = [1, Leaf as x, 2] => [x, x] | Box(Read)
 :expect [[2, 2], 3, 2]
 [if [1, 0, 2] is @compile Read as y then y, tests, outputs]
 //│ = [[2, 2], 3, 2]
+
+
+// The head test specializes Str away. A subsequent call can still reject
+// a string, both when collecting the outputs and when only testing them.
+pattern Both = Str & Word
+pattern OrElse = Both | (_ => "other")
+
+:expect [true, false, false]
+["ab" is Both, "(" is Both, 0 is Both]
+//│ = [true, false, false]
+
+:expect [true, false, false]
+["ab" is @compile Both, "(" is @compile Both, 0 is @compile Both]
+//│ = [true, false, false]
+
+:expect [["ab", "ab"], "other", "other"]
+[OrElse.apply("ab"), OrElse.apply("("), OrElse.apply(0)]
+//│ = [["ab", "ab"], "other", "other"]

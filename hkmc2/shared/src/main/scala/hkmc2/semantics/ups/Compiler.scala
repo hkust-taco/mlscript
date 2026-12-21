@@ -756,8 +756,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         completePattern(_, scrutinee, subScrutinees, aliases)
       (makeConsequent, alternative) => functions.foldRight(alternative):
         case (makeSplit, innerSplit) => makeSplit(makeConsequent, innerSplit)
-    // The conjunction case should check all results from patterns and only
-    // succeed if all patterns succeed.
+    // A specialized first conjunct can accept unconditionally and discard
+    // its alternative (e.g. Str after a string test). A later conjunct can
+    // still fail, so append the fallback to the entire conjunction.
     case And(patterns) if isMatchOnly =>
       val functions = patterns.map:
         completePattern(_, scrutinee, subScrutinees, Nil)
@@ -767,7 +768,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
         (makeConsequent, alternative) => makeSplit(
           makeConsequent = (_output, _bindings) =>
             makeInnerSplit(makeConsequent, Split.End),
-          alternative = alternative)
+          alternative = Split.End) ~~: alternative
     case And(patterns) =>
       val functions = patterns.map: pattern =>
         pattern -> completePattern(pattern, scrutinee, subScrutinees, Nil)
@@ -801,7 +802,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                     accBindings
                 makeInnerMakeSplit(output :: accOutputs, nextBindings)
                   (makeConsequent, Split.End),
-              alternative = alternative)
+              alternative = Split.End) ~~: alternative
           ): MakeSplit
       makeMakeSplit(Nil, Nil)
     case Not(pattern) => (_, _) =>
