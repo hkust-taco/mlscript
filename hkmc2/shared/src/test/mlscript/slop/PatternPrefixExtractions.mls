@@ -123,7 +123,7 @@ pattern Bit = (0 | 1) where true
 //│           return p_1$2
 //│       end
 //│     };
-//│     set matchSuccess = (@internalCall matcher__Bit$⁰(input) as!! Bool⁰);
+//│     set matchSuccess = @internalCall matcher__Bit$⁰(input);
 //│     match matchSuccess
 //│       true =>
 //│         return new runtime⁰.MatchSuccess⁰(input, null)

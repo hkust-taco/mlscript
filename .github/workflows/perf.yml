@@ -17,10 +17,11 @@ on:
         type: string
         required: false
 
-# The runner measures one job at a time. A new push to a PR cancels the PR's running measurement;
-# on hkmc2, a running measurement completes, so that every published point is a full one.
+# Queue up to 100 pending hkmc2 pushes so successive merges get separate measurements.
+# For a PR, only the latest revision needs a measurement.
 concurrency:
   group: perf-${{ github.event.pull_request.number || github.ref }}
+  queue: ${{ github.event_name == 'push' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -75,7 +76,7 @@ jobs:
         # caffeinate keeps the machine awake while it measures.
         run: |
           caffeinate -dimsu python3 perf/bench.py --build --out perf/results
-          cat perf/results/patterns.md perf/results/size.md >> "$GITHUB_STEP_SUMMARY"
+          cat perf/results/patterns.md perf/results/strings.md perf/results/size.md >> "$GITHUB_STEP_SUMMARY"
 
       # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
       - name: Find regressions already confirmed on the merged PR

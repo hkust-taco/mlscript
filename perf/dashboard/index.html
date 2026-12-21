@@ -87,7 +87,7 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
 <script>
 {
 const APPS = ['parsing', 'nofib'];
-const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', recursive: 'var(--s0)', ordinary: 'var(--s1)', compiled: 'var(--s2)', '': 'var(--s0)'};
+const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', recursive: 'var(--s0)', ordinary: 'var(--s1)', compiled: 'var(--s2)', typical: 'var(--s1)', stress: 'var(--s2)', '': 'var(--s0)'};
 // Sections, in order; a metric goes to the first section whose test matches its name (app prefix removed).
 const SECTIONS = [
   {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
@@ -96,6 +96,7 @@ const SECTIONS = [
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
   {id: 'finger-tree', short: 'Finger tree', title: 'FingerTreeList_StressTest.mls · JVM compilation', test: m => m.startsWith('finger-tree-stress / ')},
   {id: 'patterns', short: 'Patterns', title: 'Patterns · recursive functions, ordinary and compiled matching', test: m => m.startsWith('patterns / ')},
+  {id: 'strings', short: 'Strings', title: 'String matching · typical and stress cases', test: m => m.startsWith('strings / ')},
   {id: 'other', short: 'Other', title: 'Other', test: () => true},
 ];
 // The headline tiles: [label, metric, apps to average (geometric mean), or '' for a single metric].
@@ -146,7 +147,7 @@ function scaleFor(unit, max) {
 }
 const chartTitle = m => m.replace(/^compile \/ (.*)$/, 'Compile, $1').replace(/^run \/ JS$/, 'Run, emitted JS')
   .replace(/^run \/ (.*)$/, 'Run, $1').replace(/^worksheet \/ load \/ (.*)$/, 'Load, $1').replace(/^worksheet \/ /, '');
-const chartMetric = metric => metric.replace(/^(?:patterns|finger-tree-stress) \/ /, '');
+const chartMetric = metric => metric.replace(/^(?:patterns|strings|finger-tree-stress) \/ /, '');
 // Historical series have fixed windows. For a future window with an unknown
 // sample count, retain the published warm-up label.
 function chartHeading(metric) {
@@ -160,7 +161,7 @@ function chartHeading(metric) {
 const fmt = (v, unit) => {
   if (v == null || isNaN(v)) return '–';
   if (unit === 'B') return v.toLocaleString('en-US') + ' B';
-  if (unit === 'us') return v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(2) + ' µs';
+  if (unit === 'us') return v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(v < 1 ? 3 : 2) + ' µs';
   if (unit === 'ms' && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' s';
   if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
   return (v >= 100 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit;

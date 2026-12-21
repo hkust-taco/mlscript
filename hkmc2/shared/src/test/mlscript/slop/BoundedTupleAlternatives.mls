@@ -167,7 +167,7 @@ module Helper {
     | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Reduce as rest] => ["(", ..rest]
-  pattern Parse = Reduce as Parse | _
+  pattern Parse = Reduce >> Parse | _
 }
 if ["x", "+", "(", "x", "+", "x", ")"] is Helper.Parse([n]) then n
 //│ = 3

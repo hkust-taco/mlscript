@@ -13,7 +13,7 @@ pattern Oops = "" ~ (Oops | "")
 :soir
 "" is @compile Oops
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let matchSuccess, inlinedVal, stringMatched;
+//│ let stringMatched;
 //│ match ""
 //│   Str⁰ =>
 //│     match ""
@@ -21,23 +21,13 @@ pattern Oops = "" ~ (Oops | "")
 //│         set stringMatched = runtime⁰.StrPat⁰.matchWhole⁰("BA;;BB;10", "");
 //│         match stringMatched
 //│           true =>
-//│             set inlinedVal = true;
-//│             end
+//│             return true
 //│           else
-//│             set inlinedVal = false;
-//│             end
+//│             return false
 //│         end
 //│       else
-//│         set inlinedVal = false;
-//│         end
+//│         return false
 //│     end
-//│   else
-//│     set inlinedVal = false;
-//│     end
-//│ set matchSuccess = (inlinedVal as!! Bool⁰);
-//│ match matchSuccess
-//│   true =>
-//│     return true
 //│   else
 //│     return false
 //│ end
@@ -52,7 +42,7 @@ pattern Funny = "" ~ "" ~ ""
 :soir
 "" is @compile Funny
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ let matchSuccess, inlinedVal, stringMatched;
+//│ let stringMatched;
 //│ match ""
 //│   Str⁰ =>
 //│     match ""
@@ -60,23 +50,13 @@ pattern Funny = "" ~ "" ~ ""
 //│         set stringMatched = runtime⁰.StrPat⁰.matchWhole⁰("BA;;BB;10", "");
 //│         match stringMatched
 //│           true =>
-//│             set inlinedVal = true;
-//│             end
+//│             return true
 //│           else
-//│             set inlinedVal = false;
-//│             end
+//│             return false
 //│         end
 //│       else
-//│         set inlinedVal = false;
-//│         end
+//│         return false
 //│     end
-//│   else
-//│     set inlinedVal = false;
-//│     end
-//│ set matchSuccess = (inlinedVal as!! Bool⁰);
-//│ match matchSuccess
-//│   true =>
-//│     return true
 //│   else
 //│     return false
 //│ end

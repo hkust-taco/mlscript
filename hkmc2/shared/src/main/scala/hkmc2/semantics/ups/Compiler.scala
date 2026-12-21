@@ -9,6 +9,7 @@ import syntax.{Keyword, LetBind, SpreadKind, Tree}, Tree.{BoolLit, DecLit, Ident
 import Term.{Blk, Rcd, SynthIf}
 import Pattern.{Instantiation, Head}
 import Elaborator.{Ctx, State, ctx}, utils.TL
+import codegen.{ErasedFuncSignature, ErasedResult, ErasedType, ErasedValueType}
 import ucs.{TermSynthesizer, FlatPattern, safeRef}
 import Message.MessageContext, ucs.error
 
@@ -25,7 +26,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
   /** One field's shared matcher results. Selecting a label decides the match
     * without forcing a suspended output or any exported bindings.
     */
-  private final class MatcherResult(val symbol: VarSymbol, requests: Ls[Pat], val present: Bool)(using ResultMode):
+  private final class MatcherResult(name: Ident, requests: Ls[Pat], val present: Bool)(using ResultMode):
     // A sole alias can bind the field output in the caller. Its local
     // symbol would otherwise specialize a recursive callee at every use.
     // Keep the original requests when stripping aliases would merge two
@@ -38,7 +39,11 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
     private val patterns = if canLift then requests.map(unalias) else requests
     private val labels = patterns.iterator.map(_.label).toSet
     val testOnly = isMatchOnly
-    private val packed = labels.sizeCompare(1) > 0 && packable(labels.iterator)
+    private val packed = packLabels(labels)
+    // The field can hold a thunk even when the matcher itself returns a Boolean.
+    private val single = labels.sizeCompare(1) === 0
+    private val delayedTest = single && orderedLabels(labels.head)
+    val symbol = VarSymbol(name, if delayedTest then N else resultType(packed, single), mut = false)
 
     /** Read the result for one label, forcing an ordered test on demand. */
     def select(label: Label): Term =
@@ -48,7 +53,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
         val low = app(State.builtinOpsMap("%").safeRef, tup(fld(symbol.safeRef), fld(int(bit * 2))), "low bits")
         app(State.builtinOpsMap(">=").safeRef, tup(fld(low), fld(int(bit))), "label matched")
       else
-        val value = if labels.sizeCompare(1) === 0 then symbol.safeRef else entry(symbol.safeRef, label.asFieldName)
+        val value = if single then symbol.safeRef else entry(symbol.safeRef, label.asFieldName)
         if orderedLabels(label) then force(value) else value
     /** Produce the default failure value for this matcher result with the same
       * shape that a successful submatcher call would have produced.
@@ -58,7 +63,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
         val empty = failureValue
         if orderedLabels(label) then thunk(empty) else empty
       if packed then int(0)
-      else if labels.sizeCompare(1) === 0 then failure(labels.head)
+      else if single then failure(labels.head)
       else Rcd(true, labels.toList.sorted.map: label =>
         RcdField(str(label.asFieldName), failure(label)))
 
@@ -72,13 +77,23 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
       val shared = requests.tail.nonEmpty || (patterns.head isnt requests.head)
       val matcher = buildMultiMatcher(patterns.iterator)(using fieldMode(shared))
       val call = internalCall(matcher.ref, tup(fld(input.safeRef)), "result")
-      if labels.sizeCompare(1) === 0 && orderedLabels(labels.head) then delayed(call) else call
+      if delayedTest then delayed(call) else call
   
   // Eager Boolean labels can share one integer. Use the label itself as
   // the bit index so readers need no remapping table. The modulus for
   // the highest bit must fit a positive Int. Ordered tests need thunks.
   private def packable(labels: Iterator[Label])(using ResultMode): Bool =
     isMatchOnly && labels.forall(l => l < 30 && !orderedLabels(l))
+
+  private def packLabels(labels: Set[Label])(using ResultMode): Bool =
+    labels.sizeCompare(1) > 0 && packable(labels.iterator)
+
+  // Only a single predicate returns a Boolean. Multiple predicates share
+  // an integer mask or return a record of separately selectable results.
+  private def resultType(packed: Bool, single: Bool)(using ResultMode): Opt[ErasedValueType] =
+    if packed then S(ErasedType.Int)
+    else if single && isMatchOnly then S(ErasedType.Bool)
+    else N
 
   private def bool(value: Bool): Term = Term.Lit(BoolLit(value))
   
@@ -182,9 +197,11 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
     * `buildMatcher` drains the queue and returns the generated functions. */
   def buildMultiMatcher(patterns: Iterator[Pat])(using mode: ResultMode): Matcher =
     val distinctPatterns = patterns.tapEach(budget.visit).distinct.toList
-    val key = mode -> distinctPatterns.iterator.map(_.label).toSet
+    val labels = distinctPatterns.iterator.map(_.label).toSet
+    val key = mode -> labels
     multiMatchers.getOrElseUpdate(key, {
-      val f = Matcher(makeMultiMatcherName(distinctPatterns))
+      val tpe = resultType(packLabels(labels), single = labels.sizeCompare(1) === 0)
+      val f = Matcher(makeMultiMatcherName(distinctPatterns), tpe)
       buildQueue.enqueue((f, distinctPatterns, mode))
       f
     })
@@ -309,8 +326,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
       if isMatchOnly || subPatternsByField.nonEmpty && patterns.forall(_._2.testsFieldsOnly) then ResultMode.MatchOnly
       else summon[ResultMode]
     val named = Map.from(subPatternsByField.iterator.map: (field, subPatterns) =>
-      field -> MatcherResult(VarSymbol(field, erasedType = N, mut = false),
-        subPatterns, knownFields.contains(field))(using namedMode))
+      field -> MatcherResult(field, subPatterns, knownFields.contains(field))(using namedMode))
     // Let bindings that bind the sub-scrutinee to the result of each matcher.
     val namedBindings = subPatternsByField.foldLeft(Ls.empty[Statement]): (statements, entry) =>
       val (field, subPatterns) = entry
@@ -337,7 +353,9 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
       case ((stmts, results), (label, pattern)) =>
         softAssert(!eager || (!bindingLabels(label) && !orderedLabels(label)),
           "An eager field matcher cannot export bindings or run ordered tests")
-        val symbol = TempSymbol(N, initErasedType = N, label.asFieldName + "$")
+        val suspendTest = patterns.tail.nonEmpty && orderedLabels(label)
+        val tpe = if suspendTest then N else resultType(packed, single = true)
+        val symbol = TempSymbol(N, initErasedType = tpe, label.asFieldName + "$")
         val makeSplit = completePattern(pattern, scrutinee, subScrutinees, Nil)
         val split = makeSplit(
           // Only exported aliases require a wrapper. These records and the
@@ -349,7 +367,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
             else Rcd(true, RcdField(str("output"), output.use) ::
               RcdField(str("bindings"), bindings.use) :: Nil),
           alternative = Split.Else(if packed then int(0) else failureValue))
-        val test = if patterns.tail.nonEmpty && orderedLabels(label) then delayed(SynthIf(split)) else SynthIf(split)
+        val test = if suspendTest then delayed(SynthIf(split)) else SynthIf(split)
         (DefineVar(symbol, test)(N) :: LetDecl(symbol, Nil)(N) :: stmts, (label, symbol.safeRef) :: results)
     // Materialize the matcher's final return value. Singleton matchers return
     // their only field directly. In a packed result each bit occurs once.
@@ -469,13 +487,12 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
       bind(matches, SynthIf(Branch(scrutinee.safeRef, shape, Split.Else(bool(true))) ~: Split.Else(bool(false))))
       val columns = group.iterator.map(_.leading).toList.transpose
       val elements = columns.iterator.zipWithIndex.map: (patterns, index) =>
-        val symbol = VarSymbol(Ident(s"element$index"), erasedType = N, mut = false)
-        val element = MatcherResult(symbol, patterns, present = true)
+        val element = MatcherResult(Ident(s"element$index"), patterns, present = true)
         // Reading the element or running its transforms on a mismatched
         // tuple can throw or produce effects from an impossible alternative.
         val success = tempLet("element", callTupleGet(scrutinee.safeRef, index, s"tuple element $index")): input =>
           Split.Else(element.matchField(input))
-        bind(symbol, SynthIf(Branch(matches.safeRef, success) ~: Split.Else(element.default)))
+        bind(element.symbol, SynthIf(Branch(matches.safeRef, success) ~: Split.Else(element.default)))
         element
       .toList
       size -> TupleResults(matches, elements)
@@ -970,13 +987,13 @@ object Compiler:
   /** A local matcher function that other matchers can call before its body
     * has been built. All matchers take one input and return one result.
     */
-  final class Matcher(name: Str)(using State):
+  final class Matcher(name: Str, resultType: Opt[ErasedValueType])(using State):
     // Give recursive calls a known target. A lambda assigned to a local
     // would capture that local, so lifting would call through the closure.
     val input = VarSymbol(Ident("input"), erasedType = N, mut = false)
     private val member = BlockMemberSymbol(name, Nil, nameIsMeaningful = false)
     private val symbol = new TermSymbol(syntax.Fun, N, Ident(name),
-      S(codegen.ErasedFuncSignature.patternMatcher(Nil, N)))
+      S(ErasedFuncSignature.Signature((N :: Nil) :: Nil, ErasedResult.Direct(resultType))))
     member.tsym = S(symbol)
 
     def ref: Term.MemberRef =

@@ -281,9 +281,17 @@ marks filter both operations, so another activation cannot constrain the binding
 inferred values and explicit bindings independently of their exporters. Repeated
 bindings and constraints deduplicate in these hosts and in the relation graph.
 
-Tuple fields and separate parameter signatures likewise keep their bound pairs
-in their interface data. Reading a field or entering a callback publishes only
-its output type; constraining a field or parameter selects its input type.
+An immutable tuple exposes `Array[out E]`. Its output tracks the union of its
+fields as values arrive, and its input is `Nothing`. A mutable array literal
+has a separate invariant element parameter that also receives writes.
+
+A tuple type spread projects the source array's output bound before constructing
+the field. In `[...Array[in L out U]]` each copied position behaves like a fixed
+field of type `U`, both when read and when constraining a supplied element.
+Keeping `U` symbolic preserves later substitutions. For example, a spread of
+`Array[out (Child -> Int)]` gives a supplied callback a `Child` parameter even
+though the source array accepts no writes. A variadic parameter declared directly
+as an array retains both bounds of that array.
 
 ### Iteration and synthesized applications
 

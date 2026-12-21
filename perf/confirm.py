@@ -35,13 +35,12 @@ import tempfile
 
 import bench
 import compare
-import patterns
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
 # An even number of pairs balances which revision runs first.
 PAIRS = 4
-RUN_STEPS = (bench.run, bench.run_patterns, bench.run_large_patterns)
+RUN_STEPS = (bench.run, bench.run_patterns, bench.run_large_patterns, bench.run_strings)
 
 
 def git(*args):
@@ -146,8 +145,8 @@ def refresh(checkout, plan):
                 if app not in emitted:
                     compile_for_run(checkout, app)
                     emitted.add(app)
-                elif app in patterns.MODES and not runtime_ready:
-                    # The pattern timing step emits only its own modules.
+                elif not runtime_ready:
+                    # Only application compilations include the runtime.
                     checkout.measure(checkout.java + ["compile", "1"] + bench.closure([bench.RUNTIME], checkout.root))
                 runtime_ready = True
             sources = bench.run_step(checkout, measured, step, app, n)
@@ -296,10 +295,9 @@ def selected_steps(names, *, initial):
 
 def compile_for_run(checkout, app):
     """Emit one runtime workload when its compilation was not part of the run."""
-    if app in patterns.MODES:
-        files = bench.closure([bench.RUNTIME], checkout.root) + patterns.prepare(checkout.root, app)
-    else:
-        files = bench.closure([bench.APPS[app]], checkout.root)
+    files = bench.step_files(checkout.root, bench.jvm_warm, app)
+    if app not in bench.APPS:
+        files = bench.closure([bench.RUNTIME], checkout.root) + files
     checkout.measure(checkout.java + ["compile", "1"] + files)
 
 

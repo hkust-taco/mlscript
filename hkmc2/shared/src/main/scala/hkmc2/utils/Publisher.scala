@@ -10,6 +10,17 @@ import hkmc2.semantics.{NewResolverState, ResolutionContext, Symbol}
 
 type ShapeListener[-A] = A => ResolutionContext ?=> Unit
 
+private[hkmc2] object ShapeListener:
+  /** A listener that takes its payload and delivery context in one call. */
+  type Direct[-A] = (A, ResolutionContext) => Unit
+
+  /** Compile a contextual lambda into a single callback. Inlining the lambda
+    * here avoids constructing a context function for every delivered value.
+    * Pass a lambda or a stable listener, since evaluation occurs at delivery.
+    */
+  inline def direct[A](inline listener: ShapeListener[A]): Direct[A] =
+    (shape, current) => listener(shape)(using current)
+
 /** Equality policy chosen at the host's payload type, never by the collection. */
 trait CandidateKey[A]:
   def apply(value: A)(using ResolutionContext): Any
@@ -63,7 +74,8 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
   def iterator: Iterator[A] = snapshot
   // Callbacks can publish into this buffer. Capture the initial bound for every
   // ordinary traversal, so publication delivers new candidates only once.
-  override def foreach[U](f: A => U): Unit =
+  override def foreach[U](f: A => U): Unit = foreachInitial(f)
+  private[utils] inline def foreachInitial[U](inline f: A => U): Unit =
     val limit = ordered.size
     var index = 0
     while index < limit do
@@ -85,6 +97,7 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
   override def toString: Str = ordered.mkString("{", ", ", "}")
 
 object Publisher:
+  import ShapeListener.{Direct, direct}
   private[hkmc2] final class Data[A](key: CandidateKey[A]):
     private[hkmc2] var owner: NewResolverState | Null = null
     private[hkmc2] var completed = false
@@ -92,16 +105,16 @@ object Publisher:
     // Even unused syntax owns a host. Reserving the default 16 slots in each
     // buffer wastes space across a cached unit. Most hosts have at most two
     // listeners, and interface exposure usually needs at most one observer.
-    // Pass both arguments to the graph adapter at once. A curried adapter
-    // allocates an intermediate closure for every delivery on Scala.js.
-    val listeners = new ArrayBuffer[(A, ResolutionContext) => Unit](2)
+    val listeners = new ArrayBuffer[Direct[A]](2)
     val shapes: Candidates[A] = Candidates(key)
     // Pass-local observers never become part of a copied inference graph.
-    private val observers = new ArrayBuffer[ShapeListener[A]](1)
-    def observe(listener: ShapeListener[A])(using state: ResolutionContext): () => Unit =
+    private val observers = new ArrayBuffer[Direct[A]](1)
+    inline def observe(inline listener: ShapeListener[A])(using ResolutionContext): () => Unit =
+      observeDirect(direct(listener))
+    private def observeDirect(listener: Direct[A])(using state: ResolutionContext): () => Unit =
       val data = state.local(this)
       data.observers += listener
-      data.replay(listener)
+      data.shapes.foreachInitial(shape => listener(shape, state))
       () => { data.observers -= listener; () }
     def copy(state: NewResolverState): Data[A] =
       val result = new Data[A](key)
@@ -128,18 +141,26 @@ object Publisher:
         i += 1
       i = 0
       while i < observerCount do
-        observers(i)(shape)
+        observers(i)(shape, current)
         i += 1
-    def addListener(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
-      origin.local(this).listeners +=
-        ((shape, current) => listener(shape)(using current.inGraph(origin)))
-    def replay(listener: ShapeListener[A])(using state: ResolutionContext): Unit =
-      val candidates = state.local(this).shapes
-      // Apply the contextual listener, rather than discard a contextual thunk.
-      candidates.foreach[Unit](shape => listener(shape))
-    def subscribe(listener: ShapeListener[A])(using ResolutionContext): Unit =
-      addListener(listener)
-      replay(listener)
+    def subscribe(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
+      register(origin.local(this), direct(listener), replay = true)
+
+  /** Attach a listener to the local host selected by the caller. A raw
+    * data reference needs origin.local first. A publisher's inferenceHost
+    * already performed that lookup.
+    */
+  private[utils] inline def register[A](data: Data[A], inline listener: Direct[A], inline replay: Bool)
+      (using origin: ResolutionContext): Unit =
+    // Keep this adapter on the companion. Inlining a method on Data makes
+    // Scala capture that host for access to inGraph in every copied listener.
+    // Bind the graph at registration. Each publication supplies its own
+    // activation, including when the listener runs in an importing unit.
+    val bound: Direct[A] = (shape, current) => listener(shape, current.inGraph(origin))
+    data.listeners += bound
+    // Install before replay so a reentrant publication reaches the listener.
+    // The graph adapter is the identity in the registration context.
+    if replay then data.shapes.foreachInitial(shape => bound(shape, origin))
 
 trait Publisher[A](using key: CandidateKey[A]):
   private[hkmc2] val originalData = new Publisher.Data[A](key)
@@ -152,10 +173,12 @@ trait Publisher[A](using key: CandidateKey[A]):
     if originalData.owner == null && !foreignSymbol then originalData.owner = state
     originalData
 
-  private[hkmc2] def shapeListeners: ArrayBuffer[(A, ResolutionContext) => Unit] = originalData.listeners
+  private[hkmc2] def shapeListeners: ArrayBuffer[ShapeListener.Direct[A]] = originalData.listeners
   private[hkmc2] def inferenceHost(using state: ResolutionContext): Publisher.Data[A] = state.data(this)
   private[hkmc2] def addShapeListener(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
-    inferenceHost.addListener(listener)
+    Publisher.register(inferenceHost, ShapeListener.direct(listener), replay = false)
+  private[hkmc2] def addDirect(listener: ShapeListener.Direct[A])(using ResolutionContext): Unit =
+    Publisher.register(inferenceHost, listener, replay = false)
 
   private[hkmc2] def currentShapes(using state: ResolutionContext): Candidates[A] =
     state.data(this).shapes
@@ -166,9 +189,11 @@ trait Publisher[A](using key: CandidateKey[A]):
 
 trait Host[A](using CandidateKey[A]) extends Publisher[A]:
   private[hkmc2] def subscribeToShapes(listener: ShapeListener[A])(using ResolutionContext): Unit =
-    inferenceHost.subscribe(listener)
-  private[hkmc2] def replayShapes(listener: ShapeListener[A])(using ResolutionContext): Unit =
-    inferenceHost.replay(listener)
+    Publisher.register(inferenceHost, ShapeListener.direct(listener), replay = true)
+  private[hkmc2] def subscribeDirect(listener: ShapeListener.Direct[A])(using ResolutionContext): Unit =
+    Publisher.register(inferenceHost, listener, replay = true)
+  private[hkmc2] def replayShapes(listener: ShapeListener.Direct[A])(using current: ResolutionContext): Unit =
+    currentShapes.foreachInitial(shape => listener(shape, current))
   def showDbg(using DebugPrinter): Str
 
 
