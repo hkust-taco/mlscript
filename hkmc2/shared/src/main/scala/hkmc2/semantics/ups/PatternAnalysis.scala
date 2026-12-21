@@ -38,6 +38,7 @@ private[hkmc2] object PatternAnalysis:
   private[ups] def ordinaryCall(name: PatternSymbol, args: Opt[Ls[SP]], explicit: Bool)(using Ctx, State): Bool =
     def separate(p: SP): Bool = p match
       case _: (SP.Chain | SP.Concatenation | SP.Annotated | SP.Negation) => true
+      case SP.Alias(inner, _) => separate(inner)
       case SP.Transform(inner, _, _) => separate(inner)
       case SP.Guarded(inner, _) => separate(inner)
       case _ => false
