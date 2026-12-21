@@ -3,8 +3,7 @@
 open annotations.{ compile }
 
 module Fusion {
-  // Map increment, then filter zero. The rules from ups/fixpoint/ListFusion
-  // allow both evaluation orders but produce the same sequence of items.
+  // Increment every item, then filter out zeros.
   object Nil
   data class Cons(head, tail)
   data class MapInc(source)
@@ -31,20 +30,20 @@ module Fusion {
     fun run(t) = if t is FilterNonZero(MapInc(xs)) then mapFilter(xs)
   }
 
-  pattern Ctx(pattern Hole) =
-    | Hole
-    | Cons(_, Ctx(Hole))
-    | MapInc(Ctx(Hole))
-    | FilterNonZero(Ctx(Hole))
-
-  pattern Redex =
+  pattern MapStep =
     | MapInc(Nil) => Nil
     | MapInc(Cons(Item(a), tail)) => Cons(Item(a + 1), MapInc(tail))
+
+  // Expose one mapped cell to the filter at a time. Descending freely
+  // under the filter would allow another map step to compete with it.
+  // Only the tail of the finished prefix needs a recursive search.
+  pattern Step =
+    | FilterNonZero(MapStep)
     | FilterNonZero(Nil) => Nil
     | FilterNonZero(Cons(Item(0), tail)) => FilterNonZero(tail)
     | FilterNonZero(Cons(Item(a), tail)) => Cons(Item(a), FilterNonZero(tail))
+    | Cons(_, Step)
 
-  pattern Step = Ctx(Redex)
   pattern Steps = Step as Steps | _
 
   fun run(t) = if t is @compile Steps(result) then result
