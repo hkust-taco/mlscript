@@ -1,0 +1,15 @@
+#lang(0.3.x)
+
+module Overlap {
+  // A failed terminator can force a backtracking matcher to try every
+  // decomposition of a run into single letters and pairs.
+  pattern Ambiguous = ("a" ~ Ambiguous) | ("aa" ~ Ambiguous) | "!"
+  fun terminated(s) = s is Ambiguous
+
+  // Fixed work at the start of an input with a potentially large remainder.
+  pattern Header = ("HTTP/" ~ (("1.0" | "1.1" | "2.0") as version) ~ " ") => version
+
+  // Each successful activation needs a value from the next activation.
+  // The result is a scalar so materializing a growing string cannot dominate.
+  pattern Count = (("x" ~ (Count as n)) => n + 1) | ("!" => 0)
+}

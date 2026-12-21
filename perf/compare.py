@@ -250,6 +250,8 @@ EXCLUSIONS = "RSS and JVM compilations 4–11"
 def display(value, unit, digits):
     if unit == "B":
         return f"{value:,.0f} B"
+    if unit == "us" and value < 1:
+        digits = max(digits, 3)
     return f"{value:.{digits}f} {unit}"
 
 

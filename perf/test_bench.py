@@ -159,6 +159,16 @@ class ResultsTests(unittest.TestCase):
             self.assertFalse(Path(tmp, "pr-base.json").exists())
 
 
+class TimingPrecisionTests(unittest.TestCase):
+    def test_sub_microsecond_measurements_survive_publication_and_comparison(self):
+        results = bench.Results()
+        results.add("token", "us", [0.061, 0.064, 0.065])
+        [entry] = pr_page.validate(results.series())["time"]
+        self.assertEqual(entry["value"], 0.064)
+        self.assertEqual(entry["range"], "0.061 .. 0.065")
+        self.assertEqual(compare.display(entry["value"], "us", 1), "0.064 us")
+
+
 class WarmWindowTests(unittest.TestCase):
     @patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request")
     def test_finger_tree_compiles_only_the_fixture_and_shares_one_jvm_for_both_metrics(self):
