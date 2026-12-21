@@ -1025,6 +1025,39 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     states ++= compacted
     (renumber(entry), renumber(accept))
 
+  /** Bound the number of UTF-16 units a prefix may consume before the
+    * remainder. Return no bound if a cycle prevents a topological order,
+    * including an ε-cycle that might consume nothing.
+    */
+  private def prefixLimit(start: Int, accept: Int): Opt[Int] =
+    budget.spend(states.size.toLong + states.iterator.map(_.size.toLong).sum)
+    // Only the synthetic padding loop can enter accept. Reduction drops
+    // that loop entirely if no path can match.
+    val padding = states.indexWhere(_.exists(edge => edgeTarget(edge) == accept))
+    if padding < 0 then return S(0)
+    val incoming = new Array[Int](states.size)
+    states.indices.foreach: source =>
+      if source != padding then
+        states(source).foreach(edge => incoming(edgeTarget(edge)) += 1)
+    softAssert(incoming(accept) == 0, "prefix path bypasses the remainder boundary")
+    // Reduction kept only reachable states (apart from accept). Wait for
+    // every predecessor before finalizing a shared suffix's longest distance.
+    val length = new Array[Int](states.size)
+    val ready = Buffer.empty[Int]
+    if incoming(start) == 0 then ready += start
+    while ready.nonEmpty do
+      val source = ready.remove(ready.size - 1)
+      if source == padding then return S(length(source))
+      states(source).foreach: edge =>
+        val target = edgeTarget(edge)
+        val distance = edge match
+          case _: Edge.Chr => length(source) + 1
+          case _: Edge.Eps => length(source)
+        length(target) = length(target).max(distance)
+        incoming(target) -= 1
+        if incoming(target) == 0 then ready += target
+    N
+
   // ------------------------------------------------------------------------
   // Reverse determinization (the viability oracle)
   // ------------------------------------------------------------------------
@@ -1247,7 +1280,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     * bit-packed (see `packBits`). The full parsing table:
     *
     *  0. header: stateCount, start, accept, slotCount, classCount,
-    *     revStateCount, seedRevState
+    *     revStateCount, seedRevState, optional maximum prefix length
     *  1. class boundaries (classCount - 1 integers)
     *  2. NFA: per state: edgeCount, then per edge either
     *     0, target, rangeCount, lo, hi, ... (character edge) or
@@ -1274,7 +1307,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     *
     * @return (the full parsing table, the recognition-only table)
     */
-  private def encode(start: Int, accept: Int): (Str, Str) =
+  private def encode(start: Int, accept: Int, mode: Mode): (Str, Str) =
     val bounds = computeBounds()
     val (revTransitions, revSets, seedId) = reverseDeterminize(accept, bounds)
     val classes = classCount(bounds)
@@ -1304,8 +1337,11 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     val viability = packBits:
       revSets.iterator.flatMap: set =>
         (0 until stateCount).iterator.map(set.contains)
+    val limit = mode match
+      case Mode.Whole => N
+      case Mode.Prefix => prefixLimit(start, accept)
     val header = stateCount :: start :: accept :: slots.size :: classes ::
-      revSets.size :: seedId :: Nil
+      revSets.size :: seedId :: limit.toList
     val table = Iterator(
       packInts(header),
       packInts(bounds),
@@ -1403,7 +1439,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         val (reducedEntry, reducedAccept) = reduceStates(entry, accept)
         log(s"String region: ${states.size} states (built $builtCount), " +
           s"${slots.size} slots, ${actions.size} actions")
-        val (table, matchTable) = encode(reducedEntry, reducedAccept)
+        val (table, matchTable) = encode(reducedEntry, reducedAccept, mode)
         log(s"Encoded table (${table.length} characters): $table")
         log(s"Encoded match table (${matchTable.length} characters): $matchTable")
         S(Compiled(table, matchTable, actions.toList, visible,

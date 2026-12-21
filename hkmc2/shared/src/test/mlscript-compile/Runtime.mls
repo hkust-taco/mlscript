@@ -180,7 +180,7 @@ module StrPat with
   data class Program(
       stateCount: Int, start: Int, accept: Int, slotCount: Int, classCount: Int, seedRev: Int,
       bounds: Array[Int], states: Array[Array[Edge]], opsPool: Array[Array[Int]],
-      revTrans: Array[Int], viability: Array[Bool])
+      revTrans: Array[Int], viability: Array[Bool], prefixLimit: Int)
 
   // A recognition-only program: the reverse scan needs neither the NFA, nor
   // the operation pool, nor the viability matrix. `starts` records, for each
@@ -277,7 +277,7 @@ module StrPat with
     Program(
       stateCount, header.[1], header.[2], header.[3], header.[4], header.[6],
       decodeInts(sections.[1]), states, opsPool, decodeInts(sections.[4]),
-      decodeBits(sections.[5]))
+      decodeBits(sections.[5]), if header.length > 7 then header.[7] else -1)
 
   fun getProgram(table: Str): Program =
     if programs.has(table) then programs.get(table)
@@ -380,9 +380,12 @@ module StrPat with
   // [output, remaining, slot values...]). Only the remainder is strict.
   fun parseRun(table: Str, actions: Array[Function], input: Str, prefix: Bool): Array[Any] | null =
     let prog = getProgram(table)
-    let n = input.length
-    // revArr.[k] is the reverse-automaton state after consuming the last k
-    // characters; it encodes the viable NFA states at position n - k.
+    // Beyond the longest possible prefix only padding can consume input.
+    // Keep the original string for captures and the complete remainder.
+    let n = if prefix && prog.prefixLimit >= 0 && prog.prefixLimit < input.length
+      then prog.prefixLimit else input.length
+    // revArr.[k] encodes the viable NFA states at position n - k after
+    // scanning the last k code units of this window in reverse.
     let revArr = mut []
     let rev = prog.seedRev
     revArr.push(rev)
