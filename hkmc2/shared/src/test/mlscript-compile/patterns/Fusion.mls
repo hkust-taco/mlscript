@@ -5,8 +5,9 @@ open annotations.{ compile }
 module Fusion {
   // Map increment, then filter zero. The rules from ups/fixpoint/ListFusion
   // allow both evaluation orders but produce the same sequence of items.
+  // A tail can contain an unevaluated stage, outside the Stack type.
   object Nil
-  data class Cons(head, tail)
+  data class (::) Cons(head, tail)
   data class MapInc(source)
   data class FilterNonZero(source)
   data class Item(value)
@@ -15,7 +16,7 @@ module Fusion {
     let xs = Nil
     let i = 0
     while i < n do
-      set xs = Cons(Item((i % 4) - 1), xs)
+      set xs = Item((i % 4) - 1) :: xs
       set i += 1
     FilterNonZero(MapInc(xs))
   }
@@ -24,25 +25,25 @@ module Fusion {
     // Fuse the two passes so no intermediate mapped list is needed.
     fun mapFilter(xs) = if xs is
       Nil then Nil
-      Cons(Item(a), tail) then
+      Item(a) :: tail then
         let b = a + 1
-        if b == 0 then mapFilter(tail) else Cons(Item(b), mapFilter(tail))
+        if b == 0 then mapFilter(tail) else Item(b) :: mapFilter(tail)
 
     fun run(t) = if t is FilterNonZero(MapInc(xs)) then mapFilter(xs)
   }
 
   pattern Ctx(pattern Hole) =
     | Hole
-    | Cons(_, Ctx(Hole))
+    | _ :: Ctx(Hole)
     | MapInc(Ctx(Hole))
     | FilterNonZero(Ctx(Hole))
 
   pattern Redex =
     | MapInc(Nil) => Nil
-    | MapInc(Cons(Item(a), tail)) => Cons(Item(a + 1), MapInc(tail))
+    | MapInc(Item(a) :: tail) => Item(a + 1) :: MapInc(tail)
     | FilterNonZero(Nil) => Nil
-    | FilterNonZero(Cons(Item(0), tail)) => FilterNonZero(tail)
-    | FilterNonZero(Cons(Item(a), tail)) => Cons(Item(a), FilterNonZero(tail))
+    | FilterNonZero(Item(0) :: tail) => FilterNonZero(tail)
+    | FilterNonZero(Item(a) :: tail) => Item(a) :: FilterNonZero(tail)
 
   pattern Step = Ctx(Redex)
   pattern Steps = Step as Steps | _

@@ -86,7 +86,8 @@ class WorkloadTests(unittest.TestCase):
                 patch.object(bench, "RUN_JS", os.path.join(tmp, "driver.mjs")):
             runtime = Path(tmp, bench.RUNTIME)
             runtime.parent.mkdir(parents=True)
-            for path in ("app.mls", "worksheet.mls", "driver.mjs", runtime):
+            stack = runtime.with_name("Stack.mls")
+            for path in ("app.mls", "worksheet.mls", "driver.mjs", runtime, stack):
                 Path(tmp, path).write_text("one")
             steps = [(bench.jvm_cold, "app"), (bench.js_compile, "app"), (bench.js_retain, "app"), (bench.run, "app"),
                      (bench.jvm_worksheet, None), (bench.js_worksheet, None),
@@ -98,7 +99,8 @@ class WorkloadTests(unittest.TestCase):
                 return [bench.workload_id(*step) != tag for step, tag in zip(steps, old)]
 
             self.assertEqual(changed("driver.mjs"), [False, True, True, True, False, True, False, False, False])
-            # The pattern modules import nothing. The code emitted for them calls into the runtime when it runs.
+            # ShiftReduce imports std/Stack.mls. Only execution also depends on the runtime.
+            self.assertEqual(changed(stack), [False] * 6 + [True, True, True])
             self.assertEqual(changed(runtime), [False] * 7 + [True, True])
 
     def test_a_run_tags_the_time_and_memory_metrics_of_each_step_and_keeps_their_descriptions(self):

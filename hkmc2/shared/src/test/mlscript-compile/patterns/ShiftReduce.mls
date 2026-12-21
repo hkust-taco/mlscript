@@ -1,0 +1,52 @@
+#lang(0.3.x)
+
+import "std/Stack.mls".{ Nil, :: }
+open annotations.{ compile }
+
+module ShiftReduce {
+  data class State(stack, input)
+
+  data class Expr with
+    constructor
+      Id(name: Str)
+      Op(lhs: Expr, op: Str, rhs: Expr)
+
+  // Build a+b+c or a+(b+(c)) from right to left without recursive calls.
+  fun input(n, nested) = {
+    let tokens = Nil
+    let i = n - 1
+    if nested do
+      let j = 1
+      while j < n do
+        set tokens = ")" :: tokens
+        set j += 1
+    while i >= 0 do
+      set tokens = String.fromCharCode(97 + i % 26) :: tokens
+      if i > 0 do
+        if nested do set tokens = "(" :: tokens
+        set tokens = "+" :: tokens
+      set i -= 1
+    State(Nil, tokens)
+  }
+
+  module Recursive {
+    fun parse(t) = if t is
+      State((Expr as r) :: "+" :: (Expr as l) :: s, xs) then parse(State(Op(l, "+", r) :: s, xs))
+      State(")" :: (Expr as e) :: "(" :: s, xs) then parse(State(e :: s, xs))
+      State(s, (("a" ..= "z") as name) :: xs) then parse(State(Id(name) :: s, xs))
+      State(s, t :: xs) then parse(State(t :: s, xs))
+      State((Expr as e) :: Nil, Nil) then e
+  }
+
+  // Prefer reductions to shifts so unparenthesized sums associate to the left.
+  // The explicit stack keeps each transition local, even for deeply nested sums.
+  pattern Step =
+    | State((Expr as r) :: "+" :: (Expr as l) :: s, xs) => State(Op(l, "+", r) :: s, xs)
+    | State(")" :: (Expr as e) :: "(" :: s, xs) => State(e :: s, xs)
+    | State(s, (("a" ..= "z") as name) :: xs) => State(Id(name) :: s, xs)
+    | State(s, t :: xs) => State(t :: s, xs)
+
+  pattern Parse = Step as Parse | _
+
+  fun parse(t) = if t is @compile Parse(State((Expr as e) :: Nil, Nil)) then e
+}
