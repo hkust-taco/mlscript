@@ -17,10 +17,11 @@ on:
         type: string
         required: false
 
-# The runner measures one job at a time. A new push to a PR cancels the PR's running measurement;
-# on hkmc2, a running measurement completes, so that every published point is a full one.
+# Queue up to 100 pending hkmc2 pushes so successive merges get separate measurements.
+# For a PR, only the latest revision needs a measurement.
 concurrency:
   group: perf-${{ github.event.pull_request.number || github.ref }}
+  queue: ${{ github.event_name == 'push' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

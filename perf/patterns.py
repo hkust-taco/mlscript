@@ -14,8 +14,8 @@ LARGE_MODES = ("recursive", "compiled")
 SHARED = ("4", "32", "256")
 LARGE = ("8192",)
 PARSERS = ("flat", "nested")
-OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files")
-MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1}
+OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files", "invoice")
+MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1, "Invoice": 1}
 CASES = OTHERS + PARSERS
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
