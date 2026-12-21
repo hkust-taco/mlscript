@@ -171,10 +171,13 @@ or execution runs for this fixture.
 ## Recursive patterns
 
 The Patterns charts use hand-written recursive MLscript functions as the baseline
-for ordinary and compiled patterns. Each [benchmark module](../hkmc2Perf/bench/patterns)
+for ordinary and compiled patterns. Each [benchmark module](../hkmc2/shared/src/test/mlscript-compile/patterns)
 starts with shared data types and input builders, followed by a `Recursive` module
 and the pattern implementation. The harness stages three versions with the same
 entry points, so compilation times cover only the selected implementation and shared code.
+The main compilation tests build these modules with both implementations together.
+[PatternBenchmarks.mls](../hkmc2/shared/src/test/mlscript/slop/PatternBenchmarks.mls)
+checks them on small inputs during the regular test suite.
 
 - **recursive** lifts the functions from `Recursive` into the enclosing module. They
   use direct recursion and constructor tests. The list traversal fuses map and filter,
@@ -194,11 +197,11 @@ entry points, so compilation times cover only the selected implementation and sh
 | File scheduling | Four plans built from batches of n operations, with transactions, parallel reads and two conflicting violations | Read-only or commit mode, or the first rejected path and reason |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
 
-The [search planner](../hkmc2Perf/bench/patterns/Search.mls) recognizes
+The [search planner](../hkmc2/shared/src/test/mlscript-compile/patterns/Search.mls) recognizes
 conjunctive and disjunctive normal forms at every document boundary. Each
 index must support the entire query. The recursive implementation tracks
 the enclosing Boolean operators and intersects the usable indexes as it
-returns. The [file scheduler](../hkmc2Perf/bench/patterns/FilePlan.mls)
+returns. The [file scheduler](../hkmc2/shared/src/test/mlscript-compile/patterns/FilePlan.mls)
 threads permissions down the tree and combines decisions in source order.
 Its patterns describe read-only batches and the first violation separately.
 The runner times each application on its whole set of inputs and checks

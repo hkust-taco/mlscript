@@ -2,8 +2,8 @@
 :js
 
 // Fixed-point patterns are patterns that pipe their own output back into
-// themselves through a chain, e.g. `pattern Steps = Step as Steps | _`.
-// Since `as` binds tighter than `|`, this reads `(Step as Steps) | _`:
+// themselves through a chain, e.g. `pattern Steps = Step >> Steps | _`.
+// Since `>>` binds tighter than `|`, this reads `(Step >> Steps) | _`:
 // stepping is iterated until it fails, and the trailing `_` keeps the normal
 // form — so zero steps simply return the scrutinee unchanged.
 //
@@ -31,7 +31,7 @@ Wrap(100)
 //│ > Wrapping 100
 //│ = Wrap(100)
 
-pattern Peel = (Wrap(x) => x) as Peel | _
+pattern Peel = (Wrap(x) => x) >> Peel | _
 
 let tripleWrap = Wrap(Wrap(Wrap(42)))
 //│ > Wrapping 42
@@ -92,7 +92,7 @@ pattern Redex =
 
 pattern Step = Ctx(Redex)
 
-@annotations.naiveMatching pattern Eval = Step as Eval | _
+@annotations.naiveMatching pattern Eval = Step >> Eval | _
 
 fun evalSlow(t) = if t is Eval(t') and t' is Lit(v) then v
 fun evalFast(t) = if t is @compile Eval(t') and t' is Lit(v) then v
@@ -275,7 +275,7 @@ evalFast(term6)
 
 // ————— Steps at least once ——————
 
-@annotations.naiveMatching pattern StepPlus = Step as (StepPlus | _)
+@annotations.naiveMatching pattern StepPlus = Step >> (StepPlus | _)
 
 fun stepAtLeastOnceSlow(t) = if t is StepPlus(r) then Some(r) else None
 
@@ -327,7 +327,7 @@ stepAtLeastOnceFast of term3
 // generated `unapply`, so plain use sites get the machine without a use-site
 // annotation — the trace below is the machine's, matching the `@compile Eval`
 // use site above.
-pattern EvalFast = @compile (Step as EvalFast | _)
+pattern EvalFast = @compile (Step >> EvalFast | _)
 
 :expect true
 term3 is EvalFast(Lit(15))
@@ -349,7 +349,7 @@ term3 is EvalFast(Lit(15))
 // ————— Annotated alternatives —————
 
 // Only annotating the wildcard doesn't compile the entire pattern.
-pattern EvalAnnotated = Ctx(Redex) as EvalAnnotated | (@compile _)
+pattern EvalAnnotated = Ctx(Redex) >> EvalAnnotated | (@compile _)
 
 :expect 15
 // There are still visible unnecessary object constructions.
@@ -372,9 +372,9 @@ if term3 is EvalAnnotated(r) and r is Lit(n) then n
 
 :w
 // Only annotating the chained pattern doesn't work.
-pattern EvalAnnotatedStep = @compile (Ctx(Redex) as EvalAnnotatedStep) | _
+pattern EvalAnnotatedStep = @compile (Ctx(Redex) >> EvalAnnotatedStep) | _
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
-//│ ║  l.+1: 	pattern EvalAnnotatedStep = @compile (Ctx(Redex) as EvalAnnotatedStep) | _
+//│ ║  l.+1: 	pattern EvalAnnotatedStep = @compile (Ctx(Redex) >> EvalAnnotatedStep) | _
 //│ ║        	                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── `EvalAnnotatedStep` is recursive and must be compiled as a whole (rather than just part of it).
 //│ ╙── Falling back to the naive translation.

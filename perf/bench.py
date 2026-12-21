@@ -184,8 +184,11 @@ def source_files(files, root):
         seen.add(f)
         with open(os.path.join(root, f)) as src:
             text = src.read()
-        for m in re.finditer(r'^\s*import\s+"(\.[^"]+\.m(?:ls|js))"', text, re.M):
-            path = os.path.normpath(os.path.join(os.path.dirname(f), m.group(1)))
+        for m in re.finditer(r'^\s*import\s+"((?:\.|std/)[^"]+\.m(?:ls|js))"', text, re.M):
+            name = m.group(1)
+            # A std/ import resolves from the library root even in a staged benchmark.
+            base = os.path.dirname(RUNTIME if name.startswith("std/") else f)
+            path = os.path.normpath(os.path.join(base, name.removeprefix("std/")))
             dep = str(Path(path).with_suffix(".mls"))
             if os.path.exists(os.path.join(root, dep)):
                 stack.append(dep)

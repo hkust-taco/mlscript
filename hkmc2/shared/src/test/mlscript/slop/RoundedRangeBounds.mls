@@ -31,7 +31,7 @@ pattern Below = (9007199254740992 ..< 9007199254740993) => 'range | 900719925474
 // The ranges share a runtime value. A fixed-point matcher that tests
 // the second range only after the rewrite to 0 misses the input itself.
 pattern Shrink = (9007199254740993 ..= 9007199254740994) => 0
-pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+pattern Large = Shrink >> Large | (9007199254740991 ..= 9007199254740992)
 
 :w
 :expect [true, true]
@@ -40,10 +40,10 @@ pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
 //│ ║  l.+1: 	[9007199254740992 is Large, 9007199254740992 is @compile Large]
 //│ ║        	                                                         ^^^^^
 //│ ╟── A term this pattern can still rewrite
-//│ ║  l.XX: 	pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+//│ ║  l.XX: 	pattern Large = Shrink >> Large | (9007199254740991 ..= 9007199254740992)
 //│ ║        	                ^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
-//│ ║  l.XX: 	pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+//│ ║  l.XX: 	pattern Large = Shrink >> Large | (9007199254740991 ..= 9007199254740992)
 //│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── Falling back to the naive translation.
 //│ = [true, true]

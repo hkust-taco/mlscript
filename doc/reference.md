@@ -1520,7 +1520,11 @@ if r is { "x": x } then x
 if r is { 'x: x } then x
 ```
 
-### `as` Pattern Alias
+### Pattern Binding (`as`) and Chaining (`>>`)
+
+In a pattern, `p >> q` matches the result of `p` against `q`. Use `as` to
+name the result or unpack a known shape. For example, `Half >> Half as n`
+applies `Half` twice and binds the final result to `n`.
 
 With `newResolution` enabled, capitalization distinguishes binding from matching:
 `p as name` binds the result of `p` to the lowercase name, even if that name is
@@ -1662,7 +1666,7 @@ pattern Bin = | 0 | 1
 
 The `=> result` part is the *extractor* — what gets bound when the pattern succeeds:
 ```mlscript
-Pair(1, 2) is OrderedPair as 1    // true, and result = 1
+Pair(1, 2) is OrderedPair >> 1    // true, the result matches 1
 ```
 
 Patterns with combined constructors:
@@ -1933,7 +1937,7 @@ if term is refined(Term) and term is
 With the new resolver, the compiler specializes the whole-value `unapply` of a
 named pattern by default. Calls through `apply`, `lift` and pattern arguments
 benefit too. Simple cases use direct tests. For supported recursive chains
-such as `pattern Steps = Step as Steps | _`, an iterative machine applies the
+such as `pattern Steps = Step >> Steps | _`, an iterative machine applies the
 step until it fails. String prefix matching and patterns that require
 backtracking keep the ordinary translation.
 
@@ -1945,7 +1949,7 @@ the search at the rewritten subterm.
 ```mlscript
 open annotations.{ naiveMatching }
 pattern Unbox = Box(x) => x
-@naiveMatching pattern Peel = Unbox as Peel | _
+@naiveMatching pattern Peel = Unbox >> Peel | _
 ```
 
 An explicit `@compile` requests expansion at a particular use, even for a

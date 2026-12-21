@@ -350,7 +350,7 @@ class IsolatedCompilationTests(unittest.TestCase):
         # compile_sizes names the sources that the compiler reads without an import. A source
         # missing from the copy fails every comparison of changed inputs with only a warning in
         # the job log, and output that depended on its directory would bias those comparisons.
-        # The finger tree fixture imports the standard library. The pattern modules import nothing.
+        # The finger tree fixture imports the standard library. The parser uses a std/ import.
         apps = ("finger-tree-stress", "ordinary")
         files = {app: bench.step_files(bench.ROOT, bench.jvm_warm, app) for app in apps}
         checkout = bench.Checkout()
