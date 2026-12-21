@@ -53,3 +53,196 @@ let token = new first.Token
 //│ first = Owner { Token: class Token, Accept: pattern Accept, Wrapped: pattern Wrapped }
 //│ second = Owner { Token: class Token, Accept: pattern Accept, Wrapped: pattern Wrapped }
 //│ token = Token
+
+
+// An object nested in a class gives each instance its own class. The
+// predicate must test the class of the receiver that the match goes through.
+class Host {
+  object Inner {
+    class Key
+    pattern Fits = Key
+    pattern Opens = Box(Fits as k) => k
+  }
+}
+
+:expect [true, false]
+let host = new Host
+let other = new Host
+[Box(new host.Inner.Key) is host.Inner.Opens, Box(new host.Inner.Key) is other.Inner.Opens]
+//│ = [true, false]
+//│ host = Host {
+//│   Inner: Inner { Key: class Key, Fits: pattern Fits, Opens: pattern Opens }
+//│ }
+//│ other = Host {
+//│   Inner: Inner { Key: class Key, Fits: pattern Fits, Opens: pattern Opens }
+//│ }
+
+
+// Each call creates a new local class. A pattern of a nested function
+// reads the predicate of the enclosing call.
+fun scoped(v) = {
+  class Local
+  pattern Known = Local | 0
+  pattern Unwrap = Box(Known as x) => x
+  fun inner(w) = {
+    pattern Listed = Box(Known as x) => [x]
+    if w is Listed as r then r else 'no
+  }
+  [Box(new Local) is Unwrap, Box(v) is Unwrap, inner(Box(0)), inner(Box(1))]
+}
+
+:expect [[true, true, [0], "no"], [true, false, [0], "no"]]
+[scoped(0), scoped(1)]
+//│ = [[true, true, [0], "no"], [true, false, [0], "no"]]
+
+
+// The predicate names the top-level class. A module that uses it and
+// declares a class of the same name must test the top-level class.
+class Mark
+pattern Marked = Mark | 0
+module Shadowing {
+  class Mark
+  pattern Held = Box(Marked as m) => m
+}
+
+:expect [true, false, true]
+[Box(new Mark) is Shadowing.Held, Box(new Shadowing.Mark) is Shadowing.Held, Box(0) is Shadowing.Held]
+//│ = [true, false, true]
+
+
+// Builtin classes and literals as alternatives of one predicate.
+pattern Primitive = Int | Str | true | null
+pattern Unwrapped = Box(Primitive as x) => x
+
+:expect [1, "s", true, null, false, false]
+[Unwrapped.apply(Box(1)), Unwrapped.apply(Box("s")), Unwrapped.apply(Box(true)), Unwrapped.apply(Box(null)),
+  Box(false) is Unwrapped, Box(1.5) is Unwrapped]
+//│ = [1, "s", true, null, false, false]
+
+
+// Four class alternatives are tested in place, however they are grouped.
+class North
+class East
+class South
+class West
+class Up
+object Origin
+pattern Four = North | East | South | West
+pattern Grouped = (North | East) | (South | West)
+
+:soir
+pattern Compass = Box(Four)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define Compass⁰ as pattern Compass¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     let arg$Box$0$;
+//│     match input
+//│       Box⁰ =>
+//│         set arg$Box$0$ = input.value⁰;
+//│         match arg$Box$0$
+//│           North⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           East⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           South⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           West⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:soir
+pattern Paired = Box(Grouped)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define Paired⁰ as pattern Paired¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply² = fun unapply³(input) {
+//│     let arg$Box$0$;
+//│     match input
+//│       Box⁰ =>
+//│         set arg$Box$0$ = input.value⁰;
+//│         match arg$Box$0$
+//│           North⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           East⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           South⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           West⁰ =>
+//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix² = fun unapplyStringPrefix³(input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// Five alternatives and an object alternative call the predicate's `unapply`.
+// The results must not depend on which of the two ways a predicate is tested.
+pattern Five = North | East | South | West | Up
+pattern Start = North | Origin
+pattern Heading = Box(Four as x) => [x]
+pattern Space = Box(Five as x) => [x]
+pattern Begin = Box(Start as x) => [x]
+
+:expect [[West], [West], false, true, true, true, false]
+[Heading.apply(Box(new West)), Space.apply(Box(new West)), Box(new Up) is Heading, Box(new Up) is Space,
+  Box(new South) is Paired, Box(Origin) is Begin, Box(new East) is Begin]
+//│ = [[West], [West], false, true, true, true, false]
+
+// A negated predicate, and a predicate under a conjunction, whose output
+// pairs the outputs of its two sides.
+pattern Elsewhere = Box(~Four as x) => [x]
+pattern Northern = Box((Four & North) as x) => x
+
+:expect [true, false, true, false]
+let north = new North
+[Box(new Up) is Elsewhere, Box(north) is Elsewhere,
+  if Northern.apply(Box(north)) is [l, r] then l === north and r === north else false, Box(new East) is Northern]
+//│ = [true, false, true, false]
+//│ north = North
+
+// Several fields use the predicate before a guard. Each field has its own
+// success continuation, and a failing field or guard rejects the match.
+data class Triple(first, second, third)
+pattern Route = (Triple(Four as x, Four as y, Four as z) where checked(x)) => [x, y, z]
+fun checked(x) = {
+  print('checked)
+  x is North
+}
+
+:expect [[North, East, West], false, false]
+[Route.apply(Triple(new North, new East, new West)), Triple(new North, new Up, new West) is Route,
+  Triple(new East, new East, new West) is Route]
+//│ > checked
+//│ > checked
+//│ = [[North, East, West], false, false]
+
+
+// The same predicate tests a whole string in a tuple field and a prefix
+// in a concatenation. The second use needs the remaining string.
+pattern Sign = "!" | "?"
+pattern Digit = "0" ..= "9"
+pattern Ending = (Digit ~ Sign) as s => s
+pattern Signed = [Sign as m, Ending as e] => m + e
+
+:expect ["!1?", false, false]
+[Signed.apply(["!", "1?"]), ["x", "1?"] is Signed, ["?", "1x"] is Signed]
+//│ = ["!1?", false, false]

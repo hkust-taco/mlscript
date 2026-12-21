@@ -811,18 +811,31 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           case _ => false
       case _ => false
 
-    // Bound code growth per call and never follow another named pattern.
-    def small(pattern: SP, depth: Int): Bool = pattern match
-      case Composition(true, l, r) if depth > 0 => small(l, depth - 1) && small(r, depth - 1)
+    // Never follow another named pattern.
+    def test(pattern: SP): Bool = pattern match
       case ctor @ Constructor(_, N) if !ctor.isErroneous => ctor.resolvedTargets match
         case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => direct(ctor.classOperand, d.bsym))
         case _ => false
       case _: Literal => true
       case _ => false
 
+    // Bound code growth per call by the number of tests. A bound on the
+    // nesting of `|` would depend on parentheses: `(A | B) | (C | D)` has
+    // two levels and `A | B | C | D` has three.
+    // Return the unused part of `budget`, or a negative number when the
+    // choice has more tests than `budget` or a part that `test` rejects.
+    def unused(pattern: SP, budget: Int): Int =
+      if budget <= 0 then -1 else pattern match
+        case Composition(true, l, r) =>
+          // Reserve one test for the right side. Each level of nesting on
+          // either side then lowers the budget, which bounds this traversal.
+          val rest = unused(l, budget - 1)
+          if rest < 0 then rest else unused(r, rest + 1)
+        case _ => if test(pattern) then budget - 1 else -1
+
     definition.parameters.isEmpty && !definition.naiveMatching &&
       PatternAnalysis.localPattern(definition.sym) && direct(target, definition.bsym) &&
-      small(definition.pattern, 2)
+      unused(definition.pattern, 4) >= 0
 
   /**
     * Make a split that matches the given pattern in the naive way. Note that

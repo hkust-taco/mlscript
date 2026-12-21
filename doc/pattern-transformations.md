@@ -182,7 +182,7 @@ and the [comparison with `@naiveMatching` folds](../hkmc2/shared/src/test/mlscri
 
 Inside a generated matcher, a small local predicate such as
 `pattern Value = Abs | Lit` can test its input directly. The compiler
-accepts literal and class tests with at most two levels of disjunction.
+accepts up to four literal or class alternatives, however they are grouped.
 These tests preserve the input and bind no variables. The matcher finishes
 the Boolean decision before entering the caller, so even when two arms
 match, a failing guard in the caller runs only once. Calls through an
