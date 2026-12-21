@@ -1937,10 +1937,11 @@ such as `pattern Steps = Step as Steps | _`, an iterative machine applies the
 step until it fails. String prefix matching and patterns that require
 backtracking keep the ordinary translation.
 
-Use `@naiveMatching` on a definition to keep the ordinary matcher. For
-example, a rewrite system with overlapping rules can depend on restarting
-the search from the root after each step. A compiled machine can resume
-the search at the rewritten subterm.
+Rewriting gives priority to the first applicable rule starting at the root
+after each step. The compiler can resume at the rewritten subterm when it
+can rule out competing rewrites higher in the tree or in another child.
+Otherwise it keeps ordinary matching and warns on explicit `@compile`.
+Use `@naiveMatching` to request ordinary matching on a definition.
 
 ```mlscript
 open annotations.{ naiveMatching }

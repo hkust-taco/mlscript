@@ -4,15 +4,11 @@
 // Integer list pipelines fused by a fixed-point pattern. `MapInc` and
 // `FilterNonZero` stage nodes are pushed into the list until none remain.
 //
-// Note that the two compilations find redexes in different (both valid)
-// orders: the naive matcher restarts from the root after every step, where
-// the `Hole` alternative gives outermost redexes priority, so the two
-// stages run interleaved; the machine resumes inside the freshly produced
-// contractum, so it finishes all `MapInc` steps before popping back up to
-// the `FilterNonZero` frame. The rules are confluent, so both reach the
-// same normal form — but the machine allocates strictly less along the
-// way, because the naive matcher also rebuilds the entire prefix above the
-// redex after every step.
+// The `Hole` alternative gives outermost redexes priority. As soon as a
+// map step produces a list cell, the filter must process it before the
+// next map step. Refocusing inside that cell would finish all map steps
+// first. These rules produce the same final list either way, but the log
+// exposes the order and the cost of rebuilding the prefix on each step.
 
 import "../../../mlscript-compile/Option.mls"
 
@@ -80,7 +76,11 @@ pattern Step = Ctx(Redex)
 
 fun runSlow(ops) = if ops is Steps(result) then result
 
+:w
 fun runFast(ops) = if ops is @compile Steps(result) then result
+//│ ╔══[WARNING] A parent and its child may both admit a rewrite. Falling back to root-first matching.
+//│ ║  l.+1: 	fun runFast(ops) = if ops is @compile Steps(result) then result
+//│ ╙──      	                                      ^^^^^^^^^^^^^
 
 let items = Cons(Item(0), Cons(Item(1), Cons(Item(-1), Nil)))
 //│ > new: 0
@@ -140,45 +140,50 @@ withCounting of () => runSlow(pipeline)
 //│ = 1 :: 2 :: Nil
 
 :expect 1 :: 2 :: Nil
-// Note that it doesn't build the entire expression.
 withCounting of () => runFast(pipeline)
 //│ > reduce(MapInc): 0 to 1
 //│ > new: 1
 //│ > new: map (+ 1) (1 :: -1 :: Nil)
 //│ > new: 1 :: map (+ 1) (1 :: -1 :: Nil)
+//│ > new: filter (!= 0) (1 :: map (+ 1) (1 :: -1 :: Nil))
+//│ > reduce(FilterNonZero): keep 1
+//│ > new: 1
+//│ > new: filter (!= 0) (map (+ 1) (1 :: -1 :: Nil))
+//│ > new: 1 :: filter (!= 0) (map (+ 1) (1 :: -1 :: Nil))
 //│ > reduce(MapInc): 1 to 2
 //│ > new: 2
 //│ > new: map (+ 1) (-1 :: Nil)
 //│ > new: 2 :: map (+ 1) (-1 :: Nil)
+//│ > new: filter (!= 0) (2 :: map (+ 1) (-1 :: Nil))
+//│ > new: 1 :: filter (!= 0) (2 :: map (+ 1) (-1 :: Nil))
+//│ > reduce(FilterNonZero): keep 2
+//│ > new: 2
+//│ > new: filter (!= 0) (map (+ 1) (-1 :: Nil))
+//│ > new: 2 :: filter (!= 0) (map (+ 1) (-1 :: Nil))
+//│ > new: 1 :: 2 :: filter (!= 0) (map (+ 1) (-1 :: Nil))
 //│ > reduce(MapInc): -1 to 0
 //│ > new: 0
 //│ > new: map (+ 1) (Nil)
 //│ > new: 0 :: map (+ 1) (Nil)
-//│ > reduce(MapInc): done
-//│ > new: 0 :: Nil
-//│ > new: 2 :: 0 :: Nil
-//│ > new: 1 :: 2 :: 0 :: Nil
-//│ > new: filter (!= 0) (1 :: 2 :: 0 :: Nil)
-//│ > reduce(FilterNonZero): keep 1
-//│ > new: 1
-//│ > new: filter (!= 0) (2 :: 0 :: Nil)
-//│ > new: 1 :: filter (!= 0) (2 :: 0 :: Nil)
-//│ > reduce(FilterNonZero): keep 2
-//│ > new: 2
-//│ > new: filter (!= 0) (0 :: Nil)
-//│ > new: 2 :: filter (!= 0) (0 :: Nil)
+//│ > new: filter (!= 0) (0 :: map (+ 1) (Nil))
+//│ > new: 2 :: filter (!= 0) (0 :: map (+ 1) (Nil))
+//│ > new: 1 :: 2 :: filter (!= 0) (0 :: map (+ 1) (Nil))
 //│ > reduce(FilterNonZero): drop 0
+//│ > new: filter (!= 0) (map (+ 1) (Nil))
+//│ > new: 2 :: filter (!= 0) (map (+ 1) (Nil))
+//│ > new: 1 :: 2 :: filter (!= 0) (map (+ 1) (Nil))
+//│ > reduce(MapInc): done
 //│ > new: filter (!= 0) (Nil)
+//│ > new: 2 :: filter (!= 0) (Nil)
+//│ > new: 1 :: 2 :: filter (!= 0) (Nil)
 //│ > reduce: done
 //│ > new: 2 :: Nil
 //│ > new: 1 :: 2 :: Nil
-//│ > Constructed 22 object(s)
+//│ > Constructed 30 object(s)
 //│ = 1 :: 2 :: Nil
 
 // An already-normal list contains no stage nodes and cannot take a single
-// step, so it matches itself. Plugging preserves identity: popping out of
-// the `Cons` frames the machine descended through allocates nothing, because
-// nothing below them changed.
+// step, so it matches itself without rebuilding any of the `Cons` cells.
 
 items
 //│ = 0 :: 1 :: -1 :: Nil

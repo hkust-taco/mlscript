@@ -1,0 +1,62 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching }
+
+// The first rewrite of Box(0) enables both Box(1) at the root and 1
+// at the child. The root wins, even though the child can step again.
+data class Box(value)
+
+pattern Context(pattern Hole) = Hole | Box(Context(Hole))
+pattern Rule = 0 => 1 | 1 => 2 | Box(1) => 'won
+pattern Step = Context(Rule)
+@naiveMatching pattern Ordinary = Step as Ordinary | _
+pattern Steps = Step as Steps | _
+
+:w
+fun explicit(x) = if x is @compile Steps(result) then result
+//│ ╔══[WARNING] A parent and its child may both admit a rewrite. Falling back to root-first matching.
+//│ ║  l.+1: 	fun explicit(x) = if x is @compile Steps(result) then result
+//│ ╙──      	                                   ^^^^^^^^^^^^^
+
+:expect ["won", "won", "won"]
+let start = Box(0)
+[Ordinary.lift(start), Steps.lift(start), explicit(start)]
+//│ = ["won", "won", "won"]
+//│ start = Box(0)
+
+
+// A rewrite of the right child can enable an earlier descent into its
+// sibling. Reducing the right child all the way to 2 misses that window.
+data class Pair(left, right)
+
+pattern Move =
+  | 0 => 1
+  | 1 => 2
+  | Pair(Move, 1)
+  | Pair(_, Move)
+
+@naiveMatching pattern OrdinaryMoves = Move as OrdinaryMoves | _
+pattern Moves = Move as Moves | _
+
+:w
+pattern Requested = @compile (Move as Requested | _)
+//│ ╔══[WARNING] Rewriting one child may give another child priority. Falling back to root-first matching.
+//│ ║  l.+1: 	pattern Requested = @compile (Move as Requested | _)
+//│ ╙──      	                              ^^^^^^^^^^^^^^^^^^^^^
+
+:expect [Pair(2, 2), Pair(2, 2), Pair(2, 2)]
+let pair = Pair(0, 0)
+[OrdinaryMoves.lift(pair), Moves.lift(pair), Requested.lift(pair)]
+//│ = [Pair(2, 2), Pair(2, 2), Pair(2, 2)]
+//│ pair = Pair(0, 0)
+
+
+// Both children can step, but exhausting the right child cannot enable
+// another step on the left. Explicit compilation should need no fallback.
+pattern Walk = 0 => 1 | 1 => 2 | Pair(Walk, _) | Pair(_, Walk)
+pattern WalkAll = @compile (Walk as WalkAll | _)
+
+:expect Pair(2, 2)
+WalkAll.lift(pair)
+//│ = Pair(2, 2)

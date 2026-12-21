@@ -128,12 +128,11 @@ object FixedPointCompiler:
   * makes the total cost proportional to the initial term size plus the sizes
   * of the contracta, rather than steps × depth.
   *
-  * Caveat (the usual refocusing side condition): if the context grammar does
-  * not decompose terms uniquely — e.g. a contractum can simultaneously make
-  * an ancestor a redex *and* contain a reachable redex itself — the machine
-  * may pick a different (still valid) redex than the naive backtracking
-  * order. For non-overlapping grammars such as CBV evaluation contexts the
-  * two agree.
+  * Refocusing must preserve the first rewrite chosen by a root-first search.
+  * While a child can step, each frame on the path to it must keep selecting
+  * that child. A rewrite could otherwise enable a rule at an ancestor or an
+  * earlier descent into a sibling. Check this even for a total definition,
+  * where both orders can succeed with different results.
   *
   * A trailing wildcard is not required: `pattern S = P as S | a` is also a
   * fixed point. Its naive meaning, however, is subtler than "normalize, then
@@ -612,16 +611,49 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
           val alternatives = body match
             case Or(alternatives) => alternatives
             case pattern => pattern :: Nil
-          classify(ctxInst, alternatives).map: (redexAlternatives, classes) =>
+          classify(ctxInst, alternatives, origin).map: (redexAlternatives, classes) =>
             val redexPattern = redexAlternatives match
               case single :: Nil => single
               case multiple => Or(multiple)
             _.assemble(redexPattern, classes, post, requireProgress)(using context)
 
+  /** Can an earlier alternative match while this descent leads to a rewrite?
+    * Compare one level of fields for a shared constructor. In a call-by-value
+    * context, for example, both alternatives can require an application, but
+    * a value and a reducible expression have disjoint heads. Stopping at
+    * field heads bounds the analysis even for recursive contexts.
+    */
+  private def competes(rule: Pat, descent: Pat)(using Context): Bool = rule match
+    case Or(ps) => ps.exists(competes(_, descent))
+    case And(ps) => ps.forall(competes(_, descent))
+    case Extract(pattern = p) => competes(p, descent)
+    case Rename(p, _) => competes(p, descent)
+    case Guarded(pattern = p) => competes(p, descent)
+    case Test(p) => competes(p, descent)
+    case ClassLike(head, S(fields), _) => descent match
+      case ClassLike(`head`, S(other), _) =>
+        fields.forall((id, p) => other.get(id).forall(mayOverlap(p, _)))
+      case _ => mayOverlap(rule, descent)
+    case _ => mayOverlap(rule, descent)
+
+  /** Can rewriting one child enable an earlier descent into another child?
+    * In `Pair(Step, _) | Pair(_, Step)` the left child stays exhausted while
+    * the right one changes. In `Pair(Step, 1) | Pair(_, Step)` reaching 1 on
+    * the right can give the left child priority before the right is done.
+    */
+  private def canSwitchChild(descents: Ls[Pat], hole: Synonym)(using Context): Bool =
+    descents.tails.exists:
+      case (first @ ClassLike(head, S(fields), _)) :: rest => rest.exists:
+        case ClassLike(`head`, S(other), _) =>
+          fields.exists: (id, side) =>
+            side != Wildcard && side != hole && other.get(id).contains(hole) && mayOverlap(side, hole)
+        case later => mayOverlap(first, later)
+      case _ => false
+
   /** Split the context's alternatives into the leading redex alternatives and
     * the trailing descent alternatives, validating the restrictions of the
     * machine compilation. Returns `N` (with warnings) if anything is off. */
-  private def classify(ctxInst: Instantiation, alternatives: Ls[Pat])(using Context)
+  private def classify(ctxInst: Instantiation, alternatives: Ls[Pat], origin: Opt[Loc])(using Context)
       : Opt[(Ls[Pat], Ls[ClassInfo])] =
     val (redexAlternatives, descentAlternatives) =
       alternatives.span(pattern => !mentions(pattern, ctxInst))
@@ -655,6 +687,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
       case _ =>
         reject(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
         N
+    lazy val rules = Or(redexAlternatives).expand(Set.empty)
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
@@ -667,6 +700,12 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, explicit: Bool)(using cod
     else
       val parsed = descentAlternatives.map(parse)
       if parsed.contains(N) then N
+      else if descentAlternatives.exists(competes(rules, _)) then
+        reject(msg"A parent and its child may both admit a rewrite. Falling back to root-first matching." -> origin)
+        N
+      else if canSwitchChild(descentAlternatives, Synonym(ctxInst)) then
+        reject(msg"Rewriting one child may give another child priority. Falling back to root-first matching." -> origin)
+        N
       else
         val flat = parsed.flatten
         // Group the alternatives by their head constructor, preserving both
