@@ -2140,8 +2140,25 @@ open annotations.{ refocus, unfocused }
 These annotations go on a definition, not on a pattern in a match. No
 two of them can be combined.
 
-**Conditions for a loop.** The compiler generates a loop for a definition
-`S` that meets the conditions below. Otherwise `S` keeps ordinary
+**Conditions for a loop.** A loop that keeps only the latest result
+must be able to finish without trying a final alternative on an earlier
+value or going back to try a different step. In `Halving`, for example,
+keeping only the final value `3` would lose the answer `6`.
+
+To resume the search at the last change, the loop also needs two
+guarantees.
+
+* **The next step has the same priority.** As long as another step is
+  possible there, a search from the root would follow the same path.
+  A rule on a parent or an earlier alternative in a sibling could
+  otherwise take precedence.
+* **The loop can rebuild the result locally.** At each level it can
+  put the changed part back into its surroundings using the information
+  saved on the way down. The parts it skips must remain valid.
+
+The compiler uses the following checks to establish these properties.
+It generates a loop for a definition `S` that meets the conditions below.
+Otherwise `S` keeps ordinary
 matching. The compiler warns about this when the step searches, unless
 `S` is marked `@unfocused`. It also warns when the body of `S` is marked
 `@compile`, with or without `@unfocused`.
@@ -2154,7 +2171,8 @@ matching. The compiler warns about this when the step searches, unless
   is the simplest way to accept every value, and a pattern with a
   `where` guard never counts as doing so. `Step >> S | Lit(_)` also
   qualifies, since no step applies to a `Lit`.
-* With several steps, no two of them match the same value.
+* If the final alternatives can fail and there are several steps, no
+  two steps match the same value.
 * The step and the final alternatives contain nothing that needs
   ordinary matching: no nested `>>`, no annotation, no pattern marked
   `@naiveMatching`, and no pattern defined in a class or in another
