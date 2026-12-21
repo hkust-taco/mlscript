@@ -110,7 +110,7 @@ fun parseEmails(input) =
 //│           define lambda2 as fun lambda²() {
 //│             return Stack⁰.Nil⁰
 //│           };
-//│           set tmp = [lambda⁰, lambda¹, lambda²];
+//│           set tmp = mut [lambda⁰, lambda¹, lambda²];
 //│           set parseResult = parseWholeString⁰(tmp, input);
 //│           match parseResult
 //│             Array(1+) =>

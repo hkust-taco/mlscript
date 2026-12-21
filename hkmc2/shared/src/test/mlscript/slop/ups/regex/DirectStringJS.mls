@@ -8,7 +8,7 @@ if "ab" is (("a" as head) ~ "b") then head
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let parseResult, head, tmp;
 //│ if (typeof "ab" === 'string') {
-//│   tmp = globalThis.Object.freeze([]);
+//│   tmp = [];
 //│   parseResult = ((a,s,R,U) => {const n=s.length,t=[];
 //│     let r=0;t.push(r);
 //│     for(let i=n-1;i>=0;--i){const c=s.charCodeAt(i);

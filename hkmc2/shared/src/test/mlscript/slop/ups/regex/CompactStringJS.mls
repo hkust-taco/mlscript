@@ -16,7 +16,7 @@ fun other(input) =
 //│ strRun01 = function (input, strTable01) {
 //│   let parseResult, x, tmp;
 //│   if (typeof input === 'string') {
-//│     tmp = globalThis.Object.freeze([]);
+//│     tmp = [];
 //│     parseResult = strRun0(tmp, input,false);
 //│     if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
 //│       let tmp1;
@@ -32,7 +32,7 @@ fun other(input) =
 //│ other = function other(input) {
 //│   let parseResult, x, tmp;
 //│   if (typeof input === 'string') {
-//│     tmp = globalThis.Object.freeze([]);
+//│     tmp = [];
 //│     parseResult = strRun0(tmp, input,false);
 //│     if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
 //│       let tmp1, inlinedVal;

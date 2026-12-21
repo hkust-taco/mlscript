@@ -135,7 +135,7 @@ pattern Lower = "a"..="z"
 //│     let prefixResult: ?, consumed: ?, remaining: ?, tmp2: Array⁰, tmp3: ?, tmp4: Array⁰;
 //│     match input
 //│       Str⁰ =>
-//│         set tmp2 = [];
+//│         set tmp2 = mut [];
 //│         set prefixResult = parsePrefixString⁰(tmp2, input);
 //│         match prefixResult
 //│           Array(2+) =>

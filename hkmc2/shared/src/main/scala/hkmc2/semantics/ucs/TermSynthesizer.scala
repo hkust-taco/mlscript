@@ -193,7 +193,9 @@ trait TermSynthesizer(using State):
     val actions = actionsTuple(compiled.actions, loc)
     config.target match
       case CompilationTarget.JS(_) =>
-        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(actions), fld(input)), "string parse")
+        // Only the parser reads this array. Transforms receive their
+        // arguments, never the array itself, so JS can skip Object.freeze.
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(Term.Mut(actions)), fld(input)), "string parse")
       case CompilationTarget.Wasm =>
         val parse = if program.mode == ups.StringCompiler.Mode.Whole then strPatParseWhole else strPatParsePrefix
         app(parse, tup(fld(str(program.table)), fld(actions), fld(input)), "string parse")
@@ -234,7 +236,7 @@ trait TermSynthesizer(using State):
     * source blocks, so the tuple's location must be pinned explicitly:
     * deriving it from the children would mix origins and trip the location
     * distinctness assertion in `AutoLocated`. */
-  protected final def actionsTuple(actions: Ls[Term], siteLoc: Opt[Loc]): Term =
+  protected final def actionsTuple(actions: Ls[Term], siteLoc: Opt[Loc]): Term.Tup =
     val tuple = tup(actions)
     siteLoc.orElse(actions.iterator.flatMap(_.toLoc.iterator).nextOption()) match
       case loc @ S(_) => tuple.withLoc(loc)
