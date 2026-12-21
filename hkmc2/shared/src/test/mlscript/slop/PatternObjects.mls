@@ -154,13 +154,13 @@ pattern Twice(pattern P) = [P, P]
 //│                 set tupleOutput = lambda²;
 //│                 return new mut runtime⁰.MatchSuccess⁰(tupleOutput, null)
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return false
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return false
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapply³ = fun unapply⁴(P, input) {
@@ -172,11 +172,11 @@ pattern Twice(pattern P) = [P, P]
 //│         set tmp = @internalCall output();
 //│         return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(P, input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return false
 //│   }
 //│   method unapplyStringPrefix² = fun unapplyStringPrefix³(P, input) {
 //│     let matched, output, tmp, tmp1, tmp2, tmp3;
@@ -190,7 +190,7 @@ pattern Twice(pattern P) = [P, P]
 //│         set tmp3 = [tmp1, tmp2];
 //│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method apply⁰ = fun apply¹(P, input) {
@@ -337,7 +337,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│         set bindings = unapplyResult.bindings⁰;
 //│         return new mut runtime⁰.MatchSuccess⁰(output, null)
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapply⁷ = fun unapply⁸(Q, input) {
@@ -349,7 +349,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│         set tmp = @internalCall output();
 //│         return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match² = fun unapplyStringPrefix$match³(Q, input) {
@@ -367,10 +367,10 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│             set tmp = [output, remaining];
 //│             return new mut runtime⁰.MatchSuccess⁰(tmp, null)
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return false
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁶ = fun unapplyStringPrefix⁷(Q, input) {
@@ -385,7 +385,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│         set tmp3 = [tmp1, tmp2];
 //│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method apply² = fun apply³(Q, input) {
@@ -489,16 +489,16 @@ pattern Doubled(pattern R) = R ~ R
 //│                     set concatenatedOutput = lambda⁵;
 //│                     return new mut runtime⁰.MatchSuccess⁰(concatenatedOutput, null)
 //│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                     return false
 //│                 end
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return false
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return false
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapply⁹ = fun unapply¹⁰(R, input) {
@@ -510,7 +510,7 @@ pattern Doubled(pattern R) = R ~ R
 //│         set tmp = @internalCall output();
 //│         return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁴ = fun unapplyStringPrefix$match⁵(R, input) {
@@ -591,22 +591,22 @@ pattern Doubled(pattern R) = R ~ R
 //│                             set tmp6 = [combinedOutput, remaining1];
 //│                             return new mut runtime⁰.MatchSuccess⁰(tmp6, null)
 //│                           else
-//│                             return new runtime⁰.MatchFailure⁰(null)
+//│                             return false
 //│                         end
 //│                       else
-//│                         return new runtime⁰.MatchFailure⁰(null)
+//│                         return false
 //│                     end
 //│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                     return false
 //│                 end
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return false
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return false
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁹ = fun unapplyStringPrefix¹⁰(R, input) {
@@ -621,7 +621,7 @@ pattern Doubled(pattern R) = R ~ R
 //│         set tmp3 = [tmp1, tmp2];
 //│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method apply⁴ = fun apply⁵(R, input) {

@@ -160,6 +160,14 @@ pattern Letter = "a" => 1
   globalThis.Object.isFrozen(Letter.unapplyStringPrefix("ba"))]
 //│ = [true, true, true, true]
 
+// Object.isFrozen also accepts primitives. Check that both public methods
+// construct a fresh failure object on each call.
+:expect [MatchFailure(null), MatchFailure(null), false, false]
+[Letter.unapply("b"), Letter.unapplyStringPrefix("ba"),
+  Letter.unapply("b") === Letter.unapply("b"),
+  Letter.unapplyStringPrefix("ba") === Letter.unapplyStringPrefix("ba")]
+//│ = [MatchFailure(null), MatchFailure(null), false, false]
+
 // The fixed-point worker produces a normal form. The caller then matches
 // the shorthand argument, whose own transformation supplies the result.
 pattern Drain = (2 => 1 | 1 => 0) >> Drain | _

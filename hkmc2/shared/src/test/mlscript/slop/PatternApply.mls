@@ -46,9 +46,9 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│         });
 //│         return new runtime.MatchSuccess.class(lambda1, null)
 //│       }
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│       return false;
 //│     }
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│     return false;
 //│   }
 //│   unapply(input) {
 //│     let matched, tmp;
@@ -57,10 +57,10 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│       tmp = matched.output();
 //│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp, null))
 //│     }
-//│     return matched;
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│   }
 //│   [matchPrefix](input) {
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│     return false
 //│   }
 //│   unapplyStringPrefix(input) {
 //│     let matched, output, tmp, tmp1, tmp2, tmp3;
@@ -76,7 +76,7 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│       ]);
 //│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp3, null))
 //│     }
-//│     return matched;
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Positive"];

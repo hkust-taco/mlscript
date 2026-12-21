@@ -182,7 +182,7 @@ pattern Step =
 //│       true =>
 //│         return new mut runtime⁰.MatchSuccess⁰(lambda⁰, null)
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapply⁰ = fun unapply¹(input) {
@@ -193,7 +193,7 @@ pattern Step =
 //│         set tmp = @internalCall matched.output⁰();
 //│         return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
@@ -228,7 +228,7 @@ pattern Step =
 //│             return new mut runtime⁰.MatchSuccess⁰(tmp2, null)
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
@@ -243,7 +243,7 @@ pattern Step =
 //│         set tmp3 = [tmp1, tmp2];
 //│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│ };
