@@ -55,12 +55,13 @@ let token = new first.Token
 //│ token = Token
 
 
-// An object nested in a class gives each instance its own class. The
-// predicate must test the class of the receiver that the match goes through.
+// Each host has its own Key class and Master object. The predicate
+// must test the ones belonging to the receiver of the match.
 class Host {
   object Inner {
     class Key
-    pattern Fits = Key
+    object Master
+    pattern Fits = Key | Master
     pattern Opens = Box(Fits as k) => k
   }
 }
@@ -71,11 +72,25 @@ let other = new Host
 [Box(new host.Inner.Key) is host.Inner.Opens, Box(new host.Inner.Key) is other.Inner.Opens]
 //│ = [true, false]
 //│ host = Host {
-//│   Inner: Inner { Key: class Key, Fits: pattern Fits, Opens: pattern Opens }
+//│   Inner: Inner {
+//│     Key: class Key,
+//│     Master: Master,
+//│     Fits: pattern Fits,
+//│     Opens: pattern Opens
+//│   }
 //│ }
 //│ other = Host {
-//│   Inner: Inner { Key: class Key, Fits: pattern Fits, Opens: pattern Opens }
+//│   Inner: Inner {
+//│     Key: class Key,
+//│     Master: Master,
+//│     Fits: pattern Fits,
+//│     Opens: pattern Opens
+//│   }
 //│ }
+
+:expect [true, false]
+[Box(host.Inner.Master) is host.Inner.Opens, Box(host.Inner.Master) is other.Inner.Opens]
+//│ = [true, false]
 
 
 // Each call creates a new local class. A pattern of a nested function
@@ -194,8 +209,8 @@ pattern Paired = Box(Grouped)
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
-// Five alternatives and an object alternative call the predicate's `unapply`.
-// The results must not depend on which of the two ways a predicate is tested.
+// Five alternatives exceed the budget. The smaller predicate can test
+// its object and class alternatives directly.
 pattern Five = North | East | South | West | Up
 pattern Start = North | Origin
 pattern Heading = Box(Four as x) => [x]
@@ -236,12 +251,125 @@ fun checked(x) = {
 //│ = [[North, East, West], false, false]
 
 
+// Each field uses a different predicate. The wildcard preserves the
+// original field even when its value is false.
+pattern Small = 1 ..= 3 | 5
+pattern Anything = _
+
+:soir
+pattern Segment = Triple(Start, Small, Anything)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define Segment⁰ as pattern Segment¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply⁴ = fun unapply⁵(input) {
+//│     let arg$Triple$0$, arg$Triple$1$, isGreaterThanLower, isLessThanUpper, tmp, tmp1;
+//│     match input
+//│       Triple⁰ =>
+//│         set arg$Triple$0$ = input.first⁰;
+//│         set arg$Triple$1$ = input.second⁰;
+//│         match arg$Triple$0$
+//│           North⁰ =>
+//│             set tmp = true;
+//│             end
+//│           Origin⁰ =>
+//│             set tmp = true;
+//│             end
+//│           else
+//│             set tmp = false;
+//│             end
+//│         match tmp
+//│           true =>
+//│             match arg$Triple$1$
+//│               Int⁰ =>
+//│                 set isGreaterThanLower = <=⁰(1, arg$Triple$1$);
+//│                 match isGreaterThanLower
+//│                   true =>
+//│                     set isLessThanUpper = <=⁰(arg$Triple$1$, 3);
+//│                     match isLessThanUpper
+//│                       true =>
+//│                         set tmp1 = true;
+//│                         end
+//│                       else
+//│                         match arg$Triple$1$
+//│                           5 =>
+//│                             set tmp1 = true;
+//│                             end
+//│                           else
+//│                             set tmp1 = false;
+//│                             end
+//│                         end
+//│                     end
+//│                   else
+//│                     match arg$Triple$1$
+//│                       5 =>
+//│                         set tmp1 = true;
+//│                         end
+//│                       else
+//│                         set tmp1 = false;
+//│                         end
+//│                     end
+//│                 match tmp1
+//│                   true =>
+//│                     return new runtime⁰.MatchSuccess⁰(input, null)
+//│                   else
+//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                 end
+//│               else
+//│                 return new runtime⁰.MatchFailure⁰(null)
+//│             end
+//│           else
+//│             return new runtime⁰.MatchFailure⁰(null)
+//│         end
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, true, false, false, false]
+let segment = Triple(Origin, 3, false)
+[Segment.apply(segment) === segment, Triple(new North, 5, 0) is Segment,
+  Triple(Origin, "2", 0) is Segment, Triple(Origin, 4, 0) is Segment, Triple(new East, 1, 0) is Segment]
+//│ = [true, true, false, false, false]
+//│ segment = Triple(Origin, 3, false)
+
+// An ordinary match calls the predicate's public method.
+:soir
+fun starts(x) = x is Start
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define starts⁰ as fun starts¹(x) {
+//│   let unapplyResult;
+//│   set unapplyResult = @internalCall Start⁰.unapply⁶(x);
+//│   match unapplyResult
+//│     MatchSuccess⁰ =>
+//│       return true
+//│     else
+//│       return false
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, true, false]
+[starts(Origin), starts(new North), starts(new South)]
+//│ = [true, true, false]
+
+
 // The same predicate tests a whole string in a tuple field and a prefix
 // in a concatenation. The second use needs the remaining string.
 pattern Sign = "!" | "?"
 pattern Digit = "0" ..= "9"
 pattern Ending = (Digit ~ Sign) as s => s
 pattern Signed = [Sign as m, Ending as e] => m + e
+pattern BoxedDigit = Box(Digit as d) => d
+
+:expect ["4", false, false]
+[BoxedDigit.apply(Box("4")), Box("42") is BoxedDigit, Box(4) is BoxedDigit]
+//│ = ["4", false, false]
 
 :expect ["!1?", false, false]
 [Signed.apply(["!", "1?"]), ["x", "1?"] is Signed, ["?", "1x"] is Signed]

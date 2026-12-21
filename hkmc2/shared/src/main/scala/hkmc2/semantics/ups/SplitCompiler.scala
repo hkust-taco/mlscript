@@ -840,19 +840,19 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           case _ => false
       case _ => false
 
-    // Never follow another named pattern.
-    def test(pattern: SP): Bool = pattern match
-      case ctor @ Constructor(_, N) if !ctor.isErroneous => ctor.resolvedTargets match
-        case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => direct(ctor.classOperand, d.bsym))
-        case _ => false
-      case _: Literal => true
+    // Match the operand that the split will use. A class may need a
+    // projection from its constructor function. An object uses the target
+    // itself. Never follow another named pattern.
+    def directConstructor(ctor: Constructor): Bool = ctor.resolvedTargets match
+      case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => direct(ctor.classOperand, d.bsym))
+      case (obj: ModuleOrObjectSymbol) :: Nil => obj.defn.exists(d => direct(ctor.target, d.bsym))
       case _ => false
 
     // Bound code growth per call by the number of tests. A bound on the
     // nesting of `|` would depend on parentheses: `(A | B) | (C | D)` has
     // two levels and `A | B | C | D` has three.
     // Return the unused part of `budget`, or a negative number when the
-    // choice has more tests than `budget` or a part that `test` rejects.
+    // choice exceeds the budget or contains an unsupported pattern.
     def unused(pattern: SP, budget: Int): Int =
       if budget <= 0 then -1 else pattern match
         case Composition(true, l, r) =>
@@ -860,7 +860,13 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           // either side then lowers the budget, which bounds this traversal.
           val rest = unused(l, budget - 1)
           if rest < 0 then rest else unused(r, rest + 1)
-        case _ => if test(pattern) then budget - 1 else -1
+        case ctor @ Constructor(_, N) if !ctor.isErroneous && directConstructor(ctor) => budget - 1
+        case _: (Literal | Wildcard) => budget - 1
+        // Whole-value ranges test the domain and both bounds. A character
+        // range also checks that the string has length one.
+        case Range(_: StrLit, _, _) => budget - 4
+        case _: Range => budget - 3
+        case _ => -1
 
     definition.parameters.isEmpty && !definition.naiveMatching &&
       PatternAnalysis.localPattern(definition.sym) && direct(target, definition.bsym) &&
@@ -889,11 +895,13 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectSplit
     else if inlinePredicates && newResolution && arguments.isEmpty && canInlinePredicate(patternTerm, defn) then
-      (makeConsequent, alternative) =>
-        // Finish the predicate before entering the caller. A failed guard
+      val predicate = makeMatchSplit(scrutinee, defn.pattern, outputNeeded = false)
+      if !defn.pattern.isInstanceOf[Composition] then predicate
+      else (makeConsequent, alternative) =>
+        // Finish the choice before entering the caller. A failed guard
         // must not retry another arm. Passing the continuation to each
         // arm here could also multiply it across nested choices.
-        val test = matchTest[Output](makeMatchSplit(scrutinee, defn.pattern, outputNeeded = false))
+        val test = matchTest[Output](predicate)
         val matched = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matched")
         Split.Let(matched, test, Branch(matched.safeRef, makeConsequent(scrutinee, SeqMap.empty)) ~: alternative)
     else (makeConsequent, alternative) =>

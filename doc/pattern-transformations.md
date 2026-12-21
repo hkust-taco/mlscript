@@ -181,14 +181,21 @@ own. Competing recursive alternatives need the multi-matcher to avoid
 visiting the same child repeatedly after a failure. See the [fold tests](../hkmc2/shared/src/test/mlscript/slop/CompiledBindingMerges.mls)
 and the [comparison with `@naiveMatching` folds](../hkmc2/shared/src/test/mlscript/slop/RecursiveFoldMatchers.mls).
 
-Inside a generated matcher, a small local predicate such as
-`pattern Value = Abs | Lit` can test its input directly. The compiler
-accepts up to four literal or class alternatives, however they are grouped.
-These tests preserve the input and bind no variables. The matcher finishes
-the Boolean decision before entering the caller, so even when two arms
-match, a failing guard in the caller runs only once. Calls through an
-instance keep their receiver, and direct calls to `unapply` keep their
-public result objects. See the [predicate tests](../hkmc2/shared/src/test/mlscript/slop/UnboxedPatternPredicates.mls).
+A named pattern definition such as `pattern Argument = Box(Value)`
+can test a small local predicate such as `pattern Value = Abs | Lit`
+directly in its matcher. An ordinary `if x is Value` calls
+`Value.unapply`. A string prefix match calls `unapplyStringPrefix`
+to get the remaining string.
+
+The compiler allows up to four tests per predicate, however the
+alternatives are grouped. A literal, class, object or wildcard counts
+as one. A numeric range needs three tests for the domain and the two
+bounds. A character range also checks the string length. These tests
+preserve the input and bind no variables. The matcher finishes a choice
+before entering the caller, so even when two arms match, a failing
+guard in the caller runs only once. Calls through an instance keep
+their receiver, and direct calls to `unapply` keep their public
+result objects. See the [predicate tests](../hkmc2/shared/src/test/mlscript/slop/UnboxedPatternPredicates.mls).
 
 The JavaScript matcher can reuse an immutable data class instance after
 computing all the field outputs. It checks the exact prototype so that a
