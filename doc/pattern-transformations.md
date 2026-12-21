@@ -174,10 +174,11 @@ A parameterless tree fold can use the direct matcher when a single
 alternative recurses on the children of a constructor. For example, in
 `Add(Fold as l, Fold as r) => l + r` each child supplies a suspended
 result to the parent. If the right child fails, the parent discards
-the left result without forcing it. The remaining alternatives must
-qualify for direct matching on their own. Competing recursive alternatives
-need the multi-matcher to avoid visiting the same child repeatedly after
-a failure. See the [fold tests](../hkmc2/shared/src/test/mlscript/slop/CompiledBindingMerges.mls)
+the left result without forcing it. A recursive arm can also match
+nonrecursive fields directly, as in `Cons(h, Sum as t) => h + t`.
+The remaining alternatives must qualify for direct matching on their
+own. Competing recursive alternatives need the multi-matcher to avoid
+visiting the same child repeatedly after a failure. See the [fold tests](../hkmc2/shared/src/test/mlscript/slop/CompiledBindingMerges.mls)
 and the [comparison with `@naiveMatching` folds](../hkmc2/shared/src/test/mlscript/slop/RecursiveFoldMatchers.mls).
 
 Inside a generated matcher, a small local predicate such as

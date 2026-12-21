@@ -1511,12 +1511,10 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         error(msg"String patterns are not yet supported by efficient compilation." -> annotated.pattern.toLoc)
       makeStringPrefixMatchSplit(scrutinee, annotated.pattern)
   
-  /** A direct split can pass field bindings straight to a transformation.
-    * Keep choices at the top level so each arm has one success continuation.
-    * Named subpatterns must be simple predicates, since expanding recursion
-    * or nested choices here could multiply work at every level.
+  /** Can a direct split match this subpattern without introducing a choice
+    * or calling a named transformation?
     */
-  private def directBody(pattern: SP, step: Bool): Bool =
+  private def simple(p: SP, inClass: Bool): Bool =
     def body(name: PatternSymbol): Opt[SP] =
       name.defn.collect:
         case d if d.parameters.isEmpty => d.pattern
@@ -1525,7 +1523,7 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
       case Constructor(target, N) => target.resolvedSym.exists(_.asPat.isEmpty)
       case _: (Literal | Range | Wildcard) => true
       case _ => false
-    def simple(p: SP, inClass: Bool): Bool = p match
+    p match
       case Constructor(target, args) => target.resolvedSym.exists: sym =>
         sym.asClsLike match
           case S(name: PatternSymbol) => args.isEmpty && body(name).exists(predicate)
@@ -1538,6 +1536,13 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
       case Guarded(inner, _) => simple(inner, inClass)
       case _: (Literal | Range | Wildcard) => true
       case _ => false
+
+  /** A direct split can pass field bindings straight to a transformation.
+    * Keep choices at the top level so each arm has one success continuation.
+    * Named subpatterns must be simple predicates, since expanding recursion
+    * or nested choices here could multiply work at every level.
+    */
+  private def directBody(pattern: SP, step: Bool): Bool =
     def eligible(p: SP): Bool = p match
       case Composition(true, l, r) => eligible(l) && eligible(r)
       case Transform(inner, _, _) => simple(inner, inClass = false)
@@ -1548,10 +1553,9 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
       case _ => false
     eligible(pattern) && (step || hasInputs(pattern))
 
-  /** A fold with one recursive arm can call its own worker once per
-    * child and pass the suspended results straight to its transformation.
-    * Keep competing recursive arms in the multi-matcher. If a later test
-    * rejects a branch, retrying the same child can double work per level.
+  /** Recognize a fold with one transforming constructor arm that binds the
+    * results of recursive calls on individual fields. All other fields and
+    * arms must qualify for direct matching on their own.
     */
   private def directFold(name: PatternSymbol, pattern: SP): Bool =
     def child(p: SP): Bool = p match
@@ -1559,17 +1563,21 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         case (target: PatternSymbol) :: Nil => target is name
         case _ => false
       case _ => false
-    var recursive = false
-    def eligible(p: SP): Bool = p match
-      case Composition(true, l, r) => eligible(l) && eligible(r)
+    // A single arm can call the worker once per child and pass its suspended
+    // output straight to the transformation. Competing recursive arms need
+    // the multi-matcher. Retrying a child after a later field fails can
+    // double the work at every level.
+    def recursiveArms(p: SP): Opt[Int] = p match
+      case Composition(true, l, r) =>
+        for
+          left <- recursiveArms(l)
+          right <- recursiveArms(r)
+        yield left + right
       case Transform(ctor @ Constructor(_, S(fields)), _, _)
-          if fields.nonEmpty && fields.forall(child) && ctor.classOperand.resolvedSym.exists(_.asCls.nonEmpty) =>
-        if recursive then false
-        else
-          recursive = true
-          true
-      case _ => directBody(p, step = true)
-    eligible(pattern) && recursive
+          if ctor.classOperand.resolvedSym.exists(_.asCls.nonEmpty) && fields.exists(child) =>
+        Option.when(fields.forall(f => child(f) || simple(f, inClass = true)))(1)
+      case _ => Option.when(directBody(p, step = true))(0)
+    recursiveArms(pattern).contains(1)
 
   /** Emit one function for a bounded match with no exported aliases.
     * Return the winning transformation directly when the continuation

@@ -189,7 +189,95 @@ data class Cons(head, tail)
 object Nil
 data class Node(value, left, right)
 object Leaf
+
+// The worker calls itself on the tail and passes h to the transformation
+// without building an intermediate record of field bindings.
+:soir
 pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let matchPattern, matchPrefix;
+//│ set matchPattern = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
+//│ set matchPrefix = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
+//│ define Sum⁰ as pattern Sum¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply$match⁰ = fun unapply$match¹(input) {
+//│     let arg$Cons$0$, arg$Cons$1$, unapplyResult, output, transform, transform1;
+//│     match input
+//│       Nil⁰ =>
+//│         let lambda, lambda1;
+//│         @private
+//│         define lambda as fun lambda⁰() {
+//│           return 0
+//│         };
+//│         set transform1 = lambda⁰;
+//│         @private
+//│         define lambda1 as fun lambda¹() {
+//│           return @internalCall transform1()
+//│         };
+//│         return new mut runtime⁰.MatchSuccess⁰(lambda¹, null)
+//│       Cons⁰ =>
+//│         set arg$Cons$0$ = input.head⁰;
+//│         set arg$Cons$1$ = input.tail⁰;
+//│         set unapplyResult = @internalCall Sum¹.[matchPattern](arg$Cons$1$);
+//│         match unapplyResult
+//│           MatchSuccess⁰ =>
+//│             let lambda, lambda1;
+//│             set output = unapplyResult.output⁰;
+//│             @private
+//│             define lambda as fun lambda²(t, h) {
+//│               let tmp, tmp1;
+//│               set tmp = +⁰(h, t);
+//│               set tmp1 = +⁰("cons ", tmp);
+//│               do Predef⁰.print⁰(tmp1);
+//│               return tmp
+//│             };
+//│             set transform = lambda²;
+//│             @private
+//│             define lambda1 as fun lambda³() {
+//│               let tmp;
+//│               set tmp = @internalCall output();
+//│               return @internalCall transform(tmp, arg$Cons$0$)
+//│             };
+//│             return new mut runtime⁰.MatchSuccess⁰(lambda³, null)
+//│           else
+//│             return false
+//│         end
+//│       else
+//│         return false
+//│     end
+//│   }
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     let matched, tmp;
+//│     set matched = @internalCall Sum¹.this.[matchPattern](input);
+//│     match matched
+//│       MatchSuccess⁰ =>
+//│         set tmp = @internalCall matched.output⁰();
+//│         return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
+//│     return false
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     let matched, output, tmp, tmp1, tmp2, tmp3;
+//│     set matched = @internalCall Sum¹.this.[matchPrefix](input);
+//│     match matched
+//│       MatchSuccess⁰ =>
+//│         set output = matched.output⁰;
+//│         set tmp = @internalCall runtime⁰.Tuple⁰.get⁰(output, 0);
+//│         set tmp1 = @internalCall tmp();
+//│         set tmp2 = @internalCall runtime⁰.Tuple⁰.get⁰(output, 1);
+//│         set tmp3 = [tmp1, tmp2];
+//│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
 pattern Total = Leaf => 0 | Node(v, Total as l, Total as r) => note('node, v + l + r)
 
 :expect [3, false]
@@ -204,6 +292,19 @@ pattern Total = Leaf => 0 | Node(v, Total as l, Total as r) => note('node, v + l
 //│ > node 3
 //│ > node 6
 //│ = [6, false]
+
+
+// A failed test after the recursive field discards the child output.
+// Only a successful parent needs the suspended transformations.
+pattern Weighted = Nil => 0 | Cons(Weighted as t, Lit(h)) => note('weight, h + t)
+
+:expect [false, 3]
+let child = Cons(Nil, Lit(1))
+[Cons(child, 2) is Weighted, Weighted.apply(Cons(child, Lit(2)))]
+//│ > weight 1
+//│ > weight 3
+//│ = [false, 3]
+//│ child = Cons(Nil, Lit(1))
 
 
 // A fold declared in a function reads the parameter of each call.
