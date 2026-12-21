@@ -1669,8 +1669,17 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private def stringBindings(slots: Ls[(VarSymbol, TempSymbol)]): BindingMap =
     SeqMap.from(slots.iterator.map((symbol, local) => symbol -> Deferred(local.toScrut)))
 
+  // The same source occurrence can reach both automaton builders, even
+  // for a single range nested in a larger split. Remember failures only
+  // for this split compiler and only for that occurrence. Other regions
+  // can have independent prefix errors.
+  private var failedWholeRegions = Set.empty[Identity[SP]]
+
   private def makeStringRegionSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
-    stringProgram(pattern, StringCompiler.Mode.Whole) match
+    val diagnostics = new Diagnostic.Reporter(summon[Raise])
+    val compiled = stringProgram(pattern, StringCompiler.Mode.Whole)(using diagnostics)
+    if diagnostics.hasErrors then failedWholeRegions += Identity(pattern)
+    compiled match
       case N => RejectSplit
       case S(program) => (success, failure) =>
         runStringWhole(scrutinee(), program, outputNeeded || program.visibleSlots.nonEmpty, pattern.toLoc)(
@@ -1679,7 +1688,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   /** The remainder is needed immediately for subsequent tests. The
     * consumed output and captures can wait until their first use.
     */
-  private def makeStringPrefixAutomatonSplit(scrutinee: Scrut, pattern: SP)(using Raise): MakePrefixSplit =
+  private def makeStringPrefixAutomatonSplit(scrutinee: Scrut, pattern: SP): MakePrefixSplit =
+    // A successful whole match compilation does not guarantee the prefix
+    // boundary and trailing loop will fit within the same budget.
+    if failedWholeRegions.contains(Identity(pattern)) then return RejectPrefixSplit
     stringProgram(pattern, StringCompiler.Mode.Prefix) match
       case N => RejectPrefixSplit
       case S(program) => (success, failure) =>
@@ -1695,32 +1707,18 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           Branch(result.safeRef, FlatPattern.Tuple(2, true), parsed) ~: failure
         Branch(scrutinee(), stringTest, accepted) ~: failure
 
-  /** The `Raise` under which `unapplyStringPrefix` is compiled.
+  /** Filter diagnostics specific to the legacy prefix translation.
     *
-    * That method is generated for *every* pattern definition, string-shaped or
-    * not, and it recompiles the pattern that `unapply` has just compiled. Its
-    * user-facing diagnostics are noise twice over: the ones caused by the
-    * pattern itself were already reported while compiling `unapply`, and the
-    * ones specific to this compilation complain about a method the pattern may
-    * never need — the legacy prefix translation eagerly reports its own
-    * limitations (it rejects every `@compile`d body, for one), and the
-    * automaton path re-derives the same tail-position errors. So they are
-    * dropped, but only after being logged, so that nothing vanishes silently
-    * while debugging this pass.
+    * Every pattern gets a prefix method, including non-string patterns.
+    * The legacy translation can report limitations of that method even
+    * when the pattern never needs it, for example for an annotated body.
+    * Log these messages for debugging. Automaton construction uses the
+    * enclosing reporter directly, including for standalone character ranges.
     *
     * Internal errors are never dropped. `softAssert` and `softTODO` exist
     * precisely to be seen, and a compiler bug reachable only along this path
     * would otherwise disappear without a trace — which is what the previous
     * blanket `Function.const(())` did.
-    *
-    * Suppressing by *duplicate detection* would be better, and is what the
-    * first category really calls for. It does not work while `Raise` is a
-    * constructor parameter of this class: a `given Raise` in one method body
-    * only reaches code that re-takes `(using Raise)` explicitly — which the
-    * two prefix entry points do, and which is why suppression works here at
-    * all — whereas the `unapply` compilation resolves the class parameter, so
-    * there is no way to observe what it reported without threading a `Raise`
-    * through `makeMatchSplit` and everything below it.
     */
   private def prefixMethodRaise: Raise =
     val report = summon[Raise]
@@ -2057,11 +2055,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         (output, bindings) => Split.Else(success(extractedOutput(output, bindings))),
         failure))
     val prefix = scoped("ucs:cp"):
-      // Whole-value translation already reported diagnostics on this pattern.
-      given Raise = prefixMethodRaise
       def makePrefix(input: Scrut): MakePrefixSplit =
         if stringRegion then makeStringPrefixAutomatonSplit(input, pattern)
-        else makeStringPrefixMatchSplit(input, pattern)
+        else makeStringPrefixMatchSplit(input, pattern)(using prefixMethodRaise)
       methods(prefix = true, input => makePrefix(input)(
         (output, remaining, bindings) => Split.Else:
           success(tup(fld(extractedOutput(output, bindings)), fld(remaining()))),
