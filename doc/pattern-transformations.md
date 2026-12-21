@@ -170,6 +170,15 @@ preservation flag on pattern objects or extra argument through forwarding
 calls. The cost is that even a wildcard argument can cause reconstruction
 and loss of fields.
 
+Inside a generated matcher, a small local predicate such as
+`pattern Value = Abs | Lit` can test its input directly. The compiler
+accepts literal and class tests with at most two levels of disjunction.
+These tests preserve the input and bind no variables. The matcher finishes
+the Boolean decision before entering the caller, so even when two arms
+match, a failing guard in the caller runs only once. Calls through an
+instance keep their receiver, and direct calls to `unapply` keep their
+public result objects. See the [predicate tests](../hkmc2/shared/src/test/mlscript/slop/UnboxedPatternPredicates.mls).
+
 The JavaScript matcher can reuse an immutable data class instance after
 computing all the field outputs. It checks the exact prototype so that a
 subclass never replaces a reconstructed base instance. It uses `Object.is`

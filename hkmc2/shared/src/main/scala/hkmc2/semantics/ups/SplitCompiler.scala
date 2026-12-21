@@ -183,7 +183,7 @@ object SplitCompiler:
 import SplitCompiler.*
 
 /** This class compiles a pattern to a split that matches the pattern. */
-class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
+class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import tl.*, SP.*
   import PatternAnalysis.preservesOriginalScrutinee
   
@@ -796,6 +796,34 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case _ => withInput(output): input =>
           makeTupleBranch(input(), slots.map(_._1), matchArguments(input, SeqMap.empty), Split.End, N)
   
+  /** Can a generated matcher test this definition directly and reuse the
+    * scrutinee as the successful output?
+    * Only expand direct references to local definitions. Following a
+    * selection through a different receiver could skip its evaluation
+    * or use a different instance of a nested class.
+    */
+  private def canInlinePredicate(target: Term, definition: PatternDef): Bool =
+    def direct(term: Term, member: BlockMemberSymbol): Bool = term.withoutCaptures match
+      case Term.MemberRef(sym) => sym is member
+      case sel @ Term.NewSel(Term.SelfRef(owner: ModuleOrObjectSymbol), _, N) =>
+        sel.resolvedMembers match
+          case selected :: Nil => (selected is member) && definition.owner.contains(owner) && !sel.hasDynamicTarget
+          case _ => false
+      case _ => false
+
+    // Bound code growth per call and never follow another named pattern.
+    def small(pattern: SP, depth: Int): Bool = pattern match
+      case Composition(true, l, r) if depth > 0 => small(l, depth - 1) && small(r, depth - 1)
+      case ctor @ Constructor(_, N) if !ctor.isErroneous => ctor.resolvedTargets match
+        case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => direct(ctor.classOperand, d.bsym))
+        case _ => false
+      case _: Literal => true
+      case _ => false
+
+    definition.parameters.isEmpty && !definition.naiveMatching &&
+      PatternAnalysis.localPattern(definition.sym) && direct(target, definition.bsym) &&
+      small(definition.pattern, 2)
+
   /**
     * Make a split that matches the given pattern in the naive way. Note that
     * the efficient pattern compilation without backtracking is handled in the
@@ -817,7 +845,16 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val (patternArguments, extractionMatches, shouldReject) =
       matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
-    if shouldReject then RejectSplit else (makeConsequent, alternative) =>
+    if shouldReject then RejectSplit
+    else if inlinePredicates && newResolution && arguments.isEmpty && canInlinePredicate(patternTerm, defn) then
+      (makeConsequent, alternative) =>
+        // Finish the predicate before entering the caller. A failed guard
+        // must not retry another arm. Passing the continuation to each
+        // arm here could also multiply it across nested choices.
+        val test = matchTest[Output](makeMatchSplit(scrutinee, defn.pattern, outputNeeded = false))
+        val matched = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matched")
+        Split.Let(matched, test, Branch(matched.safeRef, makeConsequent(scrutinee, SeqMap.empty)) ~: alternative)
+    else (makeConsequent, alternative) =>
       // First, we need to prepare the objects that performs the naive matching
       // of pattern arguments which will be passed to the pattern.
       val patternBindings = patternArguments.makePatternBindings

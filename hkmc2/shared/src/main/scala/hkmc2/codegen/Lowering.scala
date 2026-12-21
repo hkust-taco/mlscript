@@ -457,7 +457,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                     case pd: PatternDef =>
                       // Translate the whole-value and prefix matchers into UCS splits.
                       // Public entry points return values, internal ones suspend outputs.
-                      val compiler = new ups.SplitCompiler
+                      val compiler = new ups.SplitCompiler(inlinePredicates = !pd.naiveMatching)
                       val methods = compiler.compilePattern(pd)
                       // Each method is defined under the symbols that the matches against the pattern select
                       // (see `PatternSymbol.Method`), with the signature that erasure assigned to them. Each

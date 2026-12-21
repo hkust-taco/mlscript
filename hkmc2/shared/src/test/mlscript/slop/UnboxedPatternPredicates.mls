@@ -1,0 +1,55 @@
+:.
+:checkIR
+
+module Predicates {
+  class Base
+  class Child extends Base
+  data class Box(value)
+  // Both arms accept a Child. The caller must see the original value,
+  // and rejecting it must not retrigger the guard through the second arm.
+  pattern Either = Child | Base
+  pattern Unbox = Box(Either as x) => x
+  pattern Reject = (Box(Either as x) where rejected(x)) => x
+  fun rejected(x) = {
+    print('checked)
+    false
+  }
+}
+
+open Predicates.{ Base, Child, Box, Either, Unbox, Reject }
+
+:expect [true, true, false]
+let child = new Child
+[Unbox.apply(Box(child)) === child, Box(new Base) is Unbox, Box(0) is Unbox]
+//│ = [true, true, false]
+//│ child = Child
+
+:expect false
+Box(child) is Reject
+//│ > checked
+//│ = false
+
+// Direct calls to the pattern object keep the public result representation.
+:expect [true, true, true]
+let success = Either.unapply(child)
+[success.output === child, globalThis.Object.isFrozen(success), globalThis.Object.isFrozen(Either.unapply(0))]
+//│ = [true, true, true]
+//│ success = MatchSuccess(Child, null)
+
+
+// One declaration can refer to a different class on each receiver.
+class Owner {
+  class Token
+  pattern Accept = Token
+  pattern Wrapped = Box(Accept as t) => t
+}
+
+:expect [true, false]
+let first = new Owner
+let second = new Owner
+let token = new first.Token
+[first.Wrapped.apply(Box(token)) === token, Box(token) is second.Wrapped]
+//│ = [true, false]
+//│ first = Owner { Token: class Token, Accept: pattern Accept, Wrapped: pattern Wrapped }
+//│ second = Owner { Token: class Token, Accept: pattern Accept, Wrapped: pattern Wrapped }
+//│ token = Token
