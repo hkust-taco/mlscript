@@ -162,6 +162,16 @@ object SplitCompiler:
       val referenced = referencedSymbols(Iterator.single(transform))
       parameters.filter((_, parameterSymbol) => referenced.contains(parameterSymbol))
 
+  /** Whether `@compile` is one of the annotations of a pattern expression.
+    * It is the only annotation that changes how the expression is translated:
+    * `checkPatternAnnotations` warns about or rejects every other one, and
+    * the expression then keeps its ordinary translation.
+    */
+  private[ups] def requestsCompilation(annotated: SP.Annotated)(using codegen.Erasure, Ctx): Bool =
+    annotated.annotations.exists:
+      case R(term) => term.resolvedSym.flatMap(_.asBlkMember).exists(_ is ctx.builtins.annotations.compile)
+      case L(_) => false
+  
   /** Validate annotations on a pattern expression before translating it.
     * A definition-level guarantee cannot be checked by specializing one use.
     */
@@ -1194,7 +1204,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           (success, failure) => make((result, _) => success(result, SeqMap.empty), failure)
       case annotated: Annotated =>
         checkPatternAnnotations(annotated)
-        compilePattern(scrutinee, annotated.pattern, outputNeeded, Request.Explicit)
+        if requestsCompilation(annotated)
+        then compilePattern(scrutinee, annotated.pattern, outputNeeded, Request.Explicit)
+        else makeMatchSplit(scrutinee, annotated.pattern, outputNeeded)
       case Guarded(pattern, guard) =>
         guarded[Output](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded), prefix = false):
           outputs => Deferred(outputs.request("guardOutput")(suspend(_, reusable = true)))
@@ -1442,7 +1454,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
     case annotated: Annotated =>
       checkPatternAnnotations(annotated)
-      error(msg"String patterns are not yet supported by efficient compilation." -> annotated.pattern.toLoc)
+      if requestsCompilation(annotated) then
+        error(msg"String patterns are not yet supported by efficient compilation." -> annotated.pattern.toLoc)
       makeStringPrefixMatchSplit(scrutinee, annotated.pattern)
   
   /** A direct split can pass field bindings straight to a transformation.
@@ -1744,7 +1757,22 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
             case S(annotation) if parameters.nonEmpty || extractions.nonEmpty =>
               error(msg"`@refocus` requires a definition without pattern or extraction parameters." -> annotation.toLoc)
               RejectSplit
-            case S(annotation) => compilePattern(input, pattern, needed, Request.Refocus(annotation))
+            case S(annotation) if !PatternAnalysis.localPattern(name) =>
+              // The machine specializes the definitions that the step refers to. A member
+              // of a class keeps ordinary matching, since each instance of the class can
+              // give these definitions different captured values.
+              error(msg"`@refocus` requires a definition outside of a class." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) =>
+              // The requirement concerns the body whether or not it also carries `@compile`.
+              // Validate its annotations here, since this path does not go through the case
+              // of `makeMatchSplit` that handles an annotated pattern.
+              val body = pattern match
+                case annotated: Annotated =>
+                  checkPatternAnnotations(annotated)
+                  annotated.pattern
+                case _ => pattern
+              compilePattern(input, body, needed, Request.Refocus(annotation))
             case N if !newResolution || naive || directDefinition(name, pattern) => direct
             case N if !summon[codegen.Erasure].requiresDirectMatch(name) =>
               compilePatternImpl(input, pattern, needed, S(name))

@@ -2036,8 +2036,9 @@ body(R) ::= rule ("|" rule)* "|" descent ("|" descent)*
 descent ::= K(side₁, …, sideᵢ₋₁, R, sideᵢ₊₁, …, sideₖ)
 ```
 
-* `S` takes no pattern or extraction parameters. Its step and final
-  alternatives must support specialization. A final alternative cannot
+* `S` takes no pattern or extraction parameters and is not a member of
+  a class. Its step and final alternatives must support specialization.
+  A final alternative cannot
   be a chain, and a wildcard can only come last. Within a parameterized
   pattern, a call can forward parameters or supply fixed arguments
   independent of them. Calls such as `Growing([P])` inside `Growing(P)`
@@ -2052,7 +2053,9 @@ descent ::= K(side₁, …, sideᵢ₋₁, R, sideᵢ₊₁, …, sideₖ)
   different holes, inspect the earlier descent at the later hole.
   It must be a wildcard or be disjoint from `R`. Otherwise a rewrite
   could give an earlier sibling priority while the current child can
-  take another step.
+  take another step. Descents on different constructors must be
+  disjoint. A class and its subclass are not, since an instance of the
+  subclass matches descents on both.
 * The compiler must prove that the final alternatives accept every value
   or are disjoint from the step. Otherwise a failure at the end could
   require an earlier intermediate result. A wildcard is total, a choice

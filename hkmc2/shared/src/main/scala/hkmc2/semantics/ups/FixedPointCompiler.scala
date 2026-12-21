@@ -286,19 +286,29 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     reject(false, loc, reason -> N :: Nil)
     S(Outcome.Unsupported)
 
-  // Only a whole-body @compile requests the same machine. Preserve nested
-  // annotations so a use site and the definition check the same steps.
+  // Look through the annotations of a whole body to recognize its shape.
+  // `SplitCompiler` validates them where it translates the body, and only
+  // `@compile` requests a machine there (see `requestsCompilation`). Preserve
+  // nested annotations so a use site and the definition check the same steps.
   private def stripAnnotations(pattern: SP): SP = pattern match
-    case SP.Annotated(body, annotations) if annotations.forall:
-        case R(term) => term.resolvedSym.flatMap(_.asBlkMember).exists(_ is ctx.builtins.annotations.compile)
-        case L(_) => false
-      => body
+    case SP.Annotated(body, _) => body
     case _ => pattern
 
   /** Flatten nested disjunctions into the list of their alternatives. */
   private def disjuncts(pattern: SP): Ls[SP] = pattern match
     case SP.Composition(true, left, right) => disjuncts(left) ::: disjuncts(right)
     case stripped => stripped :: Nil
+
+  /** The given disjunction with the annotations of its alternatives removed. `recognizeCycle`
+    * reads the shape of the result to tell a definition that annotates a recursive alternative
+    * from one that never recurses, which lets it explain the rejection. A machine is never built
+    * from the result.
+    */
+  private def withoutAlternativeAnnotations(pattern: SP): SP = pattern match
+    case SP.Composition(true, left, right) =>
+      SP.Composition(true, withoutAlternativeAnnotations(left), withoutAlternativeAnnotations(right))
+    case SP.Annotated(alternative, _) => alternative
+    case _ => pattern
 
   /** Classify the alternatives following the recursive ones into the middle
     * alternatives and the optional trailing wildcard, or say why they cannot
@@ -389,6 +399,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                   msg"`${current.nme}` does not match unless its first pattern does, " +
                     msg"which is not supported for mutually recursive definitions.")
                 else R((next, (current, steps, middles, catchAll)))
+            // `recognizeShape` does not read an annotated alternative, so an annotation
+            // on a recursive chain makes the definition look like one that never recurses.
+            case N if recognizeShape(withoutAlternativeAnnotations(stripAnnotations(defn.pattern))).isDefined => L(
+              msg"`${current.nme}` annotates one of its alternatives. " +
+                msg"Place `@compile` on its whole body instead.")
             case N => L(
               msg"`${current.nme}` does not recurse back, so this pattern applies once rather than repeatedly.")
         case _ => L(
@@ -670,12 +685,23 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     */
   private def canSwitchChild(descents: Ls[Pat], hole: Synonym)(using Context): Bool =
     descents.tails.exists:
-      case (first @ ClassLike(head, S(fields), _)) :: rest => rest.exists:
+      case ClassLike(head, S(fields), _) :: rest => rest.exists:
         case ClassLike(`head`, S(other), _) =>
           fields.exists: (id, side) =>
             side != Wildcard && side != hole && other.get(id).contains(hole) && mayOverlap(side, hole)
-        case later => mayOverlap(first, later)
+        case _ => false
       case _ => false
+
+  /** Find two descents through different classes that one value may match, such as a class and
+    * its subclass. The machine reads the fields of the first of its classes that the focus is an
+    * instance of and tries the descents through that class alone. The ordinary matcher also tries
+    * the descents through the other class, in source order.
+    */
+  private def sharedInstances(descents: Ls[Pat])(using Context): Opt[(ClassLikeHead, ClassLikeHead)] =
+    descents.tails.collectFirst(Function.unlift:
+      case (first @ ClassLike(head = head)) :: rest => rest.collectFirst:
+        case later @ ClassLike(head = other) if other != head && mayOverlap(first, later) => (head, other)
+      case _ => N)
 
   /** Split the context's alternatives into the leading redex alternatives and
     * the trailing descent alternatives, validating the restrictions of the
@@ -729,19 +755,22 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         invalid(msg"A parent and its child may both admit a rewrite.")
       else if canSwitchChild(descentAlternatives, Synonym(ctxInst)) then
         invalid(msg"Rewriting one child may give another child priority.")
-      else
-        val flat = parsed.flatten
-        // Group the alternatives by their head constructor, preserving both
-        // the first-occurrence order of constructors and the relative order
-        // of alternatives sharing a constructor. The latter is what the
-        // machine's phase scan replays.
-        val order = flat.map(_._1).distinct
-        val classes = order.iterator.zipWithIndex.map: (head, index) =>
-          val altsFor = flat.collect { case (`head`, cls, paramCount, alt) => (cls, paramCount, alt) }
-          val (cls, paramCount, _) = altsFor.head
-          ClassInfo(index, head, cls, paramCount, altsFor.map(_._3))
-        .toList
-        S((redexAlternatives, classes))
+      else sharedInstances(descentAlternatives) match
+        case S((head, other)) => invalid(
+          msg"A value may match the recursive alternatives through both `${head.symbol.nme}` and `${other.symbol.nme}`.")
+        case N =>
+          val flat = parsed.flatten
+          // Group the alternatives by their head constructor, preserving both
+          // the first-occurrence order of constructors and the relative order
+          // of alternatives sharing a constructor. The latter is what the
+          // machine's phase scan replays.
+          val order = flat.map(_._1).distinct
+          val classes = order.iterator.zipWithIndex.map: (head, index) =>
+            val altsFor = flat.collect { case (`head`, cls, paramCount, alt) => (cls, paramCount, alt) }
+            val (cls, paramCount, _) = altsFor.head
+            ClassInfo(index, head, cls, paramCount, altsFor.map(_._3))
+          .toList
+          S((redexAlternatives, classes))
 
   private def setStmt(symbol: LocalVarSymbol, value: Term): Statement =
     Term.Assgn(symbol.safeRef, value)

@@ -201,7 +201,7 @@ pattern PartOfCycleB = UnTag >> PartOfCycleA | _
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
 //│ ║  l.+1: 	pattern PartOfCycleA = @compile (UnBox >> PartOfCycleB) | _
 //│ ║        	                                 ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── `PartOfCycleA` does not recurse back, so this pattern applies once rather than repeatedly.
+//│ ╟── `PartOfCycleA` annotates one of its alternatives. Place `@compile` on its whole body instead.
 //│ ╙── Falling back to the naive translation.
 
 :expect 7
