@@ -245,9 +245,6 @@ trait TermSynthesizer(using State):
   protected final def rangeDomain(bound: syntax.Literal)(using ctx: Elaborator.Ctx): Opt[ClassSymbol] =
     semantics.Pattern.rangeDomain(bound, ctx.builtins)
 
-  protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
-    if fields.isEmpty then `null` else Term.Rcd(false, fields)
-  
   /** Branch on a private compiled matcher result. Failure is false, leaving
     * null available for uncomputed spread slots. Success is the output thunk
     * itself unless the caller also needs bindings. Even null, false and
@@ -274,12 +271,6 @@ trait TermSynthesizer(using State):
   protected final def makeMatchSuccess(output: Term) =
     `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
   
-  protected final def makeMatchSuccess(output: Term, bindings: Term) =
-    `new`(matchSuccessClass, tup(fld(output), fld(bindings)) :: Nil, "result of `MatchSuccess`")
-  
-  protected final def makeMatchSuccess(output: Term, fields: Ls[RcdField | RcdSpread]) =
-    `new`(matchSuccessClass, tup(fld(output), fld(makeBindings(fields))) :: Nil, "result of `MatchSuccess`")
-    
   protected final def makeMatchFailure(errors: Term = Term.Lit(UnitLit(true))) =
     `new`(matchFailureClass, tup(fld(errors)) :: Nil, "result of `MatchFailure`")
 
