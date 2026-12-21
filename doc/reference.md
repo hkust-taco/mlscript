@@ -2258,7 +2258,7 @@ the compiler allows for the possibility that both patterns match.
 `@refocus` is an error on every definition that does not refocus. This
 includes a definition whose step does not search, such as `Peel`.
 
-An explicit `@compile` at a use of a fixed-point pattern goes through the
+An explicit `@compile` at a use of a local fixed-point pattern goes through the
 same checks. It can give the same warnings at the use, unless the
 definition is marked `@unfocused`. If the step or a final alternative is
 a definition marked `@naiveMatching`, the fixed-point pattern uses

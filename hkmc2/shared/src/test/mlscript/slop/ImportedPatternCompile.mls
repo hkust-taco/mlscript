@@ -4,60 +4,31 @@ import "../../mlscript-compile/patterns/Evaluator.mls"
 import "../../mlscript-compile/patterns/Rewrite.mls"
 
 open annotations.{ compile }
-open Evaluator.{ Lit, Value }
+open Evaluator.{ Add, ByValue, Lit, Value }
 open Rewrite.{ Distance, Fork, Leaf, Normalize }
 
 
-// An explicit use specializes the body of an imported pattern in the
-// importing file. This works for a body that names no member of its module.
+// An explicit use calls the matcher in its defining module.
 :expect 3
 if [5, 2] is @compile Distance as d then d
 //│ = 3
 
-// The bodies of Value and Normalize name classes of their modules. Code
-// generation finds no binding for these modules in the importing file.
+// References to other members inside Value and Normalize must resolve
+// in their defining modules, including the recursive call in Normalize.
 :expect true
 Lit(1) is Value
 //│ = true
 
-:fixme
 :expect true
 Lit(1) is @compile Value
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Evaluator'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Evaluator {
-//│ ╙──      	       ^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Evaluator'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Evaluator {
-//│ ╙──      	       ^^^^^^^^^
 //│ = true
 
-:fixme
 :expect Fork(Leaf(1), Leaf(2))
 if Fork(Leaf(0), Leaf(2)) is @compile Normalize as result then result
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Rewrite'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Rewrite {
-//│ ╙──      	       ^^^^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Rewrite'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Rewrite {
-//│ ╙──      	       ^^^^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Rewrite'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Rewrite {
-//│ ╙──      	       ^^^^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Rewrite'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Rewrite {
-//│ ╙──      	       ^^^^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Rewrite'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Rewrite {
-//│ ╙──      	       ^^^^^^^
-//│ ╔══[COMPILATION ERROR] No definition found in scope for member 'Rewrite'
-//│ ╟── which references the symbol introduced here
-//│ ║  l.XX: 	module Rewrite {
-//│ ╙──      	       ^^^^^^^
 //│ = Fork(Leaf(1), Leaf(2))
+
+// ByValue has its own fixed-point machine. Only the match on its output
+// belongs to the importing file.
+:expect 3
+if Add(Lit(1), Lit(2)) is @compile ByValue(Lit(n)) then n
+//│ = 3

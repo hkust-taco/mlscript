@@ -1551,6 +1551,13 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
+    // An imported pattern or a member can refer to private names and
+    // instance fields. Keep even a fixed-point machine on its receiver.
+    pattern match
+      case Constructor(target, _) if newResolution && request == Request.Explicit &&
+          target.resolvedSym.flatMap(_.asPat).exists(!PatternAnalysis.localPattern(_)) =>
+        return makeMatchSplit(scrutinee, pattern, outputNeeded)
+      case _ => ()
     val compiler = FixedPointCompiler(this, request)
     val outcome = compiler.compile(pattern)
     // Check the plan selected for this body. A specialization at another
