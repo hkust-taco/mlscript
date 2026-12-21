@@ -39,10 +39,16 @@ object FixedPointCompiler:
     * exits when no branch of the split matches), then return `result`. */
   final case class Machine(params: ParamList, prelude: Ls[Statement], loop: Split, result: Term)
 
+  /** A flat step tests the root alone. A recursive step either searches
+    * from the root each time or resumes at the last rewrite.
+    */
+  enum Search:
+    case Flat, Restart, Refocus
+
   /** Reuse the instantiated patterns and validated context across match sites.
     * Each site assembles its own machine so local functions have fresh symbols.
     */
-  final case class Plan(refocuses: Bool, build: FixedPointCompiler => Machine)
+  final case class Plan(search: Search, build: FixedPointCompiler => Machine)
 
   /** One link of an indirect recursion cycle: the definition it comes from,
     * its steps, its trailing alternatives, and whether they end in a
@@ -623,10 +629,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       case _ => Step.Flat
     steps.exists(_.exists(loop(_, Nil) == Step.Recursive))
   
-  private def flatPlan(contextual: => Bool, origin: Opt[Loc])(build: FixedPointCompiler => Machine): Plan =
-    if !request.isInstanceOf[Request.Refocus] && contextual then
-      warn(msg"This loop cannot refocus. Each iteration searches from the root." -> origin)
-    Plan(false, build)
+  private def flatPlan(contextual: Bool)(build: FixedPointCompiler => Machine): Plan =
+    Plan(if contextual then Search.Restart else Search.Flat, build)
 
   private def compileMachine(steps: Ls[Ls[SP]], rest: Ls[SP],
       requireProgress: Bool, origin: Opt[Loc]): Opt[Plan] =
@@ -665,7 +669,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           // point degenerates to a flat contraction loop: keep applying the
           // step pattern to its own output until it fails.
           log(dbg"No recursive context; compiling a flat contraction loop.")
-          S(flatPlan(recursiveStep(steps), origin)(_.assemble(entry, Nil, post, requireProgress)(using context)))
+          S(flatPlan(recursiveStep(steps))(_.assemble(entry, Nil, post, requireProgress)(using context)))
         case S((ctxInst, body)) =>
           log(dbg"Recursive context: ${ctxInst.showDbg}")
           val alternatives = body match
@@ -675,7 +679,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
             val redexPattern = redexAlternatives match
               case single :: Nil => single
               case multiple => Or(multiple)
-            Plan(classes.nonEmpty, _.assemble(redexPattern, classes, post, requireProgress)(using context))
+            val search = if classes.nonEmpty then Search.Refocus else Search.Flat
+            Plan(search, _.assemble(redexPattern, classes, post, requireProgress)(using context))
 
   /** Can an earlier alternative match while this descent leads to a rewrite?
     * Compare one level of fields for a shared constructor. In a call-by-value
@@ -856,7 +861,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // patterns — its alternatives are just the wildcard — so the declaration
     // it comes from is what the diagnostic points at.
     def declarationOf(symbol: PatternSymbol): Opt[Loc] = symbol.defn.flatMap(_.pattern.toLoc)
-    def plan = flatPlan(contextual, origin)(_.assembleAlternating(compiled)(using context))
+    def plan = flatPlan(contextual)(_.assembleAlternating(compiled)(using context))
     if halves.forall(link => isTotal(link.post)) then S(plan)
     else
       val zipped = halves.zip(links)

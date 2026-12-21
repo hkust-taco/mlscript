@@ -12,7 +12,7 @@ import Elaborator.{Ctx, State, ctx}, utils.TL
 import semantics.Pattern as SP // "SP" is short for "semantic patterns"
 import Term.SimpleRef
 import ups.Compiler.ResultMode
-import ups.FixedPointCompiler.Request
+import ups.FixedPointCompiler.{Request, Search}
 
 object SplitCompiler:
   /** A class that can generate `SimpleRef` to the scrutinee. It also comes with a few
@@ -1554,7 +1554,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // site can populate the symbol's cache before we lower the definition.
     request match
       case Request.Refocus(annotation) => outcome match
-        case S(FixedPointCompiler.Outcome.Compiled(plan, _)) if !plan.refocuses =>
+        case S(FixedPointCompiler.Outcome.Compiled(plan, _)) if plan.search != Search.Refocus =>
           error(msg"`@refocus` requires a recursive evaluation context." -> annotation.toLoc,
             msg"This loop would search from the root on every step." -> pattern.toLoc)
           return RejectSplit
@@ -1566,6 +1566,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case _ => ()
     outcome match
       case S(FixedPointCompiler.Outcome.Compiled(plan, outputPattern)) =>
+        // Report the cost at each request, even when another site built the plan.
+        if plan.search == Search.Restart then
+          warn(msg"This loop cannot refocus. Each iteration searches from the root." -> pattern.toLoc)
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
         // site, the shorthand sub-pattern is matched naively and warns on
