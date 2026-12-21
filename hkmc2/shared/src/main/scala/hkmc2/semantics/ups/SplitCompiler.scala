@@ -865,8 +865,24 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         matchExtractions(scrutinee, patternSymbol, extractionMatches, output)(makeConsequent)
       val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings") // TODO: This can be automatically removed when no transformation is used.
       val pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil))
-      val matched = Branch(unapplyResult.safeRef, pattern, consequent) ~: alternative
-      wrapPatternArgumentDefinitions(wrapUnapply(matched))
+      def invoke(failure: Split): Split =
+        val matched = Branch(unapplyResult.safeRef, pattern, consequent) ~: failure
+        wrapPatternArgumentDefinitions(wrapUnapply(matched))
+      // A leading character range rejects non-strings, empty strings
+      // and unrelated tokens before a call can do any other work. Move
+      // this cheap test to the caller too. Only skip a direct reference,
+      // since evaluating a receiver or arguments can have effects.
+      def directReference = patternTerm.withoutCaptures match
+        case _: Term.MemberRef | Term.NewSel(_: Term.SelfRef, _, _) => true
+        case _ => false
+      defn.pattern match
+        case Concatenation(first @ Range(_: StrLit, _: StrLit, _), _)
+            if arguments.isEmpty && directReference && PatternAnalysis.localPattern(patternSymbol) =>
+          val call = invoke(Split.End)
+          scrutinee match
+            case tail: StringSuffix => nonEmptyString(tail)(call) ~~: alternative
+            case _ => stringBranch(scrutinee, testFirstChar(scrutinee, S(first))(_ => call)) ~: alternative
+        case _ => invoke(alternative)
   
   /** Validate recorded constructor candidates for both full and prefix matching. */
   private[ups] def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
@@ -1285,8 +1301,36 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // different token kinds. Refine the input before reading its length or
     // invoking string helpers; a missing property is not a failed match.
     make.whenAccept: (makeConsequent, alternative) =>
-      Branch(scrutinee(), FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy),
-        make(makeConsequent, alternative)) ~: alternative
+      stringBranch(scrutinee, make(makeConsequent, alternative)) ~: alternative
+
+  private def stringBranch(input: Scrut, success: Split): Branch =
+    Branch(input(), FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy), success)
+
+  // A suffix already passed the string test. Recursive calls on it can
+  // check for the end without testing every character twice.
+  private final class StringSuffix extends
+    SymbolScrut(TempSymbol(N, initErasedType = S(ErasedType.Str), "stringTail"))
+
+  private def nonEmptyString(input: Scrut)(success: => Split): Split =
+    val nonEmpty = app(lt.safeRef, tup(fld(int(0)), fld(sel(input(), "length"))), "string is not empty")
+    plainTest(nonEmpty, "nonEmpty")(success)
+
+  /** Test the first character of a string without taking the suffix.
+    * Fall through on an empty string or a character outside the range.
+    */
+  private def testFirstChar(input: Scrut, range: Opt[Range])(success: Scrut => Split): Split =
+    val head = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringHead")
+    nonEmptyString(input):
+      val matched = success(head.toScrut)
+      val checked = range.fold(matched): r =>
+        makeRangeTest(head.safeRef, r.lower, r.upper, r.rightInclusive, matched)
+      Split.Let(head, callStringGet(input(), 0, "head"), checked)
+
+  private def charPrefix(input: Scrut, range: Opt[Range]): MakePrefixSplit = (success, failure) =>
+    testFirstChar(input, range) { head =>
+      val tail = new StringSuffix
+      Split.Let(tail.symbol, callStringDrop(input(), 1, "tail"), success(head, tail, SeqMap.empty))
+    } ~~: failure
   
   private def makeStringPrefixMatchSplitImpl(
       scrutinee: Scrut,
@@ -1310,23 +1354,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                   msg"But the pattern has ${"sub-pattern" countBy args.size}." -> Loc(args)
                 )
                 RejectPrefixSplit
-              case _ => (makeConsequent, alternative) =>
-                val nonEmptySymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "nonEmpty")
-                val nonEmptyTerm = app(
-                  this.lt.safeRef,
-                  tup(fld(int(0)), fld(sel(scrutinee(), "length"))),
-                  "string is not empty"
-                )
-                val outputSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringHead")
-                val outputTerm = callStringGet(scrutinee(), 0, "head")
-                val remainsSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringTail")
-                val remainsTerm = callStringDrop(scrutinee(), 1, "tail")
-                Split.Let(nonEmptySymbol, nonEmptyTerm,
-                  Branch(nonEmptySymbol.safeRef,
-                    Split.Let(outputSymbol, outputTerm,
-                      Split.Let(remainsSymbol, remainsTerm,
-                        makeConsequent(outputSymbol.toScrut, remainsSymbol.toScrut, SeqMap.empty)))
-                  ) ~: alternative)
+              case _ => charPrefix(scrutinee, N)
           case S(_: ModuleOrObjectSymbol) | S(_: ClassSymbol) | N =>
             RejectPrefixSplit
     case union @ Composition(true, left, right) =>
@@ -1392,19 +1420,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         ) ~: alternative)
     // Non-string literal patterns are directly discarded.
     case Literal(_) => RejectPrefixSplit
-    case Range(lower: StrLit, upper: StrLit, rightInclusive) => (makeConsequent, alternative) =>
-      // Check if the string is not empty. Then 
-      val stringHeadSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringHead")
-      val stringTailSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringTail")
-      val nonEmptySymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "nonEmpty")
-      val nonEmptyTerm = app(this.lt.safeRef, tup(fld(int(0)), fld(sel(scrutinee(), "length"))), "string is not empty")
-      Split.Let(nonEmptySymbol, nonEmptyTerm, // `0 < string.length`
-        Branch(nonEmptySymbol.safeRef,
-          Split.Let(stringHeadSymbol, callStringGet(scrutinee(), 0, "head"),
-            Split.Let(stringTailSymbol, callStringDrop(scrutinee(), 1, "tail"),
-              makeRangeTest(stringHeadSymbol.safeRef, lower, upper, rightInclusive,
-                makeConsequent(stringHeadSymbol.toScrut, stringTailSymbol.toScrut, SeqMap.empty))))
-        ) ~: alternative)
+    case range @ Range(_: StrLit, _: StrLit, _) => charPrefix(scrutinee, S(range))
     // Other range patterns cannot be string prefixes.
     case Range(_, _, _) => RejectPrefixSplit
     case Concatenation(left, right) => (makeConsequent, alternative) =>

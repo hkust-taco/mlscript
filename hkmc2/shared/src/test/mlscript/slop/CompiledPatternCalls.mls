@@ -96,3 +96,18 @@ pattern Entry = Box(Ranked)
 :expect [Box(["+", 5]), true, false]
 [Entry.apply(Box("+")), Box("+") is @compile Entry, Box("-") is @compile Entry]
 //│ = [Box(["+", 5]), true, false]
+
+
+// A leading range can rule a token out, but the rest of the token
+// must match too. Both failures continue with the next alternative.
+pattern Tag = ("a" ..< "c") ~ "!"
+pattern Classify = (Tag as tag) => tag | Str => "text" | _ => "other"
+
+:expect ["a!", "b!", "text", "text", "text", "other"]
+[Classify.apply("a!"), Classify.apply("b!"), Classify.apply("c!"),
+  Classify.apply("a?"), Classify.apply(""), Classify.apply(0)]
+//│ = ["a!", "b!", "text", "text", "text", "other"]
+
+:expect MatchSuccess(["b!", "rest"], null)
+Tag.unapplyStringPrefix("b!rest")
+//│ = MatchSuccess(["b!", "rest"], null)
