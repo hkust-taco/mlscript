@@ -216,9 +216,9 @@ checks them on small inputs during the regular test suite.
 - **recursive** lifts the functions from `Recursive` into the enclosing module. They
   use direct recursion and constructor tests. The list traversal fuses map and filter,
   and the tree rewrite shares unchanged branches.
-- **ordinary** removes the nine match annotations and marks every pattern definition
+- **ordinary** removes the match annotations and marks every pattern definition
   with `@naiveMatching` on compilers that support it.
-- **compiled** keeps explicit `@compile` at all nine match sites.
+- **compiled** keeps explicit `@compile` at each match site.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|
@@ -229,6 +229,7 @@ checks them on small inputs during the regular test suite.
 | Guarded tuples | n ordered pairs alternating between the two arms of a distance pattern | Individual absolute differences and their sum |
 | Search planning | Five queries over balanced filters of n nested documents, including a combination of two filters and an unsupported predicate | Bitmap index, range probes, either index or a scan |
 | File scheduling | Four plans built from batches of n operations, with transactions, parallel reads and two conflicting violations | Read-only or commit mode, or the first rejected path and reason |
+| Nested bindings | Balanced invoice tree of n lines, each with a nested quantity and price | Sum of units times price in cents |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
 
 The [search planner](../hkmc2/shared/src/test/mlscript-compile/patterns/Search.mls) recognizes
@@ -245,7 +246,7 @@ The parser carries its own stack. Each step inspects a bounded prefix of the sta
 input, so ordinary matching already takes linear time. This complements workloads such
 as the evaluators, where ordinary matching can repeatedly traverse the same context.
 
-Each mode contributes a JVM compilation time for all seven modules together (compilations
+Each mode contributes a JVM compilation time for all modules together (compilations
 41–50) and a JavaScript running time for sizes 4, 32 and 256. The chart for size
 8,192 compares recursive functions with compiled patterns. This bounds the cost of
 the superlinear ordinary matchers. All eight timings participate in the usual

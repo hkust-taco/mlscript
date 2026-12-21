@@ -24,12 +24,12 @@ class PatternTests(unittest.TestCase):
                 source = Path(root, annotated).read_text()
                 matches += source.count("@compile")
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
-            self.assertEqual(matches, 9)
+            self.assertEqual(matches, 10)
 
     def test_only_the_selected_implementation_contributes_to_compilation_time(self):
         with tempfile.TemporaryDirectory() as root:
             baseline = patterns.prepare(root, "recursive")
-            self.assertEqual(len(baseline), 7)
+            self.assertEqual(len(baseline), 8)
             for file in baseline:
                 functions = Path(root, file).read_text()
                 self.assertNotRegex(functions, r"(?m)^\s*pattern ")
@@ -94,6 +94,8 @@ class PatternTests(unittest.TestCase):
         self.assertNotIn(patterns.run_name("ordinary", patterns.LARGE), names)
         report = patterns.report(results)
         self.assertIn("| compile / JVM warm (40 warm-ups) | 45.500 ms |", report)
+        self.assertIn("| invoice | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
+        self.assertIn("| invoice | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
         self.assertIn("| flat | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
         self.assertIn("| flat | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
 
