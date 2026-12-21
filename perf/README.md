@@ -120,11 +120,12 @@ process share JVM state, so the bars cannot establish confidence in a difference
 The worker counts uncompressed bytes in the `.mjs` files emitted by the warm JVM step.
 It reads the file sizes after the compilation timer stops, using the exact source list
 passed to that step. Each application includes its imports once. The finger tree stress
-test counts only its fixture. Each pattern mode counts its own generated modules.
+test counts only its fixture. Each recursive pattern mode counts its own generated modules.
+The typical and stress string suites each count their two emitted modules.
 The worksheet measures a live session and has no output size metric.
 
-The dashboard shows a separate size index and charts for the applications, finger tree
-and pattern modes. Chart axes use decimal kB and MB. Hover for exact byte counts.
+The dashboard shows a separate size index and charts for the applications, finger tree,
+recursive patterns and string matching. Chart axes use decimal kB and MB. Hover for exact byte counts.
 The Actions summary and `size.md` list each workload's modules from largest to smallest.
 `raw.json` stores the counts by workload and relative output path in `js_bytes`.
 Each workload, including each pattern mode, contributes one total to the size geometric
@@ -167,6 +168,39 @@ for `finger-tree-stress`. PRs use one JVM and pushes to `hkmc2` use two. Time, a
 output size count toward their respective geometric means and regression checks. A time or
 allocation recheck costs one JVM per revision per pair. There are no separate cold, retained heap, Scala.js
 or execution runs for this fixture.
+
+## String matching
+
+The Strings charts track named MLscript patterns under the compiler's default strategy.
+The [fixtures](../hkmc2Perf/bench/strings) use the same source on both revisions. The
+[Node driver](run-strings.mjs) calls predicates, whole-value `unapply` methods and
+`unapplyStringPrefix` methods. It checks the returned values, including the exact
+unconsumed suffix, before timing and after every batch.
+
+| Suite | Runtime metric | Cases |
+|---|---|---|
+| Typical | Recognition | Identifiers and signed decimals with optional fractions and exponents. Inputs include short and long tokens, early failures and late failures. |
+| Typical | Values | Extract the resource and ID from an API route and transform a version string into three fields. |
+| Typical | Prefix | Scan an identifier, choose between overlapping operators and parse a transformed version before a release suffix. On `===`, the prefix accepts `==` while the whole match needs all three characters. |
+| Stress | Ambiguous rejection | Match runs of 8 or 18 letters split into singles and pairs. A wrong final delimiter can force a backtracking matcher to try a Fibonacci number of splits. Keep the lengths bounded. |
+| Stress | Long remainder | Read a fixed HTTP version header before 64 or 8,192 untouched code units. This exposes scans of the remaining input. |
+| Stress | Recursive values | Count 32 or 512 letters with one transformation per recursive level. Returning a scalar isolates unwinding from output growth. |
+| Stress | Lookahead | Test the ninth bit followed by 32 or 512 bits, including a wrong ninth bit and an invalid last unit. A reverse scanner can need to remember nine bits. Keep the position fixed to bound the number of states. |
+
+Each suite has its own JVM compilation time, allocation and **JS output size**.
+The warm JVM step uses compilations 41–50, in one JVM for a PR and two on `hkmc2`.
+The byte totals include the generated pattern objects, both matching methods and
+any embedded automata. They exclude the shared runtime and the hand-written driver.
+`size.md` and `raw.json` break each total down by module. Separate totals let a change
+to stress-case code size register even when the typical modules are much larger.
+
+Each suite runs in three fresh Node processes. During ten warm-up batches the driver
+increases repetitions for fast cases, then times nine batches at the final count.
+Each case contributes its median microseconds per match. Each group contributes the
+geometric mean of its cases, and the dashboard shows the median across processes.
+`strings.md` lists the individual cases. `string_runs_us` in `raw.json` holds the
+batch samples. The execution fingerprint includes the runtime, driver, groups and
+scoring function, so a driver-only change can reuse compilation and size results.
 
 ## Recursive patterns
 
@@ -596,7 +630,7 @@ python3 perf/bench.py --build          # full run with the hkmc2 sampling counts
 python3 perf/bench.py --build --quick  # few iterations, to check that everything works
 ```
 
-Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `patterns.md`, `size.md` and every sample in `raw.json`).
+Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `patterns.md`, `strings.md`, `size.md` and every sample in `raw.json`).
 `python3 perf/compare.py perf/results` compares them with the dashboard, and
 `python3 perf/confirm.py --results perf/results` refreshes changed or missing baseline metrics,
 then measures flagged time and memory metrics again (see above).

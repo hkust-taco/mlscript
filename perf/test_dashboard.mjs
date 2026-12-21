@@ -235,6 +235,22 @@ test('Recursive functions join the existing pattern charts even with older histo
   assert.match(sections.innerHTML, /data-metric="patterns \/ run \/ JS \(8192\)" data-apps="compiled,recursive"/);
 });
 
+test('String matching charts separate the runtime groups and compare both output sizes', () => {
+  const time = entry('first', 1, 'typical / strings / run / JS (prefix)', 2, 'us');
+  time.benches.push({name: 'stress / strings / run / JS (long remainder)', value: 4, unit: 'us'});
+  const memory = entry('first', 1, 'stress / strings / compile / JVM allocated (40 warm-ups)', 10, 'MB');
+  const size = entry('first', 1, 'typical / strings / JS output size', 4000, 'B');
+  size.benches.push({name: 'stress / strings / JS output size', value: 8000, unit: 'B'});
+  const {sections, summary} = renderData({entries: {Time: [time], Memory: [memory], Size: [size]}});
+  assert.match(sections.innerHTML, /id="strings"/);
+  assert.ok(sections.innerHTML.includes('data-metric="strings / JS output size" data-apps="typical,stress"'));
+  assert.ok(sections.innerHTML.includes('data-metric="strings / run / JS (prefix)" data-apps="typical"'));
+  assert.ok(sections.innerHTML.includes('data-metric="strings / run / JS (long remainder)" data-apps="stress"'));
+  for (const row of [time, memory, size]) {
+    for (const {name} of row.benches) assert.ok(summary.innerHTML.includes(`href="#strings">${name}</a>`));
+  }
+});
+
 test('The worksheet RSS headline shows both changes in neutral colors', () => {
   const metric = 'worksheet / JS retained RSS';
   const {summary} = renderData({entries: {Memory: [
