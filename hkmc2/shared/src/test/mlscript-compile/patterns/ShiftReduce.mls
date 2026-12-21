@@ -46,7 +46,7 @@ module ShiftReduce {
     | State(s, (("a" ..= "z") as name) :: xs) => State(Id(name) :: s, xs)
     | State(s, t :: xs) => State(t :: s, xs)
 
-  pattern Parse = Step as Parse | _
+  pattern Parse = Step >> Parse | _
 
   fun parse(t) = if t is @compile Parse(State((Expr as e) :: Nil, Nil)) then e
 }

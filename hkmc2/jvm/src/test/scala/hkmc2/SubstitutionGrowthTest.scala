@@ -255,7 +255,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
          |  | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
          |  | ["(", Int as x, ")", ..rest] => [x, ..rest]
          |  | ["(", ..Reduce as rest] => ["(", ..rest]
-         |pattern Parse = Reduce as Parse | _
+         |pattern Parse = Reduce >> Parse | _
          |fun parse(tokens) = if tokens is Parse([e]) then e
          |val result = parse([$tokens])
          |""".stripMargin

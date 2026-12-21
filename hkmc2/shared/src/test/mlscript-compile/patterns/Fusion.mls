@@ -46,7 +46,7 @@ module Fusion {
     | FilterNonZero(Item(a) :: tail) => Item(a) :: FilterNonZero(tail)
 
   pattern Step = Ctx(Redex)
-  pattern Steps = Step as Steps | _
+  pattern Steps = Step >> Steps | _
 
   fun run(t) = if t is @compile Steps(result) then result
 }

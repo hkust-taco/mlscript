@@ -26,7 +26,7 @@ pattern Unique(pattern P) =
   Nil | (
     ((((P as hd) :: (Unique(P) as tl)) =>
       let there = tl contains(hd)
-      [there, if there then tl else hd :: tl]) as [false, list]) => list)
+      [there, if there then tl else hd :: tl]) >> [false, list]) => list)
 
 list1 is Unique(_)
 //│ = true
