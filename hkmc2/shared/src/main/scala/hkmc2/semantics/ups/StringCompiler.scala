@@ -188,6 +188,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     * recursive (more than one member, or a self-loop). */
   private val sccOf = MutMap.empty[Instantiation, Int]
   private val recursiveSccs = MutSet.empty[Int]
+  private val impureSccs = MutSet.empty[Int]
 
   private def computeSccs(): Unit =
     val indices = MutMap.empty[Instantiation, Int]
@@ -200,6 +201,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       indices(v) = nextIndex
       lowLinks(v) = nextIndex
       nextIndex += 1
+      val first = stack.size
       stack += v
       onStack += v
       references(bodies(v)).foreach: w =>
@@ -211,17 +213,16 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       if lowLinks(v) == indices(v) then
         val sccId = nextScc
         nextScc += 1
-        var done = false
-        var size = 0
-        while !done do
-          val w = stack.remove(stack.size - 1)
-          onStack -= w
-          sccOf(w) = sccId
-          size += 1
-          if w == v then done = true
+        // Tarjan finishes callees before callers. At a component root,
+        // the stack suffix starting at v contains exactly its members.
+        // Assign their IDs before inspecting any body. Internal references
+        // then contribute no new impurity, and all external answers are final.
+        val members = first until stack.size
+        members.foreach(i => sccOf(stack(i)) = sccId)
+        if members.exists(i => !isPureDeep(bodies(stack(i)))) then impureSccs += sccId
         // A single-member component is recursive only if it references itself.
-        if size > 1 || references(bodies(v)).contains(v) then
-          recursiveSccs += sccId
+        if members.size > 1 || references(bodies(v)).contains(v) then recursiveSccs += sccId
+        while stack.size > first do onStack -= stack.remove(stack.size - 1)
     bodies.keysIterator.foreach: inst =>
       if !indices.contains(inst) then strongConnect(inst)
 
@@ -260,40 +261,20 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
   /** Purity excludes bindings and transforms, transitively through references.
     * Pure patterns can still construct values, notably conjunction tuples;
     * only `canReuseSlice` justifies eliding that value computation. */
-  private val pureMemo = MutMap.empty[Instantiation, Bool]
-
-  /** The purity of `pattern`, paired with whether the answer relied on the
-    * optimistic assumption made for a cycle. Such an answer is only valid for
-    * the query that introduced the assumption, so it must not be memoized:
-    * doing so used to let one query's optimistic `true` leak into another's,
-    * which made purity depend on the order alternatives happened to be written
-    * in (an impure component could be compiled as pure, and the pure-subtree
-    * shortcut would then emit an `Op.Mark` whose `Op.Slice` sits on a state the
-    * tail-call goto can never reach). Note that the traversal deliberately does
-    * not short-circuit on the first impure element: it must visit every branch
-    * to learn whether any of them consulted the assumption. */
   private def isPureDeep(pattern: Pat): Bool =
-    def all(patterns: Ls[Pat], visiting: Set[Instantiation]): (Bool, Bool) =
-      patterns.foldLeft((true, false)):
-        case ((pure, assumed), pattern) =>
-          val (pure2, assumed2) = loop(pattern, visiting)
-          (pure && pure2, assumed || assumed2)
-    def loop(pattern: Pat, visiting: Set[Instantiation]): (Bool, Bool) = pattern match
-      case _: (Rename[?] | Extract[?]) => (false, false)
-      case Concat(ps) => all(ps, visiting)
-      case Or(ps) => all(ps, visiting)
-      case And(ps) => all(ps, visiting)
-      case Not(p) => loop(p, visiting)
-      case Synonym(inst) =>
-        if visiting contains inst then (true, true)
-        else pureMemo.get(inst) match
-          case S(pure) => (pure, false)
-          case N =>
-            val (pure, assumed) = loop(context.get(inst), visiting + inst)
-            if !assumed then pureMemo(inst) = pure
-            (pure, assumed)
-      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => (true, false)
-    loop(pattern, Set.empty)._1
+    // Following back edges speculatively can cache an incorrect answer
+    // before a later alternative reveals a transform. Reopening each path
+    // instead takes exponential time when alternatives share a recursive
+    // successor. Consult the component answer without unfolding references.
+    budget.spend(1)
+    pattern match
+      case _: (Rename[?] | Extract[?]) => false
+      case Concat(ps) => ps.forall(isPureDeep)
+      case Or(ps) => ps.forall(isPureDeep)
+      case And(ps) => ps.forall(isPureDeep)
+      case Not(p) => isPureDeep(p)
+      case Synonym(inst) => !impureSccs.contains(sccOf(inst))
+      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | MatchedClassLike | ClassLike | Record | Tuple) => true
 
   private def canReuseSlice(pattern: Pat): Bool =
     isPureDeep(pattern) && pattern.preservesOriginalScrutinee(budget)
