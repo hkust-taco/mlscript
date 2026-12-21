@@ -1,0 +1,37 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+data class Pair(first, second)
+pattern Zero = 0
+pattern Partial = x => Zero.apply(x)
+
+// The two arms bind x at different positions. The right field's partial
+// transformation must remain suspended when the enclosing guard rejects x.
+pattern Joined = (Pair(([0, x] | [x, 1]), [Partial as z, y]) where x > 0) => [x, y, z]
+fun joined(t) = if t is @compile Joined as r then r else false
+
+:expect [[2, 3, 0], [4, 5, 0], false, false]
+[joined(Pair([0, 2], [0, 3])), joined(Pair([4, 1], [0, 5])),
+  joined(Pair([0, 0], [1, 6])), joined(Pair([2, 3], [1, 4]))]
+//│ = [[2, 3, 0], [4, 5, 0], false, false]
+
+
+// Both a wide group and a small group contribute to the same match.
+fun wide(t) =
+  if t is @compile (Pair([a, b, c, d, e], [f, g, h, i])) then [a, f, b, g, c, h, d, i, e]
+
+:expect [1, 6, 2, 7, 3, 8, 4, 9, 5]
+wide(Pair([1, 2, 3, 4, 5], [6, 7, 8, 9]))
+//│ = [1, 6, 2, 7, 3, 8, 4, 9, 5]
+
+
+// Each recursive call needs its own bindings for the two child outputs.
+data class Lit(value)
+data class Add(lhs, rhs)
+pattern Fold = Lit(value) => value | Add(Fold as a, Fold as b) => a + b
+
+:expect 10
+if Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4))) is @compile Fold as r then r
+//│ = 10

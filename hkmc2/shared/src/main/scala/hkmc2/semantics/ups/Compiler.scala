@@ -104,6 +104,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   private def failureValue(using ResultMode): Term =
     if eager then State.patternHelpers.noStep.safeRef else bool(false)
 
+  // Only generated matcher code reads these records. The source program
+  // receives the values of individual bindings, so the JS backend can
+  // skip freezing the record without changing any user-visible value.
+  private def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
+    if fields.isEmpty then `null` else Rcd(mut = true, fields)
+
   // Only reconstruction consumes a field's whole output. Count requests
   // before deduplicating labels: both sides of Box(P) & Box(P) read P.
   // An exported alias can also share the output with a guard or caller.
@@ -509,6 +515,30 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
             Branch(resultSymbol.safeRef,
               makeInnerSplit(makeConsequent, Split.End)) ~: alternative)
 
+  // Instantiation projects every alternative to the same exported names.
+  // Keep these names with the record until we know whether it needs copying.
+  private final case class BindingGroup(record: LocalVarSymbol, exports: Ls[VarSymbol])
+  private type Binding = RcdField | BindingGroup
+
+  /** Combine field bindings in source order followed by the enclosing aliases.
+    * The component list accumulates in reverse as the matcher visits fields.
+    */
+  private def mergeBindings(reversed: Ls[Binding], aliases: Ls[RcdField]): Term = reversed match
+    case BindingGroup(record, _) :: Nil if aliases.isEmpty => record.safeRef
+    case _ =>
+      val fields = reversed.foldLeft(aliases: Ls[RcdField | RcdSpread]):
+        case (tail, field: RcdField) => field :: tail
+        case (tail, BindingGroup(record, exports)) =>
+          // Bound the code per spread. Expanding a growing set of names
+          // at every level of a nested match can generate quadratic code.
+          // JS treats a literal __proto__ key specially in an object literal.
+          if exports.lengthCompare(4) > 0 || exports.exists(_.name == "__proto__") then
+            RcdSpread(record.safeRef) :: tail
+          else exports.foldRight(tail): (symbol, rest) =>
+            // Copy each thunk without forcing an unused transformation.
+            RcdField(str(symbol.name), entry(record.safeRef, symbol.name)) :: rest
+      makeBindings(fields)
+
   /** Combine the results of field submatchers in source order. Keep the
     * original input when all fields preserve it, and rebuild once otherwise.
     */
@@ -520,20 +550,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   )(rebuild: Iterator[Term] => Term)(using ResultMode): MakeSplit =
     if isMatchOnly then testFields(scrutinee, fields)
     else
-      type Fields = Ls[RcdField | RcdSpread]
       val makeMakeSplit = fields.foldRight(
-        (outputs: Ls[Term], bindings: Fields) =>
+        (outputs: Ls[Term], bindings: Ls[Binding]) =>
           ((makeConsequent, alternative) =>
             log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
             def finish(output: Usable): Split =
               val currentBindings = aliases.map:
                 alias => RcdField(str(alias.name), output.use)
-              // Merge the field bindings with the aliases of the enclosing
-              // value. A lone bindings record needs no copy when there are no aliases.
-              val record = bindings match
-                case RcdSpread(value) :: Nil if currentBindings.isEmpty => value
-                case _ => makeBindings(bindings reverse_::: currentBindings)
-              makeConsequent(output, record)
+              makeConsequent(output, mergeBindings(bindings, currentBindings))
             if !rebuildNeeded then finish(preservedInput(scrutinee))
             else
               val output = buildOutput(rebuild(outputs.reverseIterator), aliases)
@@ -556,14 +580,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
           // A lifted alias and reconstruction both consume the component's
           // whole output. Nested aliases arrive in the submatcher's bindings.
-          (outputFields: Ls[Term], bindings: Fields) =>
+          (outputFields: Ls[Term], bindings: Ls[Binding]) =>
             ((makeConsequent, alternative) =>
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
                 if pattern.symbols.isEmpty then bindings
                 else if matched isnt pattern then
                   RcdField(str(pattern.symbols.head.name), outputSymbol.safeRef) :: bindings
-                else RcdSpread(bindingsSymbol.safeRef) :: bindings
+                else BindingGroup(bindingsSymbol, pattern.symbols) :: bindings
               val outputs =
                 if !rebuildNeeded then outputFields
                 else if eager then resultSymbol.safeRef :: outputFields

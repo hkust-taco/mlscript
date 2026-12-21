@@ -47,7 +47,7 @@ pattern Steps = @compile (Step >> Steps | _)
 //│               set value1 = lhs.value⁰;
 //│               set tmp4 = @internalCall suspendPatternInput(lhs);
 //│               set tmp5 = @internalCall suspendPatternInput(value1);
-//│               set tmp6 = { "a": tmp5 };
+//│               set tmp6 = mut { "a": tmp5 };
 //│               set tmp7 = mut { "output": tmp4, "bindings": tmp6 };
 //│               set inlinedVal = tmp7;
 //│               end
@@ -59,7 +59,7 @@ pattern Steps = @compile (Step >> Steps | _)
 //│               set value = rhs.value⁰;
 //│               set tmp = @internalCall suspendPatternInput(rhs);
 //│               set tmp1 = @internalCall suspendPatternInput(value);
-//│               set tmp2 = { "b": tmp1 };
+//│               set tmp2 = mut { "b": tmp1 };
 //│               set tmp3 = mut { "output": tmp, "bindings": tmp2 };
 //│               set inlinedVal1 = tmp3;
 //│               end
@@ -94,7 +94,7 @@ pattern Steps = @compile (Step >> Steps | _)
 //│                   @private
 //│                   define lambda2 as fun lambda²() {
 //│                     let tmp8;
-//│                     set tmp8 = { ...bindings, ...bindings1 };
+//│                     set tmp8 = mut { "a": bindings.a¹, "b": bindings1.b¹ };
 //│                     return @internalCall transform(tmp8)
 //│                   };
 //│                   return lambda²
