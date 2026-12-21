@@ -1301,8 +1301,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     *  5. viability: one bit per (revState, state) pair, row-major,
     *     bit-packed six per character (see `packAlphabet`)
     *
-    * Recognition alone runs only the reverse scan, so `matchWhole` call
-    * sites embed a much smaller table instead:
+    * Recognition needs only the reverse scan, so its packed form is smaller:
     *
     *  0. header: classCount, seedRevState
     *  1. class boundaries
@@ -1310,11 +1309,10 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     *  3. one '0'/'1' character per reverse state: whether its subset
     *     contains the start state (the whole-match acceptance test)
     *
-    * Tables are not human-readable; the automaton and the reverse DFA are
-    * logged in a readable form under the `ucs:string-compiler` scope
-    * instead. String literals are interned by the JavaScript engine, so the
-    * runtime caches the decoded program keyed by this very string: the table
-    * is built once per program, not once per call.
+    * The `ucs:string-compiler` scope logs the automaton and reverse DFA
+    * in a readable form. When the JS backend chooses a packed table it
+    * shares one lazy field per distinct encoding in the module. Neither
+    * encoding includes the transformation closures supplied by the caller.
     *
     * @return the full parser and recognition-only matcher, each with its packed table
     */

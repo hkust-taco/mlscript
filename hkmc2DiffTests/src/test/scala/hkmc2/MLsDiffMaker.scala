@@ -229,6 +229,7 @@ abstract class MLsDiffMaker extends DiffMaker:
               debugDce = flags.contains("debugDce"),
             ))),
         dataFlowAnalysis = noOptimizations.isUnset,
+        compactStringAutomata = Optimizer.FastOpt.compactStringAutomata,
       ),
       checkInvariants = true,
     )

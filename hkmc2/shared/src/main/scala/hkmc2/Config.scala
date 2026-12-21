@@ -384,6 +384,8 @@ object Config:
     deadCodeElim: Bool,
     dataFlowAnalysis: Bool,
     flowBasedOpt: Opt[FlowBasedOpt],
+    /** Prefer the smaller of inline JS and a shared packed string machine. */
+    compactStringAutomata: Bool,
   )
   
   object Optimizer:
@@ -394,7 +396,8 @@ object Config:
       false,
       false,
       false,
-      N
+      N,
+      compactStringAutomata = false,
     )
     
     val FastOpt = Optimizer(
@@ -405,6 +408,7 @@ object Config:
       deadCodeElim = true,
       dataFlowAnalysis = true,
       flowBasedOpt = S(FlowBasedOpt.default),
+      compactStringAutomata = false,
     )
 
 end Config
@@ -889,6 +893,8 @@ object ConfigParser:
       parsedField(value)(parsePositiveInt)(v => _.copy(patternMatcherWorkLimit = v))
     case "inlining" =>
       optionalField(value)(parseInt)(v => _.mapOptimizer(_.copy(inlining = v.map(Inliner(_)))))
+    case "compactStringAutomata" =>
+      parsedField(value)(parseBool)(v => _.mapOptimizer(_.copy(compactStringAutomata = v)))
     case "deadBranchRemoval" =>
       parsedField(value)(parseBool)(v => _.mapOptimizer(_.copy(deadBranchRemoval = v)))
     case _ =>
