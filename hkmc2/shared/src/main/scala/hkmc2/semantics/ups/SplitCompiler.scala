@@ -1498,22 +1498,60 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case _ => false
     eligible(pattern) && (step || hasInputs(pattern))
 
+  /** Recover a direct split for the rewrite rules left after separating
+    * the descents of a recursive step. These no longer name a definition.
+    * Each rule has a single success path and consumes its own bindings.
+    * Keep named calls opaque and leave nested choices to the multi-matcher.
+    */
+  private def directRules(pattern: Pat): Opt[SP] =
+    import Compiler.mapOption
+    // mapOption accumulates in reverse. Restore the source order of both
+    // constructor arguments and rules before emitting the split.
+    def tests(ps: Iterator[Pat]): Opt[Ls[SP]] = ps.mapOption(test).map(_.reverse)
+    def test(p: Pat): Opt[SP] = p match
+      case Pattern.Wildcard => S(Wildcard())
+      case Pattern.Literal(lit) => S(Literal(lit))
+      case Pattern.Range(_, lo, hi, inclusive) => S(Range(lo, hi, inclusive))
+      case Pattern.RuntimeCall(call: Constructor) => S(call)
+      // A transform discards the enclosing structure, but an alias can
+      // observe it. Substitution may hide the need to rebuild a class
+      // from its fields, e.g. when Box(P) matches a subclass and P is 1.
+      case Pattern.Rename(inner: Pattern.Structured[?], _) if inner.rebuild => N
+      case Pattern.Rename(inner, name) => test(inner).map(Alias(_, name.id)(name))
+      case Pattern.ClassLike(head, fields, _) =>
+        tests(fields.iterator.flatMap(_.valuesIterator)).map: args =>
+          val ctor = Constructor(Compiler.preservedReference(head.constructor), fields.map(_ => args))
+          ctor.resolvedTargets = head.symbol :: Nil
+          ctor
+      case Pattern.Tuple(fields, N, _) => tests(fields.iterator).map(Tuple(_, N))
+      case _ => N
+    def rule(p: Pat): Opt[SP] = p match
+      case Pattern.Extract(inner, params, term) => test(inner).map(Transform(_, params, term))
+      case _ => N
+    pattern match
+      case Pattern.Or(arms) if arms.nonEmpty =>
+        arms.iterator.mapOption(rule).map(_.reverse.reduceLeft(Composition(true, _, _)))
+      case single => rule(single)
+
   /** Emit one function for a bounded match with no exported aliases.
     * Return the winning transformation directly when the continuation
     * consumes it immediately. Other callers can discard the result.
     */
-  private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] = pattern match
-    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
-      symbol.defn.collect:
-        case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
-          val matcher = Compiler.Matcher("matcher", N)
-          val eager = mode is ResultMode.Eager
-          val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
-          val split = makeMatchSplit(matcher.input.toScrut, d.pattern, true)(
-            (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
-            Split.Else(failure))
-          matcher -> (matcher.define(Term.SynthIf(split)) :: Nil)
-    case _ => N
+  private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] =
+    val eager = mode is ResultMode.Eager
+    val body = pattern match
+      case Pattern.Synonym(Pattern.Instantiation(symbol, Nil)) =>
+        symbol.defn.collect:
+          case d if d.parameters.isEmpty && directBody(d.pattern, step = eager) => d.pattern
+      case _ if eager && newResolution => directRules(pattern)
+      case _ => N
+    body.map: rules =>
+      val matcher = Compiler.Matcher("matcher", N)
+      val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
+      val split = makeMatchSplit(matcher.input.toScrut, rules, true)(
+        (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
+        Split.Else(failure))
+      matcher -> (matcher.define(Term.SynthIf(split)) :: Nil)
 
   /** Build an entry point for the requested use of its output. Return the
     * actual calling convention with the matcher and its local definitions.

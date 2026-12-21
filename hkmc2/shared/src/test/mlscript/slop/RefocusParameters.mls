@@ -20,6 +20,19 @@ let input = Box(Wrap(0))
 //│ = [Box(1), Box(1), Box(1), Box(7)]
 //│ input = Box(Wrap(0))
 
+// A specialized parameter can preserve its input even though the generic
+// constructor pattern must rebuild the value captured by the alias.
+data class Child(item) extends Box(item)
+pattern Unwrap(pattern P) = Wrap(Box(P) as b) => b | Box(Unwrap(P))
+@naiveMatching pattern Baseline = Unwrap(1) >> Baseline | _
+@refocus pattern Unwrapped = Unwrap(1) >> Unwrapped | _
+
+:expect [Box(1), Box(1), Box(1)]
+let wrapped = Wrap(Child(1))
+[Baseline.apply(wrapped), Unwrapped.apply(wrapped), if wrapped is @compile Unwrapped as x then x]
+//│ = [Box(1), Box(1), Box(1)]
+//│ wrapped = Wrap(Child(1))
+
 // In a final alternative, a parameter can provide the result of the loop.
 @refocus pattern Finish(pattern P) = Step(Inc) >> Finish(P) | P | _
 
