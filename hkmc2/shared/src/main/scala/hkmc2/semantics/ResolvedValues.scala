@@ -193,17 +193,18 @@ private[hkmc2] final class ResolvedValues:
     * that data in the delivering unit, which nothing reads. Ignoring it before `views` spares that unit the
     * copy and the expansion of the views.
     */
-  private[semantics] def register(slot: InputSlot)(connect: ResolutionContext.Listener => Unit)
-      (views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+  private[semantics] inline def register(slot: InputSlot)(connect: ResolutionContext.Listener => Unit)
+      (inline views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     if !values.contains(slot) then
       val host = new TermShapeHost
       values(slot) = host
-      // Even an unused/unproductive definition has a completed, empty observation.
-      host.inferenceHost
-      // The condition under which publishing writes the original host data (see ResolutionContext.local).
-      def observing(using ResolutionContext): Bool = host.originalData.isOpenIn(rctx.state)
-      def record(shape: TermShape)(using ResolutionContext): Unit = if observing then host.publish(shape)
-      connect(shape => if observing then views(shape, record))
+      // Bind the fresh host for completion even if it never receives a value.
+      // Only its defining unit can write this data while it is open.
+      val data = host.inferenceHost
+      def observing(using ResolutionContext): Bool = data.isOpenIn(rctx.state)
+      def record(shape: TermShape)(using ResolutionContext): Unit = if observing then data.publish(shape)
+      val receiver: ResolutionContext.Listener = record
+      connect(shape => if observing then views(shape, receiver))
 
   /** Whether resolution prepared this slot in the current compilation unit. */
   def isPrepared(slot: InputSlot): Bool = values.contains(slot)
