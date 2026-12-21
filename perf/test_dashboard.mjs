@@ -196,6 +196,11 @@ test('The memory tile is omitted when only RSS memory metrics exist', () => {
   assert.doesNotMatch(elements.summary.innerHTML, /NaN/);
 });
 
+test('Sub-microsecond times retain nanosecond precision', () => {
+  const time = [entry('first', 1, 'token', 0.064, 'us')];
+  assert.match(renderData({entries: {Time: time}}).summary.innerHTML, /0\.064 µs/);
+});
+
 test('Pattern timings share charts by mode and count as time across units', () => {
   const time = [entry('base', 1, 'latency', 100, 'ms'), entry('next', 2, 'latency', 100, 'ms')];
   for (const [i, row] of time.entries()) {

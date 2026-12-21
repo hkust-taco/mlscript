@@ -224,9 +224,12 @@ class Results:
 
     def add(self, name, unit, samples, extra=""):
         value = statistics.median(samples)
-        entry = {"name": name, "unit": unit, "value": round(value, 2)}
+        # A 0.01 µs step can exceed the entire regression threshold for
+        # short matches. Preserve nanosecond precision in the published data.
+        digits = 3 if unit == "us" else 2
+        entry = {"name": name, "unit": unit, "value": round(value, digits)}
         if len(samples) > 1:
-            entry["range"] = f"{round(min(samples), 2)} .. {round(max(samples), 2)}"
+            entry["range"] = f"{round(min(samples), digits)} .. {round(max(samples), digits)}"
         if extra:
             entry["extra"] = extra
         series = {"ms": self.time, "us": self.time, "MB": self.memory, "B": self.size}
