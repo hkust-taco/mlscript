@@ -166,8 +166,8 @@ module StrOps with
 // executing the value operations recorded on the taken ε-transitions.
 //
 // There are two table formats: full parsing tables (decoded to `Program`,
-// run by `parseWhole`/`parsePrefix`) and recognition-only tables that keep
-// just the reverse scan (decoded to `Matcher`, run by `matchWhole`).
+// run by `parseDecoded`) and recognition-only tables that keep just the
+// reverse scan (decoded to `Matcher`, run by `matchDecoded`).
 module StrPat with
 
   // Keep the nested table shapes explicit: array elements otherwise merge
@@ -188,8 +188,9 @@ module StrPat with
   // state — the whole-match acceptance test.
   data class Matcher(classCount: Int, seedRev: Int, bounds: Array[Int], revTrans: Array[Int], starts: Str)
 
-  // Decoded programs are cached keyed by the (interned) table string, so each
-  // table is decoded once per program, not once per call.
+  // Callers of the string-based entry points share decoded tables by key.
+  // Generated JS keeps its own lazy module fields and calls the decoded
+  // entry points directly, so these maps never retain those modules' tables.
   val programs: Map[Str, Program] = new Map()
   val matchers: Map[Str, Matcher] = new Map()
 
@@ -319,12 +320,13 @@ module StrPat with
       set i += 2
     false
 
-  // Whether the program matches the whole input: a single right-to-left scan
-  // of the determinized reverse automaton, with no allocation. Takes a
-  // recognition-only table, not a full parsing table.
   @pure
-  fun matchWhole(table: Str, input: Str): Bool =
-    let matcher = getMatcher(table)
+  fun matchWhole(table: Str, input: Str): Bool = matchDecoded(getMatcher(table), input)
+
+  // A single right-to-left scan of the determinized reverse automaton
+  // recognizes the whole input without allocating.
+  @pure
+  fun matchDecoded(matcher: Matcher, input: Str): Bool =
     let rev = matcher.seedRev
     let i = input.length - 1
     while i >= 0 do
@@ -375,11 +377,13 @@ module StrPat with
     if value is Pending as node then () => force(node)
     else () => value
 
+  fun parseRun(table: Str, actions: Array[Function], input: Str, prefix: Bool): Array[Any] | null =
+    parseDecoded(getProgram(table), actions, input, prefix)
+
   // The committed forward walk. Returns null when the input does not match;
   // otherwise returns [output, slot values...] (or, in prefix mode,
   // [output, remaining, slot values...]). Only the remainder is strict.
-  fun parseRun(table: Str, actions: Array[Function], input: Str, prefix: Bool): Array[Any] | null =
-    let prog = getProgram(table)
+  fun parseDecoded(prog: Program, actions: Array[Function], input: Str, prefix: Bool): Array[Any] | null =
     // Beyond the longest possible prefix only padding can consume input.
     // Keep the original string for captures and the complete remainder.
     let n = if prefix && prog.prefixLimit >= 0 && prog.prefixLimit < input.length

@@ -91,6 +91,8 @@ pattern OptionalA = "a" | ""
 pattern Ten = OptionalA ~ OptionalA ~ OptionalA ~ OptionalA ~ OptionalA ~
   OptionalA ~ OptionalA ~ OptionalA ~ OptionalA ~ OptionalA
 pattern Bounded = (((Ten ~ Ten ~ Ten ~ Ten ~ Ten) as run) ~ "!") => run
+// The same two decoded graphs serve different transformations.
+pattern Tagged = (((Ten ~ Ten ~ Ten ~ Ten ~ Ten) as run) ~ "!") => "tag:" + run
 
 :expect MatchSuccess("aaa", null)
 Bounded.unapply("aaa!")
@@ -103,3 +105,13 @@ Bounded.unapplyStringPrefix("aaa!b")
 :expect MatchFailure(null)
 Bounded.unapply("a".repeat(51) + "!")
 //│ = MatchFailure(null)
+
+:expect ["aa", "tag:a", "aaa", ["tag:aa", "b"], ["a", "c"]]
+[
+  Bounded.unapply("aa!").output
+  Tagged.unapply("a!").output
+  Bounded.unapply("aaa!").output
+  Tagged.unapplyStringPrefix("aa!b").output
+  Bounded.unapplyStringPrefix("a!c").output
+]
+//│ = ["aa", "tag:a", "aaa", ["tag:aa", "b"], ["a", "c"]]
