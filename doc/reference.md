@@ -1150,10 +1150,14 @@ See [Variadic Parameters](#variadic-parameters).
 
 Under new resolution, an annotation on a rest parameter describes the whole rest
 array. Tuple values support precise zero-based projections such as `xs.0` and
-inherit the declared Array interface.
+expose `Array[out E]`, where `E` is the union of their element types.
+A tuple type spread uses only the source's output bound. For example, the
+elements of `[...Array[in Child out Base]]` have type `Base`. The source's
+restriction on writes does not apply to the copied elements.
 
-Mutable array literals collect element shapes from their initializer and later
-writes. Statically resolved element reads are checked against all those shapes.
+Mutable array literals retain an invariant element type. The resolver collects
+element shapes from the initializer and later writes. It checks statically
+resolved element reads against all those shapes.
 For example,
 after `let xs = mut [First(1)]` followed by `xs.push(Second(2))`, resolution
 considers both `First` and `Second` when checking `xs.0`, even though the runtime

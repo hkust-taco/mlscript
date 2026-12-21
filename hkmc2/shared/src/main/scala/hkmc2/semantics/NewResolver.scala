@@ -1603,9 +1603,9 @@ class NewResolver:
                       case Marked(tuple: TupleShape, marks) =>
                         expand(tail, TupleShape.Spread(tuple, marks) :: reversed)
                       case Marked(array: NominalInstanceView, marks) if arrayElementType(array).nonEmpty =>
-                        // Retain the symbolic element endpoint: sampling its
-                        // current values would lose inference from later calls.
-                        val element = TupleShape.TypedField(arrayElementType(array).get, marks :: Nil)
+                        // Copied positions use the source's output for both reads and checking supplied values.
+                        val output = arrayElementType(array).get.output
+                        val element = TupleShape.TypedField(TypeArgument.invariant(output), marks :: Nil)
                         expand(tail, TupleShape.Unknown(field.source, element) :: reversed)
                       case shape @ Marked(_: DynShape | _: UnknownValueShape | _: OpaqueTypeShape, _) =>
                         expand(tail, TupleShape.Unknown(field.source, TupleShape.ValueField(shape, Nil)) :: reversed)
@@ -2893,8 +2893,8 @@ class NewResolver:
       zipDeclaredParameters(arity, declared): (index, tpe) =>
         listenTypeInstances(tpe)(shape => publish(index, shape.exit(marks).enter(mss)))
   
-  /** The Array interface for a positional layout has the union of its field shapes as its element type.
-    * Eager tuples use this as their runtime parent. Lazy tuples can use its element type for indexing.
+  /** An immutable tuple exposes the union E of its field types through `Array[out E]`.
+    * Mutable literals have their own invariant Array interface.
     * Cache the parent before following fields because a recursive field may require that same interface.
     */
   private[semantics] def tupleArrayParent(tuple: TupleShape)(using ResolutionContext): NominalInstanceView =
@@ -2904,7 +2904,7 @@ class NewResolver:
       // The elements are the tuple's own contents, observed in its scope and
       // through the substitution the tuple retains.
       rctx.recordTemplateBinders(elements, shapeSupport(tuple))
-      val element = TypeArgument.invariant(declaredType(elements, Map.empty))
+      val element = TypeArgument(extremeType(false), declaredType(elements, Map.empty))
       NominalInstanceView(cls, Map(cls.tparams.head.sym -> element), implicitParent(cls))(N, ShapeProvenance.empty)(this)
     } { elements =>
       tuple.layout.fields.foreach: field =>
