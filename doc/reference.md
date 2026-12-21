@@ -1955,9 +1955,7 @@ pattern Unbox = Box(x) => x
 
 An explicit `@compile` requests expansion at a particular use, even for a
 definition marked `@naiveMatching`. Place it on a pattern in a match or on
-the right-hand side of a definition. A fixed point uses the same safety
-checks at an explicit site and in the default `unapply`. An opt-out on a
-step or a trailing alternative also applies inside the specialization.
+the right-hand side of a definition.
 
 ```mlscript
 open annotations.{ compile }
@@ -1978,105 +1976,209 @@ fun eitherPositive(p) = if p is @compile (([x, _] where x > 0) | ([_, x] where x
 eitherPositive([0, 2])   // 2
 ```
 
-#### Fixed points and root-first rewriting
+#### Patterns that repeat a step
 
-For `pattern S = Step >> S | A`, write `P(x)` for matching `x` against
-`P` and producing its output, with failure distinct from every output.
-Write `orElse` for ordered choice, which evaluates its right operand on
-failure of the entire left operand. The two forms of iteration mean
+A pattern can use its own name after `>>` to apply a step again and
+again.
 
-```text
-Step >> S | A     S(x) = (let y = Step(x) in S(y)) orElse A(x)
-Step >> (S | A)   S(x) = let y = Step(x) in (S(y) orElse A(y))
+```mlscript
+data class Box(value)
+pattern Unbox = Box(x) => x
+pattern Peel = Unbox >> Peel | _
+
+Peel.apply(Box(Box(3)))    // 3
+Peel.apply(3)              // 3
 ```
 
-A failed binding fails the enclosing `let`. The first form allows zero
-steps. The second requires at least one. Both try the final alternatives
-on the latest result first. When a later match fails, `P >> S | Q >> S`
-can try `Q` on the original input. In `(P | Q) >> S`, a successful `P`
-commits the choice before `S` runs. Retrying a chain uses its original
-input. The usual [purity requirement](#when-transformations-run) applies.
+`Peel` first tries `Unbox`. If it matches, `Peel` matches its result in
+the same way. Once `Unbox` no longer matches, the alternative `_` accepts
+the value. So `Peel` removes boxes until none is left. The compiler turns
+such a definition into a loop.
 
-A recursive step can search for a place to rewrite. Try its alternatives
-in source order. A rule at the root takes priority over the descents that
-follow it. A descent tries one child recursively and rebuilds the enclosing
-constructor on success. **Each new step starts at the root of the result.**
-For example, if the rules are `0 => 1`, `1 => 2`, `Box(1) => "won"`,
-followed by a descent into `Box`, the sequence is
-`Box(0)` → `Box(1)` → `"won"`. Reducing the child directly to `2` would
-miss the newly enabled parent rule.
+There are two ways to write the repetition. `Step` is the pattern to
+repeat, and `Last` stands for the alternatives that finish the match.
+`Step as S` is an older spelling of `Step >> S`.
 
-#### Requiring refocusing
+```text
+pattern S = Step >> S | Last        zero or more steps
+pattern S = Step >> (S | Last)      at least one step
+```
 
-Refocusing keeps the path to the rewritten subterm on a stack. When the
-same path would be chosen again, the machine can resume there and delay
-rebuilding the path. Mark a definition with `@refocus` to require this
-optimization in its whole-value matcher.
+In the first form, a value that `Step` does not match goes to `Last`
+directly. In the second form, such a value does not match `S`.
+
+`Last` does not have to be `_`. When it rejects the value that the steps
+end on, matching goes back to the value before the most recent step and
+tries `Last` there, then one step earlier, and so on.
+
+```mlscript
+pattern Half = ((Int as n) where n % 2 == 0) => n / 2
+pattern Halving = Half >> Halving | ((Int as n) where n > 4)
+
+Halving.apply(20)    // 5: 20 → 10 → 5, and 5 is greater than 4
+Halving.apply(12)    // 6: 12 → 6 → 3, but 3 is too small, so back to 6
+```
+
+A definition can have several repeating alternatives, as in
+`P >> S | Q >> S | Last`. If `P` matches but the rest of the match then
+fails, `Q` is tried on the same value. The single step `(P | Q) >> S`
+behaves differently. As in any disjunction, the first alternative that
+matches wins, so `Q` is never tried on a value that `P` matches.
+
+The [rules on when transformations run](#when-transformations-run) apply
+to each step.
+
+#### Steps that search inside a value
+
+A step often has to find the place to change first. A recursive pattern
+can do the search.
+
+```mlscript
+data class Lit(value)
+data class Add(left, right)
+
+pattern Sum = Add(Lit(a), Lit(b)) => Lit(a + b)
+pattern Step = Sum | Add(Step, _) | Add(_, Step)
+pattern Simplify = Step >> Simplify | _
+
+Simplify.apply(Add(Add(Lit(1), Lit(2)), Lit(4)))    // Lit(7)
+```
+
+`Step` performs one addition. It tries `Sum` on the whole value, then
+looks for an addition inside the left operand, then inside the right one.
+When it changes an operand, its result is a new `Add` around the changed
+operand. `Simplify` repeats `Step` until no addition is left.
+
+**Each step searches the whole value again, from the top.** Alternatives
+are tried in the order they are written, so a rule that matches higher
+up comes before a change further down. The difference shows when a change
+inside a value makes a rule match around it.
+
+```mlscript
+pattern Count = 0 => 1 | 1 => 2 | Box(1) => "won" | Box(Count)
+pattern Counting = Count >> Counting | _
+
+Counting.apply(Box(0))    // "won"
+```
+
+The first step turns `Box(0)` into `Box(1)`. The second step starts from
+the top, where `Box(1) => "won"` matches. It does not continue inside
+the box, which would give `Box(2)`.
+
+#### Continuing from the last change with `@refocus`
+
+Searching from the top for each step repeats work. In a deep value, most
+steps walk down to the place where the step before them made its change.
+When the compiler can prove that the result is the same, it generates a
+loop that stays at that place. The loop looks for the next step in the
+value it just produced, and moves back up only when nothing there can
+change any more. This is called *refocusing*. It happens by default, as
+for `Simplify` above.
+
+When a step searches but the compiler cannot prove this, it warns, and
+each step searches from the top. This is the case for `Counting`: the
+rule `Box(1) => "won"` matches around a number that can still change.
+Annotations on the definition say which behavior you expect.
+
+* With no annotation, the pattern refocuses when it can, and the
+  compiler warns when it cannot.
+* `@naiveMatching` asks for ordinary matching and removes the warning.
+* `@refocus` makes it an error not to refocus. Use it where the speed
+  matters, so that a later edit to the rules cannot silently lose it.
 
 ```mlscript
 open annotations.{ refocus }
-data class Box(value)
-pattern Context(pattern Hole) = Hole | Box(Context(Hole))
-pattern Step = Context(0 => 1 | 1 => 2)
-@refocus pattern Steps = Step >> Steps | _
-Steps.lift(Box(Box(0)))    // Box(Box(2))
+@refocus pattern Simplify = Step >> Simplify | _
 ```
 
-The compiler recognizes the following class of contexts. In the grammar,
-`S` is the pattern being defined, `A` is a nonempty list of ordered final
-alternatives, and `R` is a single recursive pattern instance obtained by
-following the step's forwarding definitions and substituting pattern
-arguments. The older spelling `as` also works for these chains.
+The search can also be written once and take the rules as a pattern
+parameter. `Step` is then a name for the recursive pattern `Inside(Sum)`.
 
-```text
-body(S) ::= R ">>" S "|" A                 (zero or more)
-          | R ">>" "(" S "|" A ")"         (one or more)
-A       ::= final ("|" final)*
-body(R) ::= rule ("|" rule)* "|" descent ("|" descent)*
-descent ::= K(side₁, …, sideᵢ₋₁, R, sideᵢ₊₁, …, sideₖ)
+```mlscript
+pattern Inside(pattern Rule) =
+  | Rule
+  | Add(Inside(Rule), _)
+  | Add(_, Inside(Rule))
+pattern Step = Inside(Sum)
 ```
 
-* `S` takes no pattern or extraction parameters and is not a member of
-  a class. Its step and final alternatives must support specialization.
-  A final alternative cannot
-  be a chain, and a wildcard can only come last. Within a parameterized
-  pattern, a call can forward parameters or supply fixed arguments
-  independent of them. Calls such as `Growing([P])` inside `Growing(P)`
-  could create infinitely many instances.
-* A rule contains no occurrence of `R`. Each descent supplies all fields
-  of a class constructor `K` with accessible parameters. Exactly one
-  direct argument is the same instance `R`. The other arguments must
-  preserve their inputs and contain no `R`.
-* No rule may compete with a descent. For a shared constructor, a
-  disjoint pair of corresponding field patterns suffices to exclude
-  competition. For each pair of descents on that constructor with
-  different holes, inspect the earlier descent at the later hole.
-  It must be a wildcard or be disjoint from `R`. Otherwise a rewrite
-  could give an earlier sibling priority while the current child can
-  take another step. Descents on different constructors must be
-  disjoint. A class and its subclass are not, since an instance of the
-  subclass matches descents on both.
-* The compiler must prove that the final alternatives accept every value
-  or are disjoint from the step. Otherwise a failure at the end could
-  require an earlier intermediate result. A wildcard is total, a choice
-  is total if any arm is total, and a conjunction requires all arms to
-  be total. A transformation preserves totality. A guard can reject.
+The compiler refocuses a definition `S` that meets all of the conditions
+below. Its warning or error names the one that fails.
 
-Disjointness is conservative. The compiler compares possible outer
-classes, literals and ranges, following named patterns and taking the
-union for alternatives. For a conjunction, any one conjunct with known
-heads gives a bound. A guard can narrow its input but supplies no extra
-proof. Unknown overlap counts as possible overlap. Only the comparison
-between a rule and a descent looks one level inside a shared constructor.
+The definition:
 
-The compiler warns when it recognizes a recursive context but cannot
-refocus it. Use `@naiveMatching` to choose ordinary matching explicitly.
-With `@refocus`, losing the context is a compilation error even if a
-change removes recursion entirely. A flat loop, several distinct steps,
-and alternating recursion between definitions do not satisfy the
-requirement. Combining `@refocus` and `@naiveMatching` is an error.
-Refocusing saves repeated searches through unchanged ancestors. Total
-running time also depends on the rules, side tests and number of steps.
+* It has one of the two forms above, with a single step. With several
+  steps, as in `P >> S | Q >> S | Last`, each step searches from the top.
+  So does each step of two definitions that continue with each other,
+  as in `pattern A = P >> B | _` and `pattern B = Q >> A | _`.
+* It has no parameters and is not a member of a class.
+* No final alternative contains `>>`, and `_` can only be the last one.
+* The final alternatives accept every value, or reject every value that
+  the step matches. A loop keeps only the latest value, so it cannot go
+  back to an earlier one in the way that `Halving` does. Ending with `_`
+  is the simplest way to accept every value, and a pattern with a
+  `where` guard never counts as doing so. `Step >> S | Lit(_)` also
+  qualifies, since no step applies to a `Lit`.
+
+The step:
+
+* It is a recursive pattern, or a name for one, with two groups of
+  alternatives. The *rules* come first and do not use the step. The
+  *recursive alternatives* come after them and apply the step to one
+  field, as `Add(Step, _)` does.
+* A recursive alternative is a class pattern in which exactly one
+  argument is the step itself, written directly: `Add(Step, _)` qualifies
+  and `Add([Step], _)` does not. The other arguments only test their
+  fields. They contain no `=>` and no use of the step.
+* The step and the final alternatives contain nothing that needs
+  ordinary matching: no nested `>>`, no string prefix matching, no
+  annotation, no pattern marked `@naiveMatching`, and no pattern defined
+  in a class or in another file.
+* Where a pattern with pattern parameters uses itself, it passes its
+  parameters on unchanged, as `Inside(Rule)` does, or passes arguments
+  that do not mention them. The compiler rejects
+  `pattern Growing(pattern P) = P | Box(Growing([P]))`, since each level
+  of the value would need a new version of the pattern.
+
+The order of the search:
+
+* No rule matches a value in which a recursive alternative can still
+  find a step. In `Counting`, `Box(1) => "won"` matches `Box(1)` while
+  `Box(Count)` can still change the `1`. In `Simplify`, the rule needs
+  both operands to be `Lit`, and no step applies to a `Lit`.
+* When two recursive alternatives on the same class go into different
+  fields, the earlier one does not depend on the field that the later one
+  changes. Its pattern for that field is `_`, or rejects every value that
+  the step matches. `Add(Step, _) | Add(_, Step)` is fine, since its
+  first alternative accepts any right operand. With the rules `0 => 1`
+  and `1 => 2`, `Pair(Step, 1) | Pair(_, Step)` is not: once the right
+  field becomes `1`, a search from the top goes back to the left field,
+  although the right field can still change.
+* Recursive alternatives on different classes never match the same
+  object. Those on a class and its subclass can, since an instance of the
+  subclass is also an instance of the class.
+
+To decide that two patterns never match the same value, the compiler
+compares only their outermost form: which classes, literals and number
+ranges they accept. It looks through named patterns, takes every
+alternative of `|` into account, and ignores `where` guards. It looks at
+class arguments in one case only: a rule and a recursive alternative on
+the same class never match the same value when their patterns for one of
+the fields never do. When the compiler cannot tell, as with tuple and
+record patterns, it assumes that both can match.
+
+`@refocus` is an error on every definition that does not get such a loop.
+This includes a definition whose step does not search, such as `Peel`,
+and one with several steps. `@refocus` cannot be combined with
+`@naiveMatching`. It goes on a definition, not on a pattern in a match.
+
+An explicit `@compile` of a repeating pattern goes through the same
+checks and gives the same warnings. If the step or a final alternative is
+a definition marked `@naiveMatching`, the repetition uses ordinary
+matching even under `@compile`.
+
+Refocusing removes the repeated walks from the top. It does not change
+the number of steps or the cost of each rule.
 
 ---
 
