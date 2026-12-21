@@ -326,16 +326,16 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
   private[ups] def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
     val method = if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol
     val call = app(sel(receiver, method), tup(fld(input())), "pattern argument match")
-    val direct = adaptResult(call, prefix)(thunk)
+    val direct = adaptResult(call, prefix)(thunk, identity)
     val key = workerKey(prefix)
     Term.SynthIf(tempLet("worker", Term.DynSel(receiver, key, arrayIdx = false, checked = false)): target =>
       Branch(target.safeRef, FlatPattern.Lit(Tree.UnitLit(false)), direct) ~:
         Split.Else(internalCall(worker(sel(receiver, method), key), tup(fld(input())), "pattern worker")))
 
-  /** Change the representation of a successful output without touching
-    * the unmatched suffix of a prefix match or any failure.
+  /** Convert a matcher result at the boundary between public and internal
+    * calls. Preserve the unmatched suffix of a successful prefix match.
     */
-  private def adaptResult(call: Term, prefix: Bool)(convert: Term => Term): Split =
+  private def adaptResult(call: Term, prefix: Bool)(convert: Term => Term, onFailure: Term => Term): Split =
     tempLet("matched", call): result =>
       val output = TempSymbol(N, initErasedType = N, "output")
       val value =
@@ -344,7 +344,7 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           fld(callTupleGet(output.safeRef, 1, "postfix")))
         else convert(output.safeRef)
       Branch(result.safeRef, matchSuccessPattern(S(output :: Nil)),
-        Split.Else(makeMatchSuccess(value))) ~: Split.Else(result.safeRef)
+        Split.Else(makeMatchSuccess(value))) ~: Split.Else(onFailure(result.safeRef))
 
   private def carriesExtractionSlots(context: Context): Bool =
     context.definitions.keysIterator.exists:
@@ -1771,10 +1771,6 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         tempLet("matchResult", resultTerm): result =>
           onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)
   
-  /** Make a term like `MatchFailure(null)`. We will synthesize detailed
-   *  error messages and pass them to the function. */
-  private def failure: Split = Split.Else(makeMatchFailure())
-  
   /** Compile whole-value and prefix matches once each. Public methods
     * expose concrete results. Nested matches use the same implementations
     * with the output suspended, keeping a prefix's suffix available for
@@ -1786,6 +1782,12 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
     val deferred = owner match
       case named: PatternSymbol => summon[codegen.Erasure].deferredOutputs(named)
       case _ => !preservesOriginalScrutinee(pattern)
+    // Nested callers only test for MatchSuccess. Returning false lets a failed
+    // child reject an entire fold without allocating and freezing a failure
+    // at every level. The public method supplies a fresh MatchFailure(null).
+    // Detailed match errors would need a way to pass their payload through
+    // the worker to that method.
+    def failure: Split = Split.Else(if deferred then Term.Lit(Tree.BoolLit(false)) else makeMatchFailure())
     def extractedOutput(output: Output, bindings: BindingMap): Term =
       def getBinding(p: Param) =
         pattern.variables.varMap.get(p.sym.name).flatMap(b => bindings.get(b.symbol))
@@ -1817,7 +1819,7 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
           case named: PatternSymbol => sel(self, (if prefix then named.unapplyStringPrefix else named.unapply).deferred)
           case _ => sel(self, if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol)
         val call = internalCall(worker(method, workerKey(prefix)), args, "pattern result")
-        val strict = adaptResult(call, prefix)(force)
+        val strict = adaptResult(call, prefix)(force, _ => makeMatchFailure())
         emit(prefix, S(State.patternHelpers.key(prefix)), params(scrut), split) ::
           emit(prefix, N, params(argument), strict) :: Nil
     def wholeMatcher(input: Scrut): MakeSplit =
@@ -1869,7 +1871,7 @@ class SplitCompiler(inlinePredicates: Bool)(using codegen.Erasure)(using tl: TL)
         case _ => direct
     // Only the internal worker returns the suspended value. Its callers
     // unpack the success immediately and the public adapter constructs its
-    // own frozen result. A failure can escape unchanged through that adapter.
+    // own frozen result.
     def success(value: Term): Term =
       val result = makeMatchSuccess(value)
       if deferred then Term.Mut(result) else result

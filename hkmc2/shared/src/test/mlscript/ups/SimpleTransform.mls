@@ -34,7 +34,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│         set transformResult = lambda¹;
 //│         return new mut runtime⁰.MatchSuccess⁰(transformResult, null)
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return false
 //│     end
 //│   }
 //│   method unapply⁰ = fun unapply¹(input) {
@@ -46,11 +46,11 @@ pattern SumPair = Pair(a, b) => a + b
 //│         set tmp = @internalCall output();
 //│         return new runtime⁰.MatchSuccess⁰(tmp, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return false
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
 //│     let matched, output, tmp, tmp1, tmp2, tmp3;
@@ -64,7 +64,7 @@ pattern SumPair = Pair(a, b) => a + b
 //│         set tmp3 = [tmp1, tmp2];
 //│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
 //│       else
-//│         return matched
+//│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
 //│ };
