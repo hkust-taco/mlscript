@@ -13,8 +13,6 @@ guarded(1)
 //│ = 1
 
 // A lifted closure reads the replacement function from a mutable capture.
-// Dead constructor elimination drops its argument, so the tuple test fails.
-:fixme
 :expect 1
 fun capturedGuard(x) = {
   let test = t => false
@@ -23,5 +21,15 @@ fun capturedGuard(x) = {
   check([x])
 }
 capturedGuard(1)
-//│ ═══[RUNTIME ERROR] Expected: '1', got: 'false'
-//│ = false
+//│ = 1
+
+// A mutable constructor field can hold a different function by the time it is read.
+:expect 2
+private class Guard(mut val test)
+fun replacedGuard(x) = {
+  let guard = new mut Guard(t => false)
+  set guard.test = t => if t is [v] then v else false
+  guard.test([x])
+}
+replacedGuard(2)
+//│ = 2
