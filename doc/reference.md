@@ -2124,10 +2124,10 @@ A fixed-point pattern can run in three ways. They give the same result.
 2. Compiled matching generates a loop, which takes any number of steps.
    Each step searches from the root, so in a deep value most steps walk
    down to the place where the step before them made its change.
-3. *Refocusing* removes these repeated walks. The loop stays at the place
-   of the last change and looks for the next step in the value it just
-   produced. It moves back towards the root only when nothing there can
-   change any more.
+3. *Refocusing* removes these repeated walks. The loop usually continues
+   at the place of the last change. For some rules that match a prefix
+   of a list, it first returns a bounded distance towards the root to
+   give an earlier rule priority.
 
 Refocusing is correct only when the next step is always found at the same
 place as a search from the root would find it. This is the case for
@@ -2278,6 +2278,41 @@ same checks. It can give the same warnings at the use, unless the
 definition is marked `@unfocused`. If the step or a final alternative is
 a definition marked `@naiveMatching`, the fixed-point pattern uses
 ordinary matching even under `@compile`.
+
+**Bounded return for prefix rules.** Consider a parser that recognizes
+single-letter names and left-associative sums on a `Stack` of tokens.
+
+```mlscript
+pattern Reduce =
+  | ((("a" ..= "z") as name) :: rest)           => Id(name) :: rest
+  | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
+  | Expr :: "+" :: Reduce
+@refocus pattern Parse = Reduce >> Parse | _
+```
+
+After changing `"b"` to `Id("b")` in `a + b + c`, the loop returns
+past `Id("a") :: "+" ::` and reduces the first sum. Continuing in the
+suffix would give `a + (b + c)`. A single return suffices because a
+second descent would skip four tokens and no rule tests more than three.
+
+The compiler also accepts overlapping rules and descents of this form
+when all of the following hold.
+
+* Every alternative follows the same field of the same data class for
+  one or more cells. Rules may bind the untested remainder and use it
+  in their output. Recursive alternatives end in the step itself.
+* Distinct descents have disjoint tests on the other fields of the first
+  cell. A rule following a descent must also be disjoint from that descent
+  there. For example, a rule starting with `"("` can follow a descent
+  starting with `Expr`.
+* The recursive alternatives preserve all the other fields. The loop
+  returns only to a place where the step applies, never into the middle
+  of a multi-cell descent.
+
+A rule reading *k* cells cannot see past *k* unchanged cells. The
+compiler counts how many complete descents can fit before the last
+tested cell, ruling out paths with incompatible first-cell tests.
+This bound depends on the patterns, independently of the input length.
 
 Refocusing removes the repeated walks from the root. It does not change
 the number of steps or the cost of each rule.

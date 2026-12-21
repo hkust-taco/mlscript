@@ -1,0 +1,99 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+// Turning 0 into 1 enables three rules. The grandparent wins over both
+// the parent and the child. A machine that returns only once produces 8.
+pattern Step =
+  | (7 :: 7 :: 1 :: xs) => 9 :: xs
+  | (7 :: 1 :: xs)      => 8 :: xs
+  | (0 :: xs)           => 1 :: xs
+  | (1 :: xs)           => 2 :: xs
+  | 7 :: Step
+
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Run = Step >> Run | _
+@refocus pattern Plus = Step >> (Plus | _)
+
+fun compare(xs) = [
+  Stack.toReverseArray(Ordinary.apply(xs)),
+  Stack.toReverseArray(Run.apply(xs)),
+  if xs is @compile Run(ys) then Stack.toReverseArray(ys),
+]
+
+:expect [[9, 3], [9, 3], [9, 3]]
+compare(7 :: 7 :: 0 :: 3 :: Nil)
+//│ = [[9, 3], [9, 3], [9, 3]]
+
+// Reaching the root before the bound runs out must resume matching there.
+:expect [[8], [8], [8]]
+compare(7 :: 0 :: Nil)
+//│ = [[8], [8], [8]]
+
+:expect [[2], [2], [2]]
+compare(0 :: Nil)
+//│ = [[2], [2], [2]]
+
+// An exhausted search rebuilds the surviving outer prefix.
+:expect [[7, 7, 9], [7, 7, 9], [7, 7, 9]]
+compare(7 :: 7 :: 7 :: 7 :: 0 :: Nil)
+//│ = [[7, 7, 9], [7, 7, 9], [7, 7, 9]]
+
+:expect [false, true]
+[7 :: Nil is Plus, 7 :: 7 :: 0 :: Nil is Plus(9 :: Nil)]
+//│ = [false, true]
+
+// A descent can cross several cells. A return must skip the intermediate
+// 5 even though the step would rewrite it at the root.
+pattern Skip =
+  | (4 :: 5 :: 7 :: 1 :: xs) => 9 :: xs
+  | (5 :: xs)                => 6 :: xs
+  | (7 :: 1 :: xs)           => 8 :: xs
+  | (0 :: xs)                => 1 :: xs
+  | 4 :: 5 :: Skip
+  | 7 :: Skip
+@refocus pattern Across = Skip >> Across | _
+
+:expect [9]
+Stack.toReverseArray(Across.apply(4 :: 5 :: 7 :: 0 :: Nil))
+//│ = [9]
+
+// These descents both start at 7. Failing the first one can still leave
+// a step at the end of the longer path.
+pattern Ambiguous = (0 :: xs) => 1 :: xs | 7 :: Ambiguous | 7 :: 5 :: Ambiguous
+
+:e
+@refocus pattern Paths = Ambiguous >> Paths | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Paths = Ambiguous >> Paths | _
+//│ ║        	^^^^^^^^
+//│ ╙── Two descents through the same field follow different paths.
+
+// Moving the last rule above the descent would change its priority.
+pattern Late =
+  | (0 :: xs) => 1 :: xs
+  | 7 :: Late
+  | (7 :: 0 :: xs) => 9 :: xs
+
+:e
+@refocus pattern Reordered = Late >> Reordered | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Reordered = Late >> Reordered | _
+//│ ║        	^^^^^^^^
+//│ ╙── Redex alternatives must precede all recursive context alternatives.
+
+// The guard can inspect arbitrarily far into the changing tail.
+pattern Guarded =
+  | (0 :: xs) => 1 :: xs
+  | (7 :: xs where xs is 1 :: _) => 9 :: xs
+  | 7 :: Guarded
+
+:e
+@refocus pattern Unbounded = Guarded >> Unbounded | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Unbounded = Guarded >> Unbounded | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
