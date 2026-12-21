@@ -603,6 +603,7 @@ declare module annotations {
   object noInline
   object compile
   object naiveMatching
+  object refocus
   object buffered
   object bufferable
   object generator

@@ -44,7 +44,9 @@ pattern ParseStep =
   | ("(" :: ParseStep(rest)) =>
       "(" :: rest
 
-pattern Parse = ParseStep as Parse |
+// The step uses string prefixes and extraction arguments, so both
+// versions of the parser use ordinary matching.
+@annotations.naiveMatching pattern Parse = ParseStep as Parse |
   | ((Expr as e) :: Nil) => ["Success:", e]
   | toks => ["Failure: can't parse:", toks]
 
@@ -96,7 +98,7 @@ parse(input)
 // * These also work:
 
 
-pattern Parse = (ParseStep as Parse) | _
+@annotations.naiveMatching pattern Parse = (ParseStep as Parse) | _
 fun parse(tokens) = print of ...
   if tokens is Parse(res) and res is
     (Expr as e) :: Nil then ["Success:", e]

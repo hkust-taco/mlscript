@@ -169,7 +169,7 @@ pattern Ctx(pattern Hole) =
 pattern Redex = Add(Lit(a), Lit(b)) => Lit(a + b)
 
 // Evaluation must reach a value; getting stuck is a match failure.
-pattern EvalValue = Ctx(Redex) as EvalValue | Value
+@annotations.refocus pattern EvalValue = Ctx(Redex) as EvalValue | Value
 
 fun slowEvalToValue(t) = if t is EvalValue(Lit(v)) then Some(v) else None
 
@@ -247,7 +247,7 @@ pattern AddStep =
 
 :w
 pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
-//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
 //│ ║        	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A term this pattern can still rewrite
@@ -255,8 +255,7 @@ pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
 //│ ║        	                              ^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
 //│ ║  l.+1: 	pattern AddSteps = @compile ((AddStep as AddSteps) | Add(Lit, Lit))
-//│ ║        	                                                     ^^^^^^^^^^^^^
-//│ ╙── Falling back to the naive translation.
+//│ ╙──      	                                                     ^^^^^^^^^^^^^
 
 
 let t1 = Add(Add(Lit(2), Lit(3)), Lit(1))

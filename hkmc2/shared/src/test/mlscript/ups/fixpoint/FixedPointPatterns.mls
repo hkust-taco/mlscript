@@ -327,7 +327,7 @@ stepAtLeastOnceFast of term3
 // generated `unapply`, so plain use sites get the machine without a use-site
 // annotation — the trace below is the machine's, matching the `@compile Eval`
 // use site above.
-pattern EvalFast = @compile (Step as EvalFast | _)
+@annotations.refocus pattern EvalFast = @compile (Step as EvalFast | _)
 
 :expect true
 term3 is EvalFast(Lit(15))
@@ -349,7 +349,12 @@ term3 is EvalFast(Lit(15))
 // ————— Annotated alternatives —————
 
 // Only annotating the wildcard doesn't compile the entire pattern.
+:w
 pattern EvalAnnotated = Ctx(Redex) as EvalAnnotated | (@compile _)
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern EvalAnnotated = Ctx(Redex) as EvalAnnotated | (@compile _)
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── A step or trailing alternative requires ordinary matching.
 
 :expect 15
 // There are still visible unnecessary object constructions.
@@ -376,5 +381,5 @@ pattern EvalAnnotatedStep = @compile (Ctx(Redex) as EvalAnnotatedStep) | _
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
 //│ ║  l.+1: 	pattern EvalAnnotatedStep = @compile (Ctx(Redex) as EvalAnnotatedStep) | _
 //│ ║        	                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── `EvalAnnotatedStep` is recursive and must be compiled as a whole (rather than just part of it).
+//│ ╟── `EvalAnnotatedStep` does not recurse back, so this pattern applies once rather than repeatedly.
 //│ ╙── Falling back to the naive translation.

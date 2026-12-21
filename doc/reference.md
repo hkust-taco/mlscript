@@ -1928,7 +1928,7 @@ if term is refined(Term) and term is
   App(_, _) then false
 ```
 
-### Compiled patterns and `@naiveMatching`
+### Compiled patterns, `@naiveMatching` and `@refocus`
 
 With the new resolver, the compiler specializes the whole-value `unapply` of a
 named pattern by default. Calls through `apply`, `lift` and pattern arguments
@@ -1937,10 +1937,6 @@ such as `pattern Steps = Step as Steps | _`, an iterative machine applies the
 step until it fails. String prefix matching and patterns that require
 backtracking keep the ordinary translation.
 
-Rewriting gives priority to the first applicable rule starting at the root
-after each step. The compiler can resume at the rewritten subterm when it
-can rule out competing rewrites higher in the tree or in another child.
-Otherwise it keeps ordinary matching and warns on explicit `@compile`.
 Use `@naiveMatching` to request ordinary matching on a definition.
 
 ```mlscript
@@ -1951,7 +1947,9 @@ pattern Unbox = Box(x) => x
 
 An explicit `@compile` requests expansion at a particular use, even for a
 definition marked `@naiveMatching`. Place it on a pattern in a match or on
-the right-hand side of a definition.
+the right-hand side of a definition. A fixed point uses the same safety
+checks at an explicit site and in the default `unapply`. An opt-out on a
+step or a trailing alternative also applies inside the specialization.
 
 ```mlscript
 open annotations.{ compile }
@@ -1971,6 +1969,103 @@ firstPositive([0, 2])    // false
 fun eitherPositive(p) = if p is @compile (([x, _] where x > 0) | ([_, x] where x > 0)) then x else false
 eitherPositive([0, 2])   // 2
 ```
+
+#### Fixed points and root-first rewriting
+
+For `pattern S = Step as S | A`, write `P(x)` for matching `x` against
+`P` and producing its output, with failure distinct from every output.
+Write `orElse` for ordered choice, which evaluates its right operand on
+failure of the entire left operand. The two forms of iteration mean
+
+```text
+Step as S | A     S(x) = (let y = Step(x) in S(y)) orElse A(x)
+Step as (S | A)   S(x) = let y = Step(x) in (S(y) orElse A(y))
+```
+
+A failed binding fails the enclosing `let`. The first form allows zero
+steps. The second requires at least one. Both try the final alternatives
+on the latest result first. When a later match fails, `P as S | Q as S`
+can try `Q` on the original input. In `(P | Q) as S`, a successful `P`
+commits the choice before `S` runs. Retrying a chain uses its original
+input. The usual [purity requirement](#when-transformations-run) applies.
+
+A recursive step can search for a place to rewrite. Try its alternatives
+in source order. A rule at the root takes priority over the descents that
+follow it. A descent tries one child recursively and rebuilds the enclosing
+constructor on success. **Each new step starts at the root of the result.**
+For example, if the rules are `0 => 1`, `1 => 2`, `Box(1) => "won"`,
+followed by a descent into `Box`, the sequence is
+`Box(0)` → `Box(1)` → `"won"`. Reducing the child directly to `2` would
+miss the newly enabled parent rule.
+
+#### Requiring refocusing
+
+Refocusing keeps the path to the rewritten subterm on a stack. When the
+same path would be chosen again, the machine can resume there and delay
+rebuilding the path. Mark a definition with `@refocus` to require this
+optimization in its whole-value matcher.
+
+```mlscript
+open annotations.{ refocus }
+data class Box(value)
+pattern Context(pattern Hole) = Hole | Box(Context(Hole))
+pattern Step = Context(0 => 1 | 1 => 2)
+@refocus pattern Steps = Step as Steps | _
+Steps.lift(Box(Box(0)))    // Box(Box(2))
+```
+
+The compiler recognizes the following class of contexts. In the grammar,
+`S` is the pattern being defined, `A` is a nonempty list of ordered final
+alternatives, and `R` is a single recursive pattern instance obtained by
+following the step's forwarding definitions and substituting pattern
+arguments. A chain may also be written with `>>`.
+
+```text
+body(S) ::= R "as" S "|" A                 (zero or more)
+          | R "as" "(" S "|" A ")"         (one or more)
+A       ::= final ("|" final)*
+body(R) ::= rule ("|" rule)* "|" descent ("|" descent)*
+descent ::= K(side₁, …, sideᵢ₋₁, R, sideᵢ₊₁, …, sideₖ)
+```
+
+* `S` takes no pattern or extraction parameters. Its step and final
+  alternatives must support specialization. A final alternative cannot
+  be a chain, and a wildcard can only come last. Within a parameterized
+  pattern, a call can forward parameters or supply fixed arguments
+  independent of them. Calls such as `Growing([P])` inside `Growing(P)`
+  could create infinitely many instances.
+* A rule contains no occurrence of `R`. Each descent supplies all fields
+  of a class constructor `K` with accessible parameters. Exactly one
+  direct argument is the same instance `R`. The other arguments must
+  preserve their inputs and contain no `R`.
+* No rule may compete with a descent. For a shared constructor, a
+  disjoint pair of corresponding field patterns suffices to exclude
+  competition. For each pair of descents on that constructor with
+  different holes, inspect the earlier descent at the later hole.
+  It must be a wildcard or be disjoint from `R`. Otherwise a rewrite
+  could give an earlier sibling priority while the current child can
+  take another step.
+* The compiler must prove that the final alternatives accept every value
+  or are disjoint from the step. Otherwise a failure at the end could
+  require an earlier intermediate result. A wildcard is total, a choice
+  is total if any arm is total, and a conjunction requires all arms to
+  be total. A transformation preserves totality. A guard can reject.
+
+Disjointness is conservative. The compiler compares possible outer
+classes, literals and ranges, following named patterns and taking the
+union for alternatives. For a conjunction, any one conjunct with known
+heads gives a bound. A guard can narrow its input but supplies no extra
+proof. Unknown overlap counts as possible overlap. Only the comparison
+between a rule and a descent looks one level inside a shared constructor.
+
+The compiler warns when it recognizes a recursive context but cannot
+refocus it. Use `@naiveMatching` to choose ordinary matching explicitly.
+With `@refocus`, losing the context is a compilation error even if a
+change removes recursion entirely. A flat loop, several distinct steps,
+and alternating recursion between definitions do not satisfy the
+requirement. Combining `@refocus` and `@naiveMatching` is an error.
+Refocusing saves repeated searches through unchanged ancestors. Total
+running time also depends on the rules, side tests and number of steps.
 
 ---
 
@@ -3076,7 +3171,7 @@ fun
   max(x, y) = if x > y then x else y
 ```
 
-Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile` and `@naiveMatching` annotations control pattern compilation.
+Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile`, `@naiveMatching` and `@refocus` annotations control pattern compilation.
 
 ### The `forall`/`virtual`/`abstract` Modifiers
 

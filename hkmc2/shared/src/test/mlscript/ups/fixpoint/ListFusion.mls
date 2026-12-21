@@ -78,9 +78,10 @@ fun runSlow(ops) = if ops is Steps(result) then result
 
 :w
 fun runFast(ops) = if ops is @compile Steps(result) then result
-//│ ╔══[WARNING] A parent and its child may both admit a rewrite. Falling back to root-first matching.
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun runFast(ops) = if ops is @compile Steps(result) then result
-//│ ╙──      	                                      ^^^^^^^^^^^^^
+//│ ║        	                                      ^^^^^^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
 
 let items = Cons(Item(0), Cons(Item(1), Cons(Item(-1), Nil)))
 //│ > new: 0

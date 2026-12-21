@@ -1,23 +1,29 @@
 :.
 :checkIR
 
-open annotations.{ compile, naiveMatching }
+open annotations.{ compile, naiveMatching, refocus }
 
 // The first rewrite of Box(0) enables both Box(1) at the root and 1
 // at the child. The root wins, even though the child can step again.
 data class Box(value)
 
+:w
 pattern Context(pattern Hole) = Hole | Box(Context(Hole))
 pattern Rule = 0 => 1 | 1 => 2 | Box(1) => 'won
 pattern Step = Context(Rule)
 @naiveMatching pattern Ordinary = Step as Ordinary | _
 pattern Steps = Step as Steps | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+5: 	pattern Steps = Step as Steps | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
 
 :w
 fun explicit(x) = if x is @compile Steps(result) then result
-//│ ╔══[WARNING] A parent and its child may both admit a rewrite. Falling back to root-first matching.
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun explicit(x) = if x is @compile Steps(result) then result
-//│ ╙──      	                                   ^^^^^^^^^^^^^
+//│ ║        	                                   ^^^^^^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
 
 :expect ["won", "won", "won"]
 let start = Box(0)
@@ -36,14 +42,20 @@ pattern Move =
   | Pair(Move, 1)
   | Pair(_, Move)
 
+:w
 @naiveMatching pattern OrdinaryMoves = Move as OrdinaryMoves | _
 pattern Moves = Move as Moves | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+2: 	pattern Moves = Move as Moves | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^
+//│ ╙── Rewriting one child may give another child priority.
 
 :w
 pattern Requested = @compile (Move as Requested | _)
-//│ ╔══[WARNING] Rewriting one child may give another child priority. Falling back to root-first matching.
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	pattern Requested = @compile (Move as Requested | _)
-//│ ╙──      	                              ^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Rewriting one child may give another child priority.
 
 :expect [Pair(2, 2), Pair(2, 2), Pair(2, 2)]
 let pair = Pair(0, 0)
@@ -55,8 +67,24 @@ let pair = Pair(0, 0)
 // Both children can step, but exhausting the right child cannot enable
 // another step on the left. Explicit compilation should need no fallback.
 pattern Walk = 0 => 1 | 1 => 2 | Pair(Walk, _) | Pair(_, Walk)
-pattern WalkAll = @compile (Walk as WalkAll | _)
+@refocus pattern WalkAll = Walk as WalkAll | _
 
 :expect Pair(2, 2)
 WalkAll.lift(pair)
 //│ = Pair(2, 2)
+
+// The checked form turns each loss of priority into a compilation error.
+:!js
+:e
+@refocus pattern CheckedSteps = Step as CheckedSteps | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern CheckedSteps = Step as CheckedSteps | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+:e
+@refocus pattern CheckedMoves = Move as CheckedMoves | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern CheckedMoves = Move as CheckedMoves | _
+//│ ║        	^^^^^^^^
+//│ ╙── Rewriting one child may give another child priority.

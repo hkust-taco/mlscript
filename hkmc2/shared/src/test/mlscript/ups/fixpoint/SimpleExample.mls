@@ -16,7 +16,7 @@ pattern Step =
 
 
 :soir
-pattern Steps = @compile (Step as Steps | _)
+@annotations.refocus pattern Steps = @compile (Step as Steps | _)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let matchPattern, matchPrefix, suspendPatternInput, suspendPatternInput1;
 //│ set matchPattern = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
@@ -31,6 +31,7 @@ pattern Steps = @compile (Step as Steps | _)
 //│   return lambda⁰
 //│ };
 //│ set suspendPatternInput = suspendPatternInput⁰;
+//│ @annotations.refocus
 //│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
 //│     let matched, matcher0$, mode, focus, stack, finalResult, lambda;

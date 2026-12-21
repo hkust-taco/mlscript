@@ -27,17 +27,15 @@ if Box(0) is @compile Steps(CaptureBit(ZeroToOne)) then "matched" else "no match
 //│ ╙── Write `... as _` to discard it explicitly.
 //│ = "matched"
 
-// A body-annotated definition is fully machine-compiled, so the discarded
-// extraction output is reported eagerly, just like on the other paths. (The
-// errors are the pre-existing limitation that efficient compilation does
-// not support extraction arguments.)
-:e
+// The step uses an extraction argument, which requires ordinary matching.
+// Falling back must report the discarded extraction result exactly once.
 :w
 pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) as FastSteps | _)
-//│ ╔══[COMPILATION ERROR] Pattern `CaptureBit` has zero pattern parameters.
-//│ ╟── But one pattern argument were provided.
+//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
 //│ ║  l.+1: 	pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) as FastSteps | _)
-//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Falling back to the naive translation.
 //│ ╔══[WARNING] This extraction argument's transformation result is discarded by pattern `CaptureBit`.
 //│ ║  l.+1: 	pattern FastSteps = @compile ((Box(CaptureBit(ZeroToOne)) => 0) as FastSteps | _)
 //│ ║        	                                              ^^^^^^^^^

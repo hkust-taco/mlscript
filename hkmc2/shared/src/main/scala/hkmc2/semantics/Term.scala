@@ -1205,8 +1205,12 @@ case class PatternDef(
   val kind: ClsLikeKind = Pat
   private def naive(annot: Annot)(using Ctx): Bool =
     annot.symbol.contains(ctx.builtins.annotations.naiveMatching)
+  private def requiresRefocusing(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.refocus)
   def naiveMatching(using Ctx): Bool = annotations.exists(naive)
-  override def extraAnnotations(using Ctx): Ls[Annot] = super.extraAnnotations.filterNot(naive)
+  def refocusAnnotation(using Ctx): Opt[Annot] = annotations.find(requiresRefocusing)
+  override def extraAnnotations(using Ctx): Ls[Annot] =
+    super.extraAnnotations.filterNot(a => naive(a) || requiresRefocusing(a))
   /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
     * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
     * match can pass the object as a pattern argument. The methods of a definition with pattern parameters
