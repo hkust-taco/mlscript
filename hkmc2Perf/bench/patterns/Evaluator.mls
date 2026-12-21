@@ -56,7 +56,7 @@ module Evaluator {
     | Add(Lit(a), Lit(b)) => Lit(a + b)
 
   pattern ValueStep = ValueCtx(ValueRedex)
-  pattern ByValue = ValueStep as ByValue | _
+  @annotations.refocus pattern ByValue = ValueStep as ByValue | _
 
   pattern NameCtx(pattern Hole) =
     | Hole
@@ -68,7 +68,7 @@ module Evaluator {
     | Add(Lit(a), Lit(b)) => Lit(a + b)
 
   pattern NameStep = NameCtx(NameRedex)
-  pattern ByName = NameStep as ByName | _
+  @annotations.refocus pattern ByName = NameStep as ByName | _
 
   fun cbv(t) = if t is @compile ByValue(Lit(v)) then v
   fun cbn(t) = if t is @compile ByName(Lit(v)) then v

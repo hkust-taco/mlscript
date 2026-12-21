@@ -179,9 +179,12 @@ entry points, so compilation times cover only the selected implementation and sh
 - **recursive** lifts the functions from `Recursive` into the enclosing module. They
   use direct recursion and constructor tests. The list traversal fuses map and filter,
   and the tree rewrite shares unchanged branches.
-- **ordinary** removes the nine match annotations and marks every pattern definition
+- **ordinary** removes the match annotations and `@refocus`, then marks every pattern definition
   with `@naiveMatching` on compilers that support it.
-- **compiled** keeps explicit `@compile` at all nine match sites.
+- **compiled** keeps explicit `@compile` at all nine match sites. The two evaluators
+  and list fusion require `@refocus` so losing the context stack fails compilation.
+  The shift-reduce parser uses a flat loop with its own explicit stack. When testing
+  a revision whose prelude predates `@refocus`, the harness omits that annotation.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|

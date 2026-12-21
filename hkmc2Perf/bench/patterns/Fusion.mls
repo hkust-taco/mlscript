@@ -44,7 +44,7 @@ module Fusion {
     | FilterNonZero(Cons(Item(a), tail)) => Cons(Item(a), FilterNonZero(tail))
     | Cons(_, Step)
 
-  pattern Steps = Step as Steps | _
+  @annotations.refocus pattern Steps = Step as Steps | _
 
   fun run(t) = if t is @compile Steps(result) then result
 }
