@@ -116,10 +116,9 @@ fun evenDepth(t) = t is @compile EvenDepth
 //│ };
 //│ evenDepth = function evenDepth(t) {
 //│   runtime.checkArgs("evenDepth", 1, arguments.length);
-//│   let matchSuccess1, inlinedVal2;
-//│   inlinedVal2 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
-//│   matchSuccess1 = inlinedVal2 /* as!! Bool */;
-//│   if (matchSuccess1 === true) { return true }
+//│   let inlinedVal1;
+//│   inlinedVal1 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
+//│   if (inlinedVal1 === true) { return true }
 //│   return false;
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
