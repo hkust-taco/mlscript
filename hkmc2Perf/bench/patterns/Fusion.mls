@@ -11,6 +11,26 @@ module Fusion {
   data class FilterNonZero(source)
   data class Item(value)
 
+  fun input(n) = {
+    let xs = Nil
+    let i = 0
+    while i < n do
+      set xs = Cons(Item((i % 4) - 1), xs)
+      set i += 1
+    FilterNonZero(MapInc(xs))
+  }
+
+  module Recursive {
+    // Fuse the two passes so no intermediate mapped list is needed.
+    fun mapFilter(xs) = if xs is
+      Nil then Nil
+      Cons(Item(a), tail) then
+        let b = a + 1
+        if b == 0 then mapFilter(tail) else Cons(Item(b), mapFilter(tail))
+
+    fun run(t) = if t is FilterNonZero(MapInc(xs)) then mapFilter(xs)
+  }
+
   pattern Ctx(pattern Hole) =
     | Hole
     | Cons(_, Ctx(Hole))
@@ -28,13 +48,4 @@ module Fusion {
   pattern Steps = Step as Steps | _
 
   fun run(t) = if t is @compile Steps(result) then result
-
-  fun input(n) = {
-    let xs = Nil
-    let i = 0
-    while i < n do
-      set xs = Cons(Item((i % 4) - 1), xs)
-      set i += 1
-    FilterNonZero(MapInc(xs))
-  }
 }

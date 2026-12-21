@@ -36,12 +36,10 @@ pattern Foo(pattern T)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
 
 
-pattern P = P
-
-:breakme // should be rejected
 :e
-:re
-1 is P
-//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
+pattern P = P
+//│ ╔══[COMPILATION ERROR] Expanding this pattern leads to an infinite loop.
+//│ ║  l.+1: 	pattern P = P
+//│ ╙──      	            ^
 
 

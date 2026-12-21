@@ -127,62 +127,43 @@ pattern Level = (1 ..< 4) => 'low | 2 => 'two | 7 => 'seven | (5 ..= 9) => 'high
 :sjs
 fun classify(x) = if x is @compile Level as level then level else 'other
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let classify;
+//│ let classify, noStep;
+//│ noStep = {};
 //│ classify = function classify(x) {
-//│   let patternOutput, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
+//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27, tmp28;
 //│   if (x === 2) {
-//│     let lambda;
-//│     lambda = (undefined, function () {
-//│       return "low"
-//│     });
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
-//│     patternOutput = inlinedVal.output;
-//│     return runtime.safeCall(patternOutput()) /* as! Str */
+//│     inlinedVal = "low";
 //│   } else if (x === 7) {
-//│     let lambda;
-//│     lambda = (undefined, function () {
-//│       return "seven"
-//│     });
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
-//│     patternOutput = inlinedVal.output;
-//│     return runtime.safeCall(patternOutput()) /* as! Str */
+//│     inlinedVal = "seven";
 //│   } else if (globalThis.Number.isInteger(x)) {
-//│     let lambda;
-//│     lambda = (undefined, function () {
-//│       return "low"
-//│     });
 //│     isGreaterThanLower1 = 1 <= x;
 //│     σ$x: {
-//│       let lambda1;
 //│       if (isGreaterThanLower1 === true) {
 //│         isLessThanUpper1 = x < 4;
 //│         if (isLessThanUpper1 === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda, null));
+//│           tmp27 = "low";
 //│           break σ$x
 //│         }
 //│       }
-//│       lambda1 = (undefined, function () {
-//│         return "high"
-//│       });
 //│       isGreaterThanLower = 5 <= x;
 //│       if (isGreaterThanLower === true) {
 //│         isLessThanUpper = x <= 9;
 //│         if (isLessThanUpper === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class(lambda1, null));
+//│           tmp27 = "high";
 //│         } else {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│           tmp27 = noStep;
 //│         }
 //│       } else {
-//│         tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│         tmp27 = noStep;
 //│       }
 //│     }
-//│     if (tmp27 instanceof runtime.MatchSuccess.class) {
-//│       patternOutput = tmp27.output;
-//│       return runtime.safeCall(patternOutput()) /* as! Str */
-//│     }
-//│     return "other";
+//│     inlinedVal = tmp27;
+//│   } else {
+//│     tmp28 = noStep;
+//│     inlinedVal = tmp28;
 //│   }
-//│   globalThis.Object.freeze(new runtime.MatchFailure.class("never"));
+//│   matched = inlinedVal !== noStep;
+//│   if (matched === true) { return inlinedVal /* as! Str */ }
 //│   return "other";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

@@ -602,6 +602,7 @@ declare module annotations {
   object inline
   object noInline
   object compile
+  object naiveMatching
   object buffered
   object bufferable
   object generator

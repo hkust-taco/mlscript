@@ -1,15 +1,20 @@
-"""Build and summarize equivalent ordinary and compiled recursive pattern workloads."""
+"""Compare ordinary and compiled patterns with hand-written recursive functions."""
 
 import math
 from pathlib import Path
 from statistics import geometric_mean, median
+from textwrap import dedent, indent
 
+PRELUDE = Path("hkmc2/shared/src/test/mlscript/decls/Prelude.mls")
 SOURCES = Path("hkmc2Perf/bench/patterns")
-MODES = ("ordinary", "compiled")
+MODES = ("recursive", "ordinary", "compiled")
+# The ordinary evaluators repeatedly walk the enclosing term after each step.
+LARGE_MODES = ("recursive", "compiled")
 SHARED = ("4", "32", "256")
 LARGE = ("8192",)
 PARSERS = ("flat", "nested")
-OTHERS = ("cbv", "cbn", "fusion", "parity")
+OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files")
+MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1}
 CASES = OTHERS + PARSERS
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
@@ -19,17 +24,31 @@ def directory(mode):
 
 
 def prepare(root, mode):
-    """Stage the same four modules for either compiler checkout, changing only the match sites."""
+    """Stage equivalent workloads, including on revisions before compiled unapply."""
     target = directory(mode)
     (Path(root) / target).mkdir(parents=True, exist_ok=True)
+    prelude = Path(root) / PRELUDE
+    # PR comparisons run this harness against both compiler revisions. Older
+    # compilers already generate ordinary unapply and lack the opt-out.
+    opt_out = mode == "ordinary" and prelude.exists() and "object naiveMatching" in prelude.read_text()
     files = []
-    for module, matches in (("Evaluator", 2), ("Fusion", 1), ("Parity", 1), ("ShiftReduce", 1)):
+    for module, matches in MODULES.items():
         name = module + ".mls"
         source = (Path(__file__).resolve().parent.parent / SOURCES / name).read_text()
-        ordinary = source.replace(" is @compile ", " is ")
-        if source.count("@compile") != matches or "@compile" in ordinary:
+        # Keep types and input builders in every run, but only charge each
+        # variant for its own code. Lift Recursive's functions to the same
+        # module scope as the pattern entry points.
+        shared, implementations = source.split("  module Recursive {\n")
+        recursive, body = implementations.split("\n  }\n", 1)
+        if source.count("@compile") != matches or body.count(" is @compile ") != matches:
             raise ValueError(f"Expected {matches} annotated matches in {name}")
-        (Path(root) / target / name).write_text(ordinary if mode == "ordinary" else source)
+        if mode == "recursive":
+            body = indent(dedent(recursive), "  ") + "\n}\n"
+        elif mode == "ordinary":
+            body = body.replace(" is @compile ", " is ")
+            if opt_out:
+                body = body.replace("  pattern ", "  @annotations.naiveMatching pattern ")
+        (Path(root) / target / name).write_text(shared + body.lstrip("\n"))
         files.append(str(target / name))
     return files
 
@@ -68,26 +87,37 @@ def measure(c, r, mode, sizes, n, node):
 
 def report(r):
     """A per-case breakdown of the dashboard aggregates for the Actions job summary."""
-    lines = ["## Recursive patterns", "", "| Metric | Median |", "|---|---:|"]
+    lines = ["## Recursive patterns", "",
+             "Recursive functions are the baseline. Parentheses show time divided by recursive time.",
+             "The last column gives the speedup from compiling ordinary patterns.", ""]
+
+    def row(times, unit):
+        recursive, ordinary, compiled = times["recursive"], times.get("ordinary"), times["compiled"]
+
+        def cell(value):
+            if value is None:
+                return "—"
+            return f"{value:.3f}{unit} ({value / recursive:.2f}×)"
+        speedup = "—" if ordinary is None else f"{ordinary / compiled:.2f}×"
+        return f"{recursive:.3f}{unit} | {cell(ordinary)} | {cell(compiled)} | {speedup} |"
+
+    columns = "Recursive | Ordinary | Compiled | Ordinary / compiled |"
+    lines += ["| Metric | " + columns, "|---|---:|---:|---:|---:|"]
+    aggregates = {}
     for entry in r.time:
-        if " / patterns / " in entry["name"]:
-            unit = "µs" if entry["unit"] == "us" else entry["unit"]
-            lines.append(f"| {entry['name']} | {entry['value']} {unit} |")
+        mode, _, metric = entry["name"].partition(" / patterns / ")
+        if metric:
+            unit = " µs" if entry["unit"] == "us" else " ms"
+            aggregates.setdefault((metric, unit), {})[mode] = median(r.samples[entry["name"]])
+    for (metric, unit), times in aggregates.items():
+        lines.append(f"| {metric} | " + row(times, unit))
 
-    def value(mode, sizes, size, case):
-        processes = r.pattern_runs[run_name(mode, sizes)]
-        return median(median(p[size][case]) for p in processes)
-
-    lines += ["", "Times in microseconds per invocation. Speedup is ordinary time divided by compiled time.", "",
-              "| Workload | Size | Ordinary | Compiled | Speedup |", "|---|---:|---:|---:|---:|"]
-    for sizes in (SHARED, LARGE):
+    lines += ["", "Times in microseconds per invocation.", "",
+              "| Workload | Size | " + columns, "|---|---:|---:|---:|---:|---:|"]
+    for sizes, modes in ((SHARED, MODES), (LARGE, LARGE_MODES)):
+        runs = {mode: r.pattern_runs[run_name(mode, sizes)] for mode in modes}
         for size in sizes:
             for case in CASES:
-                compiled = value("compiled", sizes, size, case)
-                row = f"| {case} | {size} |"
-                if sizes == SHARED:
-                    ordinary = value("ordinary", sizes, size, case)
-                    lines.append(f"{row} {ordinary:.3f} | {compiled:.3f} | {ordinary / compiled:.2f}× |")
-                else:
-                    lines.append(f"{row} — | {compiled:.3f} | — |")
+                times = {mode: median(median(p[size][case]) for p in processes) for mode, processes in runs.items()}
+                lines.append(f"| {case} | {size} | " + row(times, ""))
     return "\n".join(lines) + "\n"

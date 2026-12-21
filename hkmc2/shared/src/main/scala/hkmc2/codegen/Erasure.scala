@@ -296,6 +296,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * Lowering uses the same decision at their definitions and their call sites.
     */
   private[hkmc2] lazy val deferredOutputs = ups.PatternAnalysis.deferredOutputs
+  private[hkmc2] lazy val requiresDirectMatch = ups.PatternAnalysis.requiresDirectMatch
 
   /** Assign signatures to the methods that lowering generates for a pattern definition.
     * Both take the pattern parameters, whose representations must already be available, followed by

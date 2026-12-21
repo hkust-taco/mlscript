@@ -906,9 +906,8 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
   def toLoc: Option[Loc] = id.toLoc // TODO track source tree of pattern here
   override def prefix: Str = "pattern:"
 
-  /** The fixed-point machine compiled from this definition, memoized across
-    * `@compile` match sites (see `ups.FixedPointCompiler`). */
-  var fixedPointMachine: Opt[ups.FixedPointCompiler.Machine] = N
+  /** The fixed-point analysis shared by this definition and its `@compile` match sites. */
+  var fixedPointPlan: Opt[ups.FixedPointCompiler.Plan] = N
 
   /** A method that lowering generates for the definition of this pattern (see `ups.SplitCompiler.compilePattern`).
     * It takes the pattern objects that the pattern parameters of the definition stand for, followed by the

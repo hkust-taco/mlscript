@@ -265,9 +265,9 @@ fun f() = case [...x, y, z] then x
 //│   let x, y, z, lastElement2$, lastElement1$, middleElements;
 //│   match caseScrut
 //│     Array(2+) =>
-//│       set middleElements = runtime⁰.Tuple⁰.slice⁰(caseScrut, 0, 2);
-//│       set lastElement2$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
-//│       set lastElement1$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
+//│       set middleElements = @internalCall runtime⁰.Tuple⁰.slice⁰(caseScrut, 0, 2);
+//│       set lastElement2$ = @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
+//│       set lastElement1$ = @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
 //│       set z = lastElement1$;
 //│       set y = lastElement2$;
 //│       set x = middleElements;

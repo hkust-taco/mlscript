@@ -40,7 +40,7 @@ data class Tag(val value) with
 pattern UnBox = Box(x) => x
 
 // Peel boxes; the result must be a tag.
-pattern PeelToTag = UnBox as PeelToTag | Tag(_)
+@annotations.naiveMatching pattern PeelToTag = UnBox as PeelToTag | Tag(_)
 
 fun peelSlow(x) = if x is PeelToTag(x') then Some(x') else None
 

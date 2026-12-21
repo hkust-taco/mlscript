@@ -66,9 +66,8 @@ cover both positions and nested joins.
 * [SplitCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/SplitCompiler.scala)
   passes outputs and bindings to success continuations. `LazyScrut.toLet`
   can omit construction of an unused result while generating a split.
-  This is a code generation decision. It cannot delay a call past a later
-  field test at runtime. In particular, a named pattern's `unapply` can
-  already have built its output before the caller sees `MatchSuccess`.
+  Named matches can also call a worker that returns a suspended output.
+  The public `unapply` forces that output before returning `MatchSuccess`.
 * [Instantiator](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/Instantiator.scala)
   memoizes a definition and its instantiated pattern arguments. This keeps
   recursive references finite. It does not cache a result for any runtime
@@ -77,9 +76,27 @@ cover both positions and nested joins.
   deduplicates patterns into labels and reuses a matcher function for a set
   of labels and a result mode. At runtime, a field matcher can return one result for several
   references to the same label on the same field. `MatchOnly` returns
-  success flags. `Full` also produces bindings and outputs. In full mode
-  building all field results before selecting an alternative can force
-  transformations that no selected path needs.
+  success flags. Small sets of eager Boolean results fit in one integer.
+  `Full` and `Once` suspend outputs so computing field results ahead of
+  a choice cannot run an unchosen transformation. `Once` omits the cache
+  when the caller requests the result at most once and no alias shares
+  it. A repeated request for the same field, as in `Box(P) & Box(P)`,
+  needs a shared result even after the compiler merges the two labels.
+  `Eager` passes values directly between matchers. A direct match can
+  run the winning transformation when the next operation reads its result.
+  Field matchers can run before that choice, so the compiler checks the
+  whole pattern graph for literal transformations and construction of
+  tuples or plain immutable data without user initialization. The worker
+  suspends the final value once at its boundary.
+* [FixedPointCompiler](../hkmc2/shared/src/main/scala/hkmc2/semantics/ups/FixedPointCompiler.scala)
+  consumes each winning step immediately. A simple step can return its
+  transformed value directly. A private failure marker keeps every user
+  value available as a result, including `false`, `null` and functions.
+  At `@compile P(Q)`, a local self-recursive `P` can supply the machine
+  through its method when the definition meets the same compilation
+  requirements. The caller matches `Q` against the normal form and
+  returns the result of `Q`. An opt-out on `P` or one of its steps
+  keeps the explicit specialization at the call site.
 
 Both matchers finish the inner choice before checking an enclosing guard.
 In `([x, _] | [_, x]) where x > 0` on `[0, 2]`, the first arm binds
@@ -129,7 +146,7 @@ rebuilds a `Cell` even for `Boxed(_)`. An enclosing pattern must use that
 result. Reusing the original enclosing object could restore a subclass
 of `Cell` or fields that the inner match dropped.
 
-* `SplitCompiler.preservesOriginalScrutinee` follows named definitions and
+* `PatternAnalysis.preservesOriginalScrutinee` follows named definitions and
   their arguments. When it enters a structure, its fields start with no
   assumptions about the enclosing definition's parameters. Arguments
   supplied within those fields can still establish preservation, as in
@@ -142,14 +159,26 @@ of `Cell` or fields that the inner match dropped.
   resolve. The result determines whether member lookup sees the input or
   the constructed output. See the [class, record and lazy tuple regressions](../hkmc2/shared/src/test/mlscript/slop/PatternOutputShapes.mls).
 
-The intended direction is to use compiled matching by default inside the
-synthetic `unapply`, leaving ordinary matching at the top level. Separate
+The new resolver enables compiled matching by default inside a named
+pattern's synthetic `unapply`. A top-level match calls that method unless
+it requests specialization with `@compile`. Use `@naiveMatching` on a definition
+to retain the ordinary matcher. Separate
 compilation means the generated method may receive a pattern object whose
 implementation its compiler has never seen. A decision at the definition
 works both there and at a specialized call site. It requires no runtime
 preservation flag on pattern objects or extra argument through forwarding
 calls. The cost is that even a wildcard argument can cause reconstruction
 and loss of fields.
+
+The JavaScript matcher can reuse an immutable data class instance after
+computing all the field outputs. It checks the exact prototype so that a
+subclass never replaces a reconstructed base instance. It uses `Object.is`
+for each field, which compares objects by reference and distinguishes the
+two signs of zero. This optimization applies to plain data classes with no
+additional initialization. It includes constructors of an algebraic data
+type when their base data class adds no state or initialization.
+The [rewrite tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternReuse.mls)
+check that a traversal can share entire unchanged branches.
 
 ### Possible type-level extension
 
@@ -171,13 +200,14 @@ The [mutable-cell regression](../hkmc2/shared/src/test/mlscript/slop/PatternAllo
 makes sharing visible by mutating a result **after** the match.
 
 ```mlscript
-open annotations.{ compile }
+open annotations.{ compile, naiveMatching }
 
 data class Box(value)
 class Cell() {
   mut val n = 0
 }
 pattern Allocate = _ => Cell()
+@naiveMatching pattern Ordinary = Box(Allocate) & Box(Allocate)
 pattern Twice = Box(Allocate) & Box(Allocate)
 pattern Separate = Box(_ => Cell()) & Box(_ => Cell())
 pattern Positions = [Allocate, Allocate]
@@ -187,8 +217,8 @@ fun observe(a: Cell, b: Cell) = {
   [a.n, b.n]
 }
 
+if Box(1) is Ordinary as [Box(a), Box(b)] then observe(a, b)
 if Box(1) is Twice as [Box(a), Box(b)] then observe(a, b)
-if Box(1) is @compile Twice as [Box(a), Box(b)] then observe(a, b)
 if Box(1) is @compile Separate as [Box(a), Box(b)] then observe(a, b)
 if [1, 1] is @compile Positions as [a, b] then observe(a, b)
 ```
@@ -203,10 +233,10 @@ are implementation-defined. Before mutation every cell must contain zero.
 
 The [evaluation tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternEffects.mls)
 use counters as instrumentation. Programs cannot rely on effects in
-transformations. The partial `Zero.apply` example exposes the compiled
-alternative bug without a counter. The `:fixme` cases distinguish premature
-evaluation by compiled field matchers from the earlier output that both
-implementations compute when a later field fails.
+transformations. The partial `Zero.apply` example detects premature
+evaluation without a counter. The `:fixme` cases cover extraction arguments
+that discard outputs. Forcing an entire extraction tuple can evaluate a
+component that no argument needs.
 
 The [tuple spread tests](../hkmc2/shared/src/test/mlscript/ups/examples/TupleSpread.mls)
 exercise another distinction. `matchComponents` gives the middle pattern

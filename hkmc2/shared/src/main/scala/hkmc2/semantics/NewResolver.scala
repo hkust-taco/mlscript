@@ -3452,6 +3452,15 @@ class NewResolver:
               S(rebuilt)
             listenClass(lhs, recordTargets = false)(ref =>
               if ref.definition eq cls then
+                if lhs.classHead.isInstanceOf[SimpleRef] then
+                  val known = res.classProjection.exists(sel => ClassValueShape.targetsOf(sel).contains(ref.target))
+                  rctx.recordResolution(res, known):
+                    val projection = res.classProjection.getOrElse:
+                      val sel = new Term.NewSel(lhs, Tree.Ident("class"), N)(FlowSymbol.synthSel("class")(using rctx.owner))
+                      sel.resolvedTargets = cls.sym :: Nil
+                      res.classProjection = S(sel)
+                      sel
+                    projection.shapes.add(ClassValueShape(ref.target, N))
                 // Like a written instantiation, the new instance supplies its arguments to the
                 // parameters of `cls`. The outputs of the sub-patterns must not reach these
                 // parameters for an instance that the matcher never makes.

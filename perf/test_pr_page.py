@@ -208,6 +208,21 @@ class CommentTests(unittest.TestCase):
         self.assertIn("| t1 |", text.split("Also confirmed")[1])
         self.assertNotIn("| t0 |", text)
 
+    def test_pattern_recheck_shows_paired_medians_alongside_the_size_report(self):
+        name = "ordinary / patterns / run / JS (4 to 256)"
+        size = "ordinary / patterns / JS output size"
+        timing = bench(name, 22.449, "us", extra=f"sha256:current {self.base_commit['id']}:29.0")
+        results = {"time": [timing], "memory": [], "size": [bench(size, 12000, "B")]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": name, "unit": "us", "base": [29.08, 29, 29.05, 29.03], "head": [22.54, 22.42, 22.42, 22.48]}]}
+        text = self.comment(results, {name: 29.0, size: 10000}, confirmation=confirmation)
+        self.assertIn("-22.6%", text)
+        self.assertIn("-22.7% (reproduced)", text)
+        details, report = text.split("</details>")
+        self.assertIn(f"| {name} | 4 | 29.04 us | 22.45 us |", details)
+        self.assertIn(f"| {size} | 10,000 B | 12,000 B | +20.0% ⚠️ |", report)
+        self.assertIn("using the current inputs", report)
+
     def test_lists_only_complete_confirmations_beside_the_selected_flags(self):
         values = {"flag": 90, "time": 95.4, "noise": 97, "unchanged": 100, "RSS": 90, "short": 97, "new": 90}
         results = {"time": [bench(k, v) for k, v in values.items()], "memory": []}
@@ -245,6 +260,8 @@ class CommentTests(unittest.TestCase):
         self.assertIn("+10.0% (not reproduced, stopped after 2 pairs)", text)
         self.assertIn("-20.0% (reproduced, 4 pairs)", text)
         self.assertNotIn("measured again 4 times", text)
+        self.assertIn("| t | 2 | 100.5 ms | 110.5 ms |", text)
+        self.assertIn("| u | 4 | 100 ms | 80 ms |", text)
 
     def test_short_run_with_separated_samples_cannot_confirm_a_flag(self):
         confirmation = pr_page.validate_confirmation({"base": self.base_commit["id"], "rounds": 4, "metrics": [

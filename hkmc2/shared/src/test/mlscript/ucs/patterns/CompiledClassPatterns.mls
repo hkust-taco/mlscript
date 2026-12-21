@@ -40,16 +40,17 @@ case @compile Add(0, 0) then 1
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private
-//│ define lambda as fun lambda³(caseScrut) {
-//│   let matcher__Addʿ0ꓹ0ʾ$, matcher__0$, matchSuccess, lambda1, lambda2;
-//│   define lambda1 as fun lambda¹(input) {
+//│ define lambda as fun lambda¹(caseScrut) {
+//│   let matcher__Addʿ0ꓹ0ʾ$, matcher__0$, matchSuccess;
+//│   @private @internalCall
+//│   define matcher__Addʿ0ꓹ0ʾ$ as fun matcher__Addʿ0ꓹ0ʾ$⁰(input) {
 //│     let lhs, rhs, lhs1, rhs1, p_0$, result1$, result1$1, p_0$1, tmp, tmp1;
 //│     match input
 //│       Add⁰ =>
 //│         set lhs = input.lhs⁰;
 //│         set rhs = input.rhs⁰;
-//│         set lhs1 = matcher__0$(lhs);
-//│         set rhs1 = matcher__0$(rhs);
+//│         set lhs1 = @internalCall matcher__0$⁰(lhs);
+//│         set rhs1 = @internalCall matcher__0$⁰(rhs);
 //│         set result1$1 = lhs1;
 //│         match result1$1
 //│           true =>
@@ -73,8 +74,8 @@ case @compile Add(0, 0) then 1
 //│         return p_0$1
 //│     end
 //│   };
-//│   set matcher__Addʿ0ꓹ0ʾ$ = lambda¹;
-//│   define lambda2 as fun lambda²(input) {
+//│   @private @internalCall
+//│   define matcher__0$ as fun matcher__0$⁰(input) {
 //│     let p_1$, p_1$1, tmp, tmp1;
 //│     match input
 //│       0 =>
@@ -87,8 +88,7 @@ case @compile Add(0, 0) then 1
 //│         return p_1$1
 //│     end
 //│   };
-//│   set matcher__0$ = lambda²;
-//│   set matchSuccess = (matcher__Addʿ0ꓹ0ʾ$(caseScrut) as!! Bool⁰);
+//│   set matchSuccess = (@internalCall matcher__Addʿ0ꓹ0ʾ$⁰(caseScrut) as!! Bool⁰);
 //│   match matchSuccess
 //│     true =>
 //│       return 1
@@ -96,7 +96,7 @@ case @compile Add(0, 0) then 1
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
-//│ return lambda³
+//│ return lambda¹
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -110,29 +110,31 @@ case @compile (Box(0) | Box(1)) then 1
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let lambda;
 //│ @private
-//│ define lambda as fun lambda⁴(caseScrut) {
-//│   let matchSuccess, inlinedVal, value, result1$, result2$;
+//│ define lambda as fun lambda²(caseScrut) {
+//│   let matchSuccess, inlinedVal, value, result1$, result2$, tmp, tmp1;
 //│   match caseScrut
 //│     Box⁰ =>
 //│       let inlinedVal1;
 //│       set value = caseScrut.value⁰;
 //│       match value
 //│         0 =>
-//│           set inlinedVal1 = { "p_1": true, "p_2": false };
+//│           set inlinedVal1 = 2;
 //│           end
 //│         1 =>
-//│           set inlinedVal1 = { "p_1": false, "p_2": true };
+//│           set inlinedVal1 = 4;
 //│           end
 //│         else
-//│           set inlinedVal1 = { "p_1": false, "p_2": false };
+//│           set inlinedVal1 = 0;
 //│           end
-//│       set result1$ = inlinedVal1.p_1⁰;
+//│       set tmp = %⁰(inlinedVal1, 4);
+//│       set result1$ = >=⁰(tmp, 2);
 //│       match result1$
 //│         true =>
 //│           set inlinedVal = true;
 //│           end
 //│         else
-//│           set result2$ = inlinedVal1.p_2⁰;
+//│           set tmp1 = %⁰(inlinedVal1, 8);
+//│           set result2$ = >=⁰(tmp1, 4);
 //│           match result2$
 //│             true =>
 //│               set inlinedVal = true;
@@ -153,7 +155,7 @@ case @compile (Box(0) | Box(1)) then 1
 //│       throw new globalThis⁰.Error⁰("match error")
 //│   end
 //│ };
-//│ return lambda⁴
+//│ return lambda²
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = fun
 
@@ -182,13 +184,14 @@ fun compiledInner(module Inner: Outer.Inner, x) =
   if x is @compile Inner.Wrapped(3) then true else false
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define compiledInner⁰ as fun compiledInner¹(Inner, x) {
-//│   let matcher__Wrappedʿ3ʾ$, matcher__3$, matchSuccess, lambda, lambda1;
-//│   define lambda as fun lambda⁵(input) {
+//│   let matcher__Wrappedʿ3ʾ$, matcher__3$, matchSuccess;
+//│   @private @internalCall
+//│   define matcher__Wrappedʿ3ʾ$ as fun matcher__Wrappedʿ3ʾ$⁰(input) {
 //│     let value, value1, p_0$, result1$, p_0$1, tmp, tmp1;
 //│     match input
 //│       Wrapped⁰ =>
 //│         set value = input.value¹;
-//│         set value1 = matcher__3$(value);
+//│         set value1 = @internalCall matcher__3$⁰(value);
 //│         set result1$ = value1;
 //│         match result1$
 //│           true =>
@@ -205,8 +208,8 @@ fun compiledInner(module Inner: Outer.Inner, x) =
 //│         return p_0$1
 //│     end
 //│   };
-//│   set matcher__Wrappedʿ3ʾ$ = lambda⁵;
-//│   define lambda1 as fun lambda⁶(input) {
+//│   @private @internalCall
+//│   define matcher__3$ as fun matcher__3$⁰(input) {
 //│     let p_1$, p_1$1, tmp, tmp1;
 //│     match input
 //│       3 =>
@@ -219,8 +222,7 @@ fun compiledInner(module Inner: Outer.Inner, x) =
 //│         return p_1$1
 //│     end
 //│   };
-//│   set matcher__3$ = lambda⁶;
-//│   set matchSuccess = (matcher__Wrappedʿ3ʾ$(x) as!! Bool⁰);
+//│   set matchSuccess = (@internalCall matcher__Wrappedʿ3ʾ$⁰(x) as!! Bool⁰);
 //│   match matchSuccess
 //│     true =>
 //│       return true

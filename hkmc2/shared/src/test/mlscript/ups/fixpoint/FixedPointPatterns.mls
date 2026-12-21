@@ -7,11 +7,10 @@
 // stepping is iterated until it fails, and the trailing `_` keeps the normal
 // form — so zero steps simply return the scrutinee unchanged.
 //
-// Like the rest of efficient pattern compilation, the iterative matcher
-// machine (see `ups.FixedPointCompiler`) is opted into with the `@compile`
-// pattern annotation — either on the definition's right-hand side, so that
-// the generated `unapply` embeds the machine, or at an individual match
-// site. The machine does not restart the redex search from the root of the
+// The generated `unapply` embeds the iterative machine by default.
+// Use `@naiveMatching` for the ordinary comparisons and `@compile` to
+// specialize the same pattern at individual match sites.
+// The machine does not restart the redex search from the root of the
 // scrutinee after each rewriting step.
 
 open annotations.{ compile }
@@ -93,7 +92,7 @@ pattern Redex =
 
 pattern Step = Ctx(Redex)
 
-pattern Eval = Step as Eval | _
+@annotations.naiveMatching pattern Eval = Step as Eval | _
 
 fun evalSlow(t) = if t is Eval(t') and t' is Lit(v) then v
 fun evalFast(t) = if t is @compile Eval(t') and t' is Lit(v) then v
@@ -276,7 +275,7 @@ evalFast(term6)
 
 // ————— Steps at least once ——————
 
-pattern StepPlus = Step as (StepPlus | _)
+@annotations.naiveMatching pattern StepPlus = Step as (StepPlus | _)
 
 fun stepAtLeastOnceSlow(t) = if t is StepPlus(r) then Some(r) else None
 

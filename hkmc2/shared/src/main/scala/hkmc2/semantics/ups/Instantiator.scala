@@ -79,6 +79,13 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     val entryPoint = inScope(pattern, exported)(using Map.empty)
     (entryPoint, runInstantiationLoop)
   
+  /** Give a parameterless definition the same entry as its recursive
+    * references, so one matcher can handle the root and its children.
+    */
+  def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
+    val key = Instantiation(name, Nil)(name.toLoc)
+    (Synonym(schedule(key, Nil)), runInstantiationLoop)
+
   /** Run the loop to recursively instantiate needed patterns. */
   private def runInstantiationLoop: Context =
     while worklist.nonEmpty do
@@ -151,13 +158,18 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
     pattern.variables.varMap.valuesIterator.filter(binding => symbols.contains(binding.symbol))
 
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
-    case SP.Constructor(target, arguments) => target.resolvedSym match
+    // A term can denote a local variable whose value is a constructor.
+    // Match the class selected by resolution while keeping the source path.
+    case ctor @ SP.Constructor(target, arguments) =>
+      (if splitCompiler.newResolution then splitCompiler.resolvedConstructor(ctor) else target.resolvedSym) match
       // Look up the corresponding pattern from the substitution.
-      case S(symbol: VarSymbol) => subst(symbol).pattern
+      case S(symbol: VarSymbol) =>
+        splitCompiler.validatePatternParameter[Pat](target, symbol, arguments, pattern.toLoc, Never):
+          subst.get(symbol).fold[Pat](Parameter(symbol))(_.pattern)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
-          val head = ClassLikeHead(symbol, target)
+          val head = ClassLikeHead(symbol, ctor.classOperand)
           val keyedArguments = symbol.defn.get.paramsOpt match
             case S(ParamList(_, params, _)) => arguments match
               case S(arguments) =>
@@ -206,6 +218,7 @@ class Instantiator(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl
           val instantiation = Instantiation(symbol, args.map(_.pattern))(pattern.toLoc)
           Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
+      case N if splitCompiler.newResolution => Never // Resolution reported the error.
       case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
     case SP.Composition(true, left, right) => loop(left) or loop(right)
     case SP.Composition(false, left, right) => loop(left) and loop(right)

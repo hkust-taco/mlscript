@@ -84,7 +84,7 @@ case
 //│     Array(0) =>
 //│       return Predef⁰.print⁰("empty")
 //│     Array(1+) =>
-//│       set element0$ = runtime⁰.Tuple⁰.get⁰(caseScrut, 0);
+//│       set element0$ = @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, 0);
 //│       set x = element0$;
 //│       return Predef⁰.print⁰("non-empty", x)
 //│     else

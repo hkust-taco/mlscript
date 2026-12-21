@@ -210,6 +210,26 @@ test('Pattern timings share charts by mode and count as time across units', () =
   assert.match(summary.innerHTML, /\+300\.0%<\/span> vs previous/);
 });
 
+test('Recursive functions join the existing pattern charts even with older history', () => {
+  const time = [entry('base', 1, 'latency', 100, 'ms'), entry('next', 2, 'latency', 100, 'ms')];
+  const size = time.map(({commit, date}) => ({commit, date, benches: []}));
+  for (const [i, row] of time.entries()) {
+    for (const mode of i ? ['recursive', 'ordinary', 'compiled'] : ['ordinary', 'compiled']) {
+      const prefix = mode + ' / patterns / ';
+      size[i].benches.push({name: prefix + 'JS output size', value: 12000, unit: 'B'});
+      row.benches.push({name: prefix + 'compile / JVM warm (40 warm-ups)', value: 50, unit: 'ms'});
+      row.benches.push({name: prefix + 'run / JS (4 to 256)', value: 2, unit: 'us'});
+      if (mode !== 'ordinary') row.benches.push({name: prefix + 'run / JS (8192)', value: 500, unit: 'us'});
+    }
+  }
+  const {sections} = renderData({entries: {Time: time, Size: size}});
+  assert.match(sections.innerHTML, /data-app="recursive"/);
+  assert.match(sections.innerHTML, /data-metric="patterns \/ JS output size" data-apps="ordinary,compiled,recursive"/);
+  assert.match(sections.innerHTML, /data-metric="patterns \/ compile \/ JVM warm \(40 warm-ups\)" data-apps="ordinary,compiled,recursive"/);
+  assert.match(sections.innerHTML, /data-metric="patterns \/ run \/ JS \(4 to 256\)" data-apps="ordinary,compiled,recursive"/);
+  assert.match(sections.innerHTML, /data-metric="patterns \/ run \/ JS \(8192\)" data-apps="compiled,recursive"/);
+});
+
 test('The worksheet RSS headline shows both changes in neutral colors', () => {
   const metric = 'worksheet / JS retained RSS';
   const {summary} = renderData({entries: {Memory: [

@@ -87,7 +87,7 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
 <script>
 {
 const APPS = ['parsing', 'nofib'];
-const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', ordinary: 'var(--s1)', compiled: 'var(--s2)', '': 'var(--s0)'};
+const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', recursive: 'var(--s0)', ordinary: 'var(--s1)', compiled: 'var(--s2)', '': 'var(--s0)'};
 // Sections, in order; a metric goes to the first section whose test matches its name (app prefix removed).
 const SECTIONS = [
   {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
@@ -95,7 +95,7 @@ const SECTIONS = [
   {id: 'size', short: 'JS size', title: 'JavaScript output · applications and their imports', test: m => m === 'JS output size'},
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
   {id: 'finger-tree', short: 'Finger tree', title: 'FingerTreeList_StressTest.mls · JVM compilation', test: m => m.startsWith('finger-tree-stress / ')},
-  {id: 'patterns', short: 'Patterns', title: 'Recursive patterns · ordinary and compiled', test: m => m.startsWith('patterns / ')},
+  {id: 'patterns', short: 'Patterns', title: 'Patterns · recursive functions, ordinary and compiled matching', test: m => m.startsWith('patterns / ')},
   {id: 'other', short: 'Other', title: 'Other', test: () => true},
 ];
 // The headline tiles: [label, metric, apps to average (geometric mean), or '' for a single metric].
@@ -450,7 +450,7 @@ function drawChart(fig, rows, baselineIndex) {
       s = `<rect x="${x0}" y="${T}" width="${Math.max(0, W - R - x0)}" height="${H - T - B}" fill="var(--panel)"/>` + s;
     }
     s += `<text x="${L}" y="${H - 4}">${esc(short(rows[0].commit))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(short(rows[rows.length - 1].commit))}</text>`;
-    // Draw the bars behind both lines. Shrink the caps on crowded histories.
+    // Draw the bars behind the lines. Shrink the caps on crowded histories.
     const cap = Math.max(0, Math.min(3, (W - L - R) / Math.max(1, rows.length) / 3));
     if (showRanges) series.forEach((points, j) => {
       const bars = points.map((point, i) => {

@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from statistics import median
 import subprocess
 import sys
 import time
@@ -358,6 +359,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                 lines += header
             else:
                 lines += ["", f"| Metric | {base_label} | This PR | Change |", "|---|---:|---:|---:|"]
+            rechecked = list(again)
             for bench, old, change, _ in shown:
                 if bench["name"] in again:
                     ab, confirmed = again[bench["name"]]
@@ -384,8 +386,21 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                 ab, confirmed = compare.remeasured(metric, change)
                 if confirmed:
                     extra.append(f"{metric_row(bench, old, change, True)} {ab:+.1%} (reproduced) |")
+                    rechecked.append(name)
             if extra:
                 lines += ["", f"**Also confirmed in the same {confirmation['rounds']} pairs**"] + header + extra
+            if rechecked:
+                lines += ["", "<details><summary>Paired measurements behind “Measured again”</summary>", "",
+                          "Each pair measures both revisions. The percentage compares their medians. "
+                          f"Reproduction requires a change greater than {compare.THRESHOLD:.0%} and every PR "
+                          "sample beyond every base sample in the original direction. The magnitude can differ."]
+                lines += ["", f"| Metric | Pairs | {base_label} median | PR median |", "|---|---:|---:|---:|"]
+                for name in rechecked:
+                    metric = samples[name]
+                    unit = metric["unit"]
+                    lines.append(f"| {name} | {len(metric['base'])} | {median(metric['base']):.4g} {unit} | "
+                                 f"{median(metric['head']):.4g} {unit} |")
+                lines += ["", "</details>"]
         if sizes:
             lines += ["", f"**JS output size changes over {compare.SIZE_THRESHOLD:.0%}**",
                       "", f"| Metric | {base_label} | This PR | Change |", "|---|---:|---:|---:|"]

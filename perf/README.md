@@ -170,37 +170,337 @@ or execution runs for this fixture.
 
 ## Recursive patterns
 
-The Patterns charts compare ordinary matching with `@compile` on the same MLscript sources
-in [hkmc2Perf/bench/patterns](../hkmc2Perf/bench/patterns). The harness generates both
-variants from a single copy of each module. Only the five match annotations differ.
+The Patterns charts use hand-written recursive MLscript functions as the baseline
+for ordinary and compiled patterns. Each [benchmark module](../hkmc2Perf/bench/patterns)
+starts with shared data types and input builders, followed by a `Recursive` module
+and the pattern implementation. The harness stages three versions with the same
+entry points, so compilation times cover only the selected implementation and shared code.
+
+- **recursive** lifts the functions from `Recursive` into the enclosing module. They
+  use direct recursion and constructor tests. The list traversal fuses map and filter,
+  and the tree rewrite shares unchanged branches.
+- **ordinary** removes the nine match annotations and marks every pattern definition
+  with `@naiveMatching` on compilers that support it.
+- **compiled** keeps explicit `@compile` at all nine match sites.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|
 | CBV and CBN | n nested applications of a lambda that adds one to its integer argument | Both evaluators return n |
 | List fusion | Map increment and filter zero over n items | Every retained value in order and the end of the list |
 | Tree parity | Two balanced trees of n leaves, with mutually recursive even and odd patterns | One match and one rejection |
+| Tree rewrites | n leaves with zero, one or n edits (unchanged, sparse, dense) | Each zero becomes one and other leaves keep their value |
+| Guarded tuples | n ordered pairs alternating between the two arms of a distance pattern | Individual absolute differences and their sum |
+| Search planning | Five queries over balanced filters of n nested documents, including a combination of two filters and an unsupported predicate | Bitmap index, range probes, either index or a scan |
+| File scheduling | Four plans built from batches of n operations, with transactions, parallel reads and two conflicting violations | Read-only or commit mode, or the first rejected path and reason |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
+
+The [search planner](../hkmc2Perf/bench/patterns/Search.mls) recognizes
+conjunctive and disjunctive normal forms at every document boundary. Each
+index must support the entire query. The recursive implementation tracks
+the enclosing Boolean operators and intersects the usable indexes as it
+returns. The [file scheduler](../hkmc2Perf/bench/patterns/FilePlan.mls)
+threads permissions down the tree and combines decisions in source order.
+Its patterns describe read-only batches and the first violation separately.
+The runner times each application on its whole set of inputs and checks
+every decision outside the timed loop.
 
 The parser carries its own stack. Each step inspects a bounded prefix of the stack and
 input, so ordinary matching already takes linear time. This complements workloads such
 as the evaluators, where ordinary matching can repeatedly traverse the same context.
 
-Each mode contributes a JVM compilation time for all four modules together (compilations
-41–50) and a JavaScript running time for sizes 4, 32 and 256. A fifth metric covers
-compiled execution at 8,192 only. This bounds the cost of the superlinear ordinary matchers
-and keeps the shared-size comparison symmetric. The five metrics participate in the usual
-regression checks. A runtime recheck compiles the needed modes once per revision and runs
-only the flagged groups.
+Each mode contributes a JVM compilation time for all seven modules together (compilations
+41–50) and a JavaScript running time for sizes 4, 32 and 256. The chart for size
+8,192 compares recursive functions with compiled patterns. This bounds the cost of
+the superlinear ordinary matchers. All eight timings participate in the usual
+regression checks. The worker also counts the emitted JavaScript bytes for each mode.
 
-Each runtime metric uses three fresh Node processes. Input construction and result checks
-fall outside the timed batches. Each process warms up for ten batches and measures nine
+When a PR changes the workload mix under the same metric name, the worker
+measures the affected steps on the base compiler before comparing results.
+The initial comparison and paired rechecks use the PR's workloads and scoring
+on both revisions. A runtime recheck compiles the needed modes once per revision
+and runs only the flagged groups. “Reproduced” confirms the direction and the
+threshold described below, without requiring the original percentage to recur.
+
+Each runtime metric uses three fresh Node processes. All implementations check the same
+expected outputs, including every list element and every node of the output trees.
+Input construction and result checks fall outside the timed batches.
+Each process warms up for ten batches and measures nine
 per case and size. The batch sizes are 512, 64, 8 and 1 invocations respectively.
 Within each process the score is the geometric mean of median times per invocation,
-giving equal weight to each size and to each of CBV, CBN, fusion, parity and parsing.
+giving equal weight to each size and to each workload, including each edit density.
 The flat and nested parser cases each receive half the parser weight. The dashboard shows
 the median of the three scores. The Actions job summary and `patterns.md` show the aggregate
-times and per-case breakdown. `pattern_runs_us` in `raw.json` retains the individual batch
-measurements in microseconds per invocation.
+times and per-case breakdown. Parenthesized ratios divide each pattern time by the
+recursive time, so 2× means twice the time. The final column divides ordinary time by
+compiled time to show the speedup from pattern compilation. `pattern_runs_us` in
+`raw.json` retains the individual batch measurements in microseconds per invocation.
+
+### Application measurements
+
+With the compiler at `7b6a07ef94` and Node 26.13.0, the local PR harness
+reported these median times in µs per set of queries or plans. The ordinary
+series stops at 256 for all workloads.
+
+| Application | Size | Recursive | Ordinary | Compiled |
+|---|---:|---:|---:|---:|
+| Search planning | 256 | 73.7 | 1,163.1 | 109.0 |
+| File scheduling | 256 | 29.6 | 96.4 | 33.8 |
+| Search planning | 8,192 | 2,473.3 | — | 3,558.8 |
+| File scheduling | 8,192 | 989.1 | — | 1,097.3 |
+
+The warm JVM took 142 ms for the seven recursive modules, 194 ms for
+ordinary patterns and 865 ms for compiled patterns. Code size grew most
+for file scheduling. That module emitted 5.9 KB of JavaScript for the
+recursive version, 33 KB for ordinary patterns and 535 KB for compiled
+patterns, including the named pattern definitions and the specialized
+match site.
+
+### Generated matcher size
+
+The file scheduler above emitted 90 top-level matcher functions (356 KB)
+and 1,037 lifted lambda functions (90 KB) at `fa89f0ac13`. The generated
+module also includes the public pattern objects, adapters and declarations.
+In `Batch(Mutation as error, _) => error`, each local `error` gave the
+recursive field matcher a different key. Different combinations of
+wildcards and recursive calls multiplied those variants again.
+
+These are cumulative measurements of the same compiled module, in bytes
+of unminified JavaScript. Both the pattern definitions and the explicit
+`@compile` site remain in the source.
+
+| Change | FilePlan bytes |
+|---|---:|
+| Before | 534,599 |
+| Forward an existing binding when a transformation returns it | 419,995 |
+| Bind field aliases in the caller when this preserves independent tests | 174,180 |
+| Read wildcards and bare variables directly from known constructor fields | 83,246 |
+| Skip freezing private successes | 83,064 |
+
+The resulting 19 matcher functions and 123 lifted lambdas account for
+47 KB and 12 KB respectively. The compiler also uses Boolean field tests
+in the search planner and shares eligible fixed-point machines with the
+named definition in the evaluator, list fusion and shift-reduce parser.
+
+For the JVM comparison, each revision ran in its own JVM with a 2 GB
+heap. Each compiled the same seven modules 40 times to warm up. The
+measurement alternated revisions for 20 more compilations each, reversing
+the order every round. Times and allocated bytes are medians. The sizes
+sum all seven generated modules.
+
+| Compiler | JavaScript | Warm compile | Allocated per compile |
+|---|---:|---:|---:|
+| Base `c1348ea9c4` | 520 KB | 414 ms | 1.23 GB |
+| Before `fa89f0ac13` | 970 KB | 850 ms | 2.46 GB |
+| After `c2211e7789` | 430 KB | 413 ms | 1.18 GB |
+
+For runtime, a local version of the benchmark runner alternated the two
+builds within each workload to reduce the effect of varying machine load.
+Each of three fresh Node processes ran 15 warm-up and 29 measured batches
+per case and build. These are the median aggregate times in µs, using
+the dashboard weights.
+
+| Node | Sizes | Before | After |
+|---|---|---:|---:|
+| 26.13.0 | 4, 32, 256 | 2.079 | 1.946 |
+| 26.13.0 | 8,192 | 535.3 | 503.1 |
+| 22.11.0 | 4, 32, 256 | 2.224 | 2.040 |
+| 22.11.0 | 8,192 | 569.4 | 527.5 |
+
+At size 8,192 on Node 26, search planning went from 3,509 to 2,086 µs
+and file scheduling from 1,083 to 912 µs. Reusing the machine adds a
+method call and a private result wrapper. The smallest call-by-value
+case went from 0.644 to 0.674 µs on Node 26 and from 0.701 to 0.682 µs
+on Node 22.
+
+### Sharing the matcher between a definition and a call
+
+At `45737c0069` the explicit `@compile Schedule` in the file scheduler
+added 18,550 bytes over calling the compiled definition. Both generated
+the same four-function traversal, including the combined tests for
+`Reads` and each possible error. A bare call that needs a suspended
+result can use the definition's private worker. Predicates and eager
+rewrites keep their direct return convention.
+
+| Unminified FilePlan JavaScript | `45737c0069` | `7ac561eac3` |
+|---|---:|---:|
+| Matcher bodies | 47,318 | 24,285 |
+| Lifted lambdas | 12,206 | 7,107 |
+| Five pattern objects and method adapters | 8,901 | 8,874 |
+| Exports | 8,211 | 4,797 |
+| Data classes, declarations and other code | 6,428 | 5,697 |
+| Total bytes | 83,064 | 50,760 |
+
+The named entry can also share a function with recursive calls that use
+the same result convention. Passing a single suspended binding directly
+to its transformation removes intermediate records and their wrapper
+functions. The final scheduler and search planner each emit identical
+JavaScript with or without the explicit annotation. The scheduler has
+14 matcher functions left. Four traverse the plan for `Schedule` and ten
+serve the other public patterns, including specializations for single
+and repeated reads. The 5,929-byte recursive module exposes only the
+combined traversal and its entry point.
+
+Using the alternating JVM and Node procedures above, the seven modules
+went from 430,211 to 358,050 bytes. Warm JVM compilation took 448 ms
+before and 382 ms after, allocating 1.196 GB and 1.010 GB respectively.
+The aggregate JS times on Node 22 and 26 changed by less than 2% in
+either size group. Four-element file plans took about 26% less time.
+A separate check of 8,192-element file plans took about 1% more time
+on both versions across eight processes each, rotating the order and
+timing 120 batches after 45 warm-ups.
+
+### Matcher allocation experiments
+
+To time default `unapply`, replace `is @compile` with `is` at the benchmark
+match sites and leave the definitions unannotated. The dashboard keeps
+explicit `@compile` for comparisons with revisions that predate the default.
+
+The following local measurements used Node 26.13.0 on the five earlier
+modules, before adding search planning and file scheduling. Each entry is
+the median of five fresh processes with ten warm-up batches and nine timed
+batches each. The three variants rotated between runs. The baseline used the compiler at
+`c1348ea9c4` with the expanded benchmark suite. Times are in microseconds per
+invocation. Machine load and JavaScript engine versions affect the numbers.
+
+| Workload | Baseline `@compile` | Optimized `@compile` | Default `unapply` |
+|---|---:|---:|---:|
+| Combined score, sizes 4, 32 and 256 | 12.18 | 2.90 | 3.08 |
+| Combined score, size 8,192 | 3,342 | 722 | 775 |
+| Call by value, size 8,192 | 7,749 | 1,624 | 1,652 |
+| Call by name, size 8,192 | 5,515 | 829 | 830 |
+| List fusion, size 8,192 | 7,750 | 1,260 | 1,260 |
+| Tree parity, size 8,192 | 1,057 | 287 | 284 |
+| Unchanged tree, size 8,192 | 1,464 | 672 | 676 |
+| Sparse rewrite, size 8,192 | 1,157 | 663 | 669 |
+| Dense rewrite, size 8,192 | 1,169 | 993 | 997 |
+| Guarded tuples, size 8,192 | 2,208 | 145 | 261 |
+| Flat parser, size 8,192 | 22,141 | 1,270 | 1,282 |
+| Nested parser, size 8,192 | 51,829 | 2,288 | 2,295 |
+
+The five generated JavaScript modules totaled about 250 KB at baseline,
+322 KB with explicit expansion and 264 KB with default `unapply`. Explicit
+expansion can generate a specialized matcher at the call site in addition
+to the compiled method on the pattern.
+
+Separate experiments varied the storage in intermediate versions of the
+generated JavaScript. For the 8,192-leaf parity test, records, pairs, a
+preallocated array and an object pool took 361, 379, 376 and 384 µs
+respectively. Packing eager Boolean results into one integer avoided the
+allocation. A subsequent comparison of compiler-generated matchers took
+312 µs with packing and 373 µs with records across seven alternating runs.
+
+For fixed-point machines the shared array reserved 8,192 frames. Each call
+saved the stack pointer and restored it on return or exception, clearing
+references as it popped frames. Both array variants passed tests for nested
+calls, exceptions and growth beyond the reserved capacity. A compact variant
+recovered children from the saved parent. On inputs of size 8,192 it improved
+CBV from 2,174 to 2,039 µs and CBN from 1,147 to 1,121 µs but slowed list
+fusion from 1,634 to 1,707 µs. Keeping all the fields in the array slowed
+all three. The compiler keeps local linked frames to avoid global storage
+and repeated field reads.
+
+### Single-use and eager outputs
+
+A follow-up compared the same pattern benchmarks before (`ef4417b2c0`)
+and after (`2f1f755842`) removing unnecessary output caches and thunks.
+The recursive column uses the hand-written functions. Both default columns
+use compiled `unapply`. Times are in µs per invocation, with the same Node
+version and batch counts as above, rotating all five variants across five
+fresh processes each.
+
+| Workload | Recursive | `@compile` before | `@compile` after | Default before | Default after |
+|---|---:|---:|---:|---:|---:|
+| Combined score, sizes 4, 32 and 256 | 1.13 | 2.87 | 2.06 | 3.11 | 2.38 |
+| Combined score, size 8,192 | 258.2 | 724.1 | 471.1 | 760.5 | 546.3 |
+| Call by value, size 8,192 | 685.0 | 1,625.1 | 1,716.3 | 1,662.6 | 1,707.5 |
+| Call by name, size 8,192 | 654.8 | 822.4 | 836.9 | 826.8 | 829.7 |
+| List fusion, size 8,192 | 274.4 | 1,257.0 | 1,321.1 | 1,262.2 | 1,274.7 |
+| Unchanged tree, size 8,192 | 68.3 | 655.7 | 178.2 | 671.6 | 180.8 |
+| Sparse rewrite, size 8,192 | 68.0 | 653.5 | 177.7 | 679.0 | 178.0 |
+| Dense rewrite, size 8,192 | 410.9 | 1,033.6 | 563.9 | 855.4 | 563.2 |
+| Guarded tuples, size 8,192 | 61.7 | 151.5 | 65.9 | 256.7 | 255.0 |
+
+On the unchanged tree, the earlier matcher cached a result at each of
+16,383 nodes and read each value once. The eager matcher passes values
+directly between nodes. The guarded tuple match can also run its winning
+transformation at the explicit match site. A named worker must allow its
+caller to discard the result, so it keeps that transformation suspended.
+
+The fixed-point timings varied across runs. In separate measurements of
+one workload per process, call by value and call by name were within 1%
+of their earlier times and list fusion took about 2% longer. These checks
+used six processes per variant with 40 warm-up and 45 timed batches each.
+
+### Direct recursive calls
+
+At `b930dee650`, each recursive matcher called a lambda through a captured
+variable. At `af185120c4`, the compiler emits local functions. Lifting
+passes the captured values as arguments, so the generated JavaScript can
+call the matcher directly. The five `@compile` modules shrank from 299 KB
+to 292 KB.
+
+The table uses the same five-process comparison on Node 26.13.0 as above.
+Times are in µs per invocation. The individual cases use inputs of size 8,192.
+
+| Workload | Recursive | `@compile` before | `@compile` after | Default before | Default after |
+|---|---:|---:|---:|---:|---:|
+| Combined score, sizes 4, 32 and 256 | 1.13 | 2.06 | 1.81 | 2.38 | 2.11 |
+| Combined score, size 8,192 | 257.7 | 468.9 | 414.0 | 538.4 | 477.1 |
+| Tree parity | 197.8 | 284.0 | 189.8 | 284.7 | 189.8 |
+| Unchanged tree | 68.2 | 178.5 | 138.7 | 179.6 | 137.6 |
+| Sparse rewrite | 68.3 | 177.0 | 138.5 | 178.1 | 138.8 |
+| Dense rewrite | 412.5 | 561.6 | 523.7 | 552.5 | 521.8 |
+| Call by value | 683.0 | 1,768.1 | 1,547.8 | 1,626.6 | 1,542.2 |
+| Call by name | 659.7 | 896.4 | 814.8 | 840.6 | 767.2 |
+| List fusion | 274.1 | 1,273.3 | 1,265.4 | 1,275.0 | 1,286.5 |
+| Flat parser | 1,258.1 | 1,282.8 | 1,281.7 | 1,277.3 | 1,285.3 |
+| Nested parser | 2,408.2 | 2,286.7 | 2,297.7 | 2,294.4 | 2,295.3 |
+| Guarded tuples | 61.8 | 65.2 | 68.6 | 250.1 | 249.8 |
+
+Parity and the tree rewrites make a recursive call for each child. The
+compiled rewrite also propagates match failure and checks the exact class
+before reusing a node. The hand-written rewrite assumes a well-formed
+tree. The guarded tuple function has no recursion and its `@compile` body
+was identical in both versions.
+
+### Cost of unchanged tree rewrites
+
+The following experiment isolates the traversal of an unchanged tree of
+8,192 leaves. Times are µs per traversal, taking the median of seven
+fresh processes per variant in rotating order. Each process warmed up for
+24 batches and measured 27 batches of eight traversals. The runner checked
+root identity after each batch.
+
+| Generated JavaScript | Node 26.13.0 | Node 22.11.0 |
+|---|---:|---:|
+| Before (`b9e2f86b6e`) | 139.4 | 154.2 |
+| Remove wrappers on internal calls | 130.5 | 147.1 |
+| Also skip failure tests on guaranteed, total fields (`7b6a07ef94`) | 123.3 | 134.2 |
+| Hand-written recursion | 68.3 | 72.3 |
+
+For attribution, the next variants edit the earlier JavaScript directly.
+All omit helper wrappers. These shortcuts rely on the specific benchmark
+input and would give wrong results on other inputs.
+
+| Additional checks removed | Node 26.13.0 | Node 22.11.0 |
+|---|---:|---:|
+| All field failures | 120.3 | 130.9 |
+| Exact prototypes | 80.7 | 99.5 |
+| Both | 70.1 | 87.9 |
+
+On Node 26 the exact-class test cost about 50 µs and failure propagation
+about 10 µs. The compiler can prove that the leaf pattern `0 => 1 | _`
+always succeeds. Either child of a fork could fail to match, so the
+parent checks their results.
+
+Checking `input.constructor` after skipping the leaf failure test took
+89.4 µs on Node 26. However, `Object.create(Leaf(2))` inherits both the
+payload and the constructor from a leaf. Only the immediate prototype
+distinguishes it from a plain leaf in these tests. Returning the input
+would preserve the extra prototype layer, and returning a subclass
+instance could also preserve fields the rewrite should drop.
+The [object reuse tests](../hkmc2/shared/src/test/mlscript/slop/CompiledPatternReuse.mls)
+cover both cases.
 
 ## JVM warm-up
 
