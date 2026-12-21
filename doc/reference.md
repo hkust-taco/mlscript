@@ -1614,12 +1614,11 @@ pattern Zero = 0
 pattern Choice = [1] | [x => Zero.apply(x)]
 Choice.apply([1])    // [1]
 Choice.apply([0])    // [0]
+if [1] is @compile Choice as result then result    // [1]
 ```
 
 On `[1]`, evaluating `Zero.apply(1)` would raise a match error. The first
-alternative succeeds without that call. The current `@compile` implementation
-can evaluate field transformations too early. For example, it raises a match
-error in `if [1] is @compile Choice as result then result`.
+alternative succeeds without that call in both ordinary and compiled matching.
 
 ```mlscript
 fun foo(x) = x is Pair | Int
@@ -1773,9 +1772,13 @@ the sum once and share it, or compute it once per element. A new match
 or a new recursive step can require a new evaluation.
 
 These rules apply even when a transformation is expensive or can throw.
-Both matchers currently compute some field outputs before discovering
-that a later field fails. The compiled matcher can also evaluate a skipped
-alternative, as in the `Choice` example above. Both behaviors are bugs.
+They apply to both ordinary and compiled matching, including transformations
+inside a named pattern such as `Next`.
+
+Ordinary matching does not yet follow these rules for the extraction
+arguments of a named pattern. It computes every extraction output before
+matching the arguments, even when an argument rejects the match or is `_`.
+This behavior is a bug.
 
 #### Applying a Pattern
 
@@ -1929,9 +1932,29 @@ if term is refined(Term) and term is
   App(_, _) then false
 ```
 
-### `@compile` Annotation on Patterns
+### Compiled patterns and `@naiveMatching`
 
-The `@compile` annotation forces compile-time expansion of a pattern:
+With the new resolver, the compiler specializes the whole-value `unapply` of a
+named pattern by default. Calls through `apply`, `lift` and pattern arguments
+benefit too. Simple cases use direct tests. For supported recursive chains
+such as `pattern Steps = Step as Steps | _`, an iterative machine applies the
+step until it fails. String prefix matching and patterns that require
+backtracking keep the ordinary translation.
+
+Use `@naiveMatching` on a definition to keep the ordinary matcher. For
+example, a rewrite system with overlapping rules can depend on restarting
+the search from the root after each step. A compiled machine can resume
+the search at the rewritten subterm.
+
+```mlscript
+open annotations.{ naiveMatching }
+pattern Unbox = Box(x) => x
+@naiveMatching pattern Peel = Unbox as Peel | _
+```
+
+An explicit `@compile` requests expansion at a particular use, even for a
+definition marked `@naiveMatching`. Place it on a pattern in a match or on
+the right-hand side of a definition.
 
 ```mlscript
 open annotations.{ compile }
@@ -2448,6 +2471,14 @@ each component separately: `L1 & L2 <: R` installs both `L1 <: R` and `L2 <: R`.
 Resolution uses these approximations to collect member targets without searching
 alternative constraint sets. Ordinary member
 lookup still combines the fields of record intersections.
+
+A call through an intersection of function types uses the components whose parameter
+lists accept its number of arguments, and has the results of these components only.
+With `f: (() -> Int) & (Int -> Str)`, `f()` has the members of `Int` and `f(1)` those
+of `Str`. Components that accept the same number of arguments all contribute their
+results, whatever the types of the arguments. A spread of unknown length selects every
+component that some length fits. A call that no component accepts is an error, and
+each alternative of a union must accept the call by itself.
 
 ### Structural Record Types
 
@@ -3048,7 +3079,7 @@ fun
   max(x, y) = if x > y then x else y
 ```
 
-Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile` annotation for patterns is meaningful.
+Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile` and `@naiveMatching` annotations control pattern compilation.
 
 ### The `forall`/`virtual`/`abstract` Modifiers
 

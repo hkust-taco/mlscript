@@ -1,7 +1,7 @@
 :.
 :checkIR
 
-open annotations.{ compile }
+open annotations.{ naiveMatching }
 
 // Parse 1 - 2 - ... - n with right association. Each shift leaves a pending
 // subtraction around the remaining input. Only the innermost one can reduce.
@@ -28,6 +28,7 @@ pattern Action =
   | Pending(x, Result(y)) => Result(x - y)
 
 pattern Step = Context(Action)
+@naiveMatching pattern Ordinary = Step as Ordinary | _
 pattern Parse = Step as Parse | _
 
 fun compare(n) = {
@@ -38,10 +39,10 @@ fun compare(n) = {
     set input = Token(i, Token("-", input))
   let start = Read(input)
   set visits = 0
-  let ordinary = if start is Parse(Result(x)) then x
+  let ordinary = if start is Ordinary(Result(x)) then x
   let prefixVisits = visits
   set visits = 0
-  let compiled = if start is @compile Parse(Result(y)) then y
+  let compiled = if start is Parse(Result(y)) then y
   [ordinary, compiled, prefixVisits, visits]
 }
 

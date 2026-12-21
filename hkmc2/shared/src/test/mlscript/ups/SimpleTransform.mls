@@ -11,26 +11,61 @@ data class Pair[A, B](first: A, second: B)
 :sir
 pattern SumPair = Pair(a, b) => a + b
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ let matchPattern, matchPrefix;
+//│ set matchPattern = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPattern");
+//│ set matchPrefix = @internalCall globalThis⁰.Symbol⁰.for⁰("mlscript.matchPrefix");
 //│ define SumPair⁰ as pattern SumPair¹ extends runtime⁰.Pattern⁰ {
-//│   method unapply⁰ = fun unapply¹(input) {
-//│     let transform, arg$Pair$0$, arg$Pair$1$, transformResult, lambda;
-//│     @private
-//│     define lambda as fun lambda⁰(a, b) {
-//│       return +⁰(a, b)
-//│     };
-//│     set transform = lambda⁰;
+//│   method unapply$match⁰ = fun unapply$match¹(input) {
+//│     let arg$Pair$0$, arg$Pair$1$, transformResult, transform;
 //│     match input
 //│       Pair⁰ =>
+//│         let lambda, lambda1;
 //│         set arg$Pair$0$ = input.first⁰;
 //│         set arg$Pair$1$ = input.second⁰;
-//│         set transformResult = transform(arg$Pair$0$, arg$Pair$1$);
-//│         return new runtime⁰.MatchSuccess⁰(transformResult, null)
+//│         @private
+//│         define lambda as fun lambda⁰(a, b) {
+//│           return +⁰(a, b)
+//│         };
+//│         set transform = lambda⁰;
+//│         @private
+//│         define lambda1 as fun lambda¹() {
+//│           return @internalCall transform(arg$Pair$0$, arg$Pair$1$)
+//│         };
+//│         set transformResult = lambda¹;
+//│         return new mut runtime⁰.MatchSuccess⁰(transformResult, null)
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end
 //│   }
-//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     let matched, output, tmp;
+//│     set matched = @internalCall SumPair¹.this.[matchPattern](input);
+//│     match matched
+//│       MatchSuccess⁰ =>
+//│         set output = matched.output⁰;
+//│         set tmp = @internalCall output();
+//│         return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│       else
+//│         return matched
+//│     end
+//│   }
+//│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
 //│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     let matched, output, tmp, tmp1, tmp2, tmp3;
+//│     set matched = @internalCall SumPair¹.this.[matchPrefix](input);
+//│     match matched
+//│       MatchSuccess⁰ =>
+//│         set output = matched.output⁰;
+//│         set tmp = @internalCall runtime⁰.Tuple⁰.get⁰(output, 0);
+//│         set tmp1 = @internalCall tmp();
+//│         set tmp2 = @internalCall runtime⁰.Tuple⁰.get⁰(output, 1);
+//│         set tmp3 = [tmp1, tmp2];
+//│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
+//│       else
+//│         return matched
+//│     end
 //│   }
 //│ };
 //│ end
@@ -129,7 +164,6 @@ if 42 is (@compile LoggedInt) as value then
 pattern LoggedIntWithSlot(value) = ((Int as x) => observeInt(x)) as value
 
 print of 42 is @compile LoggedIntWithSlot
-//│ > observe 42
 //│ > true
 
 if 42 is (@compile LoggedIntWithSlot) as value then
@@ -153,7 +187,7 @@ pattern EvaluatedTerm =
   | Infix("/", EvaluatedTerm as left, EvaluatedTerm as right) => left / right
   | Prefix("-", EvaluatedTerm as operand) => -operand
   | Prefix("+", EvaluatedTerm as operand) => +operand
-//│ Lines of IR: 297
+//│ Lines of IR: 246
 
 // Some helper functions to create `Term`s.
 fun wrapLiteral(value) = if value is Int then Literal(value) else value
@@ -187,7 +221,7 @@ Infix("**", Literal(1), Literal(2)) is EvaluatedTerm
 fun evaluate(term) = if term is
   (@compile EvaluatedTerm) as v then Some(v)
   else None
-//│ Lines of IR: 3136
+//│ Lines of IR: 3116
 
 
 evaluate of Literal(1)

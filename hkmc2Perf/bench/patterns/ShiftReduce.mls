@@ -12,6 +12,15 @@ module ShiftReduce {
       Id(name: Str)
       Op(lhs: Expr, op: Str, rhs: Expr)
 
+  module Recursive {
+    fun parse(t) = if t is
+      State(More(Expr as r, More("+", More(Expr as l, s))), xs) then parse(State(More(Op(l, "+", r), s), xs))
+      State(More(")", More(Expr as e, More("(", s))), xs) then parse(State(More(e, s), xs))
+      State(s, More(("a" ..= "z") as name, xs)) then parse(State(More(Id(name), s), xs))
+      State(s, More(t, xs)) then parse(State(More(t, s), xs))
+      State(More(Expr as e, End), End) then e
+  }
+
   // Prefer reductions to shifts so unparenthesized sums associate to the left.
   // The explicit stack keeps each transition local, even for deeply nested sums.
   pattern Step =

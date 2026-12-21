@@ -80,21 +80,22 @@ footer{margin-top:32px;color:var(--ink2);font-size:13px}
   <section id="summary" aria-label="Summary"></section>
   <nav class="toc" id="toc" aria-label="Contents"></nav>
   <main id="sections"></main>
-  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>. See <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a> for metric definitions. Lower is better everywhere. Times are medians. Change flags and geometric means exclude RSS and JVM compilations 4–11.</footer>
+  <footer>Measured on a dedicated Mac by the <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/.github/workflows/perf.yml">Performance workflow</a>. See <a href="https://github.com/hkust-taco/mlscript/blob/hkmc2/perf/README.md">perf/README.md</a> for metric definitions. Lower is better everywhere. Times are medians. Change flags use a 10% threshold for JS output size and 5% for time and memory. Change flags and geometric means exclude RSS and JVM compilations 4–11.</footer>
 </div>
 <div class="tip" id="tip" role="tooltip"></div>
 <script src="data.js"></script>
 <script>
 {
 const APPS = ['parsing', 'nofib'];
-const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', ordinary: 'var(--s1)', compiled: 'var(--s2)', '': 'var(--s0)'};
+const COLORS = {parsing: 'var(--s1)', nofib: 'var(--s2)', recursive: 'var(--s0)', ordinary: 'var(--s1)', compiled: 'var(--s2)', '': 'var(--s0)'};
 // Sections, in order; a metric goes to the first section whose test matches its name (app prefix removed).
 const SECTIONS = [
   {id: 'time', short: 'Time', title: 'Time: compiling (JVM and Scala.js) and running the emitted JS', test: (m, unit) => /^(compile|run) \//.test(m) && unit === 'ms'},
   {id: 'memory', short: 'Memory', title: 'Memory: allocation, retained heap and peak RSS while compiling and running', test: m => /^(compile|run) \//.test(m)},
+  {id: 'size', short: 'JS size', title: 'JavaScript output · applications and their imports', test: m => m === 'JS output size'},
   {id: 'worksheet', short: 'Worksheet session', title: 'Worksheet session: load time and retained memory', test: m => /^worksheet/.test(m)},
   {id: 'finger-tree', short: 'Finger tree', title: 'FingerTreeList_StressTest.mls · JVM compilation', test: m => m.startsWith('finger-tree-stress / ')},
-  {id: 'patterns', short: 'Patterns', title: 'Recursive patterns · ordinary and compiled', test: m => m.startsWith('patterns / ')},
+  {id: 'patterns', short: 'Patterns', title: 'Patterns · recursive functions, ordinary and compiled matching', test: m => m.startsWith('patterns / ')},
   {id: 'other', short: 'Other', title: 'Other', test: () => true},
 ];
 // The headline tiles: [label, metric, apps to average (geometric mean), or '' for a single metric].
@@ -104,19 +105,17 @@ const HEADLINES = [
   ['Compile time, Scala.js warm', 'compile / JS warm', APPS],
   ['Run time, emitted JS', 'run / JS', APPS],
 ];
-// The rule of perf/compare.py: a change is marked only if it is larger than THRESHOLD and the new
-// value lies outside the range of the metric over the last NOISE_WINDOW hkmc2 commits up to the
-// compared one. The unsuffixed JVM series cover compilations 4–11.
-const THRESHOLD = 0.05;
+// As in perf/compare.py, time and memory must also leave the range of matching inputs
+// in the last NOISE_WINDOW hkmc2 commits. The unsuffixed JVM series cover compilations 4–11.
+const threshold = unit => unit === 'B' ? 0.10 : 0.05;
 const NOISE_WINDOW = 20;
 const informational = n => /RSS|(?:^| \/ )compile \/ JVM (?:warm|allocated)$/.test(n);
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
 const data = window.BENCHMARK_DATA;
-// On the page of a PR (written by perf/pr_page.py), the data holds the latest hkmc2 commits, then
-// the measured commits of the PR, whose entries are marked with `pr: true`; `data.pr` describes the
-// PR. The PR's commits come last, are drawn dashed, and are compared with the recorded hkmc2 baseline.
+// A PR page starts with history through the tested base, or a single base point if the
+// worker measured it locally. The PR's commits come last and are drawn dashed.
 const PR = data && data.pr;
 
 // One row per commit, in order: {commit, pr, values: {name: {value, unit, range, extra}}}.
@@ -139,6 +138,7 @@ function split(name) {
 }
 
 function scaleFor(unit, max) {
+  if (unit === 'B' && max >= 1000) return max >= 1e6 ? ['MB', 1e-6] : ['kB', 1e-3];
   if (unit === 'us') return max >= 1000 ? ['ms', 1 / 1000] : ['µs', 1];
   if (unit === 'ms' && max >= 1000) return ['s', 1 / 1000];
   if (unit === 'MB' && max >= 1000) return ['GB', 1 / 1024];
@@ -159,6 +159,7 @@ function chartHeading(metric) {
 
 const fmt = (v, unit) => {
   if (v == null || isNaN(v)) return '–';
+  if (unit === 'B') return v.toLocaleString('en-US') + ' B';
   if (unit === 'us') return v >= 1000 ? (v / 1000).toFixed(2) + ' ms' : v.toFixed(2) + ' µs';
   if (unit === 'ms' && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' s';
   if (unit === 'MB' && v >= 1000) return (v / 1024).toFixed(2) + ' GB';
@@ -166,21 +167,30 @@ const fmt = (v, unit) => {
 };
 const pct = r => !Number.isFinite(r) ? '–' : (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r * 100).toFixed(1) + '%';
 // Allow for floating-point rounding of samples exactly at the threshold, as in compare.py.
-const exceedsThreshold = r => Math.abs(r) > THRESHOLD + Number.EPSILON;
-const cls = r => exceedsThreshold(r) ? (r > 0 ? 'worse' : 'better') : 'same';
+const exceedsThreshold = (r, unit) => Math.abs(r) > threshold(unit) + Number.EPSILON;
+const cls = (r, unit) => exceedsThreshold(r, unit) ? (r > 0 ? 'worse' : 'better') : 'same';
 const short = c => c.id.slice(0, 7);
 const title = c => (c.message || '').split('\n')[0];
 const geomean = xs => xs.length ? Math.exp(xs.reduce((a, x) => a + Math.log(x), 0) / xs.length) : NaN;
 
-function noiseRanges(prev) {
+// Match compare.workload and compare.compatible. Older timing descriptions lack a tag.
+function workload(bench) {
+  const tag = (bench.extra || '').split(' ', 1)[0];
+  return bench.unit === 'B' || tag.startsWith('sha256:') ? tag : '';
+}
+const compatible = (a, b) => a && b && a.unit === b.unit && workload(a) === workload(b);
+
+function noiseRanges(prev, last) {
   // PR pages contain bounded chart history. Their publisher has the full history used for
   // the PR comment, including samples before a baseline that lies outside the chart window.
   if (PR?.noiseRanges) return new Map(Object.entries(PR.noiseRanges));
   const ranges = new Map();
-  if (prev) for (const series of Object.values(data.entries)) {
+  if (prev) for (const series of [data.entries.Time || [], data.entries.Memory || []]) {
     const end = series.findIndex(e => !e.pr && e.commit.id === prev.commit.id) + 1;
     for (const e of series.slice(Math.max(0, end - NOISE_WINDOW), end)) {
-      for (const {name, value} of e.benches) {
+      for (const bench of e.benches) {
+        const {name, value} = bench;
+        if (!compatible(bench, last.values[name])) continue;
         const [lo, hi] = ranges.get(name) || [value, value];
         ranges.set(name, [Math.min(lo, value), Math.max(hi, value)]);
       }
@@ -208,29 +218,47 @@ function render() {
   const rows = (N ? hk.slice(-N) : hk).concat(all.filter(r => r.pr));
   // A newer hkmc2 commit may have only time or memory results. Use the comment's complete
   // baseline, even when the selected number of commits hides it from the chart.
-  const last = rows[rows.length - 1], first = rows[0];
+  const last = rows[rows.length - 1];
   const prev = PR ? hk.find(r => r.commit.id === PR.base) : rows[rows.length - 2];
-  const prevLabel = PR ? 'vs hkmc2' : 'vs previous';
+  const baseLabel = prev?.commit.measured ? 'PR base' : 'hkmc2';
+  const prevLabel = PR ? 'vs ' + baseLabel : 'vs previous';
   const names = [...new Set(all.flatMap(r => Object.keys(r.values)))];
-  const unitOf = n => (all.find(r => r.values[n]) || {values: {}}).values[n]?.unit || '';
+  const unitOf = n => last.values[n]?.unit || all.find(r => r.values[n])?.values[n]?.unit || '';
   const val = (r, n) => r?.values[n]?.value;
-  const ranges = noiseRanges(prev);
+  // Keep the original chart points. A substitute measurement belongs only to the
+  // revision whose compiler the worker ran on these inputs.
+  const baseline = (base, head, n) => {
+    const bench = head.values[n], old = base?.values[n];
+    if (!base || !bench) return old?.value;
+    const token = workload(bench) && bench.extra.split(' ', 2)[1];
+    const override = /^([^:]+):(\d{1,16}(?:\.\d{1,8})?)$/.exec(token);
+    if (override && override[1] === base.commit.id && !(bench.unit === 'B' && override[2].includes('.')))
+      return Number(override[2]);
+    if (compatible(old, bench)) return old.value;
+  };
+  const ranges = noiseRanges(prev, last);
   // The class of the change of metric `n` from `a`, its value at `prev`, to `b`.
-  const flag = ({n, a, b, r}) => {
-    if (informational(n) || !exceedsThreshold(r)) return 'same';
+  const flag = ({n, a, b, r, u}) => {
+    if (informational(n) || !exceedsThreshold(r, u)) return 'same';
+    if (u === 'B') return cls(r, u);
     const [lo, hi] = ranges.get(n) || [a, a];
     return b > a ? (b > hi ? 'worse' : 'same') : (b < lo ? 'better' : 'same');
   };
 
   $('meta').innerHTML = (PR
     ? `<a href="${esc(PR.url)}">${esc(PR.title)}</a> · this run: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}` +
-      (prev ? ` · compared with hkmc2 at <a href="${esc(prev.commit.url)}">${esc(short(prev.commit))}</a>` : ' · no hkmc2 results to compare with') +
+      (prev ? ` · compared with ${baseLabel} at <a href="${esc(prev.commit.url)}">${esc(short(prev.commit))}</a>` : ' · no measurements for the tested PR base') +
       ` · <a href="${esc(PR.home)}">hkmc2 dashboard</a>`
     : `Latest: <a href="${esc(last.commit.url)}">${esc(short(last.commit))}</a> ${esc(title(last.commit))}`) +
     ` · ${esc(new Date(last.commit.timestamp).toLocaleString())} · ${rows.length} of ${all.length} commits shown`;
+  if (PR?.baseChange) {
+    const {tested, ref, tip} = PR.baseChange;
+    $('meta').innerHTML += `<br><strong class="worse">⚠ The PR base changed.</strong> This run used <code>${esc(tested.slice(0, 8))}</code>. ` +
+      `At publication, <code>${esc(ref)}</code> pointed to <code>${esc(tip.slice(0, 8))}</code>.`;
+  }
 
   // —— Summary ——
-  const ratio = (n, a, b) => { const x = val(a, n), y = val(b, n); return x && y ? x / y : NaN; };
+  const ratio = (n, a, b) => { const x = val(a, n), y = baseline(b, a, n); return x && y ? x / y : NaN; };
   // Each ratio compares the same metric in the same unit across two commits.
   const counted = unit => names.filter(n => !informational(n) &&
     (unitOf(n) === unit || (unit === 'ms' && unitOf(n) === 'us')));
@@ -240,18 +268,46 @@ function render() {
     const lo = Math.min(...pts), hi = Math.max(...pts), w = 200, h = 34;
     const xy = series.map((v, i) => v == null || isNaN(v) ? null : [series.length > 1 ? i / (series.length - 1) * w : w / 2, hi > lo ? h - 3 - (v - lo) / (hi - lo) * (h - 6) : h / 2]).filter(Boolean);
     return `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${latest}${note ? ` <span class="k">${esc(note)}</span>` : ''}</div>
-      <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${rows.length}</span></div>
+      <div class="d">${prev ? `<span><span class="${changeClass(rPrev - 1)}">${pct(rPrev - 1)}</span> ${prevLabel}</span> · ` : ''}<span><span class="${changeClass(rFirst - 1)}">${pct(rFirst - 1)}</span> over ${series.length}</span></div>
       <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--s0)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${xy.map(p => p.join(',')).join(' ')}"/></svg></div>`;
   };
+  // The values of metric `n` in the rows from `start`, each rescaled so that its ratio to the
+  // sample at `start` is the product of the changes between successive comparable rows.
+  // Each row compares with the nearest earlier row for which `baseline` gives a value.
+  // That row has the same inputs, or it is the commit whose compiler the worker ran
+  // on this row's inputs. This keeps the index consistent with the table across
+  // changes in benchmark sources and drivers. Comparing every
+  // row with `rows[start]` directly would drop a workload from the index at the first change
+  // of its sources, every few commits for the workloads that import the standard library.
+  // The result is empty for a metric without a sample at `start`. The index leaves it out.
+  const comparable = (n, start) => {
+    const out = [];
+    if (!(val(rows[start], n) > 0)) return out;
+    for (let i = start; i < rows.length; i++) {
+      const v = val(rows[i], n);
+      let scaled = i === start ? v : NaN, previous = NaN;
+      if (v > 0) for (let j = i - 1; j >= start && isNaN(scaled); j--) {
+        const from = out[j - start], old = baseline(rows[j], rows[i], n);
+        if (from > 0 && old > 0) scaled = v * (from / old);
+        if (isNaN(previous)) previous = from;
+      }
+      // No earlier row is comparable when the baseline compiler rejected the new sources.
+      // The comparison table shows no change for such a commit, and neither does the index.
+      out.push(v > 0 && isNaN(scaled) ? previous : scaled);
+    }
+    return out;
+  };
   const tiles = [];
-  for (const unit of ['ms', 'MB']) {
-    if (!counted(unit).length) continue;
-    const label = unit === 'ms' ? 'Time, geometric mean' : 'Memory, geometric mean';
-    const series = rows.map(r => geomean(counted(unit).map(n => (val(r, n) && val(first, n)) ? val(r, n) / val(first, n) : NaN).filter(x => x > 0)) * 100);
-    const rp = prev ? index(unit, prev) : 1, rf = index(unit, first);
-    // A partial publication can leave the first commit without any samples for this unit.
+  for (const [unit, label] of [['ms', 'Time'], ['MB', 'Memory'], ['B', 'JS output size']]) {
+    // A displayed history can start before this series was introduced.
+    const metrics = counted(unit);
+    const start = rows.findIndex(row => metrics.some(n => val(row, n) > 0));
+    if (start < 0) continue;
+    const scaled = metrics.map(n => comparable(n, start));
+    const series = rows.slice(start).map((_, i) => geomean(scaled.map(s => s[i] / s[0]).filter(x => x > 0)) * 100);
+    const rp = prev ? index(unit, prev) : 1, rf = series[series.length - 1] / 100;
     const value = Number.isFinite(rf) ? (rf * 100).toFixed(1) : '–';
-    tiles.push(tile(label, value, rp, rf, series, cls, 'first shown = 100'));
+    tiles.push(tile(label + ', geometric mean', value, rp, rf, series, r => cls(r, unit), 'first sample = 100'));
   }
   // The JVM headline averages applications. Keep early-only history on the
   // charts without using it as a fallback for that geometric mean.
@@ -264,16 +320,23 @@ function render() {
     const unit = unitOf(ns[0]);
     const agg = r => geomean(ns.map(n => val(r, n)).filter(x => x > 0));
     const caption = metric === lateJVM ? chartTitle(metric) : label;
-    tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), prev ? agg(last) / agg(prev) : 1, agg(last) / agg(first), rows.map(agg),
+    // The headline shows the raw latest measurement. Its deltas use matching inputs,
+    // just like the comparison table and the overall index.
+    const rp = prev ? geomean(ns.map(n => ratio(n, last, prev)).filter(x => x > 0)) : 1;
+    const rf = geomean(ns.map(n => comparable(n, 0)).map(s => s.at(-1) / s[0]).filter(x => x > 0));
+    tiles.push(tile(caption + (ns.length > 1 ? ', mean of apps' : ''), fmt(agg(last), unit), rp, rf, rows.map(agg),
       informational(metric) ? () => 'same' : cls));
   }
-  const changes = names.map(n => ({n, a: val(prev, n), b: val(last, n), u: unitOf(n)}))
+  const changes = names.map(n => ({n, a: baseline(prev, last, n), b: val(last, n), u: unitOf(n)}))
     .map(c => ({...c, r: c.a && c.b != null ? (c.b - c.a) / c.a : NaN}))
     .sort((x, y) => (Math.abs(y.r) || 0) - (Math.abs(x.r) || 0));
+  if (changes.some(c => c.a != null && c.a !== val(prev, c.n))) {
+    $('meta').innerHTML += '<br>Comparisons for changed workloads use the baseline compiler on the latest sources. Charts show the original measurements.';
+  }
   const tr = c => `<tr><td><a href="#${esc(sectionOf(c.n).id)}">${esc(c.n)}</a></td><td>${fmt(c.a, c.u)}</td><td>${fmt(c.b, c.u)}</td><td class="${flag(c)}">${isNaN(c.r) ? '–' : pct(c.r)}</td></tr>`;
   const head = `<tr><th>Metric</th><th>${prev ? esc(short(prev.commit)) : 'Previous'}</th><th>${esc(short(last.commit))}</th><th>Change</th></tr>`;
   $('summary').innerHTML = `<div class="tiles">${tiles.join('')}</div>
-    <h2 id="changes">${PR ? 'Biggest changes from hkmc2' : 'Biggest changes at the latest commit'}</h2>
+    <h2 id="changes">${PR ? (prev ? 'Biggest changes from ' + baseLabel : 'Measurements') : 'Biggest changes at the latest commit'}</h2>
     <div class="scroll"><table>${head}${changes.slice(0, 6).map(tr).join('')}</table></div>
     <details><summary>All ${changes.length} metrics</summary><div class="scroll"><table>${head}${changes.slice(6).map(tr).join('')}</table></div></details>`;
 
@@ -387,7 +450,7 @@ function drawChart(fig, rows, baselineIndex) {
       s = `<rect x="${x0}" y="${T}" width="${Math.max(0, W - R - x0)}" height="${H - T - B}" fill="var(--panel)"/>` + s;
     }
     s += `<text x="${L}" y="${H - 4}">${esc(short(rows[0].commit))}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${esc(short(rows[rows.length - 1].commit))}</text>`;
-    // Draw the bars behind both lines. Shrink the caps on crowded histories.
+    // Draw the bars behind the lines. Shrink the caps on crowded histories.
     const cap = Math.max(0, Math.min(3, (W - L - R) / Math.max(1, rows.length) / 3));
     if (showRanges) series.forEach((points, j) => {
       const bars = points.map((point, i) => {

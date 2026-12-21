@@ -1,18 +1,16 @@
 :.
-// Let LogicSub see the missing tuple fields that the new resolver rejects.
-#lang(useNewResolution: false, allowUnresolvedAccesses: true)
 
-// Projecting the absent fourth field makes at least one component empty.
+// A tuple can have type Nothing only if at least one component is empty.
 // Its nested field must simplify even when an earlier alternative stays unresolved.
 :ns
 let witness =
-  fun helper(x) = a => b => [b, x, [a]].3
+  fun helper(x) = a => b => [b, x, [a]] as Nothing
   helper(true)
 witness
 //│ Signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
 //│ Where:
 //│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
-//│ Raw signature of helper: [outer, 'x, 'a, 'b, 'tmp] -> ('x) -> ('a) -> ('b) -> 'tmp
+//│ Raw signature of helper: [outer, 'x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
 //│ Where:
 //│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
 //│ Simplified signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
@@ -32,23 +30,23 @@ witness
 // Both fields of a shared nested product contribute to the disjunction, once each.
 fun shared(a, b) =
   let pair = [a, b]
-  [pair, pair].2
+  [pair, pair] as Nothing
 //│ Signature of shared: ['a, 'b] -> ('a, 'b) -> ⊥
 //│ Where:
 //│   'a <: ⊥ ∨ 'b <: ⊥
 
 // A union in a field is empty only when both alternatives are empty.
 :e
-fun unionField(x: Int | Str) = [x].1
-//│ ╔══[COMPILATION ERROR] Type error in selection
-//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x].1
-//│ ║        	                               ^^^^^
-//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  Object & {1: 'tmp}
+fun unionField(x: Int | Str) = [x] as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type ⊥
+//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x] as Nothing
+//│ ║        	                               ^^^
+//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in selection
-//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x].1
-//│ ║        	                               ^^^^^
-//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  Object & {1: 'tmp}
+//│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type ⊥
+//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x] as Nothing
+//│ ║        	                               ^^^
+//│ ╟── because: cannot constrain  Object & {0: Int | Str}  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  ⊥
 //│ Signature of unionField: (Int | Str) -> ⊥
 
@@ -70,7 +68,7 @@ effectful as (Nothing -> Bool)
 
 :e
 effectful as (Int -> Int)
-//│ ╔══[COMPILATION ERROR] Type error in reference of type ‹not implemented› with expected type (Int) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int) -> Int
 //│ ║  l.+1: 	effectful as (Int -> Int)
 //│ ║        	^^^^^^^^^
 //│ ╟── because: cannot constrain  (Int) ->{Str} Int  <:  (Int) -> Int
@@ -136,7 +134,7 @@ unknownFunction as (Nothing -> Str)
 
 :e
 unknownFunction as (Int -> Str)
-//│ ╔══[COMPILATION ERROR] Type error in reference of type Function[‹not implemented›, ‹not implemented›] with expected type (Int) -> Str
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int) -> Str
 //│ ║  l.+1: 	unknownFunction as (Int -> Str)
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Function  <:  (Int) -> Str
@@ -219,17 +217,17 @@ fun skipShared() = same(unreachableArgument, true)
 
 // Observing a conditional result that is itself polymorphic preserves its binder.
 fun giveIdentity: Any -> ([A] -> A -> A)
-x => giveIdentity(x.0)
-//│ Type: (Object & {0: 'tmp}) -> [outer, 'app, 'A] -> 'app
+x => giveIdentity([x].0)
+//│ Type: ('tmp) -> [outer, 'app, 'A] -> 'app
 //│ Where:
 //│   'tmp <: ⊥ ∨ ('A) -> 'A <: 'app
 
 // The returned function itself requires a polymorphic argument.
 fun giveConsumer: Any -> (([A] -> A -> A) -> Int)
-x => giveConsumer(x.0)
-//│ Type: (Object & {0: 'tmp}) -> 'res
+x => giveConsumer([x].0)
+//│ Type: ('x) -> 'res
 //│ Where:
-//│   'tmp <: ⊥ ∨ (([outer, 'A] -> ('A) -> 'A) -> Int) <: 'res
+//│   'x <: ⊥ ∨ (([outer, 'A] -> ('A) -> 'A) -> Int) <: 'res
 
 giveConsumer(1)(x => x)
 //│ Type: Int

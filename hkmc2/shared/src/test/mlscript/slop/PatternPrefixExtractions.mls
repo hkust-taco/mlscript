@@ -54,28 +54,50 @@ pattern Bit = (0 | 1) where true
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Bit⁰ as pattern Bit¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
-//│     let guardResult, guardOutput, guardInput, tmp;
-//│     match input
-//│       0 =>
-//│         set tmp = [input];
-//│         end
-//│       1 =>
-//│         set tmp = [input];
-//│         end
-//│       else
-//│         set tmp = null;
-//│         end
-//│     set guardInput = tmp;
-//│     match guardInput
-//│       Array(1) =>
-//│         set guardOutput = runtime⁰.Tuple⁰.get⁰(guardInput, 0);
-//│         set guardResult = true;
-//│         match guardResult
-//│           true =>
-//│             return new runtime⁰.MatchSuccess⁰(guardOutput, null)
-//│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
-//│         end
+//│     let matcher__Bit$, matcher__0ǁ1$, matchSuccess;
+//│     @private @internalCall
+//│     define matcher__Bit$ as fun matcher__Bit$⁰(input1) {
+//│       let p_0$, guarded, condition, tmp;
+//│       set guarded = @internalCall matcher__0ǁ1$⁰(input1);
+//│       match guarded
+//│         true =>
+//│           set condition = true;
+//│           match condition
+//│             true =>
+//│               set tmp = true;
+//│               end
+//│             else
+//│               set tmp = false;
+//│               end
+//│           end
+//│         else
+//│           set tmp = false;
+//│           end
+//│       set p_0$ = tmp;
+//│       return p_0$
+//│     };
+//│     @private @internalCall
+//│     define matcher__0ǁ1$ as fun matcher__0ǁ1$⁰(input1) {
+//│       let p_1$, p_1$1, p_1$2, tmp, tmp1, tmp2;
+//│       match input1
+//│         0 =>
+//│           set tmp = true;
+//│           set p_1$ = tmp;
+//│           return p_1$
+//│         1 =>
+//│           set tmp1 = true;
+//│           set p_1$1 = tmp1;
+//│           return p_1$1
+//│         else
+//│           set tmp2 = false;
+//│           set p_1$2 = tmp2;
+//│           return p_1$2
+//│       end
+//│     };
+//│     set matchSuccess = (@internalCall matcher__Bit$⁰(input) as!! Bool⁰);
+//│     match matchSuccess
+//│       true =>
+//│         return new runtime⁰.MatchSuccess⁰(input, null)
 //│       else
 //│         return new runtime⁰.MatchFailure⁰(null)
 //│     end

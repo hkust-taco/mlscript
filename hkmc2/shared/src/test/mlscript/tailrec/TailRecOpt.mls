@@ -470,8 +470,8 @@ typedSpread(0, 1, 2, 3, 4)
 //│         return a
 //│       Array(1+) =>
 //│         let argList: Array⁰, optionalArg: Unknown, sliceRes: Array⁰;
-//│         do runtime⁰.Tuple⁰.get⁰(z, 0);
-//│         set middleElements = runtime⁰.Tuple⁰.slice¹(z, 1, 0);
+//│         do @internalCall runtime⁰.Tuple⁰.get⁰(z, 0);
+//│         set middleElements = @internalCall runtime⁰.Tuple⁰.slice¹(z, 1, 0);
 //│         set xs = (middleElements as! Array⁰);
 //│         set tmp = +⁰(a, 1);
 //│         set tmp1 = [tmp, b, ...xs];

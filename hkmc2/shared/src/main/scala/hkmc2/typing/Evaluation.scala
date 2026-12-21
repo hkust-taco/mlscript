@@ -67,7 +67,7 @@ private[logicsub] final class Evaluation:
   // A reference can denote an implicit getter call. Ordinary bindings already
   // hold values, including the refined subject of a successful pattern test.
   private def boundValue(origin: Term)(using ctx: InfCtx): Bool = origin.withoutCaptures match
-    case r: (Term.Ref | Term.SimpleRef | Term.MemberRef) =>
+    case r: (Term.SimpleRef | Term.MemberRef) =>
       ctx.get(r.sym).exists(_.isInstanceOf[WhenInhabited[?]])
     case _ => false
 

@@ -94,16 +94,16 @@ pattern Small = 0 | 1
 //│     super();
 //│     Small1 = this;
 //│   }
-//│   unapply(input) {
-//│     switch (input) {
+//│   unapply(input1) {
+//│     switch (input1) {
 //│       case 0:
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input1, null));
 //│       case 1:
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null));
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input1, null));
 //│     }
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│   }
-//│   unapplyStringPrefix(input) {
+//│   unapplyStringPrefix(input1) {
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
 //│   }
 //│   toString() { return runtime.render(this); }
@@ -115,7 +115,7 @@ pattern Small = 0 | 1
 1 is Small
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let unapplyResult4;
-//│ unapplyResult4 = runtime.safeCall(Small1.unapply(1));
+//│ unapplyResult4 = Small1.unapply(1);
 //│ if (unapplyResult4 instanceof runtime.MatchSuccess.class) { return true }
 //│ return false;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

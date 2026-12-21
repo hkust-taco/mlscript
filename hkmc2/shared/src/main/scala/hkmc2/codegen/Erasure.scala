@@ -292,6 +292,12 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
+  /** Which pattern definitions need an internal matcher returning a suspended output.
+    * Lowering uses the same decision at their definitions and their call sites.
+    */
+  private[hkmc2] lazy val deferredOutputs = ups.PatternAnalysis.deferredOutputs
+  private[hkmc2] lazy val requiresDirectMatch = ups.PatternAnalysis.requiresDirectMatch
+
   /** Assign signatures to the methods that lowering generates for a pattern definition.
     * Both take the pattern parameters, whose representations must already be available, followed by
     * the value to match. Only the prefix matcher requires a string.
@@ -300,7 +306,9 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     val arguments = pattern.patternParams.map(_.sym.erasedType)
     def initialize(method: PatternSymbol#Method, input: Opt[ErasedValueType]): Unit =
       if method.term.needsErasure then
-        method.term.initializeErasure(S(ErasedFuncSignature.patternMatcher(arguments, input)))
+        val signature = S(ErasedFuncSignature.patternMatcher(arguments, input))
+        method.term.initializeErasure(signature)
+        if deferredOutputs(pattern.sym) then method.deferred.term.initializeErasure(signature)
     initialize(pattern.sym.unapply, N)
     initialize(pattern.sym.unapplyStringPrefix, S(ErasedType.Str))
 

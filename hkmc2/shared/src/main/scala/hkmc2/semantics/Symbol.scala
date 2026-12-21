@@ -360,8 +360,8 @@ final class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPu
   
   // * A basic approximation of builtin operator types
   lazy val signature : semantics.flow.Producer =
-    import typing.Type
-    import typing.Type.*
+    import legacy.Type
+    import legacy.Type.*
     val typ = arity.paramCount match
       case S(count) => Fun(args = Tup.mk(List.fill(count)(Top)*), ret = Top, eff = N)
       case N => Bot
@@ -906,9 +906,8 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
   def toLoc: Option[Loc] = id.toLoc // TODO track source tree of pattern here
   override def prefix: Str = "pattern:"
 
-  /** The fixed-point machine compiled from this definition, memoized across
-    * `@compile` match sites (see `ups.FixedPointCompiler`). */
-  var fixedPointMachine: Opt[ups.FixedPointCompiler.Machine] = N
+  /** The fixed-point analysis shared by this definition and its `@compile` match sites. */
+  var fixedPointPlan: Opt[ups.FixedPointCompiler.Plan] = N
 
   /** A method that lowering generates for the definition of this pattern (see `ups.SplitCompiler.compilePattern`).
     * It takes the pattern objects that the pattern parameters of the definition stand for, followed by the
@@ -923,6 +922,10 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
     val member: BlockMemberSymbol = BlockMemberSymbol(name, Nil)
     val term: TermSymbol = TermSymbol(syntax.Fun, S(PatternSymbol.this), Tree.Ident(name))
     member.tsym = S(term)
+
+    /** A symbol-keyed entry point for nested matches. It takes the same arguments
+      * as the public method but returns its output as a suspended computation. */
+    lazy val deferred: Method = Method(name + "$match")
   /** The method that matches a whole value against this pattern. */
   val unapply: Method = Method("unapply")
   /** The method that matches a prefix of a string against this pattern. */

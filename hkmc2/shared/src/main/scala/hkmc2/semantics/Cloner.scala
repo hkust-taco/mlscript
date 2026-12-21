@@ -128,6 +128,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           terms(source.term) = target.term
         bindMethod(s.unapply, fresh.unapply)
         bindMethod(s.unapplyStringPrefix, fresh.unapplyStringPrefix)
+        // prepare reads every registered signature. Erasure skips the deferred
+        // methods for patterns that always return their input.
+        if summon[Erasure].deferredOutputs(s) then
+          bindMethod(s.unapply.deferred, fresh.unapply.deferred)
+          bindMethod(s.unapplyStringPrefix.deferred, fresh.unapplyStringPrefix.deferred)
         fresh
     temporaries.getOrElseUpdate(s.thisProxy, copy.thisProxy)
 
@@ -395,10 +400,17 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               definition(declaration) match
                 case copy: TypeDef => copy
                 case _ => lastWords("The copy of a pattern's type declaration must be a type declaration")
+            // subTerms visits a pattern object's signature only through its parent.
+            // A separate copy of the type arguments would escape that traversal.
+            val signature = s.signature.map: sig =>
+              if s.isPatternObject then ext match
+                case S(New(cls = TyApp(_, input :: output :: Nil))) => PatternDef.Signature(input, output)
+                case _ => lastWords("A signed pattern object must extend Runtime.Pattern[Input, Output]")
+              else PatternDef.Signature(scope.term(sig.input), scope.term(sig.output))
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
-              signature = s.signature.map(sig => PatternDef.Signature(scope.term(sig.input), scope.term(sig.output))),
+              signature = signature,
               pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
               annotations = annotations)(s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
@@ -425,10 +437,15 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     import Pattern.*
     val copy = source match
       case source @ Constructor(target, arguments) =>
-        val copy = Constructor(term(target), arguments.map(_.map(pattern)))
+        val head = term(target)
+        val copy = Constructor(head, arguments.map(_.map(pattern)))
         copy.resolvedTargets = source.resolvedTargets.map:
           case s: DefinitionSymbol[?] => s.subst
           case s: VarSymbol => s.subst
+        copy.classProjection = source.classProjection.map: sel =>
+          val projection = new Term.NewSel(head, sel.id, N)(sel.resSym)
+          projection.resolvedTargets = sel.resolvedTargets.map(_.subst)
+          copyMetadata(sel, projection)
         copy.isErroneous = source.isErroneous
         copy.shapes.copyFrom(source.shapes)
         copy

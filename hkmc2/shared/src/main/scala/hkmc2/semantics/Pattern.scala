@@ -170,6 +170,11 @@ object Pattern:
     self: Pattern.Constructor =>
     
     var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
+    // A local binding holds either a constructor function or the class
+    // itself. Resolution records the same projection as for a written
+    // `.class` so both the instance test and a rebuild use the class.
+    private[semantics] var classProjection: Opt[Term.NewSel] = N
+    def classOperand: Term = classProjection.getOrElse(target)
   
 import Pattern.*, InvalidReason.*
 

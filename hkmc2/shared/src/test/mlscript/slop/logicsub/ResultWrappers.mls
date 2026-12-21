@@ -1,0 +1,47 @@
+:.
+
+// A call of a generator or async function returns a generator object or a promise.
+// The checker models neither, so it rejects the function. Uses of the function
+// raise no further diagnostics.
+
+:e
+@annotations.generator
+fun counted() =
+  yield 0
+  1
+counted() + 1
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support generator functions.
+//│ ║  l.+2: 	fun counted() =
+//│ ╙──      	^^^^^^^^^^^^^
+//│ Type: ⊥
+
+:e
+@annotations.async
+fun later() = 1
+let pending = later()
+pending + 1
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support async functions.
+//│ ║  l.+2: 	fun later() = 1
+//│ ╙──      	^^^^^^^^^^^
+//│ Type: ⊥
+
+// A separate signature types the payload of the body, not the result of a call.
+:e
+fun declared: () -> Int
+@annotations.generator
+fun declared() = 1
+declared() + 1
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support generator functions.
+//│ ║  l.+3: 	fun declared() = 1
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ Type: ⊥
+
+:e
+class Holder with
+  @annotations.generator
+  fun steps() = 1
+  fun firstStep() = steps()
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support generator functions.
+//│ ║  l.+3: 	  fun steps() = 1
+//│ ╙──      	  ^^^^^^^^^^^
+//│ Signature of firstStep: () -> ‹error›

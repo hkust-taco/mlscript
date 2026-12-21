@@ -46,6 +46,20 @@ constraints. Matching positions stay precise. Uncertain middle positions receive
 the union of their possible inputs, including typed rest elements. Rest slicing
 may widen lengths, but retains the deferred types of every possible element.
 
+A call selects among the arrows of one intersection by argument layout
+(`NewResolver.applyIntersection`). Each argument tuple of the call reaches the
+parameters of the arrows whose parameter list accepts its layout
+(`TupleLayout.accepts`), and the call receives the results of these arrows only.
+A spread delivers one tuple per layout of its operand, and a tuple of unknown
+length selects every arrow that some length fits. Arrows that accept the same
+layout all apply: choosing among them by argument types belongs to type checking.
+A tuple that no arrow accepts is an arity error, after which the call receives the
+result of every arrow, as the call of a single arrow receives its result after an
+arity error. The alternatives of a union arrive as separate views, and each must
+accept the call. `slop/strictres/OverloadArity.mls` covers these calls.
+Constraints do not select arrows in this way (see
+[deferred work](new-resolution-future-work.md#intersections-of-function-types)).
+
 ## Instance wrappers and interface observations
 
 `InstanceShape(DeclaredType)` describes an instance of a type. Parameter/result
@@ -310,10 +324,12 @@ signature until observation also lets an empty slice supply its methods
 without waiting for a first element. The [slice tests](../hkmc2/shared/src/test/mlscript/slop/CompiledTupleSpreads.mls)
 cover both uses.
 
-The built-in `Array[T]` iterator yields `T`. For that exact nominal interface
-the resolver feeds the shared spread operand directly from the element's output
-bound. Other receivers can supply their own iterator. Array patterns and rest
-constraints also read the declared element bound directly.
+The iterator of the built-in `Array[T]` yields `T`, so a spread of an instance of
+this class reads the declared element bound into the operand's element host
+(`NewResolver.listenIterableElements`), without the selections and calls of the
+protocol. Instances of other classes use the protocol through their symbol-keyed
+method. Array patterns and rest constraints read the same bound, where the
+operation describes Array storage rather than iteration.
 The `appliedTypes` table interns synthesized applications by constructor symbol
 and contextual arguments, sharing the mechanism for `Array[T]` and `Awaited[T]`.
 It reifies symbolic argument references before observation; caching their current

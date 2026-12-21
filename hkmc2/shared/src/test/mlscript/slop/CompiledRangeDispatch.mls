@@ -127,24 +127,21 @@ pattern Level = (1 ..< 4) => 'low | 2 => 'two | 7 => 'seven | (5 ..= 9) => 'high
 :sjs
 fun classify(x) = if x is @compile Level as level then level else 'other
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let classify;
+//│ let classify, noStep;
+//│ noStep = {};
 //│ classify = function classify(x) {
-//│   let patternOutput, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
+//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27, tmp28;
 //│   if (x === 2) {
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class("low", null));
-//│     patternOutput = inlinedVal.output;
-//│     return patternOutput /* as! Str */
+//│     inlinedVal = "low";
 //│   } else if (x === 7) {
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class("seven", null));
-//│     patternOutput = inlinedVal.output;
-//│     return patternOutput /* as! Str */
+//│     inlinedVal = "seven";
 //│   } else if (globalThis.Number.isInteger(x)) {
 //│     isGreaterThanLower1 = 1 <= x;
 //│     σ$x: {
 //│       if (isGreaterThanLower1 === true) {
 //│         isLessThanUpper1 = x < 4;
 //│         if (isLessThanUpper1 === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class("low", null));
+//│           tmp27 = "low";
 //│           break σ$x
 //│         }
 //│       }
@@ -152,21 +149,21 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│       if (isGreaterThanLower === true) {
 //│         isLessThanUpper = x <= 9;
 //│         if (isLessThanUpper === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class("high", null));
+//│           tmp27 = "high";
 //│         } else {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│           tmp27 = noStep;
 //│         }
 //│       } else {
-//│         tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│         tmp27 = noStep;
 //│       }
 //│     }
-//│     if (tmp27 instanceof runtime.MatchSuccess.class) {
-//│       patternOutput = tmp27.output;
-//│       return patternOutput /* as! Str */
-//│     }
-//│     return "other";
+//│     inlinedVal = tmp27;
+//│   } else {
+//│     tmp28 = noStep;
+//│     inlinedVal = tmp28;
 //│   }
-//│   globalThis.Object.freeze(new runtime.MatchFailure.class("never"));
+//│   matched = inlinedVal !== noStep;
+//│   if (matched === true) { return inlinedVal /* as! Str */ }
 //│   return "other";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

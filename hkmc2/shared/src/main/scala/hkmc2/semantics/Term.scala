@@ -11,7 +11,7 @@ import hkmc2.document.*
 import hkmc2.document.Document.*
 
 import Elaborator.State
-import hkmc2.typing.Type
+import legacy.Type
 import hkmc2.semantics.Elaborator.{Ctx, ctx}
 import hkmc2.Message.MessageContext
 import hkmc2.codegen.{ErasedValueType, Erasure, HasDelayedErasedType}
@@ -38,6 +38,10 @@ enum Annot extends Located:
   // it only affects whether a warning is thrown if the function/call is not actually tail-recursive.
   case TailRec()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@tailrec")
   case TailCall()(val toLoc: Opt[Loc])
+  // Compiler-only. Generated calls use the result directly, without checking
+  // for JavaScript undefined or converting it to Unit. On a helper definition
+  // this also applies to calls generated when merging recursive functions.
+  case InternalCall()(val toLoc: Opt[Loc])
   case Inline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@inline")
   case NoInline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@noInline")
   case Generator()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@generator")
@@ -67,7 +71,7 @@ enum Annot extends Located:
   def subTerms: Vector[Term] = this match
     case Trm(trm) => Vector.single(trm)
     case JsSymbol(key) => Vector.single(key.term)
-    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | Inline() | NoInline()
+    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | InternalCall() | Inline() | NoInline()
       | Generator() | Async() | RaiseEffects() | Pure() | _: Bufferable | _: Config | _: Debug | _: Affine => Vector.empty
   
   def show(using Scope, ShowCfg, Raise): Document = this match
@@ -78,6 +82,7 @@ enum Annot extends Located:
     case Unsafe() => doc"@unsafe"
     case PlainField() => doc"@js.plainField"
     case TailCall() => doc"@tailcall"
+    case InternalCall() => doc"@internalCall"
     case Affine(n) => doc"@affine($n)"
     case Modifier(mod) => doc"@${mod.name}"
     case Pure() => doc"@pure"
@@ -91,6 +96,7 @@ enum Annot extends Located:
 object Annot:
   
   val Private = Modifier(Keyword.`private`)(N)
+  val Internal = InternalCall()(N)
   
   /** The `declare` modifier in `annotations`, if present. */
   def declareModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
@@ -531,11 +537,13 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     case app: TyApp => app.lhs.resolvedSymImpl
     case _ => N
   
-  /** The type named by a reference in a completed class header. Ancestor
-    * queries can outlive the erasure pass for the declaring block. Use
-    * the same completion check as an imported signature. */
-  private[hkmc2] def completedTypeSymbol: Opt[TypeSymbol] =
-    symbol.flatMap(_.asTpe).orElse(legacyResolvedSym.flatMap(_.asTpe))
+  /** The type selected by a completed reference. Ancestor queries can
+    * outlive the erasure pass for the block that declared the class. */
+  private[hkmc2] def completedTypeSymbol: Opt[TypeSymbol] = classHead match
+    case ref: NewResolvable =>
+      assert(ref.originalData.completed, "Type lookup before resolution completed")
+      ref.resolvedSymImpl.flatMap(_.asTpe)
+    case _ => N
 
   /** The old resolver may inspect its own expansions while resolving legacy terms,
     * and completed references in imported new-resolution signatures. Never observe
@@ -1195,6 +1203,10 @@ case class PatternDef(
 )(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
+  private def naive(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.naiveMatching)
+  def naiveMatching(using Ctx): Bool = annotations.exists(naive)
+  override def extraAnnotations(using Ctx): Ls[Annot] = super.extraAnnotations.filterNot(naive)
   /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
     * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
     * match can pass the object as a pattern argument. The methods of a definition with pattern parameters

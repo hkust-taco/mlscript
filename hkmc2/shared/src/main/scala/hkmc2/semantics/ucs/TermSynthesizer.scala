@@ -37,6 +37,15 @@ trait TermSynthesizer(using State):
     sel.resolvedTargets = method.term :: Nil
     sel.resolvedMembers = method.member :: Nil
     sel
+  /** Read a value field of a generated matcher record. Function-to-class
+    * conversion needs to distinguish stored functions from methods.
+    */
+  protected final def entry(record: Term, name: Str): Term.NewSel =
+    val id: Ident = Ident(name)
+    val selection = new Term.NewSel(record, id, N)(FlowSymbol.synthSel(name))
+    selection.resolvedTargets = TermSymbol(syntax.RecordField, N, id, N) :: Nil
+    selection
+
   protected final def int(i: Int) = Term.Lit(IntLit(BigInt(i)))
   protected final def str(s: Str) = Term.Lit(StrLit(s))
   protected final def `null` = Term.Lit(UnitLit(true))
@@ -66,6 +75,15 @@ trait TermSynthesizer(using State):
   protected final def app(l: Term, r: Term, label: Str): Term.App = app(l, r, FlowSymbol(label))
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =
     Term.App(l, r)(App(Dummy, Dummy), N, s)
+
+  /** Call a generated helper or a primitive whose result needs no JS conversion.
+    * Calls inside a user transformation retain their own boundary checks.
+    */
+  protected final def internalCall(l: Term, r: Term, label: Str): Term =
+    internalCall(l, r, FlowSymbol(label))
+  protected final def internalCall(l: Term, r: Term, s: FlowSymbol): Term =
+    Term.Annotated(Annot.Internal, app(l, r, s))
+
   protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
     Term.New(cls, args, N)(FlowSymbol.neww(), N)
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)
@@ -75,6 +93,20 @@ trait TermSynthesizer(using State):
   
   protected final def param = Param.simple
   protected final def paramList(params: Param*) = PlainParamList(params.toList)(N)
+
+  /** A nullary function that evaluates `body` at most once per match, even
+    * when several alternatives or aliases request the same result.
+    */
+  protected final def delayed(body: Term): Term =
+    memoize(thunk(body))
+
+  protected final def memoize(computation: Term): Term =
+    internalCall(State.patternHelpers.memoize.safeRef, tup(fld(computation)), "memoize pattern result")
+
+  /** Suspend a computation that needs no cache, such as reading a matched input. */
+  protected final def thunk(value: Term): Term = Term.erasedLambda(paramList(), value, N)
+
+  protected final def force(value: Term): Term = internalCall(value, tup(), "delayed pattern result")
     
   private lazy val runtimeRef: Term.SimpleRef = Term.SimpleRef(State.runtimeSymbol)(N)
 
@@ -102,11 +134,11 @@ trait TermSynthesizer(using State):
     * the result of `body`. As in any term that this trait builds, the references of `body` carry their
     * targets and its binders their representations. `loc` locates the definition in diagnostics. */
   protected final def methodDefinition(owner: ClassSymbol, name: Str, params: ParamList, body: Term,
-      signature: ErasedFuncSignature, loc: Opt[Loc]): TermDefinition =
+      signature: ErasedFuncSignature, annotations: Ls[Annot], loc: Opt[Loc]): TermDefinition =
     val member = BlockMemberSymbol(name, Nil)
     val symbol = new TermSymbol(syntax.Fun, S(owner), Ident(name), S(signature))
     val definition = TermDefinition(syntax.Fun, member, symbol, params :: Nil, Nil, N, N, S(body),
-      TermDefFlags.empty.copy(isMethod = true), Modulefulness.none, Nil, N)(loc, loc, N)
+      TermDefFlags.empty.copy(isMethod = true), Modulefulness.none, annotations, N)(loc, loc, N)
     member.tsym = S(symbol)
     symbol.defn = S(definition)
     member.complete()
@@ -131,24 +163,7 @@ trait TermSynthesizer(using State):
     new Term.New(parent, Nil, S(symbol -> body))(FlowSymbol.neww(), N).withLoc(loc)
 
   /** Make a term that looks like `runtime.Pattern` with its symbol. */
-  private def patternClass = sel(runtimeRef, State.patternClsSymbol)
-
-  /** The pattern object that matches a whole value with the split `matchWhole` and a prefix of a string
-    * with the split `matchPrefix`: an instance of an anonymous subclass of the `Pattern` class of the
-    * runtime, which implements `unapply` with the former and `unapplyStringPrefix` with the latter. Each
-    * split matches the value that its parameter, `wholeInput` or `prefixInput`, is bound to, and every
-    * leaf of a split is a match result. The object inherits `apply` and `lift` from `Pattern`. `loc` is the
-    * location of the pattern, which locates the diagnostics about its object. */
-  protected final def makePatternObject(wholeInput: VarSymbol, matchWhole: Split,
-      prefixInput: VarSymbol, matchPrefix: Split, loc: Opt[Loc]): Term.New =
-    def matcher(owner: ClassSymbol, name: Str, input: VarSymbol, split: Split): TermDefinition =
-      // A pattern object takes the value to match alone (see `PatternDef.isPatternObject`).
-      val signature = ErasedFuncSignature.patternMatcher(Nil, input.erasedType)
-      methodDefinition(owner, name, PlainParamList(Param.simple(input) :: Nil)(N), Term.SynthIf(split), signature, loc)
-    newSubclass(patternClass, owner =>
-      matcher(owner, State.patternUnapplySymbol.nme, wholeInput, matchWhole) ::
-        matcher(owner, State.patternUnapplyStringPrefixSymbol.nme, prefixInput, matchPrefix) :: Nil,
-      loc)
+  protected final def patternClass = sel(runtimeRef, State.patternClsSymbol)
 
   protected lazy val tupleSlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleSliceSymbol)
   protected lazy val tupleLazySlice = sel(sel(runtimeRef, State.tupleSymbol), State.tupleLazySliceSymbol)
@@ -164,30 +179,30 @@ trait TermSynthesizer(using State):
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, s: FlowSymbol): Term =
-    app(tupleGet, tup(fld(t), fld(int(i))), s)
+    internalCall(tupleGet, tup(fld(t), fld(int(i))), s)
   
   /** Pass the middle of a tuple to a spread pattern, dropping `i` leading
     * and `j` trailing elements. A lazy spread snapshots the middle at match time.
     */
   protected final def callTupleSlice(t: Term, kind: syntax.SpreadKind, i: Int, j: Int): Term =
     val slice = if kind.isEager then tupleSlice else tupleLazySlice
-    app(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
+    internalCall(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
 
   /** Make a term that looks like `runtime.StrOps.startsWith(t, p)`. */
   protected final def callStringStartsWith(t: Term.SimpleRef, p: Term, label: Str) =
-    app(stringStartsWith, tup(fld(t), fld(p)), label)
+    internalCall(stringStartsWith, tup(fld(t), fld(p)), label)
 
   /** Make a term that looks like `runtime.StrOps.get(t, i)`. */
   protected final def callStringGet(t: Term.SimpleRef, i: Int, label: Str) =
-    app(stringGet, tup(fld(t), fld(int(i))), label)
+    internalCall(stringGet, tup(fld(t), fld(int(i))), label)
 
   /** Make a term that looks like `runtime.StrOps.take(t, n)`. */
   protected final def callStringTake(t: Term.SimpleRef, n: Int, label: Str) =
-    app(stringTake, tup(fld(t), fld(int(n))), label)
+    internalCall(stringTake, tup(fld(t), fld(int(n))), label)
   
   /** Make a term that looks like `runtime.StrOps.leaveOut(t, n)`. */
   protected final def callStringDrop(t: Term.SimpleRef, n: Int, label: Str) =
-    app(stringLeaveOut, tup(fld(t), fld(int(n))), label)
+    internalCall(stringLeaveOut, tup(fld(t), fld(int(n))), label)
 
   protected final def tempLet(dbgName: Str, term: Term)(inner: TempSymbol => Split): Split =
     val s = TempSymbol(N, initErasedType = N, dbgName)
@@ -233,6 +248,29 @@ trait TermSynthesizer(using State):
   protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
     if fields.isEmpty then `null` else Term.Rcd(false, fields)
   
+  /** Branch on a private compiled matcher result. Failure is false, leaving
+    * null available for uncomputed spread slots. Success is the output thunk
+    * itself unless the caller also needs bindings. Even null, false and
+    * functions are unambiguous outputs since they travel inside the thunk.
+    */
+  protected final def onMatch(result: LocalVarSymbol, output: LocalVarSymbol, bindings: Opt[LocalVarSymbol],
+      success: Split, failure: Split)(using Raise): Split =
+    val accepted = app(State.builtinOpsMap("!==").safeRef,
+      tup(fld(result.safeRef), fld(Term.Lit(BoolLit(false)))), "matcher succeeded")
+    val body = bindings match
+      case N => Split.Let(output, result.safeRef, success)
+      case S(fields) => Split.Let(output, entry(result.safeRef, "output"),
+        Split.Let(fields, entry(result.safeRef, "bindings"), success))
+    plainTest(accepted, "matched")(body) ~~: failure
+
+  /** Branch on an eager matcher's private failure marker. Every user value,
+    * including false, null and a function, is a valid success.
+    */
+  protected final def onEagerMatch(result: LocalVarSymbol, success: Split, failure: Split)(using Raise): Split =
+    val accepted = app(State.builtinOpsMap("!==").safeRef,
+      tup(fld(result.safeRef), fld(State.patternHelpers.noStep.safeRef)), "matcher succeeded")
+    plainTest(accepted, "matched")(success) ~~: failure
+
   protected final def makeMatchSuccess(output: Term) =
     `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
   
@@ -251,7 +289,7 @@ trait TermSynthesizer(using State):
       localPatternSymbol: LocalVarSymbol,
       inner: => Split,
   )(fallback: Split): Split =
-    val call = app(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
+    val call = internalCall(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
     tempLet("matchSuccess", call): resultSymbol =>
       Branch(resultSymbol.safeRef, matchSuccessPattern(N), inner) ~: fallback
   

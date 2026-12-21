@@ -9,3 +9,51 @@ identity(1)
 // Both occurrences of A refer to the binder in the separate signature.
 fun polymorphicIdentity: [A] -> (A -> A)
 fun polymorphicIdentity(x) = x
+
+// A field and an explicit projection select the same declaration.
+class Packet[A](val contents: A)
+fun read(packet: Packet[Int]) = packet.contents
+fun project(packet: Packet[Int]) = packet.Packet#contents
+//│ Signature of read: (Packet[Int]) -> Int
+//│ Signature of project: (Packet[Int]) -> Int
+
+// An inherited field takes its type from the parent arguments of the receiver's class.
+class IntPacket() extends Packet[Int](1)
+fun inherited(packet: IntPacket) = packet.contents
+//│ Signature of inherited: (IntPacket) -> Int
+
+// The literal key selects the same field at runtime and in the inferred type.
+:js
+:expect 42
+fun first(pair) = pair."0"
+first([42, 'other])
+//│ = 42
+//│ Signature of first: ['tmp] -> (Object & {0: 'tmp}) -> 'tmp
+//│ Type: 42
+
+// A quoted lookup bypasses member resolution. The checker must detect
+// the missing field and retain the effect of evaluating the receiver.
+:e
+fun missingField(f: () ->{Str} Int) = [f()].'a
+//│ ╔══[COMPILATION ERROR] Type error in dynamic selection
+//│ ║  l.+1: 	fun missingField(f: () ->{Str} Int) = [f()].'a
+//│ ║        	                                      ^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {0: Int}  <:  Object & {a: 'tmp}
+//│ Signature of missingField: (() ->{Str} Int) ->{Str} ⊥
+
+// A failed tuple projection evaluates its receiver before recovering.
+:e
+fun missing(f: () ->{Str} Int) = [f()].1
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun missing(f: () ->{Str} Int) = [f()].1
+//│ ║        	                                 ^^^^^^^
+//│ ╟── Tuple literal does not contain member '1'
+//│ ║  l.+1: 	fun missing(f: () ->{Str} Int) = [f()].1
+//│ ╙──      	                                 ^^^^^
+//│ Signature of missing: (() ->{Str} Int) ->{Str} ‹error›
+
+// Only the prelude declarations denote the top and bottom types.
+class Any()
+class Nothing()
+fun shadow(a: Any, b: Nothing) = [a, b]
+//│ Signature of shadow: (Any, Nothing) -> Object & {0: Any, 1: Nothing}

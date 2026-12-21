@@ -97,14 +97,14 @@ id of { x: 1, y: 2 }
 //│ Type: ‹error›
 
 :fixme
-fun f(x) =
-  x: x.a
-  y: x.b
+private fun f(r) =
+  x: r.a
+  y: r.b
 f of {a: 1, b: true}
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  x: x.a
+//│ ║  l.+2: 	  x: r.a
 //│ ║        	  ^^^^^^
-//│ ║  l.+3: 	  y: x.b
+//│ ║  l.+3: 	  y: r.b
 //│ ╙──      	^^^^^^^^
 //│ Signature of f: (⊤) -> ‹error›
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
