@@ -7,7 +7,7 @@
 // successful parses, the committed one — which determines bindings, transform
 // applications, and outputs — is the parse that a recursive-descent matcher
 // with unlimited backtracking would find first, trying alternatives from left
-// to right. Transforms run exactly once, and only on the committed parse.
+// to right. Only demanded transformations run, at most once per committed occurrence.
 
 
 // Alternation is ordered: the leftmost alternative that lets the rest of the
@@ -50,15 +50,11 @@ if "[]" is Bracketed as s then s
 //│ = ""
 
 
-// Transforms run exactly once, and only on the committed parse: a transform
-// in an abandoned alternative or a failed parse never executes. (The
-// backtracking translation used to run transforms on parses it later
-// abandoned.)
+// A failed match and a successful predicate both leave the output unused.
 
 fun probe(x) = if x is ("a" => print("ran")) ~ "b" then "yes" else "no"
 
 probe("ab")
-//│ > ran
 //│ = "yes"
 
 // The prefix "a" matches, but the whole sequence fails: no transform runs.

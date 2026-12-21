@@ -23,8 +23,8 @@ import collection.mutable.{Buffer, Map as MutMap, LinkedHashMap, Set as MutSet}
   * successful parses, the committed one (which determines bindings, transform
   * applications, and outputs) is the parse that a recursive-descent matcher
   * with unlimited backtracking would find first, trying alternatives from left
-  * to right ("leftmost-greedy by alternation order"). Transforms run exactly
-  * once, and only on the committed parse.
+  * to right ("leftmost-greedy by alternation order"). Each transform runs
+  * at most once, when the committed parse needs its value.
   *
   * ## Execution scheme
   *
@@ -36,8 +36,8 @@ import collection.mutable.{Buffer, Map as MutMap, LinkedHashMap, Set as MutSet}
   *     can still reach acceptance by consuming the remaining suffix.
   *  2. A *forward* pass walks the prioritized NFA deterministically: at every
   *     choice point it takes the first branch that the backward pass proved
-  *     viable. Value operations (slices, bindings, transform calls) execute on
-  *     this committed walk only.
+  *     viable. This committed walk records slices, bindings and suspended
+  *     transform calls. Accessing an output forces its dependencies.
   *
   * Recognition alone (`ResultMode.MatchOnly`-style call sites) only needs the
   * backward automaton, run in a rolling fashion with no allocation.
@@ -101,7 +101,7 @@ object StringCompiler:
     case Drop
     /** Store the top of the value stack (without popping) into a binding slot. */
     case Bind(slot: Int)
-    /** Push the result of calling an action closure on the given slots. */
+    /** Suspend an action on the current slot values and push its result thunk. */
     case Call(actionId: Int, argSlots: Ls[Int])
     /** Pop arguments in source order; push the result of a generated value plan. */
     case Apply(actionId: Int, argCount: Int)
@@ -129,7 +129,7 @@ object StringCompiler:
     * @param actions transform closures and generated value plans, in `actionId` order
     * @param visibleSlots the root-visible bindings and their slot indices, in
     *        the order the caller should destructure them
-    * @param hasTransforms true when user transforms must run even in a condition
+    * @param hasTransforms true when the program contains user transformations
     * @param pure true when the region carries no value operations at all, so
     *        recognition suffices and a whole-match output is the scrutinee
     */
@@ -141,37 +141,8 @@ object StringCompiler:
       pure: Bool,
       hasTransforms: Bool,
   ):
-    /** Whether the recognition-only entry point (`matchWhole`) suffices: the
-      * region carries no operations at all, or nothing demands its value, its
-      * bindings, or its transform effects. Transforms always force the
-      * parsing entry point — they run exactly once, on the committed parse,
-      * even when the match is only used as a condition (pinned by
-      * `ups/regex/CompiledSemantics.mls`). Both region call sites must
-      * consult this one predicate so they cannot drift apart. */
-    def recognitionSuffices(valueNeeded: Bool): Bool =
-      pure || (!valueNeeded && visibleSlots.isEmpty && !hasTransforms)
-
-  /** Extract the string-shaped fragment of an expanded pattern: everything a
-    * `Str`-headed multi-matcher branch should try to match. Non-string leaves
-    * become `Never` (they cannot match a string scrutinee).
-    */
-  def stringFragment(pattern: ExPat)(using Ctx): Pat = pattern.map:
-    case pattern: (Concat | CharClass) => pattern
-    case pattern @ Literal(_: StrLit) => pattern
-    case Literal(_) => Never
-    case pattern @ ClassLike(head, _) =>
-      if head.symbol is ctx.builtins.Str then pattern else Never
-    case _: (Record | Tuple) => Never
-    case _: MatchedClassLike => lastWords("MatchedClassLike encountered in stringFragment")
-
-  /** Whether an expanded pattern contains a string-sequencing node at a
-    * position visible to head specialization. Used by the multi-matcher to
-    * decide whether string-shaped patterns should be absorbed into a single
-    * `Str` head backed by an automaton.
-    */
-  def containsStringNode(pattern: ExPat): Bool = pattern.components.exists:
-    case _: (Concat | CharClass) => true
-    case _ => false
+    /** Recognition alone suffices for a predicate or an identity output without captures. */
+    def recognitionSuffices(valueNeeded: Bool): Bool = pure || !valueNeeded
 
 class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import StringCompiler.*, tl.*
@@ -194,7 +165,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       case Not(p) => stringPositions(p)(f)
       case Rename(p, _) => stringPositions(p)(f)
       case Extract(p, _, _) => stringPositions(p)(f)
-      case _: (Literal | CharClass | ClassLike | MatchedClassLike | Record | Tuple | Synonym) => ()
+      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | ClassLike | MatchedClassLike | Record | Tuple | Synonym) => ()
 
   private def collectBodies(pattern: Pat): Unit =
     stringPositions(pattern):
@@ -281,7 +252,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       case Extract(p, _, _) => check(owner, p, tail)
       case And(ps) => ps.foreach(check(owner, _, false))
       case Not(p) => check(owner, p, false)
-      case _: (Literal | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => ()
+      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => ()
     bodies.foreach: (inst, body) =>
       if sccOf.get(inst).exists(recursiveSccs.contains) then
         check(inst, body, true)
@@ -321,7 +292,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
             val (pure, assumed) = loop(context.get(inst), visiting + inst)
             if !assumed then pureMemo(inst) = pure
             (pure, assumed)
-      case _: (Literal | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => (true, false)
+      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => (true, false)
     loop(pattern, Set.empty)._1
 
   private def canReuseSlice(pattern: Pat): Bool =
@@ -486,6 +457,11 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           val entry = newState()
           addChr(entry, (unit.toInt, unit.toInt) :: Nil, next)
           entry
+      case Range(_, StrLit(lo), StrLit(hi), inclusive) =>
+        // General matchers retain BMP ranges for head dispatch and disjointness checks.
+        val end = hi.head.toInt - (if inclusive then 0 else 1)
+        if end < lo.head.toInt then newState()
+        else build(CharClass(lo.head.toInt, end), cont, needValue, exitOps, scc)
       case CharClass(lo, hi) =>
         softAssert(!needValue && exitOps.isEmpty, "character class with pending value operations")
         val entry = newState()
@@ -499,7 +475,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         addChr(entry, AnyChar, entry)
         addEps(entry, cont, Nil)
         entry
-      case ClassLike(head, arguments) if head.symbol is ctx.builtins.Str =>
+      case ClassLike(head, arguments, _) if head.symbol is ctx.builtins.Str =>
         // `Str` with arguments is reported and degraded to `Never` by
         // `Instantiator`, so only the bare form arrives here: it literally
         // means all strings, like a wildcard. (The naive translation used to
@@ -649,35 +625,14 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         val ops = Op.Bind(slotOf(symbol)) :: (if needValue then exitOps else Op.Drop :: exitOps)
         build(p, cont, true, ops, scc)
       case Extract(p, correspondence, term) =>
-        // The same transform can be reached several times within one region:
-        // expansion shares definition bodies, and references to definitions
-        // outside the current recursive component are inlined per reference.
-        // Each transform must nevertheless yield exactly one closure — its
-        // parameters are the correspondence symbols shared by all copies of
-        // the pattern, so duplicating the lambda would define those symbols
-        // twice in the lowered block (which `SymbolRefresher` asserts
-        // against). Closures are therefore interned by the identity of the
-        // transform term.
-        //
-        // TODO: Interning is per-region, so two regions in one block that
-        // reach the same definition's transform still produce two closures
-        // sharing parameter symbols. This only trips the refresher when a
-        // simplifier pass duplicates a subtree containing both. The principled
-        // fix is to host each definition's transforms as methods on the
-        // pattern object (compiled once, next to `unapply`) and reference
-        // them from regions by selection.
-        // The source correspondence defines the closure's calling convention.
-        // Substitution can add bindings from pattern arguments, and projection
-        // onto strings can remove bindings from dead non-string alternatives.
-        // Neither changes the transform's parameters: every reachable call
-        // must have written them, and an unreachable call may read unused
-        // slots but must still bind all references in its closure's body.
-        val transformSymbols = correspondence.keysIterator.toList
+        // References can inline a definition several times. Intern the
+        // action within this region and clone its parameters together with
+        // its body so independently generated regions have distinct binders.
+        val transformSymbols = correspondence.map(_._1)
         val actionId = actionIds.getOrElseUpdate(term, {
           checkTransformEffects(term)
-          val params = transformSymbols.map: symbol =>
-            Param.simple(correspondence(symbol))
-          addAction(Term.Lam(PlainParamList(params)(N), term.mkClone))
+          val params = correspondence.map((_, parameter) => Param.simple(parameter))
+          addAction(Term.erasedLambda(PlainParamList(params)(N), term, N).mkClone)
         })
         val argSlots = transformSymbols.map(slotOf)
         val ops = Op.Call(actionId, argSlots) :: (if needValue then exitOps else Op.Drop :: exitOps)
@@ -699,7 +654,10 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           else addEps(gotoState, entry, Op.Defer(pending, capturedSlots(pending)) :: Nil)
           gotoState
         case _ => buildReference(inst, cont, needValue, exitOps)
-      case _: (Literal | ClassLike | MatchedClassLike | Record | Tuple) =>
+      case _: (Guarded | Test | Parameter) =>
+        fail(msg"This test is not supported within string patterns." -> pattern.diagnosticLoc)
+        newState()
+      case _: (Range | Literal | ClassLike | MatchedClassLike | Record | Tuple) =>
         // Non-string patterns can never match within a string region. This
         // mirrors the naive translation, which silently rejected them.
         newState()
@@ -756,8 +714,8 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     * nested compilations descend into proper subpatterns or lower components.
     */
   private def conjunctionAction(patterns: Ls[Pat], driverIndex: Int): Int =
-    val driver = VarSymbol(Tree.Ident("driverValue"), erasedType = N)
-    val input = VarSymbol(Tree.Ident("conjunctionInput"), erasedType = S(codegen.ErasedType.Str))
+    val driver = VarSymbol(Tree.Ident("driverValue"), erasedType = N, mut = false)
+    val input = VarSymbol(Tree.Ident("conjunctionInput"), erasedType = S(codegen.ErasedType.Str), mut = false)
     val values = patterns.zipWithIndex.map: (pattern, index) =>
       if index == driverIndex then driver.safeRef
       else if canReuseSlice(pattern) then input.safeRef
@@ -777,12 +735,12 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
               "conjunction value")
             // Recognition has already proved this exact span satisfies the
             // constraint, so its whole parse must succeed.
-            val result = TempSymbol(N, erasedType = N, "conjunctParse")
+            val result = TempSymbol(N, initErasedType = N, "conjunctParse")
             Term.SynthIf(Split.Let(result, parsed,
               Branch(result.safeRef, ucs.FlatPattern.Tuple(1, true),
-                Split.Else(callTupleGet(result.safeRef, 0, "conjunct output"))) ~:
+                Split.Else(force(callTupleGet(result.safeRef, 0, "conjunct output")))) ~:
                 Split.Else(Term.Throw(str("Conjunction value parse failed after recognition (this is a compiler bug).")))))
-    addAction(Term.Lam(paramList(param(driver), param(input)), tup(values)))
+    addAction(Term.erasedLambda(paramList(param(driver), param(input)), tup(values), N))
 
   // ------------------------------------------------------------------------
   // Fragment determinization (for complement and product)

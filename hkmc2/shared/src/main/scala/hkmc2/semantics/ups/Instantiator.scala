@@ -4,17 +4,22 @@ package ups
 
 import hkmc2.utils.*, shorthands.*
 import Elaborator.{Ctx, State, ctx}
-import Message.MessageContext, ucs.{error, warn}
+import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef, warn}
 import semantics.Pattern as SP, Pattern.*
-import syntax.Tree, Tree.{StrLit, Ident, IntLit}
+import syntax.Tree, Tree.{Ident, StrLit}
 import collection.mutable.{Map as MutMap, Queue as MutQueue}
 import utils.TL
 import scala.collection.immutable.SeqMap
 
 object Instantiator:
-  type Subst = Map[VarSymbol, Pat]
+  /** A pattern argument can also appear as a value in a guard or transformation.
+    * Materialize its runtime matcher only if such a reference needs it.
+    */
+  final class Argument(val pattern: Pat, matcher: => Term):
+    lazy val value: Term = matcher
+  type Subst = Map[VarSymbol, Argument]
 
-class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config):
+class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import tl.*
   private val budget = new PatternCompilationBudget
   
@@ -26,18 +31,63 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
   
   /** We instantiate patterns in a breadth-first manner. The queue contains all
    *  patterns that need to be instantiated. */
-  val worklist: MutQueue[Instantiation] = MutQueue.empty
-  
-  /** Instantiate an anonymous pattern. */
-  def apply(pattern: SP): (Pat, Context) = scoped("ucs:instantiation"):
-    try
-      if hasGrowingRecursion(pattern) then (Never, new Context(Map.empty))
+  private val worklist = MutQueue.empty[(Instantiation, Ls[Instantiator.Argument])]
+
+  // Term identity participates in matcher equality. Reuse the same closure when
+  // recursive calls supply the same arguments to the same source expression.
+  private val closures = MutMap.empty[(Term, Ls[(VarSymbol, Pat)]), Term]
+
+  /** Close a term over the pattern parameters it reads, including references
+    * inside local functions. The matcher compiler clones the block together
+    * with the body so each use gets fresh local symbols.
+    */
+  private def close(term: Term)(using subst: Instantiator.Subst): Term =
+    if subst.isEmpty then term
+    else
+      val used = collection.mutable.LinkedHashSet.empty[VarSymbol]
+      SplitCompiler.foreachReference(Iterator.single(term)): (symbol, _) =>
+        symbol match
+          case parameter: VarSymbol if subst.contains(parameter) => used += parameter
+          case _ => ()
+      if used.isEmpty then term
       else
-        val entryPoint = instantiate(pattern)(using Map.empty)
-        (entryPoint, runInstantiationLoop)
-    catch case limit: PatternCompilationLimit =>
-      limit.report(pattern.toLoc)
-      (Never, new Context(Map.empty))
+        val key = used.iterator.map(sym => sym -> subst(sym).pattern).toList
+        closures.getOrElseUpdate((term, key), {
+          val bindings = used.iterator.flatMap: sym =>
+            Iterator(LetDecl(sym, Nil)(N), DefineVar(sym, subst(sym).value)(N))
+          Term.Blk(bindings.toList, term).withLocOf(term)
+        })
+  
+  // All specializations of a structure share the same source decision.
+  private val reconstruction = MutMap.empty[Identity[SP], Bool]
+  private def rebuild(pattern: SP): Bool =
+    reconstruction.getOrElseUpdate(Identity(pattern), !PatternAnalysis.preservesOriginalScrutinee(pattern))
+
+  /** Select the pattern bindings that the guard reads. A Boolean
+    * matcher may skip transformations supplying all other bindings.
+    */
+  private def guardInputs(pattern: SP, guard: Term): Ls[VarSymbol] =
+    val candidates = pattern.variables.symbols
+    if candidates.isEmpty then Nil
+    else
+      val used = SplitCompiler.referencedSymbols(Iterator.single(guard))
+      candidates.filter(used.contains)
+
+  /** Instantiate an anonymous pattern. The instantiated pattern binds the variables in `exported`, which are
+    * bindings of `pattern`, and no other variable of `pattern`.
+    */
+  def apply(pattern: SP, exported: Iterator[SP.Binding]): (Pat, Context) = scoped("ucs:instantiation"):
+    if hasGrowingRecursion(pattern) then (Never, new Context(Map.empty))
+    else
+      val entryPoint = inScope(pattern, exported)(using Map.empty)
+      (entryPoint, runInstantiationLoop)
+  
+  /** Give a parameterless definition the same entry as its recursive
+    * references, so one matcher can handle the root and its children.
+    */
+  def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
+    val key = Instantiation(name, Nil)(name.toLoc)
+    (Synonym(schedule(key, Nil)), runInstantiationLoop)
 
   /** Whether this leaf cannot match the input of a string region. */
   private def nonStringLeaf(pattern: SP): Bool = stringPosition && (pattern match
@@ -77,16 +127,16 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
         case SP.Constructor(target, N) => target.resolvedSym match
           case S(symbol: VarSymbol) => (symbol, wrapped) :: Nil
           case _ => Nil
-        // Annotations and unbound aliases disappear during instantiation.
+        // Annotations disappear during instantiation.
         case SP.Annotated(inner, _) => dependencies(inner, wrapped)
-        case alias @ SP.Alias(inner, _) if alias.symbolOption.isEmpty => dependencies(inner, wrapped)
         case _ => children(pattern).flatMap(dependencies(_, true))
     def visit(pattern: SP, parameters: Set[VarSymbol]): Unit = if !nonStringLeaf(pattern) then
       pattern match
         case SP.Constructor(target, arguments) =>
           target.resolvedSym.flatMap(_.asPat).foreach: symbol =>
             symbol.defn.foreach: definition =>
-              arguments.getOrElse(Nil).zip(definition.patternParams).foreach: (argument, formal) =>
+              // Only supplied pattern arguments contribute edges. Extraction arguments follow them.
+              arguments.getOrElse(Nil).lazyZip(definition.patternParams).foreach: (argument, formal) =>
                 dependencies(argument, false).foreach: (parameter, grows) =>
                   if parameters.contains(parameter) then
                     edges += Edge(parameter, formal.sym, grows, symbol, pattern)
@@ -116,7 +166,7 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
   /** Run the loop to recursively instantiate needed patterns. */
   private def runInstantiationLoop: Context =
     while worklist.nonEmpty do
-      val instantiation = worklist.dequeue()
+      val (instantiation, arguments) = worklist.dequeue()
       val defn = instantiation.symbol.defn.get
       // Check if the number of pattern parameters and pattern arguments match.
       if defn.patternParams.size != instantiation.arguments.size then
@@ -127,9 +177,23 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
         // The entire pattern will not be instantiated. Use never instead.
         progress += (instantiation -> S(Pattern.Never))
       else
-        val subst = defn.patternParams.iterator.map(_.sym).zip(instantiation.arguments).toMap
+        val subst = defn.patternParams.lazyZip(arguments).map((param, arg) => param.sym -> arg).toMap
         log("Instantiating " + instantiation.showDbg)
-        val instantiated = instantiate(defn.pattern)(using subst)
+        val exported = defn.extractionParams.iterator.flatMap: param =>
+          defn.pattern.variables.varMap.get(param.sym.name)
+        val body = inScope(defn.pattern, exported)(using subst)
+        // Extraction parameters select the declared bindings even when the
+        // caller omits the extraction arguments. Keep this projection inside
+        // the synonym so enclosing patterns see its output at every use.
+        val instantiated = defn.extractionParams match
+          case Nil => body
+          case params =>
+            val bindings = params.map: param =>
+              param.sym -> VarSymbol(param.sym.id, erasedType = N, mut = false)
+            val output = bindings match
+              case (_, sole) :: Nil => sole.safeRef
+              case several => tup(several.map(_._2.safeRef))
+            Extract(body, bindings, output)
         log(dbg"Instantiated ${instantiation.showDbg}\n" +
           s"arity = ${instantiation.symbol.defn.get.patternParams.size}\n" +
           s"arguments = ${instantiation.arguments.iterator.map(_.showDbg).mkString(", ")}\n" +
@@ -144,7 +208,7 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
     new Context(definitions)
   
   /** Add the instantiation to the queue if it has not been instantiated yet. */
-  def schedule(instantiation: Instantiation): Instantiation =
+  private def schedule(instantiation: Instantiation, arguments: Ls[Instantiator.Argument]): Instantiation =
     // Structural hashing expands shared argument DAGs. Bound its cost before
     // touching the map, even for finite but exponentially duplicated arguments.
     budget.spend(1)
@@ -152,117 +216,112 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
     if !progress.contains(instantiation) then
       budget.newSpecialization(progress.size)
       progress += (instantiation -> N)
-      worklist.enqueue(instantiation)
+      worklist.enqueue((instantiation, arguments))
     else
       log(dbg"Already instantiated ${instantiation.showDbg}")
     progress(instantiation)
     instantiation
   
-  /** Instantiate the given pattern with a substitution map. */
-  def instantiate(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat =
-    budget.spend(1)
-    instantiateNode(pattern)
+  /** The matcher returns a record keyed by the names that escape this
+    * scope. Project each contributing site to its final join before
+    * specialization flattens disjunctions. Local aliases must not add
+    * fields, even if an enclosing binding has the same name.
+    */
+  private def inScope(pattern: SP, exported: Iterator[SP.Binding])(using subst: Instantiator.Subst): Pat =
+    val outputs = exported.flatMap: binding =>
+      binding.aliases.map(alias => alias.symbol -> binding.symbol)
+    loop(pattern)(using subst, outputs.toMap)
 
-  private def instantiateNode(pattern: SP)(using subst: Map[VarSymbol, Pat]): Pat = pattern match
-    // A string region also contains the non-string alternatives of mixed
-    // definitions. Discard their leaves before expanding them: a numeric
-    // range need not be enumerable, and its object fields cannot contribute
-    // bindings or transformations to a successful string match.
-    case _ if nonStringLeaf(pattern) => Never
-    case SP.Constructor(target, arguments) => target.resolvedSym match
+  /** Select the bindings needed by a guard or transformation in pattern order.
+    * Index the reads once so a wide pattern that uses every binding takes linear time.
+    */
+  private def readBindings(pattern: SP, reads: Iterator[VarSymbol]): Iterator[SP.Binding] =
+    val symbols = reads.toSet
+    pattern.variables.varMap.valuesIterator.filter(binding => symbols.contains(binding.symbol))
+
+  private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat =
+    budget.spend(1)
+    if nonStringLeaf(pattern) then Never else pattern match
+    // A term can denote a local variable whose value is a constructor.
+    // Match the class selected by resolution while keeping the source path.
+    case ctor @ SP.Constructor(target, arguments) =>
+      (if splitCompiler.newResolution then splitCompiler.resolvedConstructor(ctor) else target.resolvedSym) match
       // Look up the corresponding pattern from the substitution.
-      case S(symbol: VarSymbol) => subst(symbol)
+      case S(symbol: VarSymbol) =>
+        splitCompiler.validatePatternParameter[Pat](target, symbol, arguments, pattern.toLoc, Never):
+          subst.get(symbol).fold[Pat](Parameter(symbol))(_.pattern)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
-          val head = ClassLikeHead(symbol, target)
-          symbol.defn.get.paramsOpt match
+          val head = ClassLikeHead(symbol, ctor.classOperand)
+          val keyedArguments = symbol.defn.get.paramsOpt match
             case S(ParamList(_, params, _)) => arguments match
               case S(arguments) =>
                 if params.size != arguments.size then
                   error(msg"Class `${symbol.nme}` has ${params.size} parameters." -> Loc(params),
                     msg"But ${arguments.size} arguments were provided." -> Loc(arguments))
-                ClassLike(head, S(params.iterator.zip(arguments).flatMap:
+                S(params.iterator.zip(arguments).flatMap:
                   case (param, argument) if param.flags.isVal =>
                     // The names are not from the source and are retrieved from
                     // parameters in class definitions. Therefore, no `Loc`
                     // should be attached.
-                    S(new Ident(param.sym.id.name) -> instantiate(argument))
+                    S(new Ident(param.sym.id.name) -> loop(argument))
                   case (param, argument) =>
                     error(msg"Parameter `${param.sym.nme}` is not accessible." -> param.toLoc)
                     N
-                .to(SeqMap)))
-              // The class has parameters but no arguments are provided.
-              case N => ClassLike(head, N)
+                .to(SeqMap))
+              case N => N // The class has parameters but no arguments are provided.
             case N => arguments match
-              case N => ClassLike(head, N) // No arguments are provided.
+              case N => N // No arguments are provided.
               case S(arguments) =>
-                // An erroneous pattern must not match anything: bare
-                // `ClassLike(head, N)` would make `Str("x")` behave like
-                // plain `Str` — i.e. match every string — after the error.
+                // Do not turn an invalid application such as Str("x") into
+                // an unconditional class test after reporting the error.
                 error(msg"Class `${symbol.nme}` has no parameters." -> Loc(arguments))
-                Never
+                return Never
+          ClassLike(head, keyedArguments, rebuild(pattern))
         case S(symbol: ModuleOrObjectSymbol) =>
           val head = ClassLikeHead(symbol, target)
           arguments match
-            case N => ClassLike(head, N)
-            case S(arguments) =>
-              // Same rationale as above: do not match after the error.
-              error(
-                msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
-              Never
+            case N => ()
+            case S(arguments) => error(
+              msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
+          ClassLike(head, N, rebuild = false)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
           // arguments here.
-          val patternArguments = arguments.getOrElse(Nil).map(instantiate(_))
-          val instantiation = Instantiation(symbol, patternArguments)(pattern.toLoc)
-          Synonym(schedule(instantiation))
+          def argument(source: SP): Instantiator.Argument =
+            // Forwarding must keep the original closure. In particular a
+            // recursive call forwarding P must not define P in terms of itself.
+            val forwarded = source match
+              case SP.Constructor(target, N) => target.resolvedSym match
+                case S(sym: VarSymbol) => subst.get(sym)
+                case _ => N
+              case _ => N
+            forwarded.getOrElse:
+              new Instantiator.Argument(loop(source), close(splitCompiler.compileAnonymousPattern(source)))
+          val args = arguments.getOrElse(Nil).map(argument)
+          val instantiation = Instantiation(symbol, args.map(_.pattern))(pattern.toLoc)
+          Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
+      case N if splitCompiler.newResolution => Never // Resolution reported the error.
       case N => lastWords(s"Missing symbol for constructor pattern `${target.showAsTree}`")
-    // The source location is pinned explicitly on the nodes built here:
-    // their auto-computed location spans their children, and a `Synonym`
-    // child locates the referenced *definition*, so a junction over
-    // definitions from different source blocks would mix origins (which
-    // `AutoLocated` asserts against) as soon as a diagnostic asks for it.
-    case SP.Composition(true, left, right) =>
-      (instantiate(left) or instantiate(right)).withLocOf(pattern)
-    case SP.Composition(false, left, right) =>
-      // Conjunction produces a pair, so source grouping is observable even
-      // when reassociation would leave the recognized language unchanged.
-      And(instantiate(left) :: instantiate(right) :: Nil).withLocOf(pattern)
-    case SP.Negation(pattern2) => Not(instantiate(pattern2)).withLocOf(pattern)
+    case SP.Composition(true, left, right) => loop(left) or loop(right)
+    case SP.Composition(false, left, right) => loop(left) and loop(right)
+    case SP.Negation(pattern) => Not(loop(pattern))
     case SP.Wildcard() => Wildcard
     case SP.Literal(literal) => Literal(literal)
+    case SP.Range(StrLit(lower), StrLit(upper), rightInclusive) if lower.nonEmpty && upper.nonEmpty &&
+        (stringPosition || lower.length > 1 || upper.length > 1) =>
+      // Keep character classes compact, splitting supplementary code points into surrogate pairs.
+      val included = upper.codePointAt(0)
+      codePointRange(lower.codePointAt(0), if rightInclusive then included else included - 1).withLocOf(pattern)
     case SP.Range(lower, upper, rightInclusive) =>
-      (lower, upper) match
-        case (StrLit(lower), StrLit(upper)) if lower.nonEmpty && upper.nonEmpty =>
-          // Character ranges span the code points between their two bounds
-          // (the elaborator has checked that each bound is one code point).
-          // Keeping ranges symbolic lets the string pattern compiler emit
-          // compact character-class transitions instead of wide disjunctions;
-          // ranges reaching beyond the Basic Multilingual Plane additionally
-          // decompose into surrogate-pair sequences (see `codePointRange`).
-          //
-          // Note that the upper bound must be lowered by one for an exclusive
-          // range: the original expansion `(lower.head to upper.head)` ignored
-          // `rightInclusive` altogether, which silently turned `"a" ..< "z"`
-          // into `"a" ..= "z"`. An empty range matches nothing.
-          val lo = lower.codePointAt(0)
-          val included = upper.codePointAt(0)
-          val hi = if rightInclusive then included else included - 1
-          codePointRange(lo, hi).withLocOf(pattern)
-        case (IntLit(lower), IntLit(upper)) =>
-          // Integer ranges are still expanded into a list of literals. After
-          // the `where` clause or chain patterns are implemented, we could
-          // directly expand the range pattern into a range test. An empty
-          // range (`5 ..< 5`, or reversed bounds) expands to the empty
-          // disjunction, which is `Never`.
-          val size = (upper - lower + (if rightInclusive then 1 else 0)) max BigInt(0)
-          budget.spend((size min BigInt(config.patternCompilationWorkLimit.toLong + 1)).toLong)
-          val range = if rightInclusive then lower to upper else lower until upper
-          Or(range.map(i => Literal(IntLit(i))).toList)
-        case _ =>
+      // A range stays one node, which tests its domain and both bounds. Expanding it into the
+      // literals that it contains would make the matcher as large as the range.
+      rangeDomain(lower) match
+        case S(domain) => Range(ClassLikeHead(domain, ref(domain)), lower, upper, rightInclusive)
+        case N =>
           error(msg"Range patterns are not supported in pattern compilation." -> pattern.toLoc)
           Never
     case SP.Concatenation(left, right) =>
@@ -274,25 +333,29 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
       // substitution, so the same sub-pattern used to produce one value when
       // referenced through a synonym and another when passed as a pattern
       // argument. `StringCompiler.build` recurses through nested `Concat`s.
-      Concat(instantiate(left) :: instantiate(right) :: Nil).withLocOf(pattern)
+      Concat(loop(left) :: loop(right) :: Nil).withLocOf(pattern)
     case SP.Tuple(leading, spread) =>
       val instantiatedSpread = spread.map:
         case (spreadKind, middle, trailing) =>
-          (spreadKind, instantiate(middle), trailing.map(instantiate(_)))
-      Tuple(leading.map(instantiate(_)), instantiatedSpread)
-    case SP.Record(fields) => Record:
-      fields.iterator.map((id, pattern) => (id, instantiate(pattern))).to(SeqMap)
+          (spreadKind, loop(middle), trailing.map(loop(_)))
+      // A tuple pattern's location spans its brackets, which none of its sub-patterns covers.
+      Tuple(leading.map(loop(_)), instantiatedSpread, rebuild(pattern)).withLocOf(pattern)
+    case SP.Record(fields) =>
+      val entries = fields.iterator.map((id, pattern) => (id, loop(pattern))).to(SeqMap)
+      Record(entries, rebuild(pattern))
     case SP.Chain(first, second) =>
       error(msg"Pattern chaining is not supported in pattern compilation." -> pattern.toLoc)
       Never
-    case alias @ SP.Alias(pattern, id) => alias.symbolOption match
-      case N => instantiate(pattern)
-      case S(symbol) => Rename(instantiate(pattern), symbol)
-    // Pattern arguments are accessible throughout the pattern.
+    case alias @ SP.Alias(pattern, id) => outputs.get(alias.symbol) match
+      case N => loop(pattern)
+      case S(symbol) => Rename(loop(pattern), symbol)
+    // Pattern arguments are accessible throughout the pattern. The variables of
+    // `pattern` are visible only in the transformation, so the match computes
+    // only those that it reads.
     case SP.Transform(pattern, parameters, transform) =>
-      val input = instantiate(pattern)
-      if input == Never then Never
-      else Extract(input, SeqMap.from(parameters), transform)
+      val used = SplitCompiler.transformParameters(parameters, transform)
+      val exported = readBindings(pattern, used.iterator.map(_._1))
+      Extract(inScope(pattern, exported), used, close(transform))
     case SP.Annotated(pattern, annotations) =>
       // Currently, we only support `@compile` annotation, so here we only
       // check whether this annotation exists, and report an error for all
@@ -309,13 +372,17 @@ class Instantiator(stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(us
               msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
             acc
           case N => true
-      instantiate(pattern)
-    case _: SP.Guarded =>
-      // Guards may fail after consumption based on information the automaton
-      // cannot track, which would reintroduce backtracking; they are excluded
-      // from compiled patterns for now.
-      error(msg"Guarded patterns are not supported in pattern compilation." -> pattern.toLoc)
-      Never
+      loop(pattern)
+    case SP.Guarded(inner, guard) =>
+      // Every site of a joined binding has the same destination. A guard
+      // can also read bindings that do not escape its alternative.
+      val exports = inner.variables.varMap.valuesIterator.flatMap: binding =>
+        outputs.get(binding.first.symbol).map(binding.symbol -> _)
+      .toList
+      val inputs = guardInputs(inner, guard)
+      // Only the guard and the enclosing pattern read the bindings of `inner`.
+      val read = readBindings(inner, inputs.iterator ++ exports.iterator.map(_._1))
+      Guarded(inScope(inner, read), inputs, exports, close(guard))
 
   /** The inclusive code-point range `lo` to `hi` as a pattern over UTF-16
     * code units. A range within the Basic Multilingual Plane is a single

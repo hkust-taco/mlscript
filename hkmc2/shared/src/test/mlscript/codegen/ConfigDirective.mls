@@ -128,7 +128,6 @@ fun foo(x) = { x.call(), print(42) }
 #config(effectHandlers: Some(EffectHandlers()))
 handle h = Object with {}
 print(h)
-//│
 //│ > Handler$h$
 
 
@@ -145,7 +144,6 @@ foo(h)
 
 print(42)
 #config(liftDefns: None)
-//│
 //│ > 42
 
 
@@ -213,10 +211,20 @@ applyTwice(fst, Pair(1, 2))
 
 #lang(useNewResolution: true)
 
+:e
 #lang(0.3.x,
   allowUnresolvedAccesses: true,
   useNewResolution: false,
   typeCheck: Some(TypeChecking()))
+//│ ╔══[COMPILATION ERROR] Logic subtyping requires the new resolver. Set 'useNewResolution' to true.
+//│ ║  l.+1: 	#lang(0.3.x,
+//│ ║        	^^^^^^^^^^^^
+//│ ║  l.+2: 	  allowUnresolvedAccesses: true,
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	  useNewResolution: false,
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  typeCheck: Some(TypeChecking()))
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 #config(language: Language(
   allowUnresolvedAccesses: false,

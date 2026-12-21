@@ -11,7 +11,7 @@
 // if it matches, its output replaces the result; otherwise the wildcard keeps
 // the normal form.
 
-open annotations { compile }
+open annotations.{ compile }
 
 data class Box(val value) with
   print("new Box(" + render(value) + ")")
@@ -23,7 +23,7 @@ pattern UnBox = Box(x) => x
 pattern UnTag = Tag(x) => x
 
 // Peel all boxes if any. Then, untag or return the value
-pattern PeelUntag = UnBox as PeelUntag | Tag(x) => x | _
+@annotations.naiveMatching pattern PeelUntag = UnBox as PeelUntag | Tag(x) => x | _
 
 fun peelUntagSlow(x) = if x is PeelUntag(x') then x'
 fun peelUntagFast(x) = if x is @compile PeelUntag(x') then x'
@@ -96,7 +96,7 @@ peelUntagFast of boxedTaggedBox
 // in order at each iteration. Here both `UnBox` and `UnTag` step, so nested
 // boxes and tags are peeled in any order until a bare value remains.
 
-pattern PeelMixed =
+@annotations.naiveMatching pattern PeelMixed =
   | UnBox as PeelMixed
   | UnTag as PeelMixed
   | _

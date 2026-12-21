@@ -1,10 +1,10 @@
 :.
 
-// Explicit imports override the builtin unary ~ under the new open semantics.
+// Explicit imports override the builtin unary ~ under the new import semantics.
 :expect "ab"
 module Strings with
   fun (~) concat(left: Str, right: Str): Str = left + right
-open Strings { concat, ~ }
+open Strings.{ concat, ~ }
 "a" ~ "b"
 //│ = "ab"
 

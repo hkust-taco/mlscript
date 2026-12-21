@@ -1,0 +1,24 @@
+:.
+:js
+:checkIR
+
+// Two uses of the same declaration can have different receivers.
+class Offset(val k: Int) with
+  pattern Shift = (Int as n) => n + k
+let low = Offset(2)
+let high = Offset(5)
+pattern Shifts = [low.Shift, high.Shift]
+//│ high = Offset(5)
+//│ low = Offset(2)
+
+:expect [9, 12]
+Shifts.apply([7, 7])
+//│ = [9, 12]
+
+// The input bounds recursion, but each call adds a tuple to its pattern
+// argument. Eagerly specializing every call would never finish.
+pattern Nested(pattern P) = P | [0, Nested([P])]
+
+:expect [true, false]
+[[0, [0, [[1]]]] is Nested(1), [0, [0, [1]]] is Nested(1)]
+//│ = [true, false]

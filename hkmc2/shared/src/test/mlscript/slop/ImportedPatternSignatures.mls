@@ -1,0 +1,80 @@
+:.
+#lang(strictResolution: true)
+
+import "../../mlscript-compile/Runtime.mls"
+import "../../mlscript-compile/slop/SignedPatterns.mls"
+open SignedPatterns.{ Entry, File, Name, Make, Run, Read, Parts, Through, Same }
+
+// The importing unit resolves the uses of a signed pattern through the declared
+// output, whether it names the pattern or calls the methods of its object.
+:expect ["A", "B", "C", "D", "E"]
+let aliased = if Entry('a) is Name as name then name.toUpperCase()
+let extracted = if Entry('b) is Name(name) then name.toUpperCase()
+let applied = Name.apply(Entry('c)).toUpperCase()
+let lifted = Name.lift(Entry('d)).toUpperCase()
+let unapplied = if Name.unapply(Entry('e)) is Runtime.MatchSuccess(name, _) then name.toUpperCase()
+[aliased, extracted, applied, lifted, unapplied]
+//│ = ["A", "B", "C", "D", "E"]
+//│ aliased = "A"
+//│ applied = "C"
+//│ extracted = "B"
+//│ lifted = "D"
+//│ unapplied = "E"
+
+// The declared input gives a callback of this unit its parameter type.
+:expect "run"
+if (item => item.name) is Run as text then text
+//│ = "run"
+
+// The declared output gives the returned function its parameter type.
+:expect "j"
+Read.apply(0)(Entry('j))
+//│ = "j"
+
+// Several extraction parameters unpack the declared output tuple.
+:expect ["g", 8]
+if [Entry('g), 7] is Parts(item, n) then [item.name, n + 1]
+//│ = ["g", 8]
+
+// A pattern argument of this unit receives the declared input.
+:expect ["h", "i"]
+pattern Identity = _
+let matched = if Entry('h) is Through(_) as value then value.toLowerCase()
+let called = Through.apply(Identity, Entry('i)).toLowerCase()
+[matched, called]
+//│ = ["h", "i"]
+//│ called = "i"
+//│ matched = "h"
+
+// Each use instantiates the type parameter of the signature. Both classes
+// declare name, so sharing the two inputs would make each selection ambiguous.
+:expect ["a", "f", "b", "g"]
+let entry = if Entry('a) is Same as item then item.name
+let file = if File('f) is Same as item then item.name
+[entry, file, Same.apply(Entry('b)).name, Same.lift(File('g)).name]
+//│ = ["a", "f", "b", "g"]
+//│ entry = "a"
+//│ file = "f"
+
+// The class that the imported implementation returns stays hidden.
+:e
+if 1 is Make as item then item.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	if 1 is Make as item then item.extra
+//│ ║        	                          ^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  in ../../mlscript-compile/slop/SignedPatterns.mls
+//│ ║  l.XX: 	  pattern Make: Int -> Entry = n => Detail(n)
+//│ ╙──      	                       ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+Make.apply(2).extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	Make.apply(2).extra
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  in ../../mlscript-compile/slop/SignedPatterns.mls
+//│ ║  l.XX: 	  pattern Make: Int -> Entry = n => Detail(n)
+//│ ╙──      	                       ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

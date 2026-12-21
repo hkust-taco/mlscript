@@ -184,6 +184,7 @@ and then use one of the following commands.
 - `hkmc2AppsTests/test` for running the applications compile and diff tests.
 - `hkmc2NofibTests/test` for running the nofib compile and diff tests.
 - `hkmc2WasmTests/test` for running the wasm compile and diff tests.
+- `hkmc2SlopTests/test` for running the AI-authored regression diff-tests in `hkmc2/shared/src/test/mlscript/slop`, which are excluded from the main diff-tests.
 - `hkmc2MostTests/test` for running all of the above.
 - `hkmc2AllTests/test` for running all default hkmc2 tests, including ScalaJS-compiled tests.
 - `~hkmc2DiffTests/Test/run` for running the test watcher,
@@ -193,6 +194,11 @@ and then use one of the following commands.
 
 Individual tests can be run with `-z`.
 For example, `~mlscriptJVM/testOnly mlscript.DiffTests -- -z parser` will watch for file changes and continuously run all parser tests (those that have "parser" in their name).
+
+Run `ctest` before running individual diff-tests, including `sdtest`,
+so the generated JavaScript dependencies are available.
+Also run `cwtest` before individual Wasm diff-tests, including those under `slop/wasm`.
+`hkmc2WasmTests/test` and `hkmc2SlopTests/test` run the main and Wasm compilation prerequisites automatically.
 
 #### Useful SBT commands aliases (use these for more pleasant development)
 
@@ -207,6 +213,7 @@ or specify a string to filter the tests to run.
 
 - `ctest` aka "main compilation tests" for running specific tests in `hkmc2/shared/src/test/mlscript-compile`
 - `dtest` aka "main diff-tests" for running only the main diff-tests in `hkmc2/shared/src/test/mlscript`
+- `sdtest` for running only the diff-tests in `hkmc2/shared/src/test/mlscript/slop`
 - You can find other similar command aliases in `build.sbt`.
 
 ### Pattern compilation limits
@@ -247,6 +254,12 @@ constant resets, and growth outside a cycle are allowed. The check is conservati
 with respect to argument normalization: even `P | emptyRange`, which stabilizes
 after disjunction flattening, is currently rejected on a recursive cycle.
 `ups/regex/Specialization.mls` records this precision limitation as a `:fixme`.
+
+In a string sequence, `Str` matches any string, including the empty string.
+Use `Char.AnyChar` to match one UTF-16 code unit. Compiled sequences choose
+a split that lets the whole sequence succeed. Guards, chained patterns and
+extraction arguments require a separate prefix check. The compiler warns
+when that check can commit to a greedy split before testing the suffix.
 
 Compiled string transforms currently cannot suspend for an algebraic effect.
 Handler constructs and known effect operations are compilation errors, including

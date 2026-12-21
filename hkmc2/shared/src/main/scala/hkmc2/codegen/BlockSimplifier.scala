@@ -120,13 +120,21 @@ class BlockSimplifier
     
   end Helper
   
+  /** Simplifier rewrites substitute values into existing casts, which can make them redundant.
+    * Dropping those casts exposes literals and known values to folding and propagation. */
+  trait RefinesCasts extends BlockTransformer:
+    override protected def rebuildCast(cast: CastResult, value: Result): Result =
+      Cast.refined(value, cast.target, cast.check)(cast.toLoc)
+    override protected def rebuildCastPath(cast: CastPath, value: Path): Path =
+      Cast.refinedPath(value, cast.target, cast.check)(cast.toLoc)
+  
   
   // * Only such variables can be assigned directly in the IR
   type LocalVar = LocalVarSymbol
   
   def localVars(block: Block): Set[LocalVar] =
     val locals: MutSet[LocalVar] = MutSet.empty[LocalVar]
-    def paramsOf(paramLists: IterableOnce[ParamList]): Unit =
+    def paramsOf(paramLists: IterableOnce[LoweredParamList]): Unit =
       locals ++= paramLists.iterator.flatMap(_.paramSyms)
     def rec(current: Block): Unit =
       current match
@@ -149,7 +157,7 @@ class BlockSimplifier
   
   /** A simple pass to eliminate the most obvious kind of dead code;
     * hopefully allows more expensive passes such as DataFlowAnalysis to do less work. */
-  class DeadCodeElim() extends BlockTransformer(SymbolSubst.Id), Helper:
+  class DeadCodeElim() extends BlockTransformer(SymbolSubst.Id), Helper, RefinesCasts:
     
     var analysisDone = false
     
@@ -192,12 +200,14 @@ class BlockSimplifier
           * backend a cast it cannot emit. This cannot live in `Result.freeVars`: resolving a target to its
           * `BlockMemberSymbol` needs a `Ctx` that the context-free `lazy val` does not have.
           *
-          * Both traversal entry points must call this: `applyResult` matches `Cast` before its `Path` case, so
-          * `applyPath` never sees a returned or assigned cast, only the ones a `ValDefn` binds.
+          * Both traversal entry points must call this: `applyResult` matches every cast before its `Path` case,
+          * so `applyPath` only sees the path casts in path positions, such as arguments.
           */
         def markCastTarget(target: ErasedValueType): Unit =
           target.canonicalize match
-            case ErasedType.AnyRef(_, tpeSym) => usedVars += tpeSym.bms.get
+            case ErasedType.AnyRef(_, tpeSym) =>
+              usedVars += tpeSym.bms.getOrElse:
+                lastWords(s"Missing binding for cast target '${tpeSym.nme}'")
             case _ =>
 
         override def applyResult(r: Result): Unit =
@@ -447,7 +457,7 @@ class BlockSimplifier
     * Note that if the program tree is changed, it is imperative to register the change,
     * otherwise dead assignment removal (which runs when no change was detected) will not work correctly,
     * as it relies on object identity. */
-  class DataFlowAnalysis(localVars: Set[LocalVar]) extends BlockTransformer(SymbolSubst.Id), Helper:
+  class DataFlowAnalysis(localVars: Set[LocalVar]) extends BlockTransformer(SymbolSubst.Id), Helper, RefinesCasts:
     
     
     val capturedVars = MutSet.empty[LocalVar]
@@ -486,6 +496,11 @@ class BlockSimplifier
           super.applyLam(lam)
         
       end new
+      
+      // * A variable that the program neither scopes nor preserves belongs to another compilation unit, as the
+      // * top-level variables of the previous blocks of a worksheet do. The functions of that unit can read
+      // * and assign it during any call, like the definitions above for the variables they capture.
+      capturedVars ++= prog.main.freeVars.iterator.collect { case v: LocalVar if !symbolsToPreserve(v) => v }
       
       log(dbg"Captured variables: ${capturedVars}")
       
@@ -555,8 +570,8 @@ class BlockSimplifier
     // *   - `false` means no known value.
     // *   - `true` means definitely uninitialized,
     // *     meaning any variable access can be replaced by `undefined`, ie, `Value.Lit(UnitLit(false))`.
-    // *   - `Value`/`Cast` means this exact value is still available for propagation.
-    type KnownValue = Bool | Value | Cast
+    // *   - `Value`/`CastPath` means this exact value is still available for propagation.
+    type KnownValue = Bool | Value | CastPath
     
     // * The propagated value fact for an assignment, plus equivalent
     // * references that could be substituted while their requirements hold.
@@ -571,9 +586,9 @@ class BlockSimplifier
         (l, r) match
         case (false, _) | (_, false) => false
         case (true, true) => true
-        case (true, v: (Value | Cast)) => v
-        case (v: (Value | Cast), true) => v
-        case (v1: (Value | Cast), v2: (Value | Cast)) if v1 === v2 => v1
+        case (true, v: (Value | CastPath)) => v
+        case (v: (Value | CastPath), true) => v
+        case (v1: (Value | CastPath), v2: (Value | CastPath)) if v1 === v2 => v1
         case _ => false
       
       def mergeRefs(l: List[TrackedRef], r: List[TrackedRef]): List[TrackedRef] =
@@ -684,7 +699,7 @@ class BlockSimplifier
             // * slot - a `return`, which Wasm validates against the declared result instead of coercing into it.
             // * Consumers wanting the literal look through the cast with `litThroughUncheckedCasts`.
             // * A *checked* cast is excluded: propagating it would duplicate a test that can throw.
-            case c @ Cast(Value.Lit(_), _, false) => c
+            case c @ CastPath(Value.Lit(_), _, false) => c
             case _ => false
           val refs = opt match
             case S((r @ Value.SimpleRef(lv: LocalVar)) -> rhs) =>
@@ -1022,7 +1037,7 @@ class BlockSimplifier
                 assignedResults.get(r).fold(giveUp)(getAssignInfoShapes)
               case Value.MemberRef(r, sym: ModuleOrObjectSymbol) =>
                 Set.single(sym)
-              case Value.Lit(lit) => Set.single(lit)
+              case Value.Lit(lit) => if lit.comparesStructurally then Set.single(lit) else giveUp
               case _ =>
                 p.targetSymbol match
                 case S(sym: ModuleOrObjectSymbol) => Set.single(sym)
@@ -1068,6 +1083,7 @@ class BlockSimplifier
               registerChange(s"Arm ${pat.showDbg} is unreachable. Reason: ${reason}")
               false
             pat match
+            case Case.Lit(lit) if !lit.comparesStructurally => true
             case Case.Lit(lit) =>
               shapes.contains(lit) && { shapes -= lit; true } || regChange("Impossible literal")
             case Case.Cls(sym, _) =>
@@ -1158,7 +1174,7 @@ class BlockSimplifier
         case true =>
           registerChange(s"${loc.showDbg} ~> undefined")
           return k(Value.Lit(syntax.Tree.UnitLit(false))(v.toLoc))
-        case lit: (Value | Cast) =>
+        case lit: (Value | CastPath) =>
           registerChange(s"${loc.showDbg} ~> ${lit.showDbg}")
           return k(lit)
         case false =>
@@ -1238,7 +1254,7 @@ class BlockSimplifier
     * - all the statements between the two matches are pure and can thus be moved out of the way,
     *   similar to how `MergeMatchArmTransformer` works (in `Lowering.scala`) – we reuse `TrivialStatementsAndMatch`.
     * See examples in [test:case-of-case]. */
-  class CaseOfCase(using cfg: Config.Inliner) extends BlockTransformer(SymbolSubst.Id), Helper:
+  class CaseOfCase(using cfg: Config.Inliner) extends BlockTransformer(SymbolSubst.Id), Helper, RefinesCasts:
     
     type Shape = Literal | ClassLikeSymbol
     
@@ -1253,22 +1269,29 @@ class BlockSimplifier
     
     def getShape(result: Result): Opt[Shape] = result match
       case Value.MemberRef(_, sym: ModuleOrObjectSymbol) => S(sym)
-      case Value.Lit(lit) => S(lit)
+      case Value.Lit(lit) => Option.when(lit.comparesStructurally)(lit)
       case path: Path => path.targetSymbol.flatMap(_.asModOrObj)
       case Call(path, argss) => getCallCtorShape(path, argss)
       case Instantiate(_, cls, _) => getInstCtorShape(cls)
       case _ => N
     
     /** Find the shape held by `target` after a straight-line producer arm.
-      * Complex control flow remains on the unspecialized path. */
-    def getAssignedShape(body: Block, target: LocalVarSymbol): Opt[Shape] =
+      * `hasPrefix` indicates whether specialization would move statements from
+      * between the matches to before this arm. Complex control flow remains
+      * on the unspecialized path. */
+    def getAssignedShape(body: Block, target: LocalVarSymbol, hasPrefix: Bool): Opt[Shape] =
       def loop(body: Block, shape: Opt[Shape])(k: Opt[Shape] => Opt[Shape]): Opt[Shape] = body match
         case _: End => k(shape)
         case Assign(`target`, rhs, rest) => loop(rest, getShape(rhs))(k)
         case Assign(_, rhs, rest) if rhs.isPure => loop(rest, shape)(k)
-        case AssignField(_, _, _, rest) => loop(rest, shape)(k)
-        case AssignDynField(_, _, _, _, rest) => loop(rest, shape)(k)
-        case Define(_, rest) => loop(rest, shape)(k)
+        // An effect can invalidate an earlier assignment, but a later assignment
+        // establishes a fresh shape. Only continue when specialization moves no
+        // intervening statements ahead of the effect.
+        case Assign(rest = rest) if !hasPrefix => loop(rest, N)(k)
+        // A setter can reassign a captured target, even for a constant key and value.
+        case write: (AssignField | AssignDynField) => loop(write.rest, N)(k)
+        // An initializer can reassign the target before the consumer tests it.
+        case Define(defn, rest) => loop(rest, if defn.isPure then shape else N)(k)
         case Scoped(_, body) => loop(body, shape)(k)
         case Begin(sub, rest) => loop(sub, shape)(loop(rest, _)(k))
         case _ => N
@@ -1277,7 +1300,7 @@ class BlockSimplifier
     /** Return whether a known shape matches a case, or `None` if deciding would
       * require reasoning that this optimization deliberately does not attempt. */
     def matches(cse: Case, shape: Shape): Opt[Bool] = (cse, shape) match
-      case (Case.Lit(expected), actual: Literal) => S(expected == actual)
+      case (Case.Lit(expected), actual: Literal) => Literal.sameValue(expected, actual)
       case (Case.Lit(_), _: ClassLikeSymbol) => S(false)
       case (Case.Cls(expected: TypeSymbol, _), actual: TypeSymbol) => ErasedType.isSubtypeOf(actual, expected)
       case _ => N
@@ -1302,10 +1325,10 @@ class BlockSimplifier
       case Define(defn: ClsLikeDefn, rest) => defn.isPure && canMove(rest)
       case _ => false
     
-    def plan(body: Block, target: LocalVarSymbol, consumer: Match): ProducerPlan =
+    def plan(body: Block, target: LocalVarSymbol, consumer: Match, hasPrefix: Bool): ProducerPlan =
       if body.isAbortive then Abortive(body)
       else
-        getAssignedShape(body, target)
+        getAssignedShape(body, target, hasPrefix)
           .flatMap(select(_, consumer.arms, consumer.dflt))
           .fold(Unknown(body))(Known(body, _))
     
@@ -1322,8 +1345,9 @@ class BlockSimplifier
         
         if !canMove(prefix) || prefix.freeVars.exists(producerDefinedVars.contains) then m
         else
-          val armPlans = arms.map((cse, body) => cse -> plan(body, target, consumer))
-          val dfltPlan = dflt.fold[ProducerPlan](Unknown(End()))(plan(_, target, consumer))
+          def planArm(body: Block) = plan(body, target, consumer, hasPrefix = k.isDefined)
+          val armPlans = arms.map((cse, body) => cse -> planArm(body))
+          val dfltPlan = dflt.fold[ProducerPlan](Unknown(End()))(planArm)
           val allPlans = armPlans.map(_._2) :+ dfltPlan
           val unknownCount = allPlans.count(_.isInstanceOf[Unknown])
           
@@ -1336,17 +1360,21 @@ class BlockSimplifier
             else
               val selectedCounts = selected.groupMapReduce(_.index)(_ => 1)(_ + _)
               val originalConsumerRetained = unknownCount === 1
-              val wouldDuplicate = selected.exists: selected =>
+              val cannotCopy = selected.exists: selected =>
+                // SymbolRefresher can only copy definitions whose Scoped
+                // binder travels with the arm. A lambda in a non-tail
+                // expression can have its binder outside the entire match.
                 selectedCounts(selected.index) + (if originalConsumerRetained then 1 else 0) > 1
-                  && selected.body.size > cfg.inlineThreshold
+                  && (selected.body.size > cfg.inlineThreshold ||
+                    selected.body.definedVars.exists(_.isInstanceOf[BlockMemberSymbol]))
               
-              if wouldDuplicate then m
+              if cannotCopy then m
               else
                 registerChange(s"case-of-case on ${target.showDbg}")
                 val usedOriginals = MutSet.empty[Int]
                 def materialize(selected: Selected): Block =
                   if originalConsumerRetained || usedOriginals(selected.index) then
-                    SymbolRefresher(Map.empty).applyBlock(selected.body)
+                    SymbolRefresher(Map.empty).apply(selected.body)
                   else
                     usedOriginals += selected.index
                     selected.body
@@ -1389,21 +1417,78 @@ class BlockSimplifier
             case _ => N
           case _ => N
 
-      /** Build a mapping from module `this` symbols to their call-site qualifier paths.
-        *
-        * For example, for `Outer.Mid.Inner.f(x)`, this records:
-        * `Inner.this -> Outer.Mid.Inner`, `Mid.this -> Outer.Mid`,
-        * and `Outer.this -> Outer`. */
-      def buildThisMapping(qual: Path, ownerSym: InnerSymbol): Map[InnerSymbol, Path] =
-        def loop(currentQual: Path, currentOwner: InnerSymbol, acc: Map[InnerSymbol, Path]): Map[InnerSymbol, Path] =
-          val acc2 = acc + (currentOwner -> currentQual)
+      /** Find the paths that replace `this` references, ordered outermost first.
+        * For example:
+        * {{{
+        * class Owner(val value) with
+        *   module Nested with
+        *     fun f() = value
+        * val instance = new Owner(1)
+        * class Holder(val saved)
+        * val holder = new Holder(instance.Nested)
+        * }}}
+        * `instance.Nested.f()` gives `Owner.this -> instance`, then
+        * `Nested.this -> instance.Nested`.
+        * `holder.saved.f()` gives only `Nested.this -> holder.saved`.
+        * The `saved` field belongs to `Holder` and stores the nested module;
+        * its access path does not expose the `Owner` instance needed by `f`.
+        */
+      def buildThisMapping(qual: Path, ownerSym: InnerSymbol): Ls[(InnerSymbol, Path)] =
+        def loop(currentQual: Path, currentOwner: InnerSymbol, acc: Ls[(InnerSymbol, Path)]): Ls[(InnerSymbol, Path)] =
+          val acc2 = (currentOwner -> currentQual) :: acc
           currentQual match
-          case s: Select =>
-            s.qual.targetSymbol match
-            case S(ds: InnerSymbol) => loop(s.qual, ds, acc2)
-            case _ => acc2
+          case s: Select if s.symbol.contains(currentOwner.asDefnSym) =>
+            currentOwner.irClassContainer.asDefnSym.irClsLikeDefn.flatMap(_.owner) match
+            case S(parent) => loop(s.qual, parent, acc2)
+            case N => acc2
           case _ => acc2
-        loop(qual, ownerSym, Map.empty)
+        loop(qual, ownerSym, Nil)
+
+      /** Capture unstable receiver prefixes before entering the copied body: callbacks may
+        * reassign variables, and getters must run only once. Keep stable paths intact,
+        * including immutable selections rooted in a captured parent, so further inlining
+        * can still recover their enclosing receivers.
+        */
+      def bindThisMapping(
+          paths: Ls[(InnerSymbol, Path)],
+          receiverMapping: Map[InnerSymbol, Path],
+      ): (Block => Block, Map[InnerSymbol, Path]) =
+        // Reuse the availability map; only paths changed by receiver captures need updating.
+        val (acc, _, mapping) = paths.foldLeft((blockBuilder, Map.empty[Path, Path], receiverMapping)):
+          case ((acc, evaluated, mapping), (sym, path)) =>
+            val rhs = path match
+              case s: Select =>
+                val qual = evaluated.getOrElse(s.qual, s.qual)
+                if qual is s.qual then s
+                else Select(qual, s.name)(s.symbol, s.toLoc)(s.sanitize)
+              case _ => path
+            val (prefix, bound) =
+              if rhs.isStable then (acc, rhs)
+              else
+                val receiver = VarSymbol(syntax.Tree.Ident("receiver"), erasedType = path.erasedType, mut = false)
+                (acc.assignScoped(receiver, rhs), receiver.asSimpleRef)
+            val updatedMapping = if bound is path then mapping else mapping.updated(sym, bound)
+            (prefix, evaluated + (path -> bound), updatedMapping)
+        (acc, mapping)
+
+      /** Receivers that a copied method body needs from outside its own definitions.
+        * Unlike lexical variables, `This` references are not included in `Block.freeVars`. */
+      def freeReceivers(blk: Block): Set[InnerSymbol] =
+        val referenced = MutSet.empty[InnerSymbol]
+        val defined = MutSet.empty[InnerSymbol]
+        new BlockTraverser:
+          applyBlock(blk)
+          override def applyValue(value: Value): Unit = value match
+            case Value.This(_: TopLevelSymbol) => ()
+            case Value.This(sym: InnerSymbol) => referenced += sym
+            case _ => super.applyValue(value)
+          override def applyClsLikeDefn(defn: ClsLikeDefn): Unit =
+            defined += defn.isym
+            super.applyClsLikeDefn(defn)
+          override def applyCompanionModule(body: ClsLikeBody): Unit =
+            defined += body.isym
+            super.applyCompanionModule(body)
+        referenced.toSet -- defined
 
       def accessesPrivateMembers(blk: Block): Bool =
         var found = false
@@ -1415,48 +1500,7 @@ class BlockSimplifier
             case _ =>
         found
 
-      // * TODO: once bad actors like the current pattern compiler stop duplicating symbols,
-      // *  we can remove this ugly workaround.
-      def hasDuplicateBoundSymbols(fun: FunDefn): Bool =
-        val seen = MutSet.empty[ScopedSymbol | TermSymbol | LabelSymbol | ClassCtorSymbol]
-        var found = false
-        def register(sym: ScopedSymbol | TermSymbol | LabelSymbol | ClassCtorSymbol): Unit =
-          if seen(sym) then found = true
-          else seen += sym
-        def registerParamList(pl: ParamList): Unit =
-          pl.params.foreach(param => register(param.sym))
-          pl.restParam.foreach(param => register(param.sym))
-        (new BlockTraverser:
-          override def applyBlock(b: Block): Unit = b match
-            case Scoped(syms, body) =>
-              syms.foreach(register)
-              applyBlock(body)
-            case Label(lbl, loop, body, rest) =>
-              register(lbl)
-              applyBlock(body)
-              applyBlock(rest)
-            case _ => super.applyBlock(b)
-
-          override def applyFunDefn(fun: FunDefn): Unit =
-            // Local function member symbols are introduced by `Scoped`. Method member symbols
-            // have no enclosing `Scoped` and are registered by their owning class below.
-            register(fun.dSym)
-            fun.params.foreach(registerParamList)
-            applyBlock(fun.body)
-
-          override def applyClsLikeDefn(defn: ClsLikeDefn): Unit =
-            // Like local functions, local class-like member symbols are introduced by `Scoped`.
-            // Methods, on the other hand, bind their member symbols directly in the class body.
-            defn.methods.foreach(method => register(method.sym))
-            defn.companion.foreach(_.methods.foreach(method => register(method.sym)))
-            defn.ctorSym.foreach(register)
-            defn.paramsOpt.foreach(registerParamList)
-            defn.auxParams.foreach(registerParamList)
-            super.applyClsLikeDefn(defn)
-        ).applyFunDefn(fun)
-        found
-
-      def matchArgs(args: List[Arg], params: ParamList): Option[List[(VarSymbol, Result)]] =
+      def matchArgs(args: List[Arg], params: LoweredParamList): Option[List[(VarSymbol, Result)]] =
         if args.exists(_.spread.isDefined) then
           // we require a precise match when any arg is a spread arg
           if params.restParam.isEmpty then return N
@@ -1468,12 +1512,14 @@ class BlockSimplifier
         else
           // otherwise arg list is a simple list, and
           // we can perform manual array instantiation if params contain a spread param
+          val paddedArgs = OptionalParams.pad(params.params, args) match
+            case S(args) => args
+            case N => return N
           if params.restParam.isEmpty then
-            if args.size =/= params.params.size then return N
-            S(args.zip(params.params).map((arg, param) => (param.sym, arg.value)))
+            if paddedArgs.size =/= params.params.size then return N
+            S(paddedArgs.zip(params.params).map((arg, param) => (param.sym, arg.value)))
           else
-            if args.size < params.params.size then return N
-            val (fixedArgs, restArgs) = args.splitAt(params.params.size)
+            val (fixedArgs, restArgs) = paddedArgs.splitAt(params.params.size)
             S(fixedArgs.zip(params.params).map((arg, param) => (param.sym, arg.value)) ++
               List((params.restParam.get.sym, Tuple(true, restArgs)(N))))
       
@@ -1482,7 +1528,7 @@ class BlockSimplifier
         * or if there are fewer arg lists than param lists (partial application).
         * Extra arg lists beyond the param lists are ignored here and should be
         * handled by the caller (e.g., applied as a chained call on the result). */
-      def matchAllArgs(argss: List[List[Arg]], params: List[ParamList]): Option[List[(VarSymbol, Result)]] =
+      def matchAllArgs(argss: List[List[Arg]], params: List[LoweredParamList]): Option[List[(VarSymbol, Result)]] =
         if argss.length < params.length then return N
         val matchedPairs = argss.zip(params)
         val allMatched = matchedPairs.foldLeft[Option[List[(VarSymbol, Result)]]](S(Nil)):
@@ -1502,9 +1548,15 @@ class BlockSimplifier
         private[InlinerAnalyzer] var _isLoopBreaker: Bool,
       ):
         def isPrivate = !symbolsToPreserve.contains(defn.sym)
-        private lazy val isPatternHelper = defn.owner.exists(_.isInstanceOf[PatternSymbol])
-        private lazy val hasDuplicateBindings = hasDuplicateBoundSymbols(defn)
         private lazy val hasPrivateMemberAccesses = accessesPrivateMembers(defn.body)
+
+        // A copied body can refer to another unit's imports and exported block members,
+        // but a file-level let or temporary has no binding in the caller. The definition's
+        // free variables exclude parameters and include writes and nested closures.
+        private lazy val capturesUnimportableLocal = defn.freeVars.exists:
+          case sym: VarSymbol => sym.getState.externalModuleImport(sym, State).isEmpty
+          case _: TempSymbol => true
+          case _ => false
         
         inline def isLoopBreaker = _isLoopBreaker
         
@@ -1519,18 +1571,18 @@ class BlockSimplifier
         /** Requirements that can reject a non-local body without inspecting its body. */
         def passesStaticRequirements: Bool =
           if defn.noInline then return false
-          // Pattern compiler helpers may intentionally reuse source pattern variables across
-          // mutually-exclusive generated blocks. Symbol-refreshing them as ordinary inline
-          // bodies is not sound, so keep those helpers in place.
-          if isPatternHelper then return false
           // Instance methods access instance state via `this`, so they must not be
-          // inlined as if they were static calls. True modules are safe because
-          // their `this` references can be replaced by call-site qualifier paths.
+          // inlined as if they were static calls. For true modules, substitution of
+          // all enclosing receivers is checked against each call site's qualifier path.
           if isMethod && !isModuleMethod then return false
           // Instantiate nodes are rendered according to the receiving JS builder's
           // freezing policy. Moving a body across compilation units with a different
           // policy could silently turn mutable values into frozen values, or vice versa.
-          if defn.dSym.getState.compilationUnitConfig.exists(_.noFreeze =/= config.noFreeze)
+          // Cross-target bodies may reference bindings emitted by a different backend.
+          // * TODO: instead of hacks like this, in the future, we should make sure to
+          // * produce artifacts in taregt folders keyed by the config options that alter bin. compat.
+          if defn.dSym.getState.compilationUnitConfig.exists(cfg =>
+            cfg.noFreeze =/= config.noFreeze || !cfg.target.sameBackend(config.target))
           then return false
           true
 
@@ -1538,7 +1590,6 @@ class BlockSimplifier
         // i.e. the original definition can be removed and there is only one usage.
         def canBeInlineEliminated: Bool =
           isPrivate && !isMethod && !defn.noInline && useCount <= 1 && !disallowElimination && !isLoopBreaker
-            && !isPatternHelper && !hasDuplicateBindings
             // Class/module references still need the function object that owns their `.class`.
             // Term-only use counts cannot establish that this shared binding is dead;
             // ordinary DCE can remove it once neither interpretation is referenced.
@@ -1547,15 +1598,11 @@ class BlockSimplifier
         
         def inlineCost(newBlk: Block, threshold: Int): Opt[Int] =
           if !passesStaticRequirements then return N
-          // Pattern compiler helpers may intentionally reuse source pattern variables across
-          // mutually-exclusive generated blocks. Symbol-refreshing them as ordinary inline
-          // bodies is not sound, so reject the same shape wherever duplicate bindings occur.
-          if hasDuplicateBindings then return N
           // Accessors for JS-private members use a fresh Symbol shared by the owner
           // definition and its out-of-owner references within one emitted module.
           // There is deliberately no cross-module accessor ABI, so keep such accesses
           // in the compilation unit that defines them.
-          if (defn.dSym.getState isnt State) && hasPrivateMemberAccesses
+          if (defn.dSym.getState isnt State) && (capturesUnimportableLocal || hasPrivateMemberAccesses)
           then return N
           // `import.meta.url` denotes the file containing the generated code.
           // Moving it into a caller would silently change its meaning.
@@ -1629,7 +1676,7 @@ class BlockSimplifier
             // * A non-local definition cannot be eliminated from the local block. This is based
             // * on where the definition was encountered, rather than symbol state: incremental
             // * worksheet blocks can share a state while still having distinct function bodies.
-            map = map + (f.dSym -> info)
+            map += f.dSym -> info
             true
           else
             val info = map(f.dSym)
@@ -1715,7 +1762,8 @@ class BlockSimplifier
             // receiver, as in `(x => x).apply(...)`, is not dead.
             fun match
               case Select(qual, _) => applyPath(qual)
-              case SuperSelect(qual, base, _) => applyPath(qual); applyPath(base)
+              case SuperSelect(qual, base, key) => applyPath(qual); applyPath(base); applyPath(key)
+              case DynSelect(qual, key, _) => applyPath(qual); applyPath(key)
               // Otherwise, `fun` is a direct `Value.MemberRef` to `ts`: the call target itself,
               // which `observeCall` records. Traversing it as a value would count `ts` again and
               // set `disallowElimination`, preventing every directly called function from being inlined.
@@ -1810,21 +1858,21 @@ class BlockSimplifier
             case _ => super.applyBlock(b)
         
           override def applyValue(v: Value)(k: Value => Block): Block = v match
-            case Value.This(sym) if thisMapping.contains(sym) =>
+            case Value.This(sym: InnerSymbol) if thisMapping.contains(sym) =>
               thisMapping(sym) match
               case v2: Value => k(v2)
               case _ => super.applyValue(v)(k)
             case _ => super.applyValue(v)(k)
 
           override def applyPath(p: Path)(k: Path => Block): Block = p match
-            case Value.This(sym) if thisMapping.contains(sym) =>
+            case Value.This(sym: InnerSymbol) if thisMapping.contains(sym) =>
               k(thisMapping(sym))
             case _ => super.applyPath(p)(k)
 
         def applyBlock(blk: Block) =
           Label(lblSym, false, Copier.apply(blk), _)
       
-      class Transformer(m: InlinerMap) extends BlockTransformer(SymbolSubst()):
+      class Transformer(m: InlinerMap) extends BlockTransformer(SymbolSubst()), RefinesCasts:
         
         // The call graph may be cyclic, in which case we break the infinite loop using this map by
         // assuring that the block corresponding to a term symbol may only be transformed once.
@@ -1877,19 +1925,19 @@ class BlockSimplifier
               val newBdy = enterFunctionBody(fun, applyBlock(fun.body))
               newFunctionBody(fun.dSym) = S(newBdy)
               if newBdy is fun.body then fun else
-              FunDefn(fun.owner, fun.sym, fun.dSym, fun.params, newBdy)(fun.configOverride, fun.annotations)
+              fun.withBody(newBdy)
             case S(N) =>
               // The expansion of the function body itself reaches its own definition, which is impossible
               lastWords("Function body contains its own definition.")
             case S(S(blk)) =>
               if blk is fun.body then fun else
-              FunDefn(fun.owner, fun.sym, fun.dSym, fun.params, blk)(fun.configOverride, fun.annotations)
+              fun.withBody(blk)
 
         private def inlineCall(
             call: Call,
             callee: TermSymbol,
             argss: NELs[Ls[Arg]],
-            thisMapping: => Map[InnerSymbol, Path],
+            thisMapping: => Ls[(InnerSymbol, Path)],
         )(k: Result => Block): Block =
           val info = m(callee)
           if shouldDeferCrossUnitInline(info) || info.isLoopBreaker then
@@ -1903,8 +1951,15 @@ class BlockSimplifier
           .fold(super.applyResult(call)(k)): blk =>
             val cfg = summon[Config.Inliner]
             val threshold = if insideInlineAnnotatedFunction then cfg.altSmallThreshold else cfg.inlineThreshold
+            val receiverPaths = thisMapping
+            val receiverMapping = receiverPaths.toMap
             info.inlineCost(blk, threshold) match
             case N =>
+              super.applyResult(call)(k)
+            case S(_) if info.isMethod && !freeReceivers(blk).forall(receiverMapping.contains) =>
+              // A captured nested module may have lost the qualifier path to its enclosing receivers.
+              // Keep the call when those receivers cannot be rebound: copying the body would let
+              // its lexical `This` references escape their defining class or module.
               super.applyResult(call)(k)
             case S(cost) =>
               matchAllArgs(argss, info.defn.params) match
@@ -1916,15 +1971,16 @@ class BlockSimplifier
                 registerChange(s"inline call ${callee.showDbg}")
                 log(dbg"Inline call for ${callee}, with args ${argss}")
                 val extraArgss = argss.drop(info.defn.params.length)
+                val (receiverPrefix, boundReceivers) = bindThisMapping(receiverPaths, receiverMapping)
                 def go(acc: Block => Block, args: List[(VarSymbol, Result)], mapping: Map[Symbol, Symbol]): Block =
                   args match
                   case Nil =>
                     val resSym = TempSymbol(
                       N,
-                      erasedType = if extraArgss.isEmpty then call.erasedValueType else N,
+                      initErasedType = if extraArgss.isEmpty then call.erasedType else N,
                       "inlinedVal",
                     )
-                    val copier = Copier(resSym, mapping, thisMapping)
+                    val copier = Copier(resSym, mapping, boundReceivers)
                     val newBlk = copier.applyBlock(blk)
                     if extraArgss.isEmpty then
                       acc(Scoped(Set.single(resSym), newBlk(k(resSym.asSimpleRef))))
@@ -1935,9 +1991,9 @@ class BlockSimplifier
                             annotations = call.metadata.annotations.filterNot(_.isInstanceOf[Annot.TailCall]),
                           ), call.toLoc)))))
                   case (sym, value) :: argRest =>
-                    val newSym = VarSymbol(sym.id, erasedType = sym.erasedType)
+                    val newSym = VarSymbol(sym.id, erasedType = sym.erasedType, mut = sym.mut)
                     go(acc.assignScoped(newSym, value), argRest, mapping + (sym -> newSym))
-                go(blockBuilder, matchedArgs, Map.empty)
+                go(receiverPrefix, matchedArgs, Map.empty)
         
         override def applyResult(r: Result)(k: Result => Block): Block = r match
           case c @ Call(MethodCallQualifier(qual, ts), argss) if m.contains(ts) && argss.nonEmpty =>
@@ -1947,11 +2003,11 @@ class BlockSimplifier
             inlineCall(c, ts, argss,
               ts.owner match
               case S(ownerSym: InnerSymbol) => buildThisMapping(qual, ownerSym)
-              case _ => Map.empty,
+              case _ => Nil,
             )(k)
 
           case c @ Call(TermSymbolPath(ts), argss) if m.contains(ts) && argss.nonEmpty =>
-            inlineCall(c, ts, argss, Map.empty)(k)
+            inlineCall(c, ts, argss, Nil)(k)
           case _ => super.applyResult(r)(k)
       
       def replace(m: InlinerMap, prog: Program): Program =

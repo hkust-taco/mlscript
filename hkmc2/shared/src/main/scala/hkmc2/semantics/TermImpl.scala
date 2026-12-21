@@ -22,11 +22,34 @@ type AnyRef_ = AnyRefImpl & Term
 
 trait AnyRefImpl:
   self: Term.Ref | Term.SimpleRef | Term.MemberRef | Term.SelfRef =>
-  def tree: Tree.Ident
   def sym: Symbol
+  /** An identifier records a written use, not a backend name. Desugared uses such
+    * as `_` can instead carry that token's location; wholly synthetic references
+    * have neither an identifier nor a source location. */
+  def sourceId: Opt[Tree.Ident] = this match
+    case ref: Term.Ref => S(ref.tree)
+    case ref: Term.SelfRef => S(ref.tree)
+    case ref: Term.SimpleRef => ref.tree
+    case ref: Term.MemberRef => ref.tree
 
 trait NewRefImpl extends AnyRefImpl:
   self: Term.SimpleRef | Term.MemberRef | Term.SelfRef =>
+
+trait AppImpl:
+  self: Term.App =>
+  // A call with the wrong argument count can run with JavaScript's calling
+  // convention. Resolution sets isErroneous for either kind of error, but
+  // only an invalid target prevents lowering. The two can occur together
+  // when flow discovers several possible callees.
+  private[hkmc2] var hasInvalidTarget: Bool = false
+
+  /** Callable candidates observed by applyShape, independently of the call's results:
+    * a throwing function is a target even when it produces no value. These are diagnostic
+    * witnesses, not fixed code-generation decisions. A Publisher retains them across blocks
+    * and lets later activations add targets in the consuming unit's private inference data.
+    * completeBlock seals this host along with the application; mkClone copies its snapshot.
+    */
+  private[semantics] val callableTargets: Publisher[TermShape] = new Publisher[TermShape] {}
 
 trait NewSelImpl extends NewResolvableImpl:
   self: Term.NewSel =>
@@ -40,14 +63,19 @@ trait NewSelImpl extends NewResolvableImpl:
   // target without an ordinary member. Its receiver remains the class reference.
   def isClassValue(using Erasure): Bool =
     !isErroneous && self.cls.isEmpty && self.id.name == "class" && resolvedMembers.isEmpty &&
-      !hasDynamicTarget && resolvedTargets.exists(_.isInstanceOf[ClassSymbol])
+      !hasDynamicTarget && resolvedTargets.exists(isClassTarget)
+  // The class target of an object is the object's own symbol.
+  private def isClassTarget(sym: DefinitionSymbol[?]): Bool = sym match
+    case _: ClassSymbol => true
+    case obj: ModuleOrObjectSymbol => obj.tree.k is syntax.Obj
+    case _ => false
   def hasAmbiguousClass(using Erasure): Bool = hasAmbiguousClassImpl
   // Also used by the guarded symbol lookup for completed imports.
   private[semantics] def hasAmbiguousClassImpl: Bool = projectionClassesImpl.sizeCompare(1) > 0
-  def projectionClasses(using Erasure): Ls[ClassSymbol] = projectionClassesImpl
-  private def projectionClassesImpl: Ls[ClassSymbol] =
+  def projectionClasses(using Erasure): Ls[BaseTypeSymbol] = projectionClassesImpl
+  private def projectionClassesImpl: Ls[BaseTypeSymbol] =
     self.cls.toList.flatMap: qualifier =>
-      qualifier.resolvedTargets.collect { case cls: ClassSymbol => cls }.distinct
+      qualifier.resolvedTargets.collect { case cls: BaseTypeSymbol if isClassTarget(cls) => cls }.distinct
 
 trait UnresolvedRefImpl extends NewResolvableImpl:
   self: Term.UnresolvedRef =>
@@ -55,13 +83,22 @@ trait UnresolvedRefImpl extends NewResolvableImpl:
   // the same member symbol without denoting the same storage location.
   var resolvedMembers: Ls[(Term, BlockMemberSymbol)] = Nil
   var dynamicPrefixes: Ls[Term] = Nil
+  /** Paths to the modules and objects that flow selected as implicit namespaces of this reference,
+    * recovered in its scope (see NewResolver.consultNamespace). Like `prefixes`, they are
+    * receivers of candidate members; unlike them, resolution discovers them. */
+  var namespacePrefixes: Ls[Term] = Nil
+  /** The value of this reference before its namespace is known (see NamespaceProbe). */
+  lazy val namespaceProbe: NamespaceProbe = NamespaceProbe(this)
+  def implicitNamespacing: Bool = self.lookup isnt NameLookup.Wildcards
+  /** The written name, for diagnostics. */
+  def writtenName: Str = if self.lookup is NameLookup.LeadingDot then "." + self.id.name else self.id.name
 
 
 trait FldImpl:
   self: Fld =>
   def children: Vector[Located] = self.term +: self.asc.toVector
-  def show(using Scope, ShowCfg, Raise): Document = flags.show(true) :: self.term.show
-  def showDbg(using DebugPrinter): Str = flags.show(true) + self.term.showDbg
+  def show(using Scope, ShowCfg, Raise): Document = flags.show(true) :: self.term.show :: flags.showOptMarker
+  def showDbg(using DebugPrinter): Str = flags.show(true) + self.term.showDbg + flags.showOptMarker
   def describe: Str =
     (if self.flags.spec then "specialized " else "") +
     (if self.flags.mut then "mutable " else "") +
@@ -70,10 +107,16 @@ trait FldImpl:
 
 trait BlkImpl:
   this: Blk =>
-  def mkBlkClone(using State, Erasure): Blk = Blk(stats.map(_.mkClone), res.mkClone)
+  /** Named-tuple properties and writable spread copies created while resolving this block.
+    * Erasure uses these symbols to find the properties' declarations and the values written to copies.
+    * Only the root block of a compilation unit, or of a worksheet block, has such fields.
+    * `ResolvedValues.observeBlock` assigns them once, when resolution of the block finishes, and `CompilerCtx`
+    * carries them over to the block that adds the runtime imports. `SourceDeclarations` is their only reader. */
+  private[hkmc2] var resolvedFields: Ls[RecordFieldSymbol] = Nil
+  def mkBlkClone(using State, Erasure): Blk = Cloner(SymbolSubst.Id).block(this)
   def showTopLevel(using Scope, ShowCfg, Raise): Document =
     (stats ::: (res match
-      case Lit(Tree.UnitLit(false)) => Nil
+      case OmittedResult() | Lit(Tree.UnitLit(false)) => Nil
       case res => res :: Nil)).map(_.show).mkDocument(doc", # ")
 
 
@@ -85,33 +128,30 @@ trait LeadingDotSelImpl(using State):
 
 type NewResolvable = NewResolvableImpl & Term
 
-/** Suppress follow-on diagnostics after a resolution or flow error.
-  * Lowering does not compile erroneous terms and definitions, nor references to erroneous definitions. */
+/** Suppress follow-on diagnostics on a term or definition that already has an error.
+  * Lowering skips erroneous definitions and their references. An application
+  * can remain executable after an arity error (see AppImpl). */
 trait PossiblyErroneous:
   var isErroneous: Bool = false
 
 trait NewResolvableImpl extends PossiblyErroneous:
   self: MemberRef | NewSel | UnresolvedRef | Super =>
   var resolvedTargets: Ls[DefinitionSymbol[?]] = Nil // * filled during flow analysis
+  // The implicit property-key expression, resolved in this use site's scope at
+  // block completion. Lowering must not reuse the annotation's lexical environment.
+  var keyAccess: Opt[Term] = N
 
 
 trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
   this: Statement =>
     
-  def mkClone(using State, Erasure): Statement = this match
-    case t: Term => lastWords(s"overridden implementation")
-    case d: Definition => ???
-    case imp: Import => Import(imp.sym, imp.str, imp.file)(imp.toLoc)
-    case LetDecl(sym, annotations) => LetDecl(sym, annotations.map(_.mkClone))(toLoc)
-    case RcdField(field, rhs, sym) => RcdField(field.mkClone, rhs.mkClone, sym)
-    case RcdSpread(rcd) => RcdSpread(rcd.mkClone)
-    case DefineVar(sym, rhs) => DefineVar(sym, rhs.mkClone)(toLoc)
-    case sc: SetConfig => sc
+  def mkClone(using State, Erasure): Statement = Cloner(SymbolSubst.Id).statementRoot(this)
   
   def describe: Str =
     val desc = this match
       case Error() => "‹error›"
       case UnitVal() => "unit value"
+      case OmittedResult() => "omitted block result"
       case DynTy() => "dynamic type"
       case _: Rcd => "record literal"
       case Lit(lit) => lit.describeLit
@@ -119,7 +159,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Capture(base, thru) => base.describe
       case SimpleRef(sym) => "reference"
       case MemberRef(sym) => "member reference"
-      case UnresolvedRef(_, _) => "wildcard-open reference"
+      case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
+      case UnresolvedRef(Nil, _) => "reference"
+      case UnresolvedRef(_, _) => "wildcard-import reference"
       case App(lhs, rhs) => "application"
       case TyApp(lhs, targs) => "type application"
       case _: Super => "super reference"
@@ -169,6 +211,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case cls: ClassDef => s"class definition '${cls.sym.nme}'"
       case mod: ModuleOrObjectDef => s"module/object definition '${mod.sym.nme}'"
       case td: TypeDef => s"type definition '${td.bsym.nme}'"
+      case pd: PatternDef => s"pattern definition '${pd.bsym.nme}'"
+      case LetDecl(sym, _) => s"variable declaration '${sym.nme}'"
+      case DefineVar(sym, _) => s"variable definition '${sym.nme}'"
       case s => TODO(s)
     this match
       case self: Resolvable => self.resolvedTyp match
@@ -190,7 +235,8 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Blk(stats, res) => stats.toVector :+ res
     case _ => subTerms
   def subTerms: Vector[Term] = this match
-    case Error() | Missing | _: Lit | _: AnyRef_ | _: DynTy | _: UnitVal => Vector.empty
+    case ref: MemberRef => ref.keyAccess.toVector
+    case Error() | Missing | _: Lit | _: AnyRef_ | _: DynTy | _: UnitVal | _: OmittedResult => Vector.empty
     case Capture(base, thru) => Vector.single(base)
     case Resolved(t, sym) => Vector.single(t)
     case App(lhs, rhs) => Vector.double(lhs, rhs)
@@ -200,9 +246,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case TyApp(pre, tarsg) => pre +: tarsg.toVector
     case Sel(pre, _) => Vector.single(pre)
     case SynthSel(pre, _) => Vector.single(pre)
-    case Super(receiver, _, _) => Vector.single(receiver)
-    case NewSel(pre, _, cls) => Vector.single(pre) ++ cls.toVector
-    case UnresolvedRef(prefixes, _) => prefixes.toVector
+    case sup @ Super(receiver, _, _) => Vector.single(receiver) ++ sup.keyAccess.toVector
+    case sel @ NewSel(pre, _, cls) => Vector.single(pre) ++ cls.toVector ++ sel.keyAccess.toVector
+    case ref @ UnresolvedRef(prefixes, _) => prefixes.toVector ++ ref.namespacePrefixes ++ ref.keyAccess.toVector
     case DynSel(o, f, _, _) => Vector.double(o, f)
     case Tup(fields) => fields.flatMap(_.subTerms).toVector
     case Mut(und) => Vector.single(und)
@@ -210,7 +256,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case IfLike(_, _, split) => split.subTerms
     case SynthIf(split) => split.subTerms
     case SynthWhile(split) => split.subTerms
-    case Lam(params, body) => params.allParams.iterator.flatMap(_.sign).toVector :+ body
+    case lam @ Lam(params, body) => (params.allParams.iterator.flatMap(_.sign) ++ lam.declaredResult).toVector :+ body
     case Blk(stats, res) => stats.flatMap(_.subTerms).toVector :+ res
     case Rcd(mut, stats) => stats.flatMap(_.subTerms).toVector
     case Quoted(term) => Vector.single(term)
@@ -236,17 +282,25 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case SetRef(lhs, rhs) => Vector.double(lhs, rhs)
     case Drop(term) => Vector.single(term)
     case Deref(term) => Vector.single(term)
-    case TermDefinition(_, _, _, pss, tps, sign, body, _, _, annotations, _) =>
-      pss.toVector.flatMap(_.subTerms) ++ tps.getOrElse(Nil).flatMap(_.subTerms).toVector ++ sign.toVector ++ body.toVector ++ annotations.flatMap(_.subTerms).toVector
-    case cls: ClassDef =>
-      (cls.paramsOpt.toVector.flatMap(_.subTerms) :+ cls.body.blk) ++ cls.annotations.flatMap(_.subTerms).toVector
-    case mod: ModuleOrObjectDef =>
-      ( mod.paramsOpt.toVector.flatMap(_.subTerms) :+ mod.body.blk) ++ mod.annotations.flatMap(_.subTerms).toVector
+    case td: TermDefinition =>
+      td.params.toVector.flatMap(_.subTerms) ++ td.tparams.iterator.flatten.flatMap(_.subTerms) ++
+        td.typeAnnotations ++ td.body ++ td.annotations.iterator.flatMap(_.subTerms)
+    case cls: ClassLikeDef =>
+      // Parent constructor arguments and the guards and transformations of a named pattern
+      // can reference the same enclosing locals as the class body.
+      val header = cls match
+        case pat: PatternDef =>
+          // The parent of a pattern object already visits both arguments of Runtime.Pattern.
+          val params = pat.parameters.iterator.flatMap(_.subTerms)
+          val inputs = pat.signature match
+            case S(sig) if !pat.isPatternObject => params ++ Vector.double(sig.input, sig.output)
+            case _ => params
+          inputs ++ pat.pattern.subTerms
+        case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+      (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
-    case pat: PatternDef =>
-      (pat.paramsOpt.toVector.flatMap(_.subTerms) :+ pat.body.blk) ++ pat.annotations.flatMap(_.subTerms).toVector
-    case Import(sym, str, pth) => Vector.empty
+    case _: Import => Vector.empty
     case Try(body, finallyDo) => Vector.single(body) ++ Vector.single(finallyDo)
     case Handle(lhs, rhs, args, derivedClsSym, defs, bod) => (rhs +: args.toVector) ++ defs.flatMap(_.td.subTerms).toVector :+ bod
     case Neg(e) => Vector.single(e)
@@ -261,7 +315,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
   
   protected def children: Vector[Located] = this match
     case t: Lit => Vector.single(t.lit.asTree)
-    case t: AnyRef_ => treeOrSubterms(t.tree)
+    case t: AnyRef_ => t.sourceId.toVector
     case t: Tup => treeOrSubterms(t.tree)
     case l: Lam => Vector.double(l.params, l.body)
     case t: App => treeOrSubterms(t.tree)
@@ -288,14 +342,14 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     
     def res: Document = this match
       case lit: Lit => lit.lit.idStr
-      case UnitVal() => doc"()"
+      case UnitVal() | OmittedResult() => doc"()"
       case DynTy() => doc"dyn"
       case r: SimpleRef =>
         r.sym match
         case _: BuiltinSymbol => r.sym.nme
         case _ => r.sym.showName
       case r: MemberRef => r.sym.showName
-      case r: UnresolvedRef => doc"${r.id.name}"
+      case r: UnresolvedRef => doc"${r.writtenName}"
       case sr: SelfRef => s"${sr.sym.showName}.this"
       case Capture(base, thru) =>
         // doc"${base.show}⟨${thru.showName}⟩"
@@ -346,7 +400,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case blk: Blk => braced:
         doc" # " :: (blk.stats :::
             blk.res.match
-            case Lit(Tree.UnitLit(false)) => Nil
+            case OmittedResult() | Lit(Tree.UnitLit(false)) => Nil
             case res => res :: Nil
           ).map(_.show).mkDocument(doc", # ")
       case ld: LetDecl =>
@@ -354,14 +408,17 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case df: DefineVar =>
         doc"${df.sym.showName} = ${df.rhs.show}"
       case td: TermDefinition =>
-          td.annotations.map(_.show :: " ").mkDocument()
-          :: doc"${td.k.str} ${td.bsym.showName}::${td.tsym.showName}"
-          :: (if td.tparams.isEmpty then doc""
-            else doc"[${td.tparams.get.map(_.sym.showName).mkDocument(", ")}]")
-          :: td.params.map(_.show).mkDocument()
-          :: td.sign.fold(doc"")(s => doc": ${s.show}")
-          :: (if summon[ShowCfg].showFlowSymbols then doc" ‹${td.bsym.flow.showName}›" else doc"")
-          :: td.body.fold(doc"")(b => doc" = ${b.show}")
+        val annotations = td.annotations.map(_.show :: " ").mkDocument()
+        val name = doc"${td.k.str} ${td.bsym.showName}::${td.tsym.showName}"
+        val header = name :: td.tparams.fold(doc"")(ps => doc"[${ps.map(_.sym.showName).mkDocument(", ")}]")
+        val params = td.params.map(_.show).mkDocument()
+        val sign = td.writtenType.fold(doc"")(s => doc": ${s.show}")
+        val declaration = if td.body.isEmpty then doc"" else td.tsym.termDeclaration.fold(doc""): decl =>
+          name :: decl.tparams.fold(doc"")(ps => doc"[${ps.map(_.sym.showName).mkDocument(", ")}]")
+          :: decl.writtenType.fold(doc"")(s => doc": ${s.show}") :: doc"; # "
+        annotations :: declaration :: header :: params :: sign
+        :: (if summon[ShowCfg].showFlowSymbols then doc" ‹${td.bsym.flow.showName}›" else doc"")
+        :: td.body.fold(doc"")(b => doc" = ${b.show}")
       case cld: ClassLikeDef =>
           cld.annotations.map(_.show :: " ").mkDocument()
           :: doc"${cld.ctorSym.fold(doc"")("fun "::_.showName::doc" # ")}${cld.kind.str} ${cld.bsym.showName}::${cld.sym.showName}"
@@ -409,7 +466,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Rcd(mut, stats) =>
         (if mut then doc"mut " else doc"") :: braced:
           doc" # " :: stats.map(_.show).mkDocument(doc", # ")
-      case RcdField(field, rhs, _) => doc"${field.show}: ${rhs.show}"
+      case f @ RcdField(field, rhs, _) => doc"${if f.mut then "mut " else ""}${field.show}: ${rhs.show}"
       case RcdSpread(record) => doc"...${record.show}"
       case Quoted(body) => doc"""code"${body.show}""""
       case Unquoted(body) => doc"$${${body.show}}"
@@ -464,6 +521,11 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case r: Ref => r.sym.showAsPlain
     case r: Resolved =>
       s"${r.showPlain}‹${r.sym.showDbg}›"
+    case sel: NewSel =>
+      // New selections keep their targets outside the legacy `symbol` field.
+      // Debug output can run during resolution, so show all currently known targets.
+      val targets = sel.resolvedTargets.distinct
+      sel.showPlain + (if targets.isEmpty then "" else targets.map(_.showDbg).mkString("‹", ", ", "›"))
     case trm: Term =>
       // s"$showPlain‹${trm.symbol.getOrElse("")}›"
       s"$showPlain${trm.symbol.fold("")(sym => "‹"+sym.showDbg+"›")}"
@@ -479,7 +541,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case _ => s"(...$showDbg)"
   
   def showPlain(using DebugPrinter): Str = this match
-    case Term.UnitVal() => "()"
+    case Term.UnitVal() | Term.OmittedResult() => "()"
     case Term.DynTy() => "dyn"
     case Lit(lit) => lit.idStr
     case Resolved(t, sym) => t.showPlain
@@ -489,7 +551,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case r @ SelfRef(sym) => sym.showAsPlain
     case Capture(base, thru) => s"${base.showDbg}^${thru.showDbg}"
     case App(lhs, rhs) => s"${lhs.showDbg}${rhs.showDbgAsParams}"
-    case RcdField(lhs, rhs, _) => s"${lhs.showDbg}: ${rhs.showDbg}"
+    case f @ RcdField(lhs, rhs, _) => s"${if f.mut then "mut " else ""}${lhs.showDbg}: ${rhs.showDbg}"
     case RcdSpread(bod) => s"...${bod.showDbg}"
     case FunTy(lhs: Tup, rhs, eff) =>
       s"${lhs.fields.map(_.showDbg).mkString(", ")} ->${
@@ -505,14 +567,15 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case SynthSel(pre, nme) => s"(${pre.showDbg}.)${nme.name}"
     case Super(_, owner, id) => s"super[${owner.showDbg}].${id.name}"
     case NewSel(pre, nme, cls) => s"${pre.showDbg}.${cls.fold("")(c => s"${c.showDbg}#")}${nme.name}"
-    case UnresolvedRef(_, id) => s"${id.name}‹open›"
+    case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => ref.writtenName
+    case UnresolvedRef(_, id) => s"${id.name}‹import›"
     case DynSel(pre, fld, _, _) => s"${pre.showDbg}[${fld.showDbg}]"
     case IfLike(kw, _, split) => s"${kw.name} { ${split.showDbg} }"
     case SynthIf(split) => s"if { ${split.showDbg} }"
     case SynthWhile(split) => s"while { ${split.showDbg} }"
     case Lam(params, body) => s"λ${params.showDbg}. ${body.showDbg}"
     case Blk(stats, res) =>
-      (stats.map(_.showDbg + "; ") :+ (res match { case Lit(Tree.UnitLit(false)) => "" case x => x.showDbg + " " }))
+      (stats.map(_.showDbg + "; ") :+ (res match { case OmittedResult() | Lit(Tree.UnitLit(false)) => "" case x => x.showDbg + " " }))
       .mkString("{ ", "", "}")
     case Rcd(mut, stats) =>
       (if mut then "mut " else "") + stats.map(_.showDbg + "; ").mkString("{ ", "", "}")
@@ -527,7 +590,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case LetDecl(sym, _) => s"let ${sym.showDbg}"
     case DefineVar(sym, rhs) => s"${sym.showDbg} = ${rhs.showDbg}"
     case Handle(lhs, rhs, args, derivedClsSym, defs, bod) =>
-      s"handle ${lhs.showDbg} = ${rhs.showDbg}(${args.map(_.showDbg).mkString(", ")}) ${defs.showAsPlain} in ${bod.showDbg}"
+      s"handle ${lhs.showDbg} = ${rhs.showDbg}${args.map(_.showDbgAsParams).mkString} ${defs.showAsPlain} in ${bod.showDbg}"
     case Region(name, body) => s"region ${name.nme} in ${body.showDbg}"
     case RegRef(reg, value) => s"(${reg.showDbg}).ref ${value.showDbg}"
     case Assgn(lhs, rhs) => s"${lhs.showDbg} := ${rhs.showDbg}"
@@ -540,21 +603,17 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Tup(fields) => fields.map(_.showDbg).mkString("[", ", ", "]")
     case Mut(und) => s"mut ${und.showDbg}"
     case CtxTup(fields) => fields.map(_.showDbg).mkString("‹using›[", ", ", "]")
-    case TermDefinition(k, sym, tsym, pss, tps, sign, body, flags, _, _, _) =>
-      s"${flags.showDbg}${k.str} ${sym.showDbg}${
-        tps.map(_.map(_.showDbg)).mkStringOr(", ", "[", "]")
-      }${
-        pss.map(_.showDbg).mkString("")
-      }${sign.fold("")(": "+_.showDbg)}${
-        body match
-          case S(x) => " = " + x.showDbg
-          case N => ""
-        }"
+    case td: TermDefinition =>
+      val head = s"${td.flags.showDbg}${td.k.str} ${td.sym.showDbg}"
+      val declaration = if td.body.isEmpty then "" else td.tsym.termDeclaration.fold("")(_.showPlain + "; ")
+      val header = head + td.tparams.map(_.map(_.showDbg)).mkStringOr(", ", "[", "]")
+      declaration + header + td.params.map(_.showDbg).mkString("") + td.writtenType.fold("")(": " + _.showDbg) +
+        td.body.fold("")(" = " + _.showDbg)
     case cls: ClassLikeDef =>
       s"${cls.kind} ${cls.sym.showDbg}${
         cls.tparams.map(_.showDbg).mkStringOr(", ", "[", "]")}${
         cls.paramsOpt.fold("")(_.showDbg)} ${cls.body.blk.showDbg}"
-    case Import(sym, str, file) => s"import $str from ${file}"
+    case Import(str = str, file = file) => s"import $str from ${file}"
     case Annotated(ann, target) => s"@${ann.showAsPlain} ${target.showDbg}"
     case Throw(res) => s"throw ${res.showDbg}"
     case Label(label, _, body, _) => s"do ${label.nme}: ${body.showDbg}"
@@ -562,7 +621,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Continue(label) => s"${label.nme}.continue"
     case Try(body, finallyDo) => s"try ${body.showDbg} finally ${finallyDo.showDbg}"
     case Ret(res) => s"return ${res.showDbg}"
-    case TypeDef(sym, _, tparams, rhs, _, _) =>
+    case TypeDef(_, sym, _, tparams, rhs, _, _) =>
       s"type ${sym.showDbg}${tparams.map(_.showDbg).mkStringOr(", ", "[", "]")} = ${rhs.fold("")(x => x.showDbg)}"
     case Missing => "missing"
     case LeadingDotSel(nme) => s"_?_.${nme.name}"

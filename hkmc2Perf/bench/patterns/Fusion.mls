@@ -1,0 +1,51 @@
+#lang(0.3.x)
+
+open annotations.{ compile }
+
+module Fusion {
+  // Map increment, then filter zero. The rules from ups/fixpoint/ListFusion
+  // allow both evaluation orders but produce the same sequence of items.
+  object Nil
+  data class Cons(head, tail)
+  data class MapInc(source)
+  data class FilterNonZero(source)
+  data class Item(value)
+
+  fun input(n) = {
+    let xs = Nil
+    let i = 0
+    while i < n do
+      set xs = Cons(Item((i % 4) - 1), xs)
+      set i += 1
+    FilterNonZero(MapInc(xs))
+  }
+
+  module Recursive {
+    // Fuse the two passes so no intermediate mapped list is needed.
+    fun mapFilter(xs) = if xs is
+      Nil then Nil
+      Cons(Item(a), tail) then
+        let b = a + 1
+        if b == 0 then mapFilter(tail) else Cons(Item(b), mapFilter(tail))
+
+    fun run(t) = if t is FilterNonZero(MapInc(xs)) then mapFilter(xs)
+  }
+
+  pattern Ctx(pattern Hole) =
+    | Hole
+    | Cons(_, Ctx(Hole))
+    | MapInc(Ctx(Hole))
+    | FilterNonZero(Ctx(Hole))
+
+  pattern Redex =
+    | MapInc(Nil) => Nil
+    | MapInc(Cons(Item(a), tail)) => Cons(Item(a + 1), MapInc(tail))
+    | FilterNonZero(Nil) => Nil
+    | FilterNonZero(Cons(Item(0), tail)) => FilterNonZero(tail)
+    | FilterNonZero(Cons(Item(a), tail)) => Cons(Item(a), FilterNonZero(tail))
+
+  pattern Step = Ctx(Redex)
+  pattern Steps = Step as Steps | _
+
+  fun run(t) = if t is @compile Steps(result) then result
+}

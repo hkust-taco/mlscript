@@ -1,0 +1,217 @@
+:.
+
+// Each step replaces a token or an expression by an integer. The recursive
+// alternatives step the suffix and rebuild the unchanged prefix. Resolving
+// the parser should terminate without expanding every possible prefix.
+:expect 3
+pattern Reduce =
+  | ["x", ..rest] => [1, ..rest]
+  | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+  | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
+  | ["(", Int as x, ")", ..rest] => [x, ..rest]
+  | ["(", ..Reduce as rest] => ["(", ..rest]
+pattern Parse = Reduce as Parse | _
+fun parse(tokens) = if tokens is Parse([e]) then e
+parse(["x", "+", "(", "x", "+", "x", ")"])
+//│ = 3
+
+// Recursive results supply every element of the spread, including elements
+// beyond the first reduction. Their class determines the target of the read.
+:expect 4
+#lang(strictResolution: true)
+class Item(val number: Int)
+private pattern Items =
+  | [] => []
+  | [Int as n, ..Items as tail] => [Item(n), ..tail]
+if [1, 2, 3, 4] is Items([_, _, _, last]) then last.number
+//│ = 4
+
+// Two consecutive applications are distinct. The two headers leave the
+// payload at a known position.
+:expect 5
+#lang(strictResolution: true)
+class Header { fun number = 0 }
+private pattern Prefix = [..tail] => [new Header, ..tail]
+if [Item(5)] is Prefix >> Prefix as prefixed then prefixed.2.number
+//│ = 5
+
+// Each call consumes one field. A finite run of suffixes should not need
+// one nested resolver callback per field.
+:expect 200
+private pattern Counted =
+  | [] => []
+  | [_, ..Counted as tail] => [1, ..tail]
+private fun count() = {
+  let ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+  let hundred = [
+    ...ten, ...ten, ...ten, ...ten, ...ten
+    ...ten, ...ten, ...ten, ...ten, ...ten
+  ]
+  if [...hundred, ...hundred] is Counted as xs then xs.length
+}
+count()
+//│ = 200
+
+// The base case spreads a fixed tuple. A recursive use must preserve its
+// positions when the tuple has no dependency on the pattern's inputs.
+:expect 6
+#lang(strictResolution: true)
+private pattern Wrap =
+  | [] => [..[Item(6), new Header]]
+  | [_, ..Wrap as rest] => [new Header, ..rest]
+if [0] is Wrap([_, item, _]) then item.number
+//│ = 6
+
+// Each input below has a known length, so each field of the result holds one
+// class. Joining the elements of a recursive spread also joins those of its
+// base case. Resolution then finds both an `Item` and a `Header` in a field
+// that one recursive use spreads into the result of another. A public
+// pattern's interface admits inputs of any length, so its first recursive
+// step joins the base case too.
+#lang(strictResolution: true)
+pattern Tagged =
+  | [] => [new Header]
+  | [_, ..Tagged as tail] => [Item(7), ..tail]
+private pattern PrivateTagged =
+  | [] => [new Header]
+  | [_, ..PrivateTagged as tail] => [Item(7), ..tail]
+
+:!js
+:e
+#lang(strictResolution: true)
+if [0] is Tagged([_, last]) then last.number
+//│ ╔══[COMPILATION ERROR] This selection of member 'number' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+2: 	if [0] is Tagged([_, last]) then last.number
+//│ ║        	                                 ^^^^^^^^^^^
+//│ ╟── target: value 'number' in overloaded function and class 'Item'
+//│ ║  l.XX: 	class Item(val number: Int)
+//│ ║        	               ^^^^^^
+//│ ╟── target: function 'number' in class 'Header'
+//│ ║  l.XX: 	class Header { fun number = 0 }
+//│ ╙──      	                   ^^^^^^
+
+:e
+#lang(strictResolution: true)
+if [0, 0] is PrivateTagged([_, item, _]) then item.number
+//│ ╔══[COMPILATION ERROR] This selection of member 'number' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+2: 	if [0, 0] is PrivateTagged([_, item, _]) then item.number
+//│ ║        	                                              ^^^^^^^^^^^
+//│ ╟── target: function 'number' in class 'Header'
+//│ ║  l.XX: 	class Header { fun number = 0 }
+//│ ║        	                   ^^^^^^
+//│ ╟── target: value 'number' in overloaded function and class 'Item'
+//│ ║  l.XX: 	class Item(val number: Int)
+//│ ╙──      	               ^^^^^^
+
+// Strict resolution can use the class guaranteed by the last position.
+:js
+:expect 0
+#lang(strictResolution: true)
+if [0] is Tagged([_, last]) then {
+  val header: Header = last
+  header.number
+}
+//│ = 0
+
+// A result annotation on the helper gives the recursive pattern one
+// interface for all the prefixes that the helper can rebuild.
+:expect 3
+module ViaHelper {
+  type Tokens = Array[Int | Str]
+  fun plus(a, rest): Tokens = [a, "+", ...rest]
+  pattern Reduce =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce as Parse | _
+}
+if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
+//│ = 3
+
+// When both steps are functions, the result type of reduce also covers
+// the recursive spread inside reduce and the value passed back to parse.
+:expect 3
+module ViaFunctions {
+  type Tokens = Array[Int | Str]
+  fun reduce(tokens): Tokens = if tokens is
+    ["x", ...rest] then [1, ...rest]
+    [Int as a, "+", Int as b, ...rest] then [a + b, ...rest]
+    [Int as a, "+", ...rest] then [a, "+", ...reduce(rest)]
+  fun parse(tokens) = if tokens is [e] then e else parse(reduce(tokens))
+}
+ViaFunctions.parse(["x", "+", "x", "+", "x"])
+//│ = 3
+
+// The exact two-element match puts the file in the second position.
+// The imported pattern can also build longer paths, where a directory
+// occupies that position. Both classes define their own name field.
+:!js
+:e
+#lang(strictResolution: true)
+import "../../../test-fixtures/PathParser.mls"
+if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
+//│ ╔══[COMPILATION ERROR] This selection of member 'name' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+3: 	if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then file.name
+//│ ║        	                                                               ^^^^^^^^^
+//│ ╟── target: value 'name' in overloaded function and class 'Directory'
+//│ ║  in ../../../test-fixtures/PathParser.mls
+//│ ║  l.XX: 	  class Directory(val name: Str)
+//│ ║        	                      ^^^^
+//│ ╟── target: value 'name' in overloaded function and class 'File'
+//│ ║  l.XX: 	  class File(val name: Str)
+//│ ╙──      	                 ^^^^
+
+#lang(strictResolution: true)
+if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then {
+  val source: PathParser.File = file
+  source.name
+}
+
+// The imported pattern declares a sequence of directories ending in one
+// file. Even though both classes define name, the exact length fixes its owner.
+:js
+:expect "Main.mls"
+#lang(strictResolution: true)
+import "../../mlscript-compile/slop/PathParser.mls" as SignedPathParser
+if ["src", "/", "Main.mls"] is SignedPathParser.Path([_, file]) then file.name
+//│ = "Main.mls"
+
+:expect ["Main.mls", "lib", "Tools.mls", "Main.mls"]
+#lang(strictResolution: true)
+let path = ["lib", "/", "src", "/", "Tools.mls"]
+let first = if ["Main.mls"] is SignedPathParser.Path([file]) then file.name
+let parts = if path is SignedPathParser.Path([dir, _, file]) then [dir.name, file.name]
+let last = if SignedPathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file] then file.name
+[first, ...parts, last]
+//│ = ["Main.mls", "lib", "Tools.mls", "Main.mls"]
+//│ first = "Main.mls"
+//│ last = "Main.mls"
+//│ parts = ["lib", "Tools.mls"]
+//│ path = ["lib", "/", "src", "/", "Tools.mls"]
+
+// T40 uses the same 79 tokens as the resolver growth test. The signature
+// on Reduce gives every recursive step the same token sequence interface.
+// Parse remains unannotated.
+:expect 40
+module T40 {
+  type Tokens = Array[Int | Str]
+  pattern Reduce: Tokens -> Tokens =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce as Parse | _
+  fun parse(tokens) = if tokens is Parse([e]) then e
+  val result = parse([
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x"
+  ])
+}
+T40.result
+//│ = 40

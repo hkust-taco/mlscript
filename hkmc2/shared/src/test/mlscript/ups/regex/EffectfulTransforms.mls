@@ -7,6 +7,7 @@ open annotations
 abstract class Read with
   fun read(): Str
 
+// Keep the resumption in non-tail position so the handler needs to suspend.
 // Ordinary transforms can resume effects. Compiled string transforms cannot
 // suspend the parser yet, so effects escaping them must fail explicitly.
 
@@ -15,14 +16,14 @@ fun compiled(e) = if "ab" is (("a" => e.read()) ~ "b") as r then r else "no"
 
 :expect "X"
 handle e = Read with
-  fun read()(k) = k("X")
+  fun read()(k) = k("X") + ""
 in
   plain(e)
 //│ = "X"
 
 :re
 handle e = Read with
-  fun read()(k) = k("X")
+  fun read()(k) = k("X") + ""
 in
   compiled(e)
 //│ ═══[RUNTIME ERROR] Error: Effects cannot escape a compiled string pattern transform.
@@ -44,7 +45,7 @@ fun aborting() =
             set trace += "handled"
             "stop"
         in
-          if "ab" is (("a" => e.read()) ~ ("b" => after())) then "matched" else "no"
+          if "ab" is (("a" => e.read()) ~ ("b" => after())) as result then result else "no"
       error => error.message
   let recovery =
     handle e = Read with
@@ -58,17 +59,16 @@ aborting()
 //│ = [true, "", "recovered"]
 
 
-// Match-only compilation must reject an escaping effect too, even though its
-// caller does not demand the transform's output.
+// A Boolean test never requests the transform's output, so no effect escapes.
 
 fun compiledCondition(e) = "ab" is @compile (("a" => e.read()) ~ "b")
 
-:re
+:expect true
 handle e = Read with
-  fun read()(k) = k("X")
+  fun read()(k) = k("X") + ""
 in
   compiledCondition(e)
-//│ ═══[RUNTIME ERROR] Error: Effects cannot escape a compiled string pattern transform.
+//│ = true
 
 
 // Named patterns share a handler value; entering its block at the call site
@@ -77,7 +77,7 @@ in
 :silent
 val reader =
   handle e = Read with
-    fun read()(k) = k("X")
+    fun read()(k) = k("X") + ""
   in
     e
 
@@ -91,7 +91,7 @@ enterHandleBlock(reader, () => Prefix.unapplyStringPrefix("abtail"))
 // An effect in a deferred recursive transform must stop outer frames too.
 // The outer transform throws a different error if the parser runs it.
 
-pattern Nested = (("a" ~ Nested) => throw Error("Unexpected outer recursive transform")) | (("b" ~ Nested) => reader.read()) | ""
+pattern Nested = (("a" ~ (Nested as t)) => throw Error("Unexpected outer recursive transform" + t)) | (("b" ~ Nested) => reader.read()) | ""
 
 :expect "Effects cannot escape a compiled string pattern transform."
 js.try_catch of
@@ -105,24 +105,24 @@ js.try_catch of
 
 fun locallyHandled() =
   handle e = Read with
-    fun read()(k) = k("X")
+    fun read()(k) = k("X") + ""
   in
     e.read()
 
 :e
 fun staticRejection() = if "ab" is (("a" => locallyHandled()) ~ "b") as r then r else "no"
 //│ ╔══[COMPILATION ERROR] Effect handlers are not supported inside compiled string pattern transforms.
-//│ ║  l.107: 	  handle e = Read with
-//│ ║         	             ^^^^^^^^^
-//│ ║  l.108: 	    fun read()(k) = k("X")
-//│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.109: 	  in
-//│ ║         	^^^^
-//│ ║  l.110: 	    e.read()
-//│ ║         	^^^^^^^^^^^^
+//│ ║  l.XX: 	  handle e = Read with
+//│ ║        	             ^^^^^^^^^
+//│ ║  l.XX: 	    fun read()(k) = k("X") + ""
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	  in
+//│ ║        	^^^^
+//│ ║  l.XX: 	    e.read()
+//│ ║        	^^^^^^^^^^^^
 //│ ╟── While compiling this string pattern transform.
-//│ ║  l.113: 	fun staticRejection() = if "ab" is (("a" => locallyHandled()) ~ "b") as r then r else "no"
-//│ ╙──       	                                            ^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun staticRejection() = if "ab" is (("a" => locallyHandled()) ~ "b") as r then r else "no"
+//│ ╙──      	                                            ^^^^^^^^^^^^^^^^
 
 // Ordinary transforms still support the same helper.
 :expect "X"

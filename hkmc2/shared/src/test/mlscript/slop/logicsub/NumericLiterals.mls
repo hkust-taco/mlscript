@@ -1,0 +1,137 @@
+:.
+
+// Ordinary numbers are binary64 values at run time, and the checker treats distinct
+// literal types as disjoint. Literals that denote the same number share one type.
+
+1.0
+//│ Type: 1
+
+2.50 as 2.5
+//│ Type: 2.5
+
+:e
+fun excluded(x: 1) = x as ~1.0
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ¬1
+//│ ║  l.+1: 	fun excluded(x: 1) = x as ~1.0
+//│ ║        	                     ^
+//│ ╙── because: cannot constrain  1  <:  ¬1
+//│ Signature of excluded: (1) -> ¬1
+
+:w
+fun decimalPattern(x: 1) = if x is 1.0 then "same" else "different"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun decimalPattern(x: 1) = if x is 1.0 then "same" else "different"
+//│ ╙──      	                                                        ^^^^^^^^^^^
+//│ Signature of decimalPattern: (1) -> "same"
+
+:js
+decimalPattern(1)
+//│ = "same"
+//│ Type: "same"
+
+// A whole decimal is an integer at run time.
+:w
+fun wholeDecimal(x: 1.0) = if x is Int then "integer" else "fraction"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun wholeDecimal(x: 1.0) = if x is Int then "integer" else "fraction"
+//│ ╙──      	                                                           ^^^^^^^^^^
+//│ Signature of wholeDecimal: (1) -> "integer"
+
+:js
+wholeDecimal(1.0)
+//│ = "integer"
+//│ Type: "integer"
+
+:w
+fun largeDecimal(x: 1e20) = if x is Int then "integer" else "fraction"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun largeDecimal(x: 1e20) = if x is Int then "integer" else "fraction"
+//│ ╙──      	                                                            ^^^^^^^^^^
+//│ Signature of largeDecimal: (100000000000000000000) -> "integer"
+
+:js
+largeDecimal(1e20)
+//│ = "integer"
+//│ Type: "integer"
+
+// Integers beyond 2^53 round to the nearest binary64 value.
+:w
+fun rounded(x: 9007199254740993) = if x is 9007199254740992 then "same" else "different"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun rounded(x: 9007199254740993) = if x is 9007199254740992 then "same" else "different"
+//│ ╙──      	                                                                             ^^^^^^^^^^^
+//│ Signature of rounded: (9007199254740992) -> "same"
+
+:js
+rounded(9007199254740993)
+//│ = "same"
+//│ Type: "same"
+
+// Literals beyond the binary64 range denote an infinity, which is not an integer.
+// The first such literal of the file is an integer literal, so that
+// the decimals below share its type.
+:w
+:js
+if 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 is Int then "integer" else "other"
+//│ = "other"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 is Int then "integer" else "other"
+//│ ╙──      	                                                                                                                                                                                                                                                                                                                                      ^^^^^^^^^
+//│ Type: "other"
+
+:w
+:js
+if 1e400 is Int then "integer" else "other"
+//│ = "other"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 1e400 is Int then "integer" else "other"
+//│ ╙──      	                     ^^^^^^^^^
+//│ Type: "other"
+
+:w
+:js
+if 1e400 is 2e400 then "same" else "different"
+//│ = "same"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 1e400 is 2e400 then "same" else "different"
+//│ ╙──      	                                   ^^^^^^^^^^^
+//│ Type: "same"
+
+:w
+:js
+if 1e400 is 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 then "same" else "different"
+//│ = "same"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 1e400 is 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 then "same" else "different"
+//│ ╙──      	                                                                                                                                                                                                                                                                                                                                                    ^^^^^^^^^^^
+//│ Type: "same"
+
+// Both decimals round to the same non-integral binary64 value.
+:w
+:js
+if 0.10000000000000001 is 0.1 then 'same else 'different
+//│ = "same"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 0.10000000000000001 is 0.1 then 'same else 'different
+//│ ╙──      	                                              ^^^^^^^^^^
+//│ Type: "same"
+
+// The adjacent representable value must remain distinct.
+:w
+:js
+if 0.10000000000000002 is 0.1 then 'same else 'different
+//│ = "different"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 0.10000000000000002 is 0.1 then 'same else 'different
+//│ ╙──      	                                   ^^^^^
+//│ Type: "different"
+
+// Underflow reaches the same integer tag as an explicit zero.
+:w
+:js
+if 1e-400 is 0 then 'same else 'different
+//│ = "same"
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	if 1e-400 is 0 then 'same else 'different
+//│ ╙──      	                               ^^^^^^^^^^
+//│ Type: "same"

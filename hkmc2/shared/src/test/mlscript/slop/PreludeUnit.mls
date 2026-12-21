@@ -1,0 +1,30 @@
+:.
+
+:expect true
+id"()" === ()
+//│ = true
+
+:expect [true, false]
+fun shadow() =
+  object id"()"
+  id"()" === ()
+[() is Object, shadow()]
+//│ = [true, false]
+
+// Fusion can decide both class tests from the prelude object's parent chain.
+:lift
+:deforest
+:soir
+:expect [true, false]
+private class Other()
+[() is Object, () is Other]
+//│ deforest > >>> fusing >>>
+//│ deforest > () ->
+//│ deforest > 	match: scrut⁰
+//│ deforest > () ->
+//│ deforest > 	match: scrut¹
+//│ deforest > <<< fusing <<<
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ @private define Other⁰ as class Other² { constructor Other¹ }; return [true, false]
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = [true, false]

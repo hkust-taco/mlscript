@@ -2,10 +2,8 @@
 
 
 module Char with
-  // The full character range: matches any single UTF-16 code unit. (Guards
-  // are not supported within string patterns, so this must not be defined
-  // through a `where` clause; a range works because range patterns match
-  // exactly one character.)
+  // The range consumes exactly one UTF-16 code unit. A guard would force
+  // enclosing sequences to choose their prefix before checking the suffix.
   pattern AnyChar = "\u0000" ..= "\uffff"
   pattern Lowercase = "a" ..= "z"
   pattern Uppercase = "A" ..= "Z"

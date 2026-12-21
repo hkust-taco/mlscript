@@ -40,6 +40,7 @@ f(1)
 // (This can be used to very efficiently compile resumable functions, i.e. for effect handlers and co-routines.)
 :sjs
 fun f(x) =
+  let =x
   let acc = ""
   if x is 0 do
     set acc += "a"
@@ -96,6 +97,7 @@ f(2)
 // yet possible to explicitly write in the source language
 :sjs
 fun f(x) =
+  let =x
   let acc = ""
   if x is 0 do
     set acc += "a"
@@ -173,6 +175,7 @@ f(-1)
 
 :sjs
 fun f(x) =
+  let =x
   let acc = ""
   if x is 0 do
     set acc += "M"
@@ -211,6 +214,7 @@ f(2)
 // Do not specialize all into one switch
 :sjs
 fun f(x) =
+  let =x
   let acc = ""
   if x is 0 do
     set acc += "M"
@@ -244,6 +248,7 @@ f(4)
 // Do not optimize
 :sjs
 fun f(x, y) =
+  let =x
   fun bad() = set x = 1000
   if x is 0 do
     set x = 1
@@ -257,14 +262,15 @@ fun f(x, y) =
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let f5;
 //│ f5 = function f(x, y) {
-//│   let scrut;
+//│   let x1, scrut;
+//│   x1 = x;
 //│   if (x === 0) {
 //│     scrut = Predef.equals(y, 0);
 //│     if (scrut === true) {
-//│       x = 1000;
-//│     } else { x = 1; }
+//│       x1 = 1000;
+//│     } else { x1 = 1; }
 //│   }
-//│   if (x === 1) { return "x = 1" }
+//│   if (x1 === 1) { return "x = 1" }
 //│   return "x != 1";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -277,9 +283,11 @@ f(0, 0)
 f(0, 1)
 //│ = "x = 1"
 
-// Optimize
+// Specialize even when copy propagation makes the first test read the parameter,
+// while later tests read the updated local.
 :sjs
 fun f(x, y) =
+  let =x
   fun bad() = set x = 1000
   if x is 0 do
     set x = 1
@@ -294,11 +302,12 @@ fun f(x, y) =
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let f6;
 //│ f6 = function f(x, y) {
-//│   let scrut;
-//│   switch (x) {
+//│   let x1, scrut;
+//│   x1 = x;
+//│   switch (x1) {
 //│     case 0:
 //│       scrut = Predef.equals(y, 0);
-//│       if (scrut === true) { x = 1; } else { x = 1; }
+//│       if (scrut === true) { x1 = 1; } else { x1 = 1; }
 //│     case 1:
 //│       return "x = 1";
 //│   }
@@ -313,4 +322,171 @@ f(0, 0)
 :expect "x = 1"
 f(1, 0)
 //│ = "x = 1"
+
+// A top-level `val` scrutinee is a `MemberRef`
+:sjs
+:expect "b"
+val x = 2
+if x is
+  1 then "a"
+  2 then "b"
+  3 then "c"
+  else "d"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let x; x = 2; switch (x) { case 1: return "a"; case 2: return "b"; case 3: return "c"; } return "d"
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = "b"
+//│ x = 2
+
+// A `MemberRef` copy source: the first test reads `v`, later tests read `x`
+:sjs
+val v = 0
+fun h(y) =
+  let x = v
+  fun bad() = set x = 1000
+  if x is 0 do
+    set x = 1
+    if y == 0 then
+      bad()
+      set x = 1
+    else
+      set x = 1
+  if x is 1 do
+    return "x = 1"
+  return "x != 1"
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let v, h;
+//│ h = function h(y) {
+//│   let x1, scrut;
+//│   x1 = v;
+//│   switch (x1) {
+//│     case 0:
+//│       scrut = Predef.equals(y, 0);
+//│       if (scrut === true) {
+//│         x1 = 1;
+//│       } else { x1 = 1; }
+//│     case 1:
+//│       return "x = 1";
+//│   }
+//│   return "x != 1"
+//│ };
+//│ v = 0;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ v = 0
+
+:expect "x = 1"
+h(0)
+//│ = "x = 1"
+
+:expect "x = 1"
+h(1)
+//│ = "x = 1"
+
+// A fallthrough on a `MemberRef` scrutinee would need to assign it
+:e
+:sjs
+val v = 0
+fun f() =
+  if v is 0 do
+    set v = 1
+  if v is 1 do
+    return "A"
+  return "B"
+//│ ╔══[COMPILATION ERROR] Cannot assign to value 'v'
+//│ ║  l.+4: 	    set v = 1
+//│ ║        	        ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+1: 	val v = 0
+//│ ╙──      	^^^^^^^^^
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let f7, v1;
+//│ f7 = function f() {
+//│   switch (v1) {
+//│     case 0:
+//│       throw "This code cannot be run as its compilation yielded an error.";
+//│     case 1:
+//│       return "A";
+//│   }
+//│   return "B"
+//│ };
+//│ v1 = 0;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ v = 0
+
+// A mutable field is read through a selection into a new temporary for each test, so the tests never share a scrutinee
+:sjs
+class Test {
+  mut val x = 0
+  fun lol = set x += 1
+  fun test() =
+    if x is 0 do
+      set x = 1
+      lol
+    if x is 1 do
+      return "A"
+    return "B"
+  // The second test must run its getter before reading the field, even when the first test succeeded.
+  fun testBeforeRead() =
+    if x is 0 do set x = 1
+    if (lol; x) is 1 do return 'A
+    return 'B
+}
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let Test1;
+//│ (class Test {
+//│   static {
+//│     Test1 = this
+//│   }
+//│   constructor() {
+//│     this.#x = 0;
+//│   }
+//│   #x;
+//│   get x() { return this.#x; }
+//│   set x(value) { this.#x = value; }
+//│   get lol() {
+//│     let tmp;
+//│     tmp = this.x + 1;
+//│     this.x = tmp;
+//│     return runtime.Unit;
+//│   }
+//│   test() {
+//│     let scrut, scrut1;
+//│     scrut = this.x;
+//│     if (scrut === 0) {
+//│       this.x = 1;
+//│       this.lol;
+//│     }
+//│     scrut1 = this.x;
+//│     if (scrut1 === 1) {
+//│       return "A"
+//│     }
+//│     return "B";
+//│   }
+//│   testBeforeRead() {
+//│     let scrut, scrut1;
+//│     scrut = this.x;
+//│     if (scrut === 0) {
+//│       this.x = 1;
+//│     }
+//│     this.lol;
+//│     scrut1 = this.x;
+//│     if (scrut1 === 1) {
+//│       return "A"
+//│     }
+//│     return "B";
+//│   }
+//│   toString() { return runtime.render(this); }
+//│   static [definitionMetadata] = ["class", "Test"];
+//│ });
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect "B"
+new Test().test()
+//│ = "B"
+
+:expect ["B", 2]
+let t = new mut Test
+[t.testBeforeRead(), t.x]
+//│ = ["B", 2]
+//│ t = Test
 

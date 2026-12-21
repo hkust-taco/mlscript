@@ -9,7 +9,6 @@ import utils.*
 import semantics.*
 import semantics.Elaborator.{Ctx, State, ctx}
 import semantics.Term.*
-import sourcecode.{FileName, Line}
 
 /** A primitive type of the block IR. */
 enum PrimitiveType:
@@ -33,8 +32,7 @@ object ErasedType:
     * Implementation Note: This type should **not** be used to represent references of type aliases or the top type -
     * [[ValueLike]] and [[Unknown]] should be used instead.
     */
-  case class AnyRef(rsc: Opt[Bool], tpeSym: TypeSymbol) extends ErasedValueType, CanonicalErasedType:
-    override def sym(using Ctx, State): TypeSymbol = tpeSym
+  case class AnyRef(rsc: Opt[Bool], tpeSym: TypeSymbol) extends ErasedValueType, CanonicalErasedValueType
 
   /** A value type that is not yet canonicalized.
     *
@@ -48,30 +46,15 @@ object ErasedType:
     *   considered equal - Use the canonicalized type for equality comparisons.
     */
   final class ValueLike(val rsc: Opt[Bool], getTpeSym: (Ctx, State) ?=> TypeSymbol) extends ErasedValueType:
-    override type Canonical = CanonicalErasedValueType
-    override def sym(using Ctx, State): TypeSymbol = getTpeSym
+    type Canonical = CanonicalErasedValueType
+    def sym(using Ctx, State): TypeSymbol = getTpeSym
     override protected def computeCanonicalize(using Ctx, State): CanonicalErasedValueType =
       CanonicalErasedValueType(rsc, sym)
     // Ensures `toString` returns a stable string
     override def toString: Str = "ValueLike(?)"
 
-  /** A reference to a function of a possibly-known shape.
-    *
-    * - `rsc` is true if this reference is a resource function.
-    */
-  case class FuncRef(override val rsc: Opt[Bool], override val paramLists: Ls[Ls[Opt[ErasedValueType]]], override val ret: Opt[ErasedValueType]) extends ErasedFuncType:
-    ErasedFuncType.assertHasParamLists(paramLists)
-    override type Canonical = CanonicalFuncRef
-    override protected def computeCanonicalize(using Ctx, State): CanonicalFuncRef =
-      CanonicalFuncRef(rsc, paramLists.map(_.map(_.map(_.canonicalize))), ret.map(_.canonicalize))
-
-  /** An analogue to `FuncRef` for function types with canonicalized parameter and return types. */
-  case class CanonicalFuncRef(override val rsc: Opt[Bool], override val paramLists: Ls[Ls[Opt[CanonicalErasedValueType]]], override val ret: Opt[CanonicalErasedValueType]) extends ErasedFuncType with CanonicalErasedType:
-    ErasedFuncType.assertHasParamLists(paramLists)
-
   /** A primitive type. */
-  case class Primitive(prim: PrimitiveType) extends ErasedValueType, CanonicalErasedType:
-    override def sym(using Ctx, State): TypeSymbol = prim.sym
+  case class Primitive(prim: PrimitiveType) extends ErasedValueType, CanonicalErasedValueType
 
   /** A union of erased types.
     *
@@ -79,10 +62,7 @@ object ErasedType:
     * elaborated - See the implementation note of `ValueLike`. The IR should always operate on the canonicalized type.
     */
   case class Union(members: Ls[ErasedValueType]) extends ErasedValueType:
-    override type Canonical = CanonicalErasedValueType
-    override def sym(using Ctx, State): NoSymbol =
-      // * Only canonicalized unions have a symbol, so this is always `NoSymbol`.
-      NoSymbol
+    type Canonical = CanonicalErasedValueType
     override protected def computeCanonicalize(using Ctx, State): CanonicalErasedValueType =
       members.map(_.canonicalize).reduceLeft((a, b) => lub(a, b))
 
@@ -101,30 +81,63 @@ object ErasedType:
         case single :: Nil => single
         case ms => Union(ms)
 
+  /** The representation of a value required to satisfy every member. Resolve nominal ancestry at
+    * canonicalization time, once the IR has class headers for the types appearing in the intersection.
+    */
+  final case class Intersection(members: Ls[ErasedValueType]) extends ErasedValueType:
+    require(members.nonEmpty)
+    type Canonical = CanonicalErasedValueType
+    protected def computeCanonicalize(using Ctx, State): CanonicalErasedValueType =
+      def flatten(tpe: ErasedValueType): Iterator[CanonicalErasedValueType] = tpe match
+        case Intersection(parts) => parts.iterator.flatMap(flatten)
+        case other => Iterator.single(other.canonicalize)
+      // An erased source type can lose a constraint. In particular, Any and an unbounded type parameter
+      // both erase to Unknown on their own. Neither rules out the Int32 values of T & Int32.
+      // A known reference class, on the other hand, does rule out an unboxed primitive.
+      val types = members.iterator.flatMap(flatten).filterNot(_ == Unknown).distinct.toList
+      types.collectFirst { case error: Incompatible => error }.getOrElse:
+        // With single inheritance an inhabited intersection of known nominal types has a most specific member.
+        types.filter(tpe => types.forall(needsCast(tpe, _).contains(false))) match
+          case bound :: Nil => bound
+          case Nil =>
+            if types.exists(a => types.exists(b => needsCast(a, b).isEmpty)) then Nothing
+            else Unknown // No known bound, or incomplete class headers leave the subtype relation undecided.
+          case equivalent =>
+            // Casts ignore resource metadata. Preserve the common class when only this metadata differs.
+            equivalent.collect { case AnyRef(_, sym) => sym }.distinct match
+              case sym :: Nil => AnyRef(N, sym)
+              case _ => Unknown // A cyclic hierarchy has no unique most specific class.
+
   /** The top type of reference types, i.e. any value on JS and `anyref` on Wasm.
     *
     * Reached by an absent annotation (`erasedType_!` folds `N` here), by an alias the IR cannot resolve, and
     * by the surface top `Anything`, which has no erased counterpart of its own.
     */
-  case object Unknown extends ErasedValueType, CanonicalErasedType:
-    // * No symbol denotes this type: `Anything` is the surface top, which is a different thing.
-    override def sym(using Ctx, State): NoSymbol = NoSymbol
+  case object Unknown extends ErasedValueType, CanonicalErasedValueType
+
+  /** The bottom type: a value supplies no constraint on its destination's representation.
+    * `undefined` has this type and can inhabit every representable slot. It does not imply that evaluation
+    * diverges or has no effects; backends must evaluate the operand before materializing an unspecified value.
+    */
+  case object Nothing extends ErasedValueType, CanonicalErasedValueType
 
   /** Two types with no common upper bound.
     *
-    * The erased types form a forest rather than a lattice: an unboxed primitive is a root of its own, so a union
-    * mixing one with a distinct type has nothing to erase to.
+    * Unboxed primitives have no common upper bound with references or other primitives. `Nothing` lies below
+    * every representable type, but a union mixing distinct representations still has nothing to erase to.
     *
-    * Writing such a type is not itself an error - the error is raised wherever a value has to be coerced into or
-    * out of it, by [[Result.coerceTo]]. Both members are carried so that the diagnostic can name them at that use
-    * site.
+    * Erasure rejects such a type where a declaration writes it. A type joined from other representations, such as
+    * a loop's exits, is reported wherever a value has to be coerced into or out of it, by [[Result.coerceTo]].
+    * Both members are carried so that each diagnostic can name them.
+    *
+    * `reported` records that a declaration of this type was already rejected, so coercions into or out of it do
+    * not report it again. It does not take part in equality.
     */
-  case class Incompatible(lhs: CanonicalErasedValueType, rhs: CanonicalErasedValueType)
-      extends ErasedValueType, CanonicalErasedType:
-    override def sym(using Ctx, State): NoSymbol = NoSymbol
+  case class Incompatible(lhs: CanonicalErasedValueType, rhs: CanonicalErasedValueType)(val reported: Bool)
+      extends ErasedValueType, CanonicalErasedValueType
 
   /** The builtin `Unit` reference type. */
-  def Unit: ErasedValueType = ErasedType.ValueLike(rsc = S(false), summon[State].unitSymbol)
+  def Unit: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Unit)
 
   /** The builtin `Bool` reference type. */
   def Bool: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Bool)
@@ -144,11 +157,59 @@ object ErasedType:
   /** The builtin `Int31` reference type. */
   def Int31: ErasedValueType = ErasedType.ValueLike(rsc = S(false), ctx.builtins.Int31)
 
+  /** The type of the values of the fixed-size number type `tpe`: an unboxed primitive, or the `Int31` reference type. */
+  def machineNum(tpe: syntax.MachineNumType): ErasedValueType =
+    ErasedType.ValueLike(rsc = S(false), ctx.builtins.machineNumClass(tpe))
+
+  /** The runtime representation of a literal. `null` is a reference value. The unspecified value
+    * `undefined` can inhabit any destination representation, including an unboxed primitive.
+    */
+  def ofLiteral(lit: syntax.Literal): ErasedValueType = lit match
+    case _: syntax.Tree.IntLit => Int
+    case _: syntax.Tree.DecLit => Num
+    case _: syntax.Tree.StrLit => Str
+    case _: syntax.Tree.BoolLit => Bool
+    case syntax.Tree.UnitLit(true) => Unknown
+    case syntax.Tree.UnitLit(false) => Nothing
+    case syntax.Tree.MachineNumLit(num) => machineNum(num.tpe)
+
   /** The builtin `Function` reference type, used as the value type of a first-class function.
     *
     * - `rsc` is true if this reference is a resource function.
     */
   def Function(rsc: Opt[Bool]): ErasedValueType = ErasedType.ValueLike(rsc, ctx.builtins.Function)
+
+  /** WORKAROUND (see [[semantics.BuiltinOperatorResults]]): the representation of an application of the builtin
+    * operator named `op`, approximated from the representations of its operands with the same rules as resolution.
+    * Comparing representations requires a context, so the choice is deferred until the type is canonicalized.
+    * Only the JavaScript backend sees these applications: lowering for Wasm replaces them by intrinsic calls.
+    */
+  def builtinOperatorResult(op: Str, operands: Ls[Path]): Opt[ErasedValueType] =
+    import semantics.BuiltinOperatorResults, BuiltinOperatorResults.{PrimitiveClass, Alternative}
+    if !BuiltinOperatorResults.approximates(op, operands.length) then N
+    else S(ErasedType.ValueLike(rsc = S(false), {
+      val builtins = ctx.builtins
+      def primitiveOf(operand: Path): Opt[PrimitiveClass] =
+        val actual = operand.erasedType_!.canonicalize
+        def within(cls: ClassSymbol) =
+          needsCast(actual, ErasedType.ValueLike(rsc = S(false), cls).canonicalize).contains(false)
+        if within(builtins.Int) then S(PrimitiveClass.Int)
+        else if within(builtins.Num) then S(PrimitiveClass.Num)
+        else if within(builtins.Str) then S(PrimitiveClass.Str)
+        else if within(builtins.Bool) then S(PrimitiveClass.Bool)
+        else if within(builtins.BigInt) then S(PrimitiveClass.BigInt)
+        else N
+      BuiltinOperatorResults(op, operands.map(primitiveOf)) match
+        case S(Alternative.Of(primitive) :: Nil) => primitive match
+          case PrimitiveClass.Int => builtins.Int
+          case PrimitiveClass.Num => builtins.Num
+          case PrimitiveClass.Str => builtins.Str
+          case PrimitiveClass.Bool => builtins.Bool
+          case PrimitiveClass.BigInt => builtins.BigInt
+        // Applications that yield an operand (the comma and short-circuiting operators) do not reach the IR as
+        // calls. Like applications without an approximation, they keep the top representation.
+        case _ => builtins.Anything
+    }))
 
   /** Determines the direct parent from published metadata, treating a missing header as unknown. */
   private def parentOf(sym: BaseTypeSymbol): ClassHeader.Parent =
@@ -217,19 +278,17 @@ object ErasedType:
       // * conflict worth reporting, rather than whichever type happened to be folded in last.
       case (i: Incompatible, _) => i
       case (_, i: Incompatible) => i
-      // * A primitive is a root of its own: it shares no supertype with any distinct type - the `Unknown` type
+      case (Nothing, tpe) => tpe
+      case (tpe, Nothing) => tpe
+      // * A primitive shares no supertype with any other non-bottom type - the `Unknown` type
       // * included.
-      case (_: Primitive, _) | (_, _: Primitive) => Incompatible(lhs, rhs)
+      case (_: Primitive, _) | (_, _: Primitive) => Incompatible(lhs, rhs)(reported = false)
       // * The top type absorbs every reference type.
       case (Unknown, _) | (_, Unknown) => Unknown
       // * Two reference types: their nearest common ancestor, at worst `Object`.
-      case _ => (lhs.sym, rhs.sym) match
-        // * `Unknown` and `Incompatible` are the only symbol-less canonical types, and both are absorbed above.
-        case (NoSymbol, _) | (_, NoSymbol) =>
-          lastWords(s"no upper bound is defined for '$lhs' and '$rhs'")
-        case (l: TypeSymbol, r: TypeSymbol) => CanonicalErasedValueType(rsc = S(false), lubSym(l, r))
+      case (AnyRef(_, l), AnyRef(_, r)) => CanonicalErasedValueType(rsc = S(false), lubSym(l, r))
 
-  /** Erases a type-annotated term to an [[ErasedType]].
+  /** Erases a type-annotated term to an [[ErasedValueType]].
     *
     * Used by the legacy resolver after resolution. Canonicalization is separate and may inspect the
     * nominal hierarchy published by Erasure.
@@ -242,9 +301,8 @@ object ErasedType:
         l <- eraseSign(lhs)
         r <- eraseSign(rhs)
       yield ErasedType.union(l, r)
-    // * An intersection is never decomposed: narrowing to one member would call for a GLB, which this lattice
-    // * cannot express.
-    case CompType(_, _, false) => S(ErasedType.Unknown)
+    case CompType(lhs, rhs, false) =>
+      S(Intersection(eraseSign(lhs).getOrElse(Unknown) :: eraseSign(rhs).getOrElse(Unknown) :: Nil))
     case DynTy() => S(ErasedType.Unknown)
     case UnitVal() => S(ErasedType.Unit)
     // * A written arrow denotes a function value, and every function value is a `Function`.
@@ -287,52 +345,48 @@ object ErasedType:
     *
     * Returns `S(true)` if a cast is needed, `S(false)` if no cast is needed, or `N` if the two types are unrelated.
     */
-  def needsCast(actual: CanonicalErasedType, expected: CanonicalErasedType)(using Ctx, State): Opt[Bool] =
+  def needsCast(actual: CanonicalErasedValueType, expected: CanonicalErasedValueType)(using Ctx, State): Opt[Bool] =
     (actual, expected) match
       // * A type with no upper bound has no representation of its own, so nothing can be coerced into or out of
       // * it - not even widened into the top type.
       case (_: Incompatible, _) | (_, _: Incompatible) => N
+      case (Nothing, _) => S(false)
+      // * Bottom lies below every representable type, so narrowing to it is a downcast like `Unknown -> T`.
+      // * No ordinary value has type `Nothing`, so the cast is only reached by values that break their
+      // * annotation; it usually guards code that never runs, such as the result of a call to an unannotated
+      // * function that always throws. Backends do not test it: the cast has type `Nothing`, so its consumers
+      // * materialize an unspecified value of their own representation.
+      case (_, Nothing) => S(true)
       case (Primitive(a), Primitive(b)) => if a == b then S(false) else N
       // * A primitive is compatible only with the same primitive in either direction.
       case (Primitive(_), _) | (_, Primitive(_)) => N
       // * `T -> Unknown` needs no cast; `Unknown -> T` needs a checked downcast.
       case (_, Unknown) => S(false)
       case (Unknown, _) => S(true)
-      case (da, de) => (da.sym, de.sym) match
-        // * `Unknown` and `Incompatible` are the only symbol-less canonical types, and both are decided above.
-        case (NoSymbol, _) | (_, NoSymbol) =>
-          lastWords(s"no cast is defined from '$da' to '$de'")
-        case (a: TypeSymbol, e: TypeSymbol) =>
-          if a is e then S(false)
-          else (isSubtypeOf(a, e), isSubtypeOf(e, a)) match
-            // * The value is already a subtype of the slot -> no cast needed.
-            case (S(true), _) => S(false)
-            // * The slot is a subtype of the value -> a narrowing (checked) cast.
-            case (_, S(true)) => S(true)
-            // * Provably unrelated along the `ext` chain -> narrowing is a compile error.
-            case (S(false), S(false)) => N
-            // * Undecidable (unlinked import / cyclic chain): treat the value's type as the top type `Unknown`
-            // * for this decision and emit a conservative checked cast.
-            case _ => S(true)
+      case (AnyRef(_, a), AnyRef(_, e)) =>
+        if a is e then S(false)
+        else (isSubtypeOf(a, e), isSubtypeOf(e, a)) match
+          // * The value is already a subtype of the slot -> no cast needed.
+          case (S(true), _) => S(false)
+          // * The slot is a subtype of the value -> a narrowing (checked) cast.
+          case (_, S(true)) => S(true)
+          // * Provably unrelated along the `ext` chain -> narrowing is a compile error.
+          case (S(false), S(false)) => N
+          // * Undecidable (unlinked import / cyclic chain): treat the value's type as the top type `Unknown`
+          // * for this decision and emit a conservative checked cast.
+          case _ => S(true)
 
-/** A generics-erased type of the Block IR. */
-sealed abstract class ErasedType:
-  type Canonical <: CanonicalErasedType
-
-  /** The symbol denoting this erased type, or `NoSymbol` when none does.
-    *
-    * The lattice is keyed on `TypeSymbol`, so `NoSymbol` means this type has no place in it: no ancestor chain to
-    * walk and no name to report.
-    */
-  def sym(using Ctx, State): TypeSymbol | NoSymbol
+/** An erased type or signature of the Block IR, which has a canonical form that is computed once and memoized. */
+sealed trait Canonicalizable:
+  type Canonical <: Canonicalizable
 
   /** Memoized canonical form, written once by [[canonicalize]] and read only through it.
     *
-    * Note that the canonicalized type is only meaningful within the `State` it was computed under.
+    * Note that the canonical form is only meaningful within the `State` it was computed under.
     */
   private var _canonicalized: Opt[Canonical] = N
 
-  /** The canonical form of this type, computed by [[computeCanonicalize]] on first use and memoized thereafter.
+  /** The canonical form, computed by [[computeCanonicalize]] on first use and memoized thereafter.
     *
     * Callers are encouraged to always canonicalize types before using them.
     */
@@ -343,17 +397,22 @@ sealed abstract class ErasedType:
       _canonicalized = S(n)
       n
 
-  /** Computes the canonical form of this type, by resolving type aliases to their target type, reclassifying unboxed
-    * primitive symbols to [[Primitive]], and collapsing unions to their least upper bound (LUB).
+  /** Computes the canonical form, by resolving type aliases to their target type, reclassifying unboxed primitive
+    * symbols to [[ErasedType.Primitive]], and collapsing unions to their least upper bound (LUB).
     *
     * Each overriding implementation performs the ones that apply to it; alias resolution and primitive
-    * reclassification both happen in [[CanonicalErasedValueType.apply]].
+    * reclassification both happen in [[CanonicalErasedValueType.apply]], and a signature canonicalizes its parameter
+    * and return types.
     *
-    * Intersections are never decomposed and is erased to [[Unknown]].
+    * Intersections canonicalize their members together to find the representation shared by every component.
     *
     * Call [[canonicalize]] rather than this, so that the result is memoized.
     */
   protected def computeCanonicalize(using Ctx, State): Canonical
+
+/** A generics-erased type of a value in the Block IR. */
+sealed abstract class ErasedValueType extends Canonicalizable:
+  type Canonical <: CanonicalErasedValueType
 
   /** Renders this type for a user-facing diagnostic.
     *
@@ -364,54 +423,139 @@ sealed abstract class ErasedType:
     * backends reporting these diagnostics do not have.
     */
   final def describe(using Ctx, State): Str =
-    def ownerOf(s: Symbol): Opt[InnerSymbol] = s.asClsOrMod.flatMap: s =>
-      s.irClsLikeDefn.map(_.owner).orElse(s.defn.map(_.owner)).flatten
-    def qualify(s: Symbol, acc: Ls[Str]): Ls[Str] = s match
-      case _: TopLevelSymbol => acc
-      case _ => ownerOf(s).fold(s.nme :: acc)(o => qualify(o, s.nme :: acc))
+    def ownerOf(s: Symbol): Opt[InnerSymbol] = s match
+      case s: (ClassSymbol | ModuleOrObjectSymbol) => s.owner
+      case _ => N
+    def qualify(s: Symbol, acc: Ls[Str]): Ls[Str] =
+      ownerOf(s).fold(s.nme :: acc)(o => qualify(o, s.nme :: acc))
     canonicalize match
       case ErasedType.Unknown => "Unknown"
+      case ErasedType.Nothing => "Nothing"
       case ErasedType.Incompatible(l, r) => s"‹incompatible(${l.describe}, ${r.describe})›"
-      case cet => cet.sym match
-        case NoSymbol => lastWords(s"no name is defined for '$cet'")
-        case tpeSym: TypeSymbol =>
-          val name = qualify(tpeSym, Nil).mkString(".")
-          if tpeSym.asMod.isDefined then s"module $name" else name
+      case ErasedType.Primitive(prim) => qualify(prim.sym, Nil).mkString(".")
+      case ErasedType.AnyRef(_, sym) =>
+        val name = qualify(sym, Nil).mkString(".")
+        if sym.asMod.isDefined then s"module $name" else name
 
-/** Base class indicating that the [[ErasedType]] is a value type. */
-sealed abstract class ErasedValueType extends ErasedType:
-  type Canonical <: CanonicalErasedValueType
 
-object ErasedFuncType:
+/** The result behavior of a definition, before any async or generator wrapping.
+  * `bodyType` types explicit and implicit returns; `callType` types a fully applied call
+  * (or a getter read). In particular, Async(Int) and Direct(Promise) have the same call
+  * representation but different body representations. Generator's payload is its final
+  * return; yielded values and values passed to `next` are not tracked here.
+  */
+enum ErasedResult[+T <: ErasedValueType](val bodyType: Opt[T]):
+  case Direct(tpe: Opt[T]) extends ErasedResult(tpe)
+  case Async(tpe: Opt[T]) extends ErasedResult(tpe)
+  case Generator(tpe: Opt[T]) extends ErasedResult(tpe)
+
+  def callType: Opt[ErasedValueType] = this match
+    case Direct(tpe) => tpe
+    case Async(_) => S(ErasedType.ValueLike(S(false), ctx.builtins.Promise))
+    case Generator(_) => S(ErasedType.ValueLike(S(false), ctx.builtins.Iterator))
+
+  def map[U <: ErasedValueType](f: T => U): ErasedResult[U] = this match
+    case Direct(tpe) => Direct(tpe.map(f))
+    case Async(tpe) => Async(tpe.map(f))
+    case Generator(tpe) => Generator(tpe.map(f))
+end ErasedResult
+
+object ErasedResult:
+  def fromAnnotations(bodyType: Opt[ErasedValueType], annotations: Ls[semantics.Annot]): ErasedResult[ErasedValueType] =
+    if annotations.exists(_.isInstanceOf[semantics.Annot.Async]) then Async(bodyType)
+    else if annotations.exists(_.isInstanceOf[semantics.Annot.Generator]) then Generator(bodyType)
+    else Direct(bodyType)
+
+
+/** Immutable result information shared by parameterized definitions and getters.
+  * TermSymbol publishes the complete signature once, before lowering or importing it.
+  * Copying a source body must rename its payload types along with the parameter types.
+  */
+sealed abstract class ErasedCallableSignature extends Canonicalizable:
+  type Canonical <: ErasedCallableSignature
+  val result: ErasedResult[ErasedValueType]
+  def ret: Opt[ErasedValueType] = result.callType
+
+  def mapTypes(f: ErasedValueType => ErasedValueType): ErasedCallableSignature = this match
+    case sig: ErasedFuncSignature =>
+      ErasedFuncSignature.Signature(sig.paramLists.map(_.map(_.map(f))), result.map(f))
+    case _: ErasedGetterSignature => ErasedGetterSignature.Signature(result.map(f))
+
+end ErasedCallableSignature
+
+
+object ErasedFuncSignature:
+  /** The signature of a definition, whose parameter and body-result types may be unknown. */
+  case class Signature(override val paramLists: Ls[Ls[Opt[ErasedValueType]]],
+      override val result: ErasedResult[ErasedValueType]) extends ErasedFuncSignature:
+    assertHasParamLists(paramLists)
+    type Canonical = CanonicalSignature
+    override protected def computeCanonicalize(using Ctx, State): CanonicalSignature =
+      CanonicalSignature(paramLists.map(_.map(_.map(_.canonicalize))), result.map(_.canonicalize))
+  /** An analogue to `Signature` with canonicalized parameter and result representations. */
+  case class CanonicalSignature(override val paramLists: Ls[Ls[Opt[CanonicalErasedValueType]]],
+      override val result: ErasedResult[CanonicalErasedValueType])(using Ctx, State) extends ErasedFuncSignature:
+    assertHasParamLists(paramLists)
+    override val ret: Opt[CanonicalErasedValueType] = result.callType.map(_.canonicalize)
+    type Canonical = this.type
+    override protected def computeCanonicalize(using Ctx, State): this.type = this
+
   /** Enforces the invariant that `paramLists` must be non-empty.
     *
-    * See the documentation of [[ErasedFuncType]] for the rationale.
+    * See the documentation of [[ErasedFuncSignature]] for the rationale.
     */
   def assertHasParamLists(paramLists: Ls[Ls[?]]): Unit =
-    assert(paramLists.nonEmpty, "a function type must describe at least one parameter list")
+    assert(paramLists.nonEmpty, "a signature must describe at least one parameter list")
 
-/** Base class indicating that the [[ErasedType]] is a function type.
+  /** The signature of the methods that match a value against a pattern, `unapply` and `unapplyStringPrefix`:
+    * the pattern objects that the pattern parameters of a pattern definition stand for, whose
+    * representations `patternArguments` gives, followed by the value to match, and a match result.
+    * `input` represents an arbitrary value for a whole match and a string for a prefix match.
+    * `patternArguments` is empty for the methods of a pattern object, which take the value to match alone.
+    */
+  def patternMatcher(patternArguments: Ls[Opt[ErasedValueType]], input: Opt[ErasedValueType]): Signature =
+    Signature((patternArguments :+ input) :: Nil, ErasedResult.Direct(N))
+
+
+/** The erased signature of a definition with parameter lists.
   *
-  * `paramLists` mirrors the definition's parameter *lists*, so that curried functions can be represented - functions
-  * that are partially applied yield a function type with fewer parameter lists.
+  * A signature is not an [[ErasedValueType]], as it types no value: a reference to a definition evaluates to a
+  * first-class function, whose value type is [[ErasedType.Function]].
   *
-  * Note that `paramLists` should never be empty: a definition declaring no parameter list at all is either compiled
-  * to a getter and erased to its result instead, or given an implicitly-added empty parameter list which the erased
-  * type mirrors.
+  * `paramLists` mirrors the definition's parameter *lists*, so that calls to curried functions can be typed by the
+  * number of argument lists they apply. A partial application returns Function; only the last application wraps
+  * an async or generator result.
+  *
+  * `paramLists` is nonempty. A definition with no written parameter lists is either a getter, described by
+  * [[ErasedGetterSignature]], or takes an implicit empty parameter list, which this signature includes.
   */
-sealed abstract class ErasedFuncType extends ErasedType:
-  val rsc: Opt[Bool]
+sealed abstract class ErasedFuncSignature extends ErasedCallableSignature:
+  type Canonical <: ErasedFuncSignature.CanonicalSignature
   val paramLists: Ls[Ls[Opt[ErasedValueType]]]
-  val ret: Opt[ErasedValueType]
-  final override def sym(using Ctx, State): TypeSymbol = ctx.builtins.Function
 
-/** An [[ErasedType]] that is resolved into a canonical representation. */
-sealed trait CanonicalErasedType extends ErasedType:
+
+object ErasedGetterSignature:
+  case class Signature(override val result: ErasedResult[ErasedValueType]) extends ErasedGetterSignature:
+    type Canonical = CanonicalSignature
+    override protected def computeCanonicalize(using Ctx, State): CanonicalSignature =
+      CanonicalSignature(result.map(_.canonicalize))
+  case class CanonicalSignature(override val result: ErasedResult[CanonicalErasedValueType])
+      (using Ctx, State) extends ErasedGetterSignature:
+    override val ret: Opt[CanonicalErasedValueType] = result.callType.map(_.canonicalize)
+    type Canonical = this.type
+    override protected def computeCanonicalize(using Ctx, State): this.type = this
+
+/** A getter evaluates to its call result, without allocating a first-class function.
+  * It still needs the body's result descriptor for async payload coercions.
+  */
+sealed abstract class ErasedGetterSignature extends ErasedCallableSignature:
+  type Canonical <: ErasedGetterSignature.CanonicalSignature
+
+
+/** The canonical form of an [[ErasedValueType]]. */
+sealed trait CanonicalErasedValueType extends ErasedValueType:
   type Canonical = this.type
-
   override protected def computeCanonicalize(using Ctx, State): this.type = this
-
-type CanonicalErasedValueType = CanonicalErasedType & ErasedValueType
 
 object CanonicalErasedValueType:
   /** Creates an instance with the given type symbol, canonicalizing it if needed.
@@ -419,129 +563,41 @@ object CanonicalErasedValueType:
     * - `rsc` is true if this is a resource type.
     */
   def apply(rsc: Opt[Bool], tpeSym: TypeSymbol)(using Ctx, State): CanonicalErasedValueType =
-    /** Resolves through an arbitrary chain of type aliases to the type symbols the alias denotes.
-      *
-      * A union alias denotes each of its members, so the result is a list; every other resolvable alias denotes a
-      * single symbol. Type arguments are erased along the way, so `type Opt[A] = Some[A] | None` resolves to
-      * `Some :: None :: Nil`.
-      *
-      * If the chain is not defined (e.g. in `declare type ...`), is cyclic, or contains a member that is itself
-      * unresolvable, `sym` is returned unchanged.
-      */
-    def resolveTpeSymAlias: Ls[TypeSymbol] =
-      // * Resolves a single type symbol, or `N` if it is an alias that cannot be resolved.
-      def loop(cur: TypeSymbol, seen: Set[TypeSymbol]): Opt[Ls[TypeSymbol]] = cur match
-        case als: TypeAliasSymbol =>
-          if seen(als) then N
-          else als.defn.flatMap(_.rhs).flatMap(alternatives(_, seen + als))
-        case base => S(base :: Nil)
-      // * Resolves the alternatives denoted by the right-hand side of an alias, flattening nested unions.
-      // * Only unions are expanded: an intersection would call for a GLB, which the erased lattice cannot express.
-      def alternatives(tpe: Term, seen: Set[TypeSymbol]): Opt[Ls[TypeSymbol]] = tpe match
-        case Term.CompType(lhs, rhs, true) =>
-          for
-            ls <- alternatives(lhs, seen)
-            rs <- alternatives(rhs, seen)
-          yield ls ::: rs
-        case _ => tpe.symbol.flatMap(_.asTpe).flatMap(loop(_, seen))
-      loop(tpeSym, Set.empty).getOrElse(tpeSym :: Nil)
-    
-    // * A union alias denotes each of its members, and erases to their LUB; every other symbol resolves to itself
-    // * or to a single alias target.
-    resolveTpeSymAlias.map(resolved(rsc, _)).reduceLeft((lhs, rhs) => ErasedType.lub(lhs, rhs))
+    // Preserve unions and intersections through alias chains until canonicalization. Type arguments
+    // erase away. An abstract or cyclic alias supplies no known representation.
+    def resolve(sym: TypeSymbol, seen: Set[TypeAliasSymbol]): Opt[ErasedValueType] = sym match
+      case alias: TypeAliasSymbol =>
+        if seen(alias) then N else alias.defn.flatMap(_.rhs).flatMap(underlying(_, seen + alias))
+      case base => PrimitiveType.values.find(_.sym === base) match
+        case S(primitive) => S(ErasedType.Primitive(primitive))
+        case N => S(ErasedType.AnyRef(rsc, base))
+    def underlying(tpe: Term, seen: Set[TypeAliasSymbol]): Opt[ErasedValueType] = tpe match
+      case Term.CompType(lhs, rhs, true) =>
+        for
+          left <- underlying(lhs, seen)
+          right <- underlying(rhs, seen)
+        yield ErasedType.union(left, right)
+      case Term.CompType(lhs, rhs, false) =>
+        S(ErasedType.Intersection(underlying(lhs, seen).getOrElse(ErasedType.Unknown) ::
+          underlying(rhs, seen).getOrElse(ErasedType.Unknown) :: Nil))
+      case _ => tpe.symbol.flatMap(_.asTpe).flatMap(resolve(_, seen))
+    resolve(tpeSym, Set.empty).fold(ErasedType.Unknown)(_.canonicalize)
 
-  /** Creates an instance from an already-resolved symbol. */
-  private def resolved(rsc: Opt[Bool], sym: TypeSymbol)(using Ctx, State): CanonicalErasedValueType = sym match
-    // * An unresolvable alias becomes the top type.
-    case _: TypeAliasSymbol => ErasedType.Unknown
-    case base =>
-      // * `Unknown` drops `rsc`, which is meaningless on the top type. Every construction site passes
-      // * `rsc = false` today; a future resource-type implementation must revisit this.
-      // *
-      // * Note that `base is ctx.builtins.Anything` is only necessary for `InvalMLPrelude.mls` - the `Anything` type
-      // * is `declare class`-ed there (since `declare type` is not supported in `invalml`).
-      if base is ctx.builtins.Anything then ErasedType.Unknown
-      else PrimitiveType.values.find(_.sym === base) match
-        case S(prim) => ErasedType.Primitive(prim)
-        case _ => ErasedType.AnyRef(rsc, base)
+end CanonicalErasedValueType
 
-/** Trait representing a Block IR element that has an [[ErasedType]]. */
-trait HasErasedType:
-  /** The [[ErasedType]] of this element, or `N` if the erased type is not known. */
-  def erasedType: Opt[ErasedType]
-
-  /** Similar to `erasedType`, but coerces to the top type if the specific erased type is not known.
-    *
-    * Parameter and return types of [[ErasedFuncType]]s are recursively coerced.
-    */
-  lazy val erasedType_! : ErasedType = erasedType.fold(ErasedType.Unknown):
-    case f @ ErasedType.FuncRef(rsc, paramLists, ret) => f.copy(
-      paramLists = paramLists.map(_.map(p => S(p.getOrElse(ErasedType.Unknown)))),
-      ret = S(ret.getOrElse(ErasedType.Unknown)),
-    )
-    case f @ ErasedType.CanonicalFuncRef(rsc, paramLists, ret) => f.copy(
-      paramLists = paramLists.map(_.map(p => S(p.getOrElse(ErasedType.Unknown)))),
-      ret = S(ret.getOrElse(ErasedType.Unknown)),
-    )
-    case vt: ErasedValueType => vt
-
-  /** Returns the [[ErasedValueType]] of this element, or `N` if the erased type is not known.
-    *
-    * If this type is a [[ErasedFuncType]], the result is the [[ErasedType]] of a first-class function.
-    */
-  lazy val erasedValueType: Opt[ErasedValueType] = erasedType.collect:
-    case ft: ErasedFuncType => ErasedType.Function(ft.rsc)
-    case vt: ErasedValueType => vt
-
-  /** Similar to `erasedValueType`, but coerces to the top type if the specific erased value type is not known. */
-  lazy val erasedValueType_! : ErasedValueType = erasedValueType.getOrElse(ErasedType.Unknown)
 
 /** Erased types of source declarations are initialized by Erasure after resolution finishes.
   * `null` means no representation has been assigned; `N` is an initialized, unknown representation.
-  * The checked getter also protects HasErasedType's lazy derived values from caching an early `N`.
+  * The checked getter also protects derived values from caching an early `N`.
   * IR-generated symbols may initialize the same slot directly at construction.
   */
-trait HasDelayedErasedType[T <: ErasedType] extends HasErasedType:
+trait HasDelayedErasedType[T <: ErasedValueType]:
   private var assignedErasedType: Opt[T] = null
-  final def isErased: Bool = assignedErasedType != null
+  final def isErasureReady: Bool = assignedErasedType != null
   final def erasedType: Opt[T] =
-    assert(isErased, "Erased type read before erasure")
+    assert(isErasureReady, "Erased type read before erasure")
     assignedErasedType
   final def erasedType_=(value: Opt[T]): Unit =
-    assert(!isErased, "Erased type initialized more than once")
+    assert(!isErasureReady, "Erased type initialized more than once")
     assert(value != null, "An initialized erased type cannot be null")
     assignedErasedType = value
-
-/** A [[HasErasedType]] whose erased type can be populated exactly once post-construction. */
-trait HasOnceMutableErasedType extends HasErasedType:
-  // Implementation Note: Provided for overriding classes to implement `erasedType` directly as an `override var`
-  def erasedType_=(newType: Opt[ErasedType]): Unit
-
-  /** Populates the erased type, or raises a soft assertion if the type was already populated. */
-  def populateErasedType(newType: ErasedType)(using Line, FileName, Raise): Unit =
-    softAssert(erasedType.isEmpty, s"Cannot refine already-refined erased type $erasedType to $newType")
-    if erasedType.isEmpty then erasedType = S(newType)
-
-extension (s: ValueSymbol | DefinitionSymbol[?])
-  /** Maps the symbol to its erased value type, if it has one.
-    *
-    * This is the type of the *value* a reference to the symbol denotes, so a symbol standing for a function
-    * collapses to the first-class `Function` type instead of keeping its [[ErasedFuncType]] shape - the same
-    * narrowing [[Result.coerceTo]] performs when it introduces a cast.
-    */
-  def mapErasedValueType(using Raise): Opt[ErasedValueType] = s match
-    case v: VarSymbol => v.erasedType
-    case t: TempSymbol => t.erasedValueType
-    case c: (ClassSymbol | ModuleOrObjectSymbol) => c.erasedValueType
-    case t: TermSymbol => t.erasedValueType
-    // * A pattern is not a value and carries no erased type of its own, so a reference to one is
-    // * left unknown rather than treated as an unexpected symbol.
-    case _: PatternSymbol => N
-    // * A builtin operator carries no erased type, as one symbol stands for its nullary, unary and binary forms.
-    case _: BuiltinSymbol => N
-    // * What a member reference denotes depends on the member: a function value has the `Function` type, but a
-    // * class object has none, so this is left unknown rather than guessed from the disambiguating term symbol.
-    case _: BlockMemberSymbol => N
-    case s =>
-      softAssert(false, s"Unexpected symbol type for symbol `$s`: ${s.getClass.getName}")
-      N

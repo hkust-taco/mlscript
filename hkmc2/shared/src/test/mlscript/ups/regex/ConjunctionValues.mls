@@ -159,16 +159,13 @@ trace
 //│ = "aaaxx"
 
 
-// Separate legacy limitations, outside the concatenation matcher: head-based
-// dispatch does not handle overlapping Str/literal heads, and prefix
-// conjunction checks its right branch against the entire remaining input.
 
-:fixme
 :expect ["a", ["a", "a"]]
 if "a" is @compile RightShapes as x then x
-//│ ═══[RUNTIME ERROR] Error: match error
-//│ ═══[RUNTIME ERROR] Expected: '["a", ["a", "a"]]', got: 'undefined'
+//│ = ["a", ["a", "a"]]
 
+// A standalone conjunction chooses the left prefix before testing the
+// right operand. Str consumes the entire input, so the right side fails.
 :fixme
 :expect MatchSuccess([["a", ["a", "a"]], "!"], null)
 RightShapes.unapplyStringPrefix("a!")

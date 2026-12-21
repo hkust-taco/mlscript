@@ -1,0 +1,265 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+
+// The ordinary matcher tests the domain of a range and compares its input with both bounds.
+:sjs
+fun inRange(x) = x is (1 ..< 4)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let inRange;
+//│ inRange = function inRange(x) {
+//│   let isGreaterThanLower, isLessThanUpper;
+//│   if (globalThis.Number.isInteger(x)) {
+//│     isGreaterThanLower = 1 <= x;
+//│     if (isGreaterThanLower === true) {
+//│       isLessThanUpper = x < 4;
+//│       if (isLessThanUpper === true) { return true }
+//│       return false;
+//│     }
+//│     return false;
+//│   }
+//│   return false;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// The compiled matcher does the same, so its code does not grow with the range.
+:sjs
+fun inCompiledRange(x) = x is @compile (1 ..< 4)
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let inCompiledRange;
+//│ inCompiledRange = function inCompiledRange(x) {
+//│   let matchSuccess, inlinedVal, isGreaterThanLower, isLessThanUpper;
+//│   if (globalThis.Number.isInteger(x)) {
+//│     isGreaterThanLower = 1 <= x;
+//│     if (isGreaterThanLower === true) {
+//│       isLessThanUpper = x < 4;
+//│       if (isLessThanUpper === true) {
+//│         inlinedVal = true;
+//│       } else {
+//│         inlinedVal = false;
+//│       }
+//│     } else {
+//│       inlinedVal = false;
+//│     }
+//│   } else {
+//│     inlinedVal = false;
+//│   }
+//│   matchSuccess = inlinedVal /* as!! Bool */;
+//│   if (matchSuccess === true) { return true }
+//│   return false;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [false, true, true, false, false, false]
+[inCompiledRange(0), inCompiledRange(1), inCompiledRange(3), inCompiledRange(4), inCompiledRange(1.5), inCompiledRange("2")]
+//│ = [false, true, true, false, false, false]
+
+fun inLargeRange(x) = x is @compile (0 ..< 1000000)
+
+:expect [false, true, true, false]
+[inLargeRange(-1), inLargeRange(0), inLargeRange(999999), inLargeRange(1000000)]
+//│ = [false, true, true, false]
+
+fun inClosedRange(x) = x is @compile (0 ..= 4)
+
+:expect [false, true, true, true, false]
+[inClosedRange(-1), inClosedRange(0), inClosedRange(2), inClosedRange(4), inClosedRange(5)]
+//│ = [false, true, true, true, false]
+
+// A range without values matches nothing.
+fun inEmptyRange(x) = x is @compile (3 ..< 3)
+
+:expect [false, false]
+[inEmptyRange(2), inEmptyRange(3)]
+//│ = [false, false]
+
+
+// A range of characters contains the strings of a single character between its bounds.
+:sjs
+fun isLower(x) = x is @compile ("a" ..= "z")
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let isLower;
+//│ isLower = function isLower(x) {
+//│   let matchSuccess, inlinedVal, isGreaterThanLower, isLessThanUpper, length;
+//│   if (typeof x === 'string') {
+//│     length = x.length;
+//│     if (length === 1) {
+//│       isGreaterThanLower = "a" <= x;
+//│       if (isGreaterThanLower === true) {
+//│         isLessThanUpper = x <= "z";
+//│         if (isLessThanUpper === true) {
+//│           inlinedVal = true;
+//│         } else {
+//│           inlinedVal = false;
+//│         }
+//│       } else {
+//│         inlinedVal = false;
+//│       }
+//│     } else {
+//│       inlinedVal = false;
+//│     }
+//│   } else {
+//│     inlinedVal = false;
+//│   }
+//│   matchSuccess = inlinedVal /* as!! Bool */;
+//│   if (matchSuccess === true) { return true }
+//│   return false;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, true, false, false, false, false, false]
+[isLower("a"), isLower("z"), isLower("A"), isLower("ab"), isLower(""), isLower("{"), isLower(1)]
+//│ = [true, true, false, false, false, false, false]
+
+fun isBelowLower(x) = x is @compile ("a" ..< "z")
+
+:expect [true, true, false]
+[isBelowLower("a"), isBelowLower("y"), isBelowLower("z")]
+//│ = [true, true, false]
+
+
+// The branch of a literal decides the ranges of its kind without comparing.
+pattern Level = (1 ..< 4) => 'low | 2 => 'two | 7 => 'seven | (5 ..= 9) => 'high
+
+:sjs
+fun classify(x) = if x is @compile Level as level then level else 'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let classify, noStep;
+//│ noStep = {};
+//│ classify = function classify(x) {
+//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27, tmp28;
+//│   if (x === 2) {
+//│     inlinedVal = "low";
+//│   } else if (x === 7) {
+//│     inlinedVal = "seven";
+//│   } else if (globalThis.Number.isInteger(x)) {
+//│     isGreaterThanLower1 = 1 <= x;
+//│     σ$x: {
+//│       if (isGreaterThanLower1 === true) {
+//│         isLessThanUpper1 = x < 4;
+//│         if (isLessThanUpper1 === true) {
+//│           tmp27 = "low";
+//│           break σ$x
+//│         }
+//│       }
+//│       isGreaterThanLower = 5 <= x;
+//│       if (isGreaterThanLower === true) {
+//│         isLessThanUpper = x <= 9;
+//│         if (isLessThanUpper === true) {
+//│           tmp27 = "high";
+//│         } else {
+//│           tmp27 = noStep;
+//│         }
+//│       } else {
+//│         tmp27 = noStep;
+//│       }
+//│     }
+//│     inlinedVal = tmp27;
+//│   } else {
+//│     tmp28 = noStep;
+//│     inlinedVal = tmp28;
+//│   }
+//│   matched = inlinedVal !== noStep;
+//│   if (matched === true) { return inlinedVal /* as! Str */ }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect ["low", "low", "low", "other", "high", "seven", "high", "other", "other"]
+[classify(1), classify(2), classify(3), classify(4), classify(5), classify(7), classify(9), classify(10), classify(2.5)]
+//│ = ["low", "low", "low", "other", "high", "seven", "high", "other", "other"]
+
+// An integer range and a decimal range can contain the same integer.
+fun mixed(x) = if x is @compile
+  (0 ..= 10) then 'integer
+  (0.5 ..< 20.5) then 'decimal
+  Int then 'int
+  Num then 'num
+  else 'other
+
+:expect ["integer", "decimal", "integer", "decimal", "int", "num", "other"]
+[mixed(0), mixed(0.75), mixed(10), mixed(11), mixed(21), mixed(-0.5), mixed("5")]
+//│ = ["integer", "decimal", "integer", "decimal", "int", "num", "other"]
+
+// Ranges in the positions that the matcher dispatches again.
+data class Point(val x, val y)
+
+fun locate(p) = if p is @compile
+  Point(0 ..< 10, 0 ..< 10) then 'near
+  Point(0 ..< 100, _) then 'middle
+  [("a" ..= "f") | ("0" ..= "9"), _] then 'hex
+  else 'far
+
+:expect ["near", "middle", "middle", "far", "hex", "hex", "far"]
+[locate(Point(1, 9)), locate(Point(1, 10)), locate(Point(99, -1)), locate(Point(100, 0)), locate(["c", 0]), locate(["7", 0]), locate(["g", 0])]
+//│ = ["near", "middle", "middle", "far", "hex", "hex", "far"]
+
+// The output of a range is its input.
+pattern Next = ((0 ..< 9) as digit) => digit + 1
+
+:expect [1, 9, "none"]
+[if 0 is @compile Next as n then n else 'none, if 8 is @compile Next as n then n else 'none, if 9 is @compile Next as n then n else 'none]
+//│ = [1, 9, "none"]
+
+
+// A fixed-point pattern keeps no intermediate result, so its trailing alternative must not
+// match a value that its step rewrites. The bounds of the ranges prove it here.
+pattern StepDown = ((10 ..< 1000) as n) => n - 10
+pattern Remainder = StepDown as Remainder | (0 ..< 10)
+
+:expect [7, 0, "none"]
+[if 127 is @compile Remainder as r then r else 'none, if 990 is @compile Remainder as r then r else 'none, if 1005 is @compile Remainder as r then r else 'none]
+//│ = [7, 0, "none"]
+
+pattern Decrement = ((1 ..= 100) as n) => n - 1
+pattern ToZero = Decrement as ToZero | 0
+
+:expect [0, "none"]
+[if 100 is @compile ToZero as r then r else 'none, if 101 is @compile ToZero as r then r else 'none]
+//│ = [0, "none"]
+
+pattern ToFirstLetter = ("b" ..= "z") => "a"
+pattern FirstLetter = ToFirstLetter as FirstLetter | ("a" ..< "b")
+
+:expect ["a", "a", "none"]
+[if "q" is @compile FirstLetter as r then r else 'none, if "a" is @compile FirstLetter as r then r else 'none, if "Q" is @compile FirstLetter as r then r else 'none]
+//│ = ["a", "a", "none"]
+
+// The step also rewrites 5, which the trailing alternative matches.
+pattern ToFive = Decrement as ToFive | 5
+
+:w
+:expect 5
+if 8 is @compile ToFive as r then r else 'none
+//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
+//│ ║  l.+1: 	if 8 is @compile ToFive as r then r else 'none
+//│ ║        	                 ^^^^^^
+//│ ╟── A term this pattern can still rewrite
+//│ ║  l.XX: 	pattern ToFive = Decrement as ToFive | 5
+//│ ║        	                 ^^^^^^^^^
+//│ ╟── can also be matched by a trailing alternative.
+//│ ║  l.XX: 	pattern ToFive = Decrement as ToFive | 5
+//│ ║        	                                       ^
+//│ ╙── Falling back to the naive translation.
+//│ = 5
+
+// Both ranges contain 10.
+pattern Overlapping = StepDown as Overlapping | (5 ..= 10)
+
+:w
+:expect 10
+if 30 is @compile Overlapping as r then r else 'none
+//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
+//│ ║  l.+1: 	if 30 is @compile Overlapping as r then r else 'none
+//│ ║        	                  ^^^^^^^^^^^
+//│ ╟── A term this pattern can still rewrite
+//│ ║  l.XX: 	pattern Overlapping = StepDown as Overlapping | (5 ..= 10)
+//│ ║        	                      ^^^^^^^^
+//│ ╟── can also be matched by a trailing alternative.
+//│ ║  l.XX: 	pattern Overlapping = StepDown as Overlapping | (5 ..= 10)
+//│ ║        	                                                 ^^^^^^^^
+//│ ╙── Falling back to the naive translation.
+//│ = 10

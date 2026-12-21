@@ -131,8 +131,8 @@ isEmoticon("a")
 :e
 pattern Bad = "😀😀" ..= "😂"
 //│ ╔══[COMPILATION ERROR] The lower bound of character ranges must be a single character.
-//│ ║  l.132: 	pattern Bad = "😀😀" ..= "😂"
-//│ ╙──       	              ^^^^^^
+//│ ║  l.+1: 	pattern Bad = "😀😀" ..= "😂"
+//│ ╙──      	              ^^^^^^
 
 "😀" is Bad
 //│ = true

@@ -46,12 +46,14 @@ private[ups] class PatternCompilationWorkBudget(field: Str, limit: Int):
       case Rename(p, _) => p :: Nil
       case Extract(p, _, _) => p :: Nil
       case Synonym(inst) => inst.arguments
-      case ClassLike(_, args) => args.toList.flatMap(_.values)
-      case MatchedClassLike(_, fields) => fields.values
-      case Record(fields) => fields.values
-      case Tuple(leading, spread) => leading ::: spread.toList.flatMap:
+      case ClassLike(arguments = args) => args.toList.flatMap(_.values)
+      case MatchedClassLike(entries = fields) => fields.values
+      case Record(entries = fields) => fields.values
+      case Tuple(leading, spread, _) => leading ::: spread.toList.flatMap:
         (_, middle, trailing) => middle :: trailing
-      case _: (Literal | CharClass) => Nil
+      case g: Guarded => g.pattern :: Nil
+      case Test(p) => p :: Nil
+      case _: (Literal | CharClass | Range | Parameter) => Nil
     children.foldLeft(1L): (size, child) =>
       (size + treeSize(child)) min (limit.toLong + 1)
   })

@@ -1,0 +1,252 @@
+:.
+
+private class Item(val n: Int)
+
+
+// An override that receives no direct call still inherits the written parameter type.
+:e
+private fun onlyOf(y) = y.only
+private class AnyReader with
+  open fun read(x: Any): Int = 0
+private class ForwardingReader extends AnyReader with
+  override fun read(x) = onlyOf(x)
+private fun readAny(p: AnyReader) = p.read(null)
+onlyOf({only: 1})
+readAny(new ForwardingReader)
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun onlyOf(y) = y.only
+//│ ║        	                        ^^^^^^
+//│ ╟── Value with an empty interface does not contain member 'only'
+//│ ║  l.+3: 	  open fun read(x: Any): Int = 0
+//│ ║        	                   ^^^
+//│ ╟── Type 'Any' is declared without a member interface.
+//│ ║  in ../../decls/Prelude.mls
+//│ ║  l.XX: 	declare type Any
+//│ ╙──      	             ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A middle class without an override passes the base's written type on to the leaf.
+:e
+private class TypedRoot with
+  open fun read(x: Any): Int = 0
+private class PlainMiddle extends TypedRoot
+private class TypedLeaf extends PlainMiddle with
+  override fun read(x) = x.only
+new TypedLeaf().read({only: 1})
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	  override fun read(x) = x.only
+//│ ║        	                         ^^^^^^
+//│ ╟── Value with an empty interface does not contain member 'only'
+//│ ║  l.+2: 	  open fun read(x: Any): Int = 0
+//│ ║        	                   ^^^
+//│ ╟── Type 'Any' is declared without a member interface.
+//│ ║  in ../../decls/Prelude.mls
+//│ ║  l.XX: 	declare type Any
+//│ ╙──      	             ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The type parameters of an override correspond to those of its base by position.
+// The override's B stands for the base's A, which types both `x` and the result.
+:expect 7
+private class PairBase with
+  open fun first[A, B](x: A, y: B): A = x
+private class SwappedNames extends PairBase with
+  override fun first[B, A](x, y): B = x
+new SwappedNames().first(Item(7), 0).n
+//│ = 7
+
+
+// An override inherits the positions from the base's separate signature, including
+// when the base implementation repeats them under different names.
+:expect 9
+private class SplitBase with
+  open fun first[A, B]: (A, B) -> A
+  fun first[X, Y](x: X, y) = x
+private class SplitChild extends SplitBase with
+  override fun first[P, Q](x, y): P = x
+new SplitChild().first(Item(9), 0).n
+//│ = 9
+
+
+// The first quantified domain is checked in X even when the implementation omits the second binder.
+:e
+private fun inspect: [A, B] -> (A, B) -> Int
+private fun inspect[X](x, y) = x.n
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private fun inspect[X](x, y) = x.n
+//│ ║        	                               ^^^
+//│ ╟── Cannot resolve member 'n' of a value with unknown shape.
+//│ ╟── Type parameter 'X' does not specify a member interface.
+//│ ║  l.+2: 	private fun inspect[X](x, y) = x.n
+//│ ╙──      	                    ^
+
+
+// A call with an Item cannot give an unmatched public binder a member inside the generic body.
+:e
+private fun unmatched[A, B]: (A, B) -> Int
+private fun unmatched[X](x, y) = y.n
+unmatched(0, Item(1))
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private fun unmatched[X](x, y) = y.n
+//│ ║        	                                 ^^^
+//│ ╟── Cannot resolve member 'n' of a value with unknown shape.
+//│ ║  l.+1: 	private fun unmatched[A, B]: (A, B) -> Int
+//│ ║        	                                 ^
+//│ ╟── Type parameter 'B' does not specify a member interface.
+//│ ║  l.+1: 	private fun unmatched[A, B]: (A, B) -> Int
+//│ ╙──      	                         ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The same restriction applies to a binder introduced by a leading quantifier.
+:e
+private fun quantifiedUnmatched: [A, B] -> (A, B) -> Int
+private fun quantifiedUnmatched[X](x, y) = y.n
+quantifiedUnmatched(0, Item(1))
+//│ ╔══[COMPILATION ERROR] This selection of member 'n' has no resolved target
+//│ ║  l.+2: 	private fun quantifiedUnmatched[X](x, y) = y.n
+//│ ╙──      	                                           ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// The returned callback is also checked using the implementation's binder X.
+:e
+private fun callback: [A, B] -> Int -> (A -> Int)
+private fun callback[X](tag) = x => x.n
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private fun callback[X](tag) = x => x.n
+//│ ║        	                                    ^^^
+//│ ╟── Cannot resolve member 'n' of a value with unknown shape.
+//│ ╟── Type parameter 'X' does not specify a member interface.
+//│ ║  l.+2: 	private fun callback[X](tag) = x => x.n
+//│ ╙──      	                     ^
+
+
+// The initializer of a polymorphic stored callback resolves in its implementation binders.
+:e
+private val storedCallback: [A] -> (A -> Int)
+private val storedCallback[X] = x => x.n
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	private val storedCallback[X] = x => x.n
+//│ ║        	                                     ^^^
+//│ ╟── Cannot resolve member 'n' of a value with unknown shape.
+//│ ╟── Type parameter 'X' does not specify a member interface.
+//│ ║  l.+2: 	private val storedCallback[X] = x => x.n
+//│ ╙──      	                           ^
+//│ storedCallback = fun
+
+
+// An overriding body receives the same X for the returned callback, even when its base
+// introduces A in a separate signature and has an intervening implementation header.
+:e
+private class CallbackBase with
+  open fun make: [A, B] -> Int -> (A -> Int)
+  fun make[P, Q](tag) = x => 0
+private class CallbackChild extends CallbackBase with
+  override fun make[X](tag) = x => x.n
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+5: 	  override fun make[X](tag) = x => x.n
+//│ ║        	                                   ^^^
+//│ ╟── Cannot resolve member 'n' of a value with unknown shape.
+//│ ╟── Type parameter 'X' does not specify a member interface.
+//│ ║  l.+5: 	  override fun make[X](tag) = x => x.n
+//│ ╙──      	                    ^
+
+
+// An intermediate override can omit the binder on which the returned callback depends.
+:e
+private class CallbackRoot with
+  open fun make[A, B](tag: Int): B -> Int = x => 0
+private class CallbackMiddle extends CallbackRoot with
+  open override fun make[P](tag) = x => 0
+private class CallbackLeaf extends CallbackMiddle with
+  override fun make[X](tag) = x => x.n
+private fun throughRoot(root: CallbackRoot) = root.make[Int, Item](0)(Item(9))
+throughRoot(new CallbackLeaf)
+//│ ╔══[COMPILATION ERROR] This selection of member 'n' has no resolved target
+//│ ║  l.+6: 	  override fun make[X](tag) = x => x.n
+//│ ╙──      	                                   ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// An implementing header may introduce a type parameter even when the public signature has none.
+// A subclass inherits the declared Item domain.
+:expect 10
+private class ItemReader with
+  open fun read: Item -> Int
+  fun read[X](x: X) = 0
+private class ItemValue extends ItemReader with
+  override fun read(x) = x.n
+new ItemValue().read(Item(10))
+//│ = 10
+
+
+// A base type parameter without a counterpart in the override remains opaque in its body.
+:e
+private class TwoParameters with
+  open fun pick[A, B](x: A, y: B): Int = 0
+private class OneParameter extends TwoParameters with
+  override fun pick[C](x, y) = y.only
+new OneParameter().pick(1, {only: 2})
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+4: 	  override fun pick[C](x, y) = y.only
+//│ ║        	                               ^^^^^^
+//│ ╟── Cannot resolve member 'only' of a value with unknown shape.
+//│ ║  l.+2: 	  open fun pick[A, B](x: A, y: B): Int = 0
+//│ ║        	                               ^
+//│ ╟── Type parameter 'B' does not specify a member interface.
+//│ ║  l.+2: 	  open fun pick[A, B](x: A, y: B): Int = 0
+//│ ╙──      	                   ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// Only the common prefix of the two type parameter lists is paired. An explicit type argument
+// at a direct call binds the override's own `C`, which stands for the base's `A`.
+:expect 3
+private class PickBase with
+  open fun pick[A, B](x: A, y: B): A = x
+private class PickFirst extends PickBase with
+  override fun pick[C](x, y): C = x
+new PickFirst().pick[Item](Item(3), 0).n
+//│ = 3
+
+
+// A call through the base supplies the base's type arguments, including `B`, which has no
+// counterpart in the override.
+:expect 2
+private class PickSource with
+  open fun pick[A, B](x: A, y: B): A = x
+private class PickOne extends PickSource with
+  override fun pick[C](x, y): C = x
+private fun pickThroughBase(p: PickSource) = p.pick[Item, Int](Item(2), 0).n
+pickThroughBase(new PickOne)
+//│ = 2
+
+
+// An override can declare more type parameters than its base. A direct call can supply the
+// extra `C`, which no call through the base can.
+:expect 5
+private class OneParameterBase with
+  open fun keep[A](x: A): A = x
+private class TwoParameterOverride extends OneParameterBase with
+  override fun keep[B, C](x): B = x
+new TwoParameterOverride().keep[Item, Int](Item(5)).n
+//│ = 5
+
+
+// The body returns `x`, whose type is the base's `A` and so the override's `B`, at the unrelated
+// type `C`. Nothing at the call determines `C`, so the result has no interface.
+:e
+private class OneParameterSource with
+  open fun keep[A](x: A): A = x
+private class UnrelatedResult extends OneParameterSource with
+  override fun keep[B, C](x): C = x
+new UnrelatedResult().keep(Item(8)).n
+//│ ╔══[COMPILATION ERROR] This selection of member 'n' has no resolved target
+//│ ║  l.+5: 	new UnrelatedResult().keep(Item(8)).n
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+

@@ -4,86 +4,88 @@ package semantics
 import hkmc2.utils.*, shorthands.*
 import collection.immutable.HashMap, collection.mutable.Buffer
 import syntax.{Keyword, SpreadKind, Tree}, Tree.{Ident, StrLit}
-import Elaborator.State, Message.MessageContext, ucs.error
+import Message.MessageContext, ucs.error
 import scala.annotation.tailrec, util.chaining.*
-import utils.{TraceLogger, tl}
 import hkmc2.document.*
 
 object Pattern:
+  /** The primitive class checked before comparing range bounds. Both matchers
+    * reject coercions, so a successful match supplies this interface.
+    */
+  def rangeDomain(bound: syntax.Literal, builtins: Elaborator.Ctx#MkBuiltins): Opt[ClassSymbol] = bound match
+    case _: Tree.IntLit => S(builtins.Int)
+    case _: Tree.DecLit => S(builtins.Num)
+    case _: Tree.StrLit => S(builtins.Str)
+    case _ => N
+
+
   /** The reason why a variable obtained from `Pattern.variables` is invalid. */
   enum InvalidReason:
     /** The variable shadowed another variable.
      *  @param previous The identifiers shadowed by the current aliases. */
     case Duplicated(previous: Ls[Ident])
-    /** The variable presents in one side of disjunction, but not the other. */
-    case Inconsistent(disjunction: Pattern.Composition, missingOnTheLeft: Bool)
     /** The variable is bound in a `Negation` pattern. */
     case Negated(negation: Pattern.Negation)
-    /** Higher-order pattern arguments contain free variables. For example, `x`
-     *  in `pattern MaybeInt = Nullable(pattern Int as x)` is invalid. Because
-     *  `MaybeInt` does not guarantee that `Int as x` is used in `Nullable`. */
-    case Escaped(pattern: Pattern)
   
   import InvalidReason.*
   
-  /** A set of variables that present in a pattern.
-   *  
-   *  These variables are represented by `Tree.Ident` because not every identifier
-   *  can represent a meaningful binding. This set is used in the computed property
-   *  on the `Pattern` tree. We only create `VarSymbol` for these variables at the
-   *  root node or when elaborating the term of a `Transform` pattern.
-   * 
-   *  @param varMap A map from variable names to their valid aliases. Multiple
-   *                aliases are allowed when they are in different disjunctions.
-   *  @param invalidVars A list of variables and the reason why they are invalid.
-   */
-  final case class Variables(
-      varMap: HashMap[Str, Ls[Pattern.Alias]],
-      invalidVars: Ls[(Pattern.Alias, InvalidReason)]
-  ):
-    /** Allocate symbols for all variables. */
-    def allocate(using State, TraceLogger): Seq[(Str, VarSymbol)] = allocate(Map.empty)
+  /** A name available after a successful pattern. Each written alias has
+    * its own symbol. Only a disjunction can combine two bindings into one.
+    */
+  sealed trait Binding:
+    final def symbol: VarSymbol = this match
+      case alias: Alias => alias.site
+      case join: Join => join
+    lazy val first: Alias = this match
+      case alias: Alias => alias
+      case join: Join => join.left.first
+    def aliases: Iterator[Alias] = this match
+      case alias: Alias => Iterator.single(alias)
+      case join: Join => join.left.aliases ++ join.right.aliases
 
-    /** Extraction parameters already own their binding symbols. Guards must use
-      * those symbols from the start, before their references are elaborated.
-      */
-    def allocate(preallocated: Map[Str, VarSymbol])(using State, TraceLogger): Seq[(Str, VarSymbol)] =
-      varMap.iterator.map: (name, aliases) =>
-        // We need to assign the same symbol to the same name. But I realize
-        // that the following cases will break this constraint: `(x where x > 0)
-        // | (x where x < 0)`. In both alternatives, `x` needs to be allocated
-        // in advanced, but at the level of the disjunction, `x` needs to be
-        // assigned to the same variable. This represents an edge case which
-        // needs to be fixed later.
-        val symbols = aliases.iterator.flatMap(_.symbolOption).toSet
-        // TODO: The above edge case would fail the following assertion.
-        assert(symbols.size <= 1)
-        preallocated.get(name).foreach: expected =>
-          assert(symbols.forall(_ is expected), "Guard bindings must retain their extraction parameter symbol")
-        // If no symbol had been created before, create a new symbol now.
-        val symbol = symbols.headOption.orElse(preallocated.get(name)).getOrElse(VarSymbol(Ident(name), erasedType = N))
-        aliases.foreach: alias =>
-          // For guarded patterns (`p where t`), the variables in `p` have to be
-          // allocated before `t` is elaborated. In that case, we don't need to
-          // allocate the variables in `p` again when the variables of pattern
-          // containing `p` are allocated.
-          if alias.symbolOption.isEmpty then alias.symbol = symbol
-        (name, symbol)
-      .toSeq
+  /** The value of one name after a disjunction. The two inputs are bindings
+    * in the immediate alternatives, so nested disjunctions retain their
+    * intermediate scopes. Both inputs contribute shapes, but only the
+    * successful alternative supplies a value at runtime.
+    */
+  final class Join(val left: Binding, val right: Binding)
+      extends VarSymbol(left.symbol.id, mut = left.symbol.mut)(using left.symbol.getState) with Binding:
+    require(left.symbol.name == right.symbol.name)
+    require(left.symbol.mut == right.symbol.mut)
+    // Elaboration gives every site of a declared extraction the same header
+    // parameter before building the join. A guard on the whole choice needs
+    // that declaration to diagnose assignment to the parameter by name.
+    (left.symbol.decl, right.symbol.decl) match
+      case (N, N) => ()
+      case (declaration @ S(l: Param), S(r: Param)) if l is r => decl = declaration
+      case _ => lastWords("Joined bindings must agree on their extraction parameter")
+
+  /** A binding whose scope ends at a disjunction. The other alternative
+    * supplies no value for an extraction parameter of this name.
+    */
+  final case class LocalBinding(binding: Binding, missingFrom: Pattern)
+
+  /** Bindings available after a match, bindings local to alternatives, and
+    * invalid bindings. A name in `varMap` has a value on every successful path.
+    */
+  final case class Variables(
+      varMap: HashMap[Str, Binding],
+      locals: Vector[LocalBinding],
+      invalidVars: Ls[(Alias, InvalidReason)]
+  ):
+    /** The bindings visible to a following expression or transformation. */
+    def bindings: Iterator[(Str, VarSymbol)] =
+      varMap.iterator.map((name, binding) => name -> binding.symbol)
     
-    /** Get all symbols for the variables. */
-    def symbols: Ls[VarSymbol] =
-      varMap.iterator.flatMap(_._2.head.symbolOption).toList
+    def symbols: Ls[VarSymbol] = varMap.valuesIterator.map(_.symbol).toList
     
     /** Add a single variable to the variable set. */
     def +(alias: Pattern.Alias): Variables =
-      varMap.get(alias.id.name) match
-        // Add the alias to the variable set if the name has not been used.
-        case N => Variables(varMap + (alias.id.name -> Ls(alias)), invalidVars)
-        case S(oldAliases) => Variables(
-          varMap.updated(alias.id.name, Ls(alias)),
-          // Append the invalid reason: `alias` shadows `oldAliases`.
-          invalidVars :+ (alias -> Duplicated(oldAliases.map(_.id))))
+      val name = alias.id.name
+      val errors = varMap.get(name) match
+        case N => invalidVars
+        case S(previous) => invalidVars :+ (alias -> Duplicated(previous.aliases.map(_.id).toList))
+      Variables(varMap.updated(name, alias), locals, errors)
     
     /** Union two variable sets. If the latter contains a variable that is
      *  already present in the former, the variable is considered duplicated. */
@@ -91,37 +93,38 @@ object Pattern:
       val duplicated: Buffer[(Alias, InvalidReason)] = Buffer.empty
       Variables(
         varMap.merged(that.varMap):
-          case ((name, previous), (_, aliases)) =>
-            duplicated ++= aliases.map(_ -> Duplicated(previous.map(_.id)))
-            (name, aliases),
+          case ((name, previous), (_, binding)) =>
+            val reason = Duplicated(previous.aliases.map(_.id).toList)
+            duplicated ++= binding.aliases.map(_ -> reason)
+            (name, binding),
+        locals ++ that.locals,
         invalidVars ::: that.invalidVars ::: duplicated.toList)
     
     /** For debugging purpose only. */
     def display: Str = varMap.iterator.map:
-      case (key, aliases) =>
-        key + " -> " + aliases.iterator.map(_.id.name).mkString(", ")
+      case (key, binding) =>
+        key + " -> " + binding.aliases.map(_.id.name).mkString(", ")
     .mkString("{", "; ", "}")
     
-    /** Intersect two variable sets and move variables that are only present in
-     *  one side to the invalid variables. This method considers `this` as the
-     *  left side, and `that` as the right side. */
+    /** Export only names bound on both sides. Retain each group of
+      * local aliases separately so a guard can use one without making
+      * a same-named binding in a different alternative appear used.
+      */
     def intersect(that: Variables, pattern: Pattern.Composition): Variables =
-      // Check if two variable sets are the same.
-      val notInThat = varMap.removedAll(that.varMap.keys)
-      val notInThis = that.varMap.removedAll(varMap.keys)
+      val leftOnly = varMap.removedAll(that.varMap.keys)
+      val rightOnly = that.varMap.removedAll(varMap.keys)
       Variables(
-        // Merge two sets and remove variables that only present in one side.
         varMap.merged(that.varMap):
-          case ((name, left), (_, right)) => (name, left ::: right)
-        .removedAll(Iterable.concat(notInThat.keys, notInThis.keys)),
-        // Add variables that only present in one side to the invalid variables.
-        invalidVars :::
-          notInThis.iterator.flatMap(_._2.map(_ -> Inconsistent(pattern, true))).toList :::
-          notInThat.iterator.flatMap(_._2.map(_ -> Inconsistent(pattern, false))).toList)
+          case ((name, left), (_, right)) => (name, new Join(left, right))
+        .removedAll(Iterable.concat(leftOnly.keys, rightOnly.keys)),
+        locals ++ that.locals ++
+          leftOnly.valuesIterator.map(LocalBinding(_, pattern.right)) ++
+          rightOnly.valuesIterator.map(LocalBinding(_, pattern.left)),
+        invalidVars ::: that.invalidVars)
     
     /** Mark all variables in this set as invalid. */
     def invalidated(reason: InvalidReason): Variables =
-      Variables(HashMap.empty, invalidVars appendedAll varMap.iterator.flatMap(_._2.map(_ -> reason)))
+      Variables(HashMap.empty, locals, invalidVars appendedAll varMap.valuesIterator.flatMap(_.aliases.map(_ -> reason)))
     
     /** Report all invalid variables. */
     def report(using Raise): Unit = invalidVars.foreach:
@@ -129,48 +132,50 @@ object Pattern:
         msg"Duplicated pattern variable." -> id.toLoc ::
         msg"The previous definition ${if previous.size === 1 then "is" else "are"} as follows." -> previous.head.toLoc ::
         previous.tail.map(msg"" -> _.toLoc)))
-      case (Alias(_, id), Inconsistent(disjunction, missingOnTheLeft)) => error(
-        msg"Found an inconsistent variable in disjunction patterns." -> id.toLoc,
-        msg"The variable is missing from this sub-pattern." -> (
-          if missingOnTheLeft then disjunction.left else disjunction.right
-        ).toLoc)
       case (Alias(pattern, id), Negated(negation)) => error(
         pattern match
           case Wildcard() => msg"This variable cannot be accessed." -> id.toLoc
           case _: Pattern => msg"This pattern cannot be bound." -> pattern.toLoc,
         msg"Because the pattern it belongs to is negated." -> negation.toLoc)
-      case (Alias(_, id), Escaped(p)) => error(
-        msg"This pattern variable escapes its higher-order pattern argument." -> id.toLoc,
-        msg"It is bound in this pattern." -> p.toLoc)
     
   object Variables:
-    lazy val empty: Variables = Variables(HashMap.empty, Nil)
+    lazy val empty: Variables = Variables(HashMap.empty, Vector.empty, Nil)
   
   extension (patterns: IterableOnce[Pattern])
     def variables: Variables = patterns.iterator.foldLeft(Variables.empty):
       case (vars, pattern) => vars ++ pattern.variables
   
-  /** A shorthand for creating a variable pattern. */
-  def Variable = Pattern.Wildcard() binds (_: Ident)
-  
+  trait TupleImpl:
+    self: Pattern.Tuple =>
+    // Every candidate matches the same positions. Index the patterns once,
+    // in the order of the slots of a rebuilt tuple.
+    private[semantics] lazy val elements: Vector[Pattern] = leading.toVector ++ spread.fold(Vector.empty):
+      case (_, middle, trailing) => middle +: trailing.toVector
+    private[semantics] lazy val arity: TupleLayout.Arity =
+      val count = leading.length
+      TupleLayout.Arity(count, count, spread.nonEmpty, spread.fold(0)(_._3.length))
+
+  trait CompositionImpl:
+    self: Pattern.Composition =>
+    /** Each common name has one join at this disjunction. A conjunction
+      * keeps the bindings of both operands unchanged.
+      */
+    def joins: Iterator[Join] =
+      if !polarity then Iterator.empty
+      else self.variables.varMap.valuesIterator.map:
+        case join: Join => join
+        case _: Alias => lastWords("An alternative cannot export an unjoined alias")
+
   trait ConstructorImpl extends PatternShapeHost, PossiblyErroneous:
     self: Pattern.Constructor =>
     
     var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
+    // A local binding holds either a constructor function or the class
+    // itself. Resolution records the same projection as for a written
+    // `.class` so both the instance test and a rebuild use the class.
+    private[semantics] var classProjection: Opt[Term.NewSel] = N
+    def classOperand: Term = classProjection.getOrElse(target)
   
-  /** Add a mutable field to the `Alias` pattern to store the symbol for the
-   *  variable. Note that NOT every `Alias` pattern has a symbol. */
-  trait AliasImpl:
-    self: Pattern.Alias =>
-    // TODO: rm this ugly mutable hack:
-    private var _symbol: Opt[VarSymbol] = N
-    /** Directly set the symbol for the variable. This should be called in the
-     *  elaborator when elaborating the non-`Transform` top-level pattern. */
-    def symbol_=(symbol: VarSymbol): Unit = _symbol = S(symbol)
-    def symbolOption: Opt[VarSymbol] = _symbol
-    def symbol: VarSymbol = _symbol.getOrElse:
-      lastWords(s"no symbol was assigned to variable `${id.name}` at ${id.toLoc}")
-
 import Pattern.*, InvalidReason.*
 
 /** An inductive data type for patterns. */
@@ -189,7 +194,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
    *  @param polarity `true` if the pattern is a disjunction, `false` if it is
    *                  a conjunction.
    */
-  case Composition(polarity: Bool, left: Pattern, right: Pattern)
+  case Composition(polarity: Bool, left: Pattern, right: Pattern) extends Pattern with CompositionImpl
   
   /** A pattern that is the negation of another pattern. We don't allow negation
    *  patterns to be nested. They can only be used as the top-level pattern.
@@ -220,7 +225,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
   case Tuple(
       leading: Ls[Pattern],
       spread: Opt[(SpreadKind, Pattern, Ls[Pattern])],
-  )
+  ) extends Pattern with TupleImpl
   
   /** A pattern that matches a record consisting of a list of fields. Note that
    *  the fields are not ordered semantically. */
@@ -232,10 +237,8 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
    */
   case Chain(first: Pattern, second: Pattern)
   
-  /** A pattern that matches the same value as another pattern, but bind the
-   *  matched value to a new variable. This is the only class that holds the
-   *  symbol for the variable. */
-  case Alias(pattern: Pattern, id: Ident) extends Pattern with AliasImpl
+  /** Match the inner pattern and bind its output under the given name. */
+  case Alias(pattern: Pattern, id: Ident)(val site: VarSymbol) extends Pattern with Binding
   
   /** A pattern that matches the same value as other pattern, with an additional
     * function applied to the bound variables in the pattern.
@@ -249,8 +252,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
   /** If the term is `Error`, we add `Opt[Loc]` to the list instead. */
   case Annotated(pattern: Pattern, annotations: Vector[Opt[Loc] \/ Term])
   
-  /** A pattern that comes with an extra condition. It works in a way similar to
-   *  `and` in split. */
+  /** Test the condition with the bindings visible at this point in the pattern. */
   case Guarded(pattern: Pattern, guard: Term)
   
   // Patterns are source occurrences with their own locations and alias bindings.
@@ -261,8 +263,6 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
     case _ => false
   final override def hashCode: Int = System.identityHashCode(this)
   
-  infix def binds(id: Ident): Pattern.Alias = Pattern.Alias(this, id)
-  
   /** Annotate the pattern using the given term. If the term is `Error`, then
     * use the location of the original tree for error reporting. */
   def annotate(annotation: Term, treeLoc: Opt[Loc]): Pattern.Annotated =
@@ -272,11 +272,9 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
         Annotated(pattern, annotations :+ elem)
       case _ => Annotated(this, Vector.single(elem))
   
-  inline def withGuard(guard: Term) = Pattern.Guarded(this, guard)
-  
-  /** Collect all variables in the pattern. Meanwhile, list invalid variables,
-   *  which will be reported when constructing symbols for variables. We use a
-   *  map because we want to replace variables. */
+  /** Collect the bindings available in this scope.
+    * A transformation closes its own scope and exports only the result.
+    */
   lazy val variables: Variables = this match
     case Constructor(_, arguments) => arguments.fold(Variables.empty)(_.variables)
     case Composition(false, left, right) => left.variables ++ right.variables
@@ -297,22 +295,6 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
     case Annotated(pattern, _) => pattern.variables
     case Guarded(pattern, _) => pattern.variables
   
-  /** Collect the names of pattern variables that are actually referenced
-    * as free variables inside guard terms of `Guarded` patterns. Only
-    * variables whose names appear free (not locally re-bound) in the guard
-    * are included, so that truly unused pattern bindings (e.g.,
-    * `[x] where true`) and shadowed bindings (e.g.,
-    * `[x, y] where (let x = ..., x)`) still trigger warnings. */
-  lazy val varNamesUsedInGuards: Set[Str] = this match
-    case Guarded(pattern, guard) =>
-      val boundNames = pattern.variables.varMap.keySet
-      val referencedNames = guard.freeVars
-      (boundNames & referencedNames) ++ pattern.varNamesUsedInGuards
-    case _ =>
-      children.iterator.collect:
-        case p: Pattern => p.varNamesUsedInGuards
-      .foldLeft(Set.empty[Str])(_ ++ _)
-  
   def show(using Scope, ShowCfg, Raise): Document = this match
     case Composition(true, left, right) => doc"${left.show} | ${right.show}"
     case Composition(false, left, right) => doc"${left.show} & ${right.show}"
@@ -329,7 +311,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
       ).toList.mkDocument("[", ", ", "]")
     case Record(fields) => doc"{${fields.map((k, v) => doc"${k.name}: ${v.show}").mkString(", ")}}"
     case Chain(first, second) => doc"${first.show} >> ${second.show}"
-    case al @ Alias(pattern, alias) => doc"${pattern.show} as ${al.symbolOption.fold(alias.name+"ˀˀˀ")(_.showName)}"
+    case al @ Alias(pattern, alias) => doc"${pattern.show} as ${al.symbol.showName}"
     case Transform(pattern, _, transform) => doc"${pattern.show} => ${transform.show}"
     case Annotated(pattern, annotations) => annotations.iterator.map:
         case L(errorLoc) => "error"
@@ -348,8 +330,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
     case Literal(literal) => Vector.single(literal)
     case Range(lower, upper, rightInclusive) => Vector.double(lower, upper)
     case Concatenation(left, right) => Vector.double(left, right)
-    case Tuple(leading, spread) => leading.toVector ++ spread.fold(Vector.empty):
-      case (_, middle, trailing) => middle +: trailing.toVector
+    case tuple: Tuple => tuple.elements
     case Record(fields) =>
       fields.iterator.flatMap:
         case (name, pattern) => name +: pattern.children
@@ -421,8 +402,8 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
             trailing.iterator.map(_.showDbg)).mkString("[", ", ", "]")
     case Record(fields) => s"{${fields.map((k, v) => s"${k.name}: ${v.showDbg}").mkString(", ")}}"
     case Chain(first, second) => s"${first.showDbgWithPar} >> ${second.showDbgWithPar}"
-    case al @ Alias(Wildcard(), alias) => s"${alias.name}‹${al.symbolOption.fold("?")(_.showDbg)}›"
-    case al @ Alias(pattern, alias) => s"${pattern.showDbgWithPar} as ${alias.name}‹${al.symbolOption.fold("")(_.showDbg)}›"
+    case al @ Alias(Wildcard(), alias) => s"${alias.name}‹${al.symbol.showDbg}›"
+    case al @ Alias(pattern, alias) => s"${pattern.showDbgWithPar} as ${alias.name}‹${al.symbol.showDbg}›"
     case Transform(pattern, _, transform) => s"${pattern.showDbgWithPar} => ${transform.showDbg}"
     case Annotated(pattern, annotations) => annotations.iterator.map:
         case L(errorLoc) => "error"

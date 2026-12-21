@@ -1,0 +1,49 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+
+// Comparing constants must agree with comparing the same values at runtime.
+:expect [false, true, false, true]
+[9007199254740992 < 9007199254740993, 9007199254740993 <= 9007199254740992,
+  9007199254740993 > 9007199254740992, 9007199254740992 >= 9007199254740993]
+//│ = [false, true, false, true]
+
+
+// On JS, 9007199254740993 rounds to 9007199254740992. A literal branch
+// must make the same membership decision as a runtime comparison.
+pattern Rounded = (9007199254740993 ..= 9007199254740994) => 'range | 9007199254740992 => 'literal
+
+:expect ["range", "range"]
+[Rounded.apply(9007199254740992), if 9007199254740992 is @compile Rounded as r then r else 'other]
+//│ = ["range", "range"]
+
+// Rounding the exclusive upper bound makes this interval empty.
+pattern Below = (9007199254740992 ..< 9007199254740993) => 'range | 9007199254740992 => 'literal
+
+:expect ["literal", "literal"]
+[Below.apply(9007199254740992), if 9007199254740992 is @compile Below as r then r else 'other]
+//│ = ["literal", "literal"]
+
+
+// The ranges share a runtime value. A fixed-point matcher that tests
+// the second range only after the rewrite to 0 misses the input itself.
+pattern Shrink = (9007199254740993 ..= 9007199254740994) => 0
+pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+
+:w
+:expect [true, true]
+[9007199254740992 is Large, 9007199254740992 is @compile Large]
+//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
+//│ ║  l.+1: 	[9007199254740992 is Large, 9007199254740992 is @compile Large]
+//│ ║        	                                                         ^^^^^
+//│ ╟── A term this pattern can still rewrite
+//│ ║  l.XX: 	pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+//│ ║        	                ^^^^^^
+//│ ╟── can also be matched by a trailing alternative.
+//│ ║  l.XX: 	pattern Large = Shrink as Large | (9007199254740991 ..= 9007199254740992)
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Falling back to the naive translation.
+//│ = [true, true]

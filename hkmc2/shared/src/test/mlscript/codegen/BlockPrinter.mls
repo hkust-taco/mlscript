@@ -79,14 +79,12 @@ case
 //│ let lambda;
 //│ @private
 //│ define lambda as fun lambda⁰(caseScrut) {
-//│   let x, xs, middleElements, element0$;
+//│   let x, element0$;
 //│   match caseScrut
 //│     Array(0) =>
 //│       return Predef⁰.print⁰("empty")
 //│     Array(1+) =>
-//│       set element0$ = runtime⁰.Tuple⁰.get⁰(caseScrut, 0);
-//│       set middleElements = runtime⁰.Tuple⁰.slice⁰(caseScrut, 1, 0);
-//│       set xs = middleElements;
+//│       set element0$ = @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, 0);
 //│       set x = element0$;
 //│       return Predef⁰.print⁰("non-empty", x)
 //│     else
@@ -112,11 +110,12 @@ fun f(x) =
 
 
 fun incr(n) = n + 1
-fun (|>) pipe(x, f) = f(x)
+private fun (|>) pipe(x, f) = f(x)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define incr⁰ as fun incr¹(n) {
 //│   return +⁰(n, 1)
 //│ };
+//│ @private
 //│ define pipe⁰ as fun pipe¹(x, f) { return f(x) };
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -221,7 +220,7 @@ class B(x) extends A with
 
 pattern P = B
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define P⁰ as pattern P¹ {
+//│ define P⁰ as pattern P¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply⁰ = fun unapply¹(input) {
 //│     match input
 //│       B² =>

@@ -1,0 +1,323 @@
+:.
+#lang(strictResolution: true)
+
+import "../../mlscript-compile/Runtime.mls"
+import "../../mlscript-compile/Option.mls"
+open annotations.{ compile }
+
+class Entry(val name: Str)
+class Detail(val extra: Int) extends Entry('detail)
+class File(val name: Str)
+
+
+// *** Inputs ***
+
+// A class test narrows the declared input to a subclass, whose member the body reads.
+:expect 3
+private pattern Extra: Entry -> Int = (Detail as detail) => detail.extra
+if Detail(3) is Extra as n then n
+//│ = 3
+
+// The input of a signature can have a name.
+:expect "A"
+private pattern Named: (entry: Entry) -> Str = entry => entry.name
+if Entry('a) is Named as text then text.toUpperCase()
+//│ = "A"
+
+// Each alternative tests one member of a union input.
+:expect [3, 2]
+private pattern Size: (Str | Array[Int]) -> Int =
+  | Str as text => text.length
+  | [..items] => items.length
+[if 'abc is Size as n then n, if [1, 2] is Size as n then n]
+//│ = [3, 2]
+
+// A record type supplies the field that the body reads.
+:expect "A"
+private pattern Label: {label: Str} -> Str = item => item.label
+let record = {label: 'a}
+if record is Label as text then text.toUpperCase()
+//│ = "A"
+//│ record = {label: "a"}
+
+// The declared input supplies the implicit namespace of `Some`, both in the
+// body of the pattern and in the scrutinee of the second match.
+:expect ["a", "B"]
+private pattern Content: Option[Entry] -> Entry = Some(entry) => entry
+private pattern ContentName: Option[Entry] -> Str = Some(entry) => entry.name
+let qualified = if Option.Some(Entry('a)) is Content as entry then entry.name
+let implicit = if Some(Entry('b)) is ContentName as text then text.toUpperCase()
+[qualified, implicit]
+//│ = ["a", "B"]
+//│ implicit = "B"
+//│ qualified = "a"
+
+
+// *** Outputs ***
+
+// A class test returns its input at runtime. Its uses see the declared output,
+// like the uses of a pattern that returns another value.
+:e
+private pattern AsEntry: Entry -> Entry = Entry
+if Detail(1) is AsEntry as item then item.extra
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	if Detail(1) is AsEntry as item then item.extra
+//│ ║        	                                     ^^^^^^^^^^
+//│ ╟── Value of type 'Entry' does not contain member 'extra'
+//│ ║  l.+1: 	private pattern AsEntry: Entry -> Entry = Entry
+//│ ╙──      	                                  ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The declared output supplies the implicit namespace of a sub-pattern.
+:expect "a"
+private pattern Find: Str -> Option[Entry] = text => Option.Some(Entry(text))
+if 'a is Find(Some(entry)) then entry.name
+//│ = "a"
+
+// The output of a signed pattern is the input of the next pattern of a chain.
+:expect "A"
+private pattern ToEntry: Str -> Entry = text => Entry(text)
+private pattern ToName: Entry -> Str = entry => entry.name
+if 'a is ToEntry >> ToName as text then text.toUpperCase()
+//│ = "A"
+
+// A tuple that spreads the declared output keeps the fields written around it.
+:expect "z"
+private pattern Entries: Array[Str] -> Array[Entry] =
+  | [] => []
+  | [Str as text, ..Entries as rest] => [Entry(text), ..rest]
+if ['a, 'b] is Entries as entries then [Entry('z), ...entries].0.name
+//│ = "z"
+
+
+// *** Extraction parameters ***
+
+// The output describes the value of a single extraction parameter,
+// for a use with a sub-pattern and for a use without one.
+:expect ["A", "B"]
+private pattern NameOf(name): Entry -> Str = Entry(name)
+let whole = if Entry('a) is NameOf as text then text.toUpperCase()
+let extracted = if Entry('b) is NameOf(text) then text.toUpperCase()
+[whole, extracted]
+//│ = ["A", "B"]
+//│ extracted = "B"
+//│ whole = "A"
+
+// A use without sub-patterns and a call of `apply` get the tuple of several parameters.
+:expect ["a", "b"]
+private pattern Both(a, b): ([Entry, Int]) -> [Entry, Int] = [a, b]
+let whole = if [Entry('a), 1] is Both as pair then pair.0.name
+let applied = Both.apply([Entry('b), 2]).0.name
+[whole, applied]
+//│ = ["a", "b"]
+//│ applied = "b"
+//│ whole = "a"
+
+// The output of several parameters can be an alias of a tuple type or an array type.
+:expect ["g", 8, "gh"]
+type Pair = [Entry, Int]
+private pattern Split(a, b): Pair -> Pair = [a, b]
+private pattern Two(a, b): Array[Entry] -> Array[Entry] = [a, b]
+let split = if [Entry('g), 7] is Split(item, n) then [item.name, n + 1]
+let two = if [Entry('g), Entry('h)] is Two(x, y) then x.name + y.name
+[...split, two]
+//│ = ["g", 8, "gh"]
+//│ split = ["g", 8]
+//│ two = "gh"
+
+// The output describes the extraction parameter of a pattern that also takes a pattern.
+:expect "a"
+private pattern Keyed(pattern P, key): Entry -> Str = Entry(P as key)
+private pattern Upper = (Str as text) => text.toUpperCase()
+if Entry('a) is Keyed(Upper, key) then key.toLowerCase()
+//│ = "a"
+
+
+// *** Type parameters ***
+
+// Each use instantiates the type parameters of a signature. Both classes
+// declare name, so sharing the two inputs would make each selection ambiguous.
+:expect ["a", "f", "b", "g"]
+private pattern Same[A]: A -> A = value => value
+let entry = if Entry('a) is Same as item then item.name
+let file = if File('f) is Same as item then item.name
+[entry, file, Same.apply(Entry('b)).name, Same.lift(File('g)).name]
+//│ = ["a", "f", "b", "g"]
+//│ entry = "a"
+//│ file = "f"
+
+// The output can use the type parameter inside another type.
+:expect "a"
+private pattern Wrap[A]: A -> [A] = value => [value]
+if Entry('a) is Wrap([item]) then item.name
+//│ = "a"
+
+// A signature can name the type parameter of the class that declares the pattern.
+:expect "a"
+class Box[T](val item: T) {
+  pattern Item: Box[T] -> T = Box(item) => item
+}
+let box = Box(Entry('a))
+if box is box.Item as item then item.name
+//│ = "a"
+//│ box = Box(Entry("a"))
+
+
+// *** Pattern objects ***
+
+// The object of a signed pattern has the interface Runtime.Pattern[Input, Output]:
+// a parameter of this type accepts it, and its methods keep the declared types
+// where it is passed without annotation or stored in a tuple or a record.
+:expect ["X", "Y", "A", "B"]
+private pattern Text: Entry -> Str = entry => entry.name
+private fun viaInterface(matcher: Runtime.Pattern[Entry, Str], entry: Entry) = matcher.apply(entry).toUpperCase()
+private fun viaLift(matcher, entry) = matcher.lift(entry).toUpperCase()
+let stored = [Text, {matcher: Text}]
+let fromTuple = stored.0.apply(Entry('a)).toUpperCase()
+let fromRecord = stored.1.matcher.apply(Entry('b)).toUpperCase()
+[viaInterface(Text, Entry('x)), viaLift(Text, Entry('y)), fromTuple, fromRecord]
+//│ = ["X", "Y", "A", "B"]
+//│ fromRecord = "B"
+//│ fromTuple = "A"
+//│ stored = [pattern Text, {matcher: pattern Text}]
+
+// A pattern argument and an unsigned alias pass the declared output on.
+:expect ["A", "B"]
+private pattern Text: Entry -> Str = entry => entry.name
+private pattern Through(pattern P) = P
+private pattern Alias = Text
+let argument = if Entry('a) is Through(Text) as text then text.toUpperCase()
+let alias = if Entry('b) is Alias as text then text.toUpperCase()
+[argument, alias]
+//│ = ["A", "B"]
+//│ alias = "B"
+//│ argument = "A"
+
+
+// *** Recursion ***
+
+// A string pattern refers to itself at its declared types.
+:expect 3
+private pattern Digits: Str -> Str = ("0" ..= "9") ~ (Digits | "")
+if "123" is Digits as text then text.length
+//│ = 3
+
+// Two signed patterns refer to each other.
+:expect 6
+class Leaf(val value: Int)
+class Node(val children: Array[Leaf | Node])
+private pattern Total: (Leaf | Node) -> Int =
+  | Leaf(n) => n
+  | Node(Totals as n) => n
+private pattern Totals: Array[Leaf | Node] -> Int =
+  | [] => 0
+  | [Total as n, ..Totals as m] => n + m
+if Node([Leaf(1), Node([Leaf(2), Leaf(3)])]) is Total as total then total
+//│ = 6
+
+// The interpreted and the compiled matcher of a recursive signed pattern agree.
+:expect [2, 2]
+private pattern Evens: Array[Int] -> Array[Int] =
+  | [] => []
+  | [Int as n, ..Evens as rest] => if n % 2 == 0 then [n, ..rest] else rest
+let interpreted = if [1, 2, 3, 4] is Evens as evens then evens.length
+let compiled = if [1, 2, 3, 4] is @compile Evens as evens then evens.length
+[interpreted, compiled]
+//│ = [2, 2]
+//│ compiled = 2
+//│ interpreted = 2
+
+
+// *** Rejected signatures ***
+
+:e
+pattern NoInput: () -> Str = _ => 'value
+//│ ╔══[COMPILATION ERROR] A pattern signature must have exactly one required input.
+//│ ║  l.+1: 	pattern NoInput: () -> Str = _ => 'value
+//│ ╙──      	                 ^^
+
+:e
+pattern OptionalInput: (Int?) -> Int = n => n
+//│ ╔══[COMPILATION ERROR] A pattern signature must have exactly one required input.
+//│ ║  l.+1: 	pattern OptionalInput: (Int?) -> Int = n => n
+//│ ╙──      	                       ^^^^^^
+
+:e
+pattern SpreadInput: (...Array[Int]) -> Int = [n] => n
+//│ ╔══[COMPILATION ERROR] A pattern signature must have exactly one required input.
+//│ ║  l.+1: 	pattern SpreadInput: (...Array[Int]) -> Int = [n] => n
+//│ ╙──      	                     ^^^^^^^^^^^^^^^
+
+:e
+pattern Polymorphic: [A] -> A -> A = value => value
+//│ ╔══[COMPILATION ERROR] Expected a pattern signature of the form 'Input -> Output'.
+//│ ║  l.+1: 	pattern Polymorphic: [A] -> A -> A = value => value
+//│ ╙──      	                     ^^^^^^^^^^^^^
+
+
+// *** Limitations ***
+
+// The object of a signed pattern extends Runtime.Pattern[Input, Output], whose method `apply`
+// passes its input to `unapply`: a value of type Input reaches a parameter of type Input. Where
+// Input is an intersection of function types, this is the constraint of an overloaded function
+// by its own type, which compares each arrow with every arrow and reports the pairs of different
+// arities (see strictres/OverloadArity.mls). The method `lift` does the same.
+:e // TODO: allow?
+private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+private fun both(...args) = if args is [item] then item.name else 0
+if both is Call as text then text
+//│ ╔══[COMPILATION ERROR] Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ║        	                                         ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ╙──      	                        ^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ║        	                        ^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ╙──      	                                         ^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ║        	                                         ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ╙──      	                        ^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Parameter list does not match its declared function type.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ║        	                        ^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+1: 	private pattern Call: ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = f => f(Entry('k))
+//│ ╙──      	                                         ^^^^^^^^^^^^^^^^^^^
+//│ = "k"
+
+// A class whose parent forwards a value of its type parameter gets the same errors.
+:e // TODO: allow?
+abstract class Matcher[A] {
+  fun run(input: A): Str
+  fun rerun(input: A): Str = run(input)
+}
+object Overloaded extends Matcher[(Entry -> Str) & ((Entry, Int) -> Int)] { fun run(f) = f(Entry('k)) }
+private fun both(...args) = if args is [item] then item.name else 0
+Overloaded.rerun(both)
+//│ ╔══[COMPILATION ERROR] Parameter list does not match its declared function type.
+//│ ║  l.+5: 	object Overloaded extends Matcher[(Entry -> Str) & ((Entry, Int) -> Int)] { fun run(f) = f(Entry('k)) }
+//│ ║        	                                                    ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+5: 	object Overloaded extends Matcher[(Entry -> Str) & ((Entry, Int) -> Int)] { fun run(f) = f(Entry('k)) }
+//│ ╙──      	                                   ^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Parameter list does not match its declared function type.
+//│ ║  l.+5: 	object Overloaded extends Matcher[(Entry -> Str) & ((Entry, Int) -> Int)] { fun run(f) = f(Entry('k)) }
+//│ ║        	                                   ^^^^^^^^^^^^
+//│ ╟── The expected function type is declared here.
+//│ ║  l.+5: 	object Overloaded extends Matcher[(Entry -> Str) & ((Entry, Int) -> Int)] { fun run(f) = f(Entry('k)) }
+//│ ╙──      	                                                    ^^^^^^^^^^^^^^^^^^^
+//│ = "k"
+
+// A definition with pattern parameters has no such parent, and its call chooses an arrow by arity.
+:expect "k"
+private pattern CallThen(pattern P): ((Entry -> Str) & ((Entry, Int) -> Int)) -> Str = (f => f(Entry('k))) >> P
+private fun both(...args) = if args is [item] then item.name else 0
+if both is CallThen(_) as text then text
+//│ = "k"

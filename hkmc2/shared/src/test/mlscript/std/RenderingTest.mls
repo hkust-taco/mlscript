@@ -8,7 +8,7 @@ render(())
 render(null)
 //│ = "null"
 
-render(undefined)
+render(unsafe.undefined)
 //│ = "undefined"
 
 render(123)
@@ -285,6 +285,14 @@ Object.defineProperty of
   "set": (value) => print("The user tries to set the value to " + value)
 //│ = {x: 0, y: [Getter], z: [Getter/Setter]}
 
+// A property that is not enumerable is not rendered, wherever it stands among the others.
+
+Object.defineProperty(something, "hidden", enumerable: false, value: 1)
+//│ = {x: 0, y: [Getter], z: [Getter/Setter]}
+
+Object.defineProperty(something, "shown", enumerable: true, value: 2)
+//│ = {x: 0, y: [Getter], z: [Getter/Setter], shown: 2}
+
 renderAsStr of
   "\u6d4b\u8bd5": "Test"
   "\u4f60\u597d": "Hello"
@@ -335,14 +343,14 @@ renderAsStr of Bar(123, 789)
 
 import "../../mlscript-compile/Stack.mls"
 
-open Stack
+open Stack.{ * }
 
 :ge
 renderAsStr of 1 :: 2 :: 3 :: 4
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Stack.Base'
-//│ ║  l.341: 	renderAsStr of 1 :: 2 :: 3 :: 4
-//│ ╙──       	                              ^
-//│ = "Cons(1, Cons(2, Cons(3, 4)))"
+//│ ║  l.+1: 	renderAsStr of 1 :: 2 :: 3 :: 4
+//│ ╙──      	                              ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 renderAsStr of 1 :: 2 :: 3 :: 4 :: Nil
 //│ = "Cons(1, Cons(2, Cons(3, Cons(4, Nil))))"
@@ -371,7 +379,7 @@ renderAsStr of new SelfRef
 //│ = "SelfRef { a: ref'1, b: 1 } as ref'1"
 
 renderAsStr of
-  new Object with
+  new Object() with
     val x = 0
     fun y = 0
 //│ = "$anon { x: 0 }"
@@ -401,11 +409,11 @@ renderAsStr of Null
 :e
 renderAsStr of Null.class
 //│ ╔══[COMPILATION ERROR] Resolution error in selection
-//│ ║  l.402: 	renderAsStr of Null.class
-//│ ║         	               ^^^^^^^^^^
+//│ ║  l.+1: 	renderAsStr of Null.class
+//│ ║        	               ^^^^^^^^^^
 //│ ╟── Pattern 'Null' does not contain member 'class'
-//│ ║  l.396: 	pattern Null = null
-//│ ╙──       	^^^^^^^^^^^^
+//│ ║  l.XX: 	pattern Null = null
+//│ ╙──      	^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 declare class Iterator
@@ -414,11 +422,11 @@ class RangeIterator(val start: Int, val end: Int) extends Iterator with
   let current = start
   fun next() =
     if current < end then
-      let result = (done: false, value: current)
+      let result = {done: false, value: current}
       set current += 1
       result
     else
-      (done: true, value: undefined)
+      {done: true, value: unsafe.undefined}
 
 renderAsStr of RangeIterator(0, 1)
 //│ = "RangeIterator(0, 1)"

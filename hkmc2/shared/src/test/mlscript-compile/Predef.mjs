@@ -1,9 +1,10 @@
 const definitionMetadata = globalThis.Symbol.for("mlscript.definitionMetadata");
 const prettyPrint = globalThis.Symbol.for("mlscript.prettyPrint");
 import runtime from "./Runtime.mjs";
-import RuntimeJS from "./RuntimeJS.mjs";
-import Rendering from "./Rendering.mjs";
-import Term from "./Term.mjs";
+import * as RuntimeJS from "./RuntimeJS.mjs";
+import * as Runtime from "./Runtime.mjs";
+import * as Rendering from "./Rendering.mjs";
+import * as Term from "./Term.mjs";
 let Predef1, lambda, lambda1, lambda2, lambda$, lambda$1, lambda$2;
 lambda$2 = (undefined, function (Predef2) {
   return (acc, x) => {
@@ -57,16 +58,15 @@ lambda = (undefined, function (Predef2, a, b, field) {
   static {
     (class Symbols {
       static {
-        new this
+        globalThis.Object.freeze(new this)
       }
       constructor() {
         Predef.Symbols = this;
-        this.prettyPrint = RuntimeJS.symbols.prettyPrint;
-        this.definitionMetadata = RuntimeJS.symbols.definitionMetadata;
         Object.defineProperty(this, "class", {
           value: Symbols
         });
-        globalThis.Object.freeze(this);
+        this.prettyPrint = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).symbols.prettyPrint;
+        this.definitionMetadata = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).symbols.definitionMetadata;
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "Symbols"];
@@ -90,7 +90,7 @@ lambda = (undefined, function (Predef2, a, b, field) {
     });
     (class Refl extends Predef.Eq {
       static {
-        new this
+        globalThis.Object.freeze(new this)
       }
       constructor() {
         super();
@@ -98,7 +98,6 @@ lambda = (undefined, function (Predef2, a, b, field) {
         Object.defineProperty(this, "class", {
           value: Refl
         });
-        globalThis.Object.freeze(this);
       }
       apply(x) {
         return x
@@ -113,10 +112,10 @@ lambda = (undefined, function (Predef2, a, b, field) {
         Predef.meta = this
       }
       static codegen(t, file) {
-        return runtime.safeCall(Term.codegen(t, file))
+        return runtime.safeCall(("default" in Term ? Term.default : Term).codegen(t, file))
       }
       static print(t) {
-        return runtime.safeCall(Term.print(t))
+        return runtime.safeCall(("default" in Term ? Term.default : Term).print(t))
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["class", "meta"];
@@ -182,39 +181,46 @@ lambda = (undefined, function (Predef2, a, b, field) {
     }
   }
   static equals(a, b) {
-    let scrut, scrut1, scrut2, ac, scrut3, md, scrut4, scrut5, scrut6, scrut7, scrut8, scrut9, lambda$here;
+    let scrut, a1, b1, scrut1, scrut2, ac, scrut3, md, scrut4, scrut5, scrut6, scrut7, scrut8, scrut9, scrut10, lambda$here, lambda$here1;
     scrut = a === b;
     if (scrut === true) {
       return true
     }
     if (a instanceof globalThis.Array) {
+      a1 = a;
       if (b instanceof globalThis.Array) {
-        scrut1 = a.length === b.length;
+        b1 = b;
+        scrut1 = a1.length === b1.length;
         if (scrut1 === true) {
-          return runtime.safeCall(a.every(lambda$1(Predef, b)))
+          lambda$here = lambda$1(Predef, b1);
+          return runtime.safeCall(a1.every(lambda$here))
         }
       }
     }
     scrut2 = a !== undefined;
     if (scrut2 === true) {
-      scrut9 = a !== null;
-      if (scrut9 === true) {
-        scrut8 = b !== undefined;
-        if (scrut8 === true) {
-          scrut7 = b !== null;
-          if (scrut7 === true) {
+      scrut10 = a !== null;
+      if (scrut10 === true) {
+        scrut9 = b !== undefined;
+        if (scrut9 === true) {
+          scrut8 = b !== null;
+          if (scrut8 === true) {
             ac = a["constructor"];
             scrut3 = ac !== undefined;
             if (scrut3 === true) {
-              scrut6 = ac === b["constructor"];
-              if (scrut6 === true) {
+              scrut7 = ac === b["constructor"];
+              if (scrut7 === true) {
                 md = ac[Predef.Symbols.definitionMetadata];
                 scrut4 = md !== undefined;
                 if (scrut4 === true) {
-                  lambda$here = lambda$(Predef, a, b);
-                  scrut5 = runtime.safeCall(md[2].every(lambda$here));
-                  if (scrut5 === true) {
-                    return true
+                  scrut6 = md[2] !== undefined;
+                  if (scrut6 === true) {
+                    lambda$here1 = lambda$(Predef, a, b);
+                    scrut5 = runtime.safeCall(md[2].every(lambda$here1));
+                    if (scrut5 === true) {
+                      return true
+                    }
+                    return false;
                   }
                   return false;
                 }
@@ -238,28 +244,28 @@ lambda = (undefined, function (Predef2, a, b, field) {
     return ! tmp
   }
   static get pass1() {
-    return Rendering.pass1;
+    return ("default" in Rendering ? Rendering.default : Rendering).pass1;
   }
   static get pass2() {
-    return Rendering.pass2;
+    return ("default" in Rendering ? Rendering.default : Rendering).pass2;
   }
   static get pass3() {
-    return Rendering.pass3;
+    return ("default" in Rendering ? Rendering.default : Rendering).pass3;
   }
   static get passing() {
-    return Rendering.passing;
+    return ("default" in Rendering ? Rendering.default : Rendering).passing;
   }
   static get map() {
-    return Rendering.map;
+    return ("default" in Rendering ? Rendering.default : Rendering).map;
   }
   static get fold() {
-    return Rendering.fold;
+    return ("default" in Rendering ? Rendering.default : Rendering).fold;
   }
   static get interleave() {
-    return Rendering.interleave;
+    return ("default" in Rendering ? Rendering.default : Rendering).interleave;
   }
   static get render() {
-    return Rendering.render;
+    return ("default" in Rendering ? Rendering.default : Rendering).render;
   }
   static print(...xs) {
     let callPrefix, tmp;
@@ -275,6 +281,28 @@ lambda = (undefined, function (Predef2, a, b, field) {
   }
   static check(...args) {
     return runtime.safeCall(Predef.js_assert(...args))
+  }
+  static orElse(x, d) {
+    let tmp;
+    if (x === null) {
+      return d
+    }
+    tmp = x === runtime.Unit;
+    if (tmp === true) {
+      return d
+    }
+    return x;
+  }
+  static orElseApply(x, d) {
+    let tmp;
+    if (x === null) {
+      return runtime.safeCall(d(x))
+    }
+    tmp = x === runtime.Unit;
+    if (tmp === true) {
+      return runtime.safeCall(d(x))
+    }
+    return x;
   }
   static notImplemented(msg) {
     let tmp;
@@ -326,10 +354,10 @@ lambda = (undefined, function (Predef2, a, b, field) {
     return instance
   }
   static enterHandleBlock(handler, body) {
-    return runtime.safeCall(runtime.enterHandleBlock(handler, body))
+    return runtime.safeCall(("default" in Runtime ? Runtime.default : Runtime).enterHandleBlock(handler, body))
   }
   static raiseUnhandledEffect() {
-    return runtime.safeCall(runtime.mkEffect(runtime.FatalEffect, null))
+    return runtime.safeCall(("default" in Runtime ? Runtime.default : Runtime).mkEffect(("default" in Runtime ? Runtime.default : Runtime).FatalEffect, null))
   }
   toString() { return runtime.render(this); }
   static [definitionMetadata] = ["class", "Predef"];

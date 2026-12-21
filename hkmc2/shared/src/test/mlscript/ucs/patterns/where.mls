@@ -39,7 +39,7 @@ foo(Pair(4, 0))
 //│ = false
 
 
-// Should we report `a` and `b` as inconsistent variables?
+// The guard sees both bindings in its own alternative.
 fun bar(p) = p is
   (Pair(a, b) where a > b) | Int
 
@@ -53,15 +53,29 @@ bar(Pair(4, 3))
 //│ = true
 
 
+// The enclosing guard cannot see names local to the Pair alternative.
 :e
+:w
 fun baz(p) = p is
   (Pair(a, b) | Int) where a > b
+//│ ╔══[WARNING] Unused pattern binding: a.
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
+//│ ╙──      	        ^
+//│ ╔══[WARNING] Unused pattern binding: b.
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
+//│ ╙──      	           ^
 //│ ╔══[COMPILATION ERROR] Name not found: a
-//│ ║  l.58: 	  (Pair(a, b) | Int) where a > b
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
 //│ ╙──      	                           ^
 //│ ╔══[COMPILATION ERROR] Name not found: b
-//│ ║  l.58: 	  (Pair(a, b) | Int) where a > b
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
 //│ ╙──      	                               ^
+
+fun baz(p) = p is
+  (Pair(a, b) where a > b) | Int
+
+[baz(4), baz(Pair(4, 5)), baz(Pair(4, 3))]
+//│ = [true, false, true]
 
 
 pattern Positive = ((Int as x) where x > 0) => x
@@ -110,25 +124,32 @@ fun get(p, m) = if p is
   Pair(k, v) where m.get(k) is w then v === w
   else false
 //│ ╔══[COMPILATION ERROR] Name not found: w
-//│ ║  l.110: 	  Pair(k, v) where m.get(k) is w then v === w
-//│ ╙──       	                                            ^
-//│ ╔══[COMPILATION ERROR] This selection of member 'get' has no resolved target
-//│ ║  l.110: 	  Pair(k, v) where m.get(k) is w then v === w
-//│ ╙──       	                   ^^^^^
+//│ ║  l.+2: 	  Pair(k, v) where m.get(k) is w then v === w
+//│ ╙──      	                                            ^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	  Pair(k, v) where m.get(k) is w then v === w
+//│ ║        	                   ^^^^^
+//│ ╟── Cannot resolve member 'get' of a value with unknown shape.
+//│ ╟── Parameter 'm' admits values of unknown shape.
+//│ ║  l.+1: 	fun get(p, m) = if p is
+//│ ║        	           ^
+//│ ╟── 'get' is exposed by this compilation unit.
+//│ ║  l.+1: 	fun get(p, m) = if p is
+//│ ╙──      	^^^^^^^^^^^^^
 
 :fixme // TODO?
 fun get(p, m) =
   p is Pair(k, v) where m.Map#get(k) is w and v === w
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'where' here
-//│ ║  l.121: 	  p is Pair(k, v) where m.Map#get(k) is w and v === w
-//│ ╙──       	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  p is Pair(k, v) where m.Map#get(k) is w and v === w
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :fixme // TODO?
 fun get(p, m) =
   p is Pair(k, v) where m.Map#get(k) is w where v === w
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'where' here
-//│ ║  l.128: 	  p is Pair(k, v) where m.Map#get(k) is w where v === w
-//│ ╙──       	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+2: 	  p is Pair(k, v) where m.Map#get(k) is w where v === w
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
 let m0 = {get: => _ + 1}
@@ -138,10 +159,10 @@ let m0 = {get: => _ + 1}
 class C1(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is w and v === w
 
-C1(m0).P.'unapply(Pair(3, 4))
+C1(m0).P.unapply(Pair(3, 4))
 //│ = MatchSuccess(Pair(3, 4), null)
 
-C1(m0).P.'unapply(Pair(3, 5))
+C1(m0).P.unapply(Pair(3, 5))
 //│ = MatchFailure(null)
 
 
@@ -149,25 +170,25 @@ C1(m0).P.'unapply(Pair(3, 5))
 class C2(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is w where v === w
 //│ ╔══[COMPILATION ERROR] Name not found: w
-//│ ║  l.150: 	  pattern P = Pair(k, v) where m.Map#get(k) is w where v === w
-//│ ╙──       	                                                             ^
+//│ ║  l.+2: 	  pattern P = Pair(k, v) where m.Map#get(k) is w where v === w
+//│ ╙──      	                                                             ^
 
 :re
-C2(m0).P.'unapply(Pair(3, 4))
+C2(m0).P.unapply(Pair(3, 4))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :re
-C2(m0).P.'unapply(Pair(3, 5))
+C2(m0).P.unapply(Pair(3, 5))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 class C3(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is (w where v === w)
 
-C3(m0).P.'unapply(Pair(3, 4))
+C3(m0).P.unapply(Pair(3, 4))
 //│ = MatchSuccess(Pair(3, 4), null)
 
-C3(m0).P.'unapply(Pair(3, 5))
+C3(m0).P.unapply(Pair(3, 5))
 //│ = MatchFailure(null)
 
 

@@ -1,0 +1,23 @@
+:.
+
+// A reference can resolve to a definition that the checker gives no type.
+// The diagnostic states the kind of the definition.
+
+module Space with
+  fun twice(x: Int): Int = x + x
+
+:e
+let space = Space
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for module 'Space'.
+//│ ║  l.+1: 	let space = Space
+//│ ╙──      	            ^^^^^
+
+object Single with
+  val one = 1
+
+:e
+Single.one
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for object 'Single'.
+//│ ║  l.+1: 	Single.one
+//│ ╙──      	^^^^^^
+//│ Type: ‹error›

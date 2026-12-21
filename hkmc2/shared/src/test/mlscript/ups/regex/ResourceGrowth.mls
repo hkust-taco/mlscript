@@ -14,11 +14,11 @@ pattern Rep(pattern P) = (P ~ Rep(Rep(P))) | ""
 :e
 "" is Rep("a")
 //│ ╔══[COMPILATION ERROR] Recursive specialization grows the arguments of pattern `Rep`.
-//│ ║  l.12: 	pattern Rep(pattern P) = (P ~ Rep(Rep(P))) | ""
+//│ ║  l.XX: 	pattern Rep(pattern P) = (P ~ Rep(Rep(P))) | ""
 //│ ║        	                              ^^^^^^^^^
 //│ ╟── Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation.
 //│ ╟── Requested by this compiled pattern.
-//│ ║  l.15: 	"" is Rep("a")
+//│ ║  l.+1: 	"" is Rep("a")
 //│ ╙──      	      ^^^^^^^
 //│ = false
 
@@ -52,7 +52,7 @@ pattern C = "a" ..= "b"
 :e
 pattern Sixteen = C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ "a" ~ Str
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `stringPatternStateLimit` (8192).
-//│ ║  l.53: 	pattern Sixteen = C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ "a" ~ Str
+//│ ║  l.+1: 	pattern Sixteen = C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ C ~ "a" ~ Str
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(stringPatternStateLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.

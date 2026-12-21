@@ -31,11 +31,73 @@ active against private host data, but cannot change completed reference targets.
 This applies even between worksheet blocks sharing an elaborator state. An unknown
 reaching a sealed elimination can still report an error without changing its target.
 
+The values that erasure reads for a block's declarations (`ResolvedValues`) are local to
+the resolution of that block. Their subscriptions stay in the inference graph, but a
+delivery after the block completes, or in an importing unit, is not recorded and copies
+no observation host into that unit. Other units only supply values through the exposed
+interface, which `InterfaceExposure` accounts for with unknown inputs before completion.
+`ResolvedValuesTest` checks this isolation.
+
 [`PublisherTest`](../hkmc2/jvm/src/test/scala/hkmc2/PublisherTest.scala)
 checks independent consumers and unchanged source candidates and listeners,
 cycles, reentrant replay, transitive private inference, and bounded copying
 in the presence of unrelated exporter hosts. `newres/GenericMethods.mls` covers
 exported mapped arrays and imported generic functions and methods.
+
+## Resolution is not type checking
+
+Resolution determines what each selection, call, and other reference denotes: the member
+that a selection reads, the function or method that a call invokes, and the overload that
+applies. It does not establish type safety, which is the job of the type checker, and it
+does not try to prevent the runtime errors of programs that the type checker rejects:
+
+- It takes written types as given. It does not check that a value has the written type of
+  the parameter, field, or variable that receives it, or that an override agrees with the
+  signature it overrides.
+- An ill-typed program can compile and misbehave at run time. In `VarianceSoundness.mls`,
+  resolution honors a written `Array[Child]` interface while the execution inserts a `Base`
+  into the array; the type checker must reject that program.
+
+Resolution reports errors for some ill-typed programs: a selection whose candidates include
+a value without the selected member has no target for that value. These errors follow from
+resolving the selection; resolution does not owe them. A resolution bug therefore shows in a
+well-typed program, as a selection or call that resolution rejects, leaves without a target,
+or resolves to the wrong definition. A runtime error of an ill-typed program that compiles is
+no such evidence. Diff tests that keep such a program pin its runtime error with `:re`, without
+`:breakme` or `:fixme`.
+
+## Flow insensitivity
+
+Resolution is intentionally not flow-sensitive. A variable, field, or expression has one
+set of candidate values for the whole program: every value that some execution can make it
+hold, whenever that happens. Resolution does not order assignments, reads, and copies:
+
+- A read of a mutable variable or field returns its initializer and every value assigned
+  to it, including by an assignment that executes after the read.
+- A copy holds every value of its source. A record spread copies a field's initializer and
+  all the values assigned to that field, including after the copy was made.
+
+Scopes, call sites, and type arguments separate candidates, as the following sections
+describe. Program order never does.
+
+An error that only a value from a later or an earlier point of the execution explains is
+therefore correct. It is not a precision gap to close:
+
+```
+let declared = {mut item: {a: 1}}
+let copied = {...declared}
+set declared.item = {b: 2}
+copied.item.a
+```
+
+Eager resolution rejects the selection of `a`: `copied.item` reads the field of `declared`,
+which also holds `{b: 2}`. For the same reason, it rejects `x.a` after `let x = {a: 1}` if
+`set x = {b: 2}` occurs anywhere in the scope of `x`, even after the read.
+
+Diff tests pin such errors as expected behavior (`:e`), without `:fixme` and without a
+to-do about accepting the program. Do not add resolver state that orders assignments,
+reads, or copies. `slop/strictres/MixedRecords.mls` (`assignmentAfterCopy`) and
+`newres/MutationFlow.mls` cover these cases.
 
 ## Captures and generic flow
 
@@ -87,6 +149,14 @@ Receiver reconstruction and omitted-argument context precision are
 ## Declared interfaces and exposure checking
 
 Type interpretations retain arrows, type arguments, and lexical captures.
+At block completion the resolver checks each written type after its operands.
+A forward declaration can supply a missing constructor, and a second wildcard
+import can make a name ambiguous. Only a unique constructor determines how
+many arguments an application accepts. For an alias, its own parameters
+determine that count. The resolver checks the alias body once at its declaration.
+[TypeApplicationResolution.mls](../hkmc2/shared/src/test/mlscript/slop/TypeApplicationResolution.mls)
+exercises these checks with code generation disabled.
+
 Generic aliases and inherited declared interfaces substitute their arguments;
 declared member selections carry those contexts without reading implementation
 value flow. An unannotated member read through a declared interface produces an
@@ -99,17 +169,25 @@ separate signatures, tuple constraints, and distinct generic instantiations.
 
 [`InterfaceExposure`](../hkmc2/shared/src/main/scala/hkmc2/semantics/InterfaceExposure.scala)
 checks values reachable through a file's exposed interface before completion.
-Worksheet blocks run this pass only under strict resolution. It seeds unannotated
-parameters with `UnknownValueShape` and follows returned functions, record/tuple
-contents, public instance members, and both interpretations of exposed overloads.
+Each worksheet block using new resolution starts its own pass from its public
+definitions, top-level bindings and result. This runs even with strict resolution
+disabled. The pass seeds unannotated parameters with `UnknownValueShape`
+and follows returned functions, record and tuple contents, public instance
+members, and both interpretations of exposed overloads.
 Callable result annotations constrain returned implementations through their
 declared domains. Private helpers retain local inference unless their values escape.
 
-Discovery uses a queue and temporary observers of shape publishers. Each reached
-shape is processed once, with listeners discovering subsequent candidates;
-there is no repeated whole-graph scan. Observers detach before completion and
-are never copied into consumer states. Imported new-resolution definitions have
-already had their interfaces checked and are not recursively checked by importers.
+Discovery uses a queue and temporary observers of shape publishers. Each pass
+processes each distinct shape once, with listeners discovering subsequent
+candidates. Observers detach before completion and are never copied into
+consumer states. Imported new-resolution definitions have already had their
+interfaces checked and are not recursively checked by importers.
+
+A later block can expose an earlier function again without scanning every
+earlier definition. In [Records.mls](../hkmc2/shared/src/test/mlscript/basics/Records.mls), several
+blocks return the variadic function from `t`. Each result lets an external caller
+supply a non-callable child. Each diagnostic points to the same call to `child`
+and identifies the result that exposed the function in that block.
 
 Unknown values and unresolved spreads carry shared, lazy provenance. Messages,
 locations, and diagnostic chains are materialized only on error; provenance does
@@ -175,7 +253,7 @@ and provenance for unannotated fields instead of specializing them from local ca
 
 Dynamic selections have no fabricated nominal definition. Lowering retains the
 runtime receiver and property name. Dynamic values propagate through record/tuple
-spreads and unique wildcard opens; competing wildcard receivers still need
+spreads and unique wildcard imports; competing wildcard receivers still need
 disambiguation. Class projections, constructor patterns, and type references require
 known, unambiguous identities. See `newres/Dynamic.mls`, `Records.mls`,
 `SpreadCalls.mls`, and `loose/Targets.mls`.
@@ -229,10 +307,17 @@ marks, while the `finally` clause runs for effects. `throw` and `continue` suppl
 no normal result. `newres/ControlFlowResults.mls` checks these contracts, including
 backtracking assignment and independent calls through cleanup blocks.
 
+For example, `try read() finally close()` returns the result of `read()`
+when both calls succeed. The JavaScript backend also runs `close()` when
+`read()` throws or the protected body returns early. A cleanup that throws
+replaces any pending result or exception. Enclosing cleanup blocks then
+run from innermost to outermost. See `slop/SourceFinally.mls` for executable
+examples using the source syntax.
+
 ## Overloads, foreign declarations, and lowering
 
 Ordinary values select function/constructor overloads; selection receivers select
-companion modules. Preserve this distinction through nested captures and opens.
+companion modules. Preserve this distinction through nested captures and wildcard imports.
 `newres/OverloadedCalls.mls` covers direct, generic, stored-function, module-member,
 and captured uses.
 
@@ -263,3 +348,79 @@ collection and assignment lowering must handle resolved direct references and
 retain the existing binding/assignment checks. Constructor-pattern resolution
 discards every nested capture when recovering class identity; leaving one behind
 can make generated patterns test a constructor function instead of its class.
+
+## Implicit namespaces
+
+User-facing rules are in the [language reference](reference.md#implicit-namespaces).
+An unbound capitalized value is an `UnresolvedRef` with `NameLookup.NamespacesThenOpens`;
+a leading-dot selection is one with `NameLookup.LeadingDot` and no wildcard prefixes. It
+initially publishes a `NamespaceProbe`; as flow reveals namespaces, it immediately
+looks up and publishes their candidates. Block settlement decides wildcard fallback
+and diagnoses the resulting candidates. The probe travels along ordinary value edges and
+through the operations of the chains rooted at the reference, which derive their result
+from an operand: selections (including projections and checked or dynamic accesses),
+applications, type applications, and instantiations (with `new` or `new!`).
+Chained selection receivers (`Rcvr(chained = true)`) and the class operand of an ordinary
+`new` expression (`Clss(allowImplicitNamespaces = true)`) can use an implicit namespace.
+For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` uses
+explicit bindings and wildcard imports, as do types and annotations.
+
+The probe is not a value, wherever it arrives: as a value, or as the view of a type
+variable that it reached. `ShapeObserver` dispatches observed shapes to distinct value
+and probe callback types, preserving the original shape and marks without a wrapper.
+`listenInstanceViews`, `listenTermViews`, `listenReceiver`, and `listenClass` use it to
+hide probes from value consumers and deliver them to the chains that pass them on.
+`listenInstanceFlow` and type-view hosts retain both kinds of flow, as their consumers
+can need either. `inferTypeArguments` records an observation before following either endpoint,
+then observes probes reaching a declared type, directly or as the view of a type variable.
+A probe stands for a value of the whole required type, whose namespaces `typeNamespaces`
+discovers. The same observation key governs structural constraints and namespace discovery;
+there is no separate relation table that could discard a later argument's namespace.
+A constructor pattern's head instead observes the values that reach its scrutinee
+(`scrutineeNamespaces`, in `matchShapePat`), before the views of declared types erase
+the declarations that these types name. `valueNamespaces` follows the types of declared
+values, including the values that reach their type parameters, and the classes of
+instances. Record patterns read the fields of their input with the member lookups of
+selections, at a site that the elaborator records.
+
+Interned type references include local alias annotations and the identities of their
+arguments. Ordinary types carry no namespace annotation and serve directly as view and
+constraint keys. There is no parallel observation graph. Thus `Box[FirstAlias[X]]` and
+`Box[SecondAlias[X]]` retain different argument references without attaching the argument's
+namespaces to `Box` itself. Projecting a field exposes that argument's annotated type.
+Diagnostic locations do not participate in interning. Per-use interpretations of synthesized
+nodes preserve diagnostic witnesses and operand order, and must have the same child types
+as the interned source.
+
+Expanding an alias with a companion or declaring namespace prepends its identity to a local
+`TypeNamespaces` priority list. The first occurrence of an alias is enough: for a fixed
+name and lexical scope, trying it again cannot discover a different provider. Repeated
+`Identity[Identity[A]]` forwarding therefore reaches the same annotated reference. Aliases
+with no namespaces add no metadata. Eager argument reduction remains necessary for the
+current recursive cache scheme, so suspended alias applications cannot accumulate in its
+substitution environments. The interner stores child references without diagnostic payloads
+and imports each shared reference once into the consuming unit.
+
+`typeNamespaces` follows the type graph using the ordinary `reduceType` application rules.
+It first tries the type's local alias priorities, then its head constructor, body, or inferred
+values. Each class or alias contributes the first of its own namespaces (its companion,
+then its declaring module) that provides an accessible member (`firstProvider`). Required
+types constrain probes; provided type parameters additionally observe incoming values.
+
+Boolean components that survive normalization contribute independently. An annotation on
+a Boolean formula distributes its priorities over the surviving atoms when the formula is
+combined again. Distinct annotated atoms remain distinct; recursive normalization needs no
+separate merge of namespace observations. Discarded components contribute no namespaces:
+`Any | A` has the namespace behavior of `Any`, and `A | (A & B)` has that of `A`.
+`ImplicitNamespaces.consulted` decides each namespace once per reference: it is pending
+until defined, then missing the name, inaccessible, selected through a path from
+`AccessPath.valuePath` (whose paths carry the same `Capture`s as written references),
+or found late.
+
+`settleUnboundReferences` runs before interface exposure and block completion, and takes
+the references of the current block from `accessSites`. It lets capitalized references
+without namespaces fall back to their wildcard imports in source order, then diagnoses
+missing and ambiguous names. Namespaces revealed afterwards are reported against the
+settled candidates and never change them; `AccessPath.reachable` checks their paths
+without building them. `LeadingDotSelections.mls` and the `ImplicitNamespace*.mls` files
+in `slop/` cover these rules.

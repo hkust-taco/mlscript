@@ -3,8 +3,8 @@
 
 import "../../../mlscript-compile/Option.mls"
 
-open Option { Some, None }
-open annotations
+open Option.{ Some, None }
+open annotations.{ * }
 
 pattern Itch = Some(Some(Some(Some(Some(Some(Some(42)))))))
 
@@ -71,7 +71,6 @@ print of Some(1) is @compile LoggedBiasedOr
 if Some(Some(1)) is (@compile LoggedBiasedOr) as output then
   print("logged biased: " + output)
 //│ > observe some 1
-//│ > observe plain Some(1)
 //│ > logged biased: 2
 
 // Make it a bit more complicated: biased disjunction with transformations.
@@ -80,11 +79,9 @@ pattern BiasedOr2 =
   | Some((Some(x) => x + 1) as res) => res
   | Some((x => x + 2) as res) => res
 
-:fixme // TODO: fix IR rebinding issue (each symbol should be bound at most once)
 :noOpt
 :checkIR
 fun biasedOr2__compiled(x) = if x is (@compile BiasedOr2) as output then output
-//│ ═══[INTERNAL ERROR] [BlockChecker] Invalid IR: symbol x⁰ is bound more than once
 
 fun biasedOr2__naive(x) = if x is BiasedOr2(output) then output
 

@@ -1,14 +1,14 @@
 :.
 :js
 
-open annotations
+open annotations.{ * }
 
 import "../../../mlscript-compile/Stack.mls"
 import "../../../mlscript-compile/Iter.mls"
 import "../../../mlscript-compile/Option.mls"
 
-open Stack
-open Option { Some, None }
+open Stack.{ * }
+open Option.{ Some, None }
 
 fun list(...elements) = elements Iter.toStack()
 
@@ -151,9 +151,6 @@ isDoubleOrSum__naive of list(1, 2, 3)
 fun isDoubleOrSum__compiled(xs) = if xs is (@compile DoubleOrSum) as output then output else "noop"
 
 isDoubleOrSum__compiled of _1234
-//│ > 4 + 0 = 4
-//│ > 3 + 4 = 7
-//│ > 2 + 7 = 9
 //│ = Cons(1, Cons(2, Cons(3, Cons(4, Nil))))
 
 isDoubleOrSum__compiled of _1234567

@@ -18,26 +18,200 @@ class CompilerTest extends AnyFunSuite:
 
     def readCount(path: Path): Int = readCounts.getOrElse(path, 0)
 
-  private def loadStandardLibrary(): Map[String, String] =
-    val projectRoot = node.process.cwd()
-    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
-    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
-    
-    node.fs.readdirSync(compilePath).filter(_.endsWith(".mls")).toSeq.flatMap: fileName =>
-      val filePath = node.path.join(compilePath, fileName)
-      if node.fs.existsSync(filePath) then
-        Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
-      else
-        None
-    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
-  
-  private val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")
+  import CompilerTest.*
   
   private def createCompiler(): (InMemoryFileSystem, Compiler) =
     val stdLib = loadStandardLibrary()
     val fs = new InMemoryFileSystem(stdLib)
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
     (fs, new Compiler)
+
+  private def compilerWithResolver(fs: InMemoryFileSystem, resolver: ModuleResolver): Compiler =
+    val sessionPaths = new MLsCompiler.Paths:
+      export paths.{preludeFile, runtimeFile, runtimeSourceFile, termFile}
+      def moduleResolver(using io.FileSystem): ModuleResolver = resolver
+    given CompilerCtx = CompilerCtx.fresh(fs, sessionPaths, Config.default(Path("/")))
+    new Compiler
+
+  test("the Node source cache distinguishes files from directories and missing paths"):
+    // JVM worksheets cannot exercise Node's native stat errors or distinguish them from
+    // a successful stat of a directory at the same path.
+    val root = Path(node.process.cwd())
+    val fs = io.FileSystem.default
+    val ctx = CompilerCtx.fresh(fs, paths, Config.default(root))
+    assert(fs.exists(root))
+    assert(ctx.sourceTimestamp(root).isEmpty)
+    assert(ctx.sourceTimestamp(root / "build.sbt").isDefined)
+    assert(ctx.sourceTimestamp(root / "build.sbt" / "Missing.mls").isEmpty)
+
+  test("HTTP imports retain the full URL when the binding name needs escaping"):
+    // Worksheet IR hides specifiers and showing generated JavaScript also executes it.
+    // Inspect the compiled module without asking the host to load a remote dependency.
+    val (fs, compiler) = createCompiler()
+    val url = "http://example.invalid/assets/3d-kit.mjs?version=1.2#latest"
+    val reservedUrl = "https://example.invalid/await"
+    fs.write("/Main.mls", s"""#lang(0.3.x)
+                             |import "$url"
+                             |import "$reservedUrl"
+                             |fun Main() = [_3d_kit_mjs, id"await"]
+                             |""".stripMargin)
+    val result = compiler.compile("/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    val main = fs.read("/Main.mjs")
+    assert(main.contains(s"from \"$url\""), main)
+    assert(main.contains(s"from \"$reservedUrl\""), main)
+    assert(!main.contains("import * as await from"), main)
+
+  test("relocated standard library imports share the source cache and use deployed JavaScript paths"):
+    // Worksheets cannot relocate modules or count reads of a source reached by two specifiers.
+    // The output filenames contain literal URL delimiters and a percent sign. Both direct and
+    // inlined imports must identify these files when the host resolves the emitted URL.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" => S(Path("/dist/vendor#1/lib%.mjs"))
+        case "/lib/value.js" => S(Path("/dist/vendor#1/data?.js"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/lib/value.js", "export default 42;")
+    fs.write("/lib/Library.mls", """#lang(0.3.x)
+                                   |import "std/value.js"
+                                   |fun helper() = "This body is deliberately too large for automatic inlining."
+                                   |module Library {
+                                   |  fun read() = helper() + value
+                                   |}
+                                   |""".stripMargin)
+    fs.write("/src/Main.mls", """#lang(0.3.x)
+                                |import "std/Library.mls"
+                                |import "../lib/Library.mls" as Other
+                                |Library.read() + Other.read()
+                                |""".stripMargin)
+
+    for file <- "/src/Main.mls" :: "/lib/Library.mls" :: Nil do
+      val result = compiler.compile(file)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(Path("/lib/Library.mls")) == 1)
+    val library = fs.read("/dist/vendor#1/lib%.mjs")
+    val main = fs.read("/dist/main.mjs")
+    assert(library.contains("from \"./data%3F.js\""), library)
+    assert(main.contains("from \"./vendor%231/data%3F.js\""), main)
+    assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor%231/lib%25.mjs")), main)
+
+  test("a JavaScript import can precede compilation of its relocated MLscript source"):
+    // A worksheet cannot assign the generated helper a different deployment path.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/src/Helper.mls" => S(Path("/dist/vendor/helper.mjs"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/src/Helper.mls", "#lang(0.3.x)\nfun Helper() = 42")
+    fs.write("/src/Main.mls", "#lang(0.3.x)\nimport \"./Helper.mjs\"\nfun Main() = Helper()")
+    val main = compiler.compile("/src/Main.mls")
+    assert(main.diagnostics.isEmpty, js.JSON.stringify(main))
+    assert(fs.readCount(Path("/src/Helper.mls")) == 0)
+    assert(compiler.compile("/src/Helper.mls").diagnostics.isEmpty)
+    assert(fs.exists(Path("/dist/vendor/helper.mjs")))
+    assert(fs.read("/dist/main.mjs").contains("from \"./vendor/helper.mjs\""))
+
+    // A real asset at the requested path takes precedence over the generated fallback.
+    fs.write("/src/Helper.mjs", "export default () => 0;")
+    assert(compiler.compile("/src/Main.mls").diagnostics.isEmpty)
+    assert(fs.read("/dist/main.mjs").contains("from \"./../src/Helper.mjs\""))
+
+  test("relocated WASM modules load their dependencies from deployed paths"):
+    // Worksheets cannot relocate modules.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" => S(Path("/dist/vendor/lib.mjs"))
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/lib/Library.mls", wasm + "fun Library() = 42")
+    fs.write("/src/Main.mls", wasm + "import \"std/Library.mls\"\nfun Main() = Library()")
+
+    val result = compiler.compile("/src/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    val outputs = fs.allFiles.keySet.filter(path => path.startsWith("/dist/") || path.startsWith("/src/") || path.startsWith("/lib/"))
+    assert(outputs == Set("/lib/Library.mls", "/src/Main.mls",
+      "/dist/main.mjs", "/dist/main.wat", "/dist/vendor/lib.mjs", "/dist/vendor/lib.wat"))
+    val main = fs.read("/dist/main.mjs")
+    assert(main.contains("wat: \"./main.wat\"") && main.contains("dependencies: [\"./vendor/lib.mjs\"]"), main)
+    assert(fs.read("/dist/vendor/lib.mjs").contains("wat: \"./lib.wat\""))
+
+  test("relocated WASM modules cannot overwrite a dependency's WAT or loader"):
+    // Only a custom resolver can assign sibling .js and .mjs loaders with a shared WAT.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" | "/Alias.mls" | "/Broken.mls" => S(Path("/dist/app.mjs"))
+        case "/Main.mls" => S(Path("/dist/app.js"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/lib/Library.mls", wasm + "fun Library() = 42")
+    assert(compiler.compile("/lib/Library.mls").compiled)
+    val wat = fs.read("/dist/app.wat")
+    val loader = fs.read("/dist/app.mjs")
+    for name <- "Main" :: "Alias" :: "Broken" :: Nil do
+      val file = s"/$name.mls"
+      // A frontend error skips dependency compilation but can still write a diagnostic loader.
+      val body = if name === "Broken" then "missing" else "Library()"
+      fs.write(file, wasm + s"import \"std/Library.mls\"\nfun $name() = $body")
+      val result = compiler.compile(file)
+      assert(!result.compiled && result.diagnostics.nonEmpty, js.JSON.stringify(result))
+      assert(fs.read("/dist/app.wat") == wat, s"$file overwrote its dependency's WAT")
+      assert(fs.read("/dist/app.mjs") == loader, s"$file overwrote its dependency's loader")
+      assert(!fs.exists(Path("/dist/app.js")), "A conflicting graph must not emit loaders")
+
+  test("relocated WASM host library is imported and protected from replacement"):
+    // A worksheet cannot change the host library's deployment path or inspect a failed build's files.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val host = Path("/dist/.support/host.mjs")
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/std/RuntimeWasm.mls" | "/src/Collision.mls" => S(host)
+        case "/src/Main.mls" => S(Path("/dist/main.mjs"))
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/src/Main.mls", wasm + "fun Main() = 42")
+    fs.write("/src/Collision.mls", wasm + "fun Collision() = 0")
+    val library = compiler.compile("/std/RuntimeWasm.mls")
+    assert(library.compiled && library.diagnostics.isEmpty, js.JSON.stringify(library))
+    val original = fs.read(host)
+    val main = compiler.compile("/src/Main.mls")
+    assert(main.compiled && main.diagnostics.isEmpty, js.JSON.stringify(main))
+    val loader = fs.read("/dist/main.mjs")
+    assert(loader.contains("import RuntimeWasm from \"./.support/host.mjs\""), loader)
+    val collision = compiler.compile("/src/Collision.mls")
+    assert(!collision.compiled && collision.diagnostics.nonEmpty, js.JSON.stringify(collision))
+    assert(fs.read(host) == original, "Neither a module nor its failure loader may overwrite the host library")
+
+  test("relocated WASM outputs cannot replace the shared runtime WAT"):
+    // Two different JavaScript filenames can have the same sibling WAT in a custom deployment.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val runtimeWat = Path("/std/RuntimeWasm.wat")
+    val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/Main.mls" => S(Path("/std/RuntimeWasm.js"))
+        case "/Broken.mls" => S(runtimeWat)
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/OK.mls", wasm + "fun OK() = 0")
+    assert(compiler.compile("/OK.mls").compiled)
+    val original = fs.read(runtimeWat)
+    fs.write("/Main.mls", wasm + "fun Main() = 42")
+    fs.write("/Broken.mls", wasm + "fun Broken() = missing")
+    for file <- "/Main.mls" :: "/Broken.mls" :: Nil do
+      val result = compiler.compile(file)
+      assert(!result.compiled && result.diagnostics.nonEmpty, js.JSON.stringify(result))
+      assert(fs.read(runtimeWat) == original, s"Compiling $file replaced the shared runtime")
 
   test("compiler parses each compilation unit only once"):
     val fs = new CountingFileSystem(loadStandardLibrary())
@@ -51,13 +225,65 @@ class CompilerTest extends AnyFunSuite:
 
     assert(fs.readCount(inputPath) == 1,
       "The first compilation should parse the source once and the second should reuse its artifact")
+
+  test("resolver names and explicit aliases bind the same physical source"):
+    // The worksheet resolver always uses the filename as the binding name.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val resolver = new ModuleResolver:
+      def tryResolveModulePath(path: Str, from: Path): Opt[ModuleResolver.ResolvedModule] =
+        if path === "pkg" then
+          val source = Path("/Lib.mls")
+          S(ModuleResolver.ResolvedModule.File(source, "Public"))
+        else N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/Lib.mls", "#lang(0.3.x)\nfun Lib() = 21")
+    fs.write("/Main.mls", """#lang(0.3.x)
+                            |import "pkg"
+                            |import "pkg" as Other
+                            |fun Main() = Public() + Other()
+                            |""".stripMargin)
+    val result = compiler.compile("/Main.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(Path("/Lib.mls")) == 1)
+
+  test("WASM artifacts use the virtual filesystem and invalidate with their dependencies"):
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))
+    val compiler = MLsCompiler(_ => diagnostic => fail(diagnostic.toString))
+    val a = Path("/A.mls")
+    val b = Path("/B.mls")
+    fs.write(a, "#lang(0.3.x)\n#config(target: Wasm)\nfun A() = 41")
+    fs.write(b, "#lang(0.3.x)\n#config(target: Wasm)\nimport \"./A.mls\"\nfun B() = A()")
+    compiler.compileModule(b)
+    val before = fs.read(Path("/B.wat"))
+    compiler.compileModule(a)
+    assert(fs.readCount(a) == 1 && fs.readCount(b) == 1)
+    assert(fs.exists(Path("/std/RuntimeWasm.wat")))
+    fs.write(a, "#lang(0.3.x)\n#config(target: Wasm)\nfun A() = 42")
+    compiler.compileModule(b)
+    assert(fs.readCount(a) == 2 && fs.readCount(b) == 2)
+    assert(fs.read(Path("/B.wat")) != before, "Inlined dependency changes must regenerate the importer")
   
+  test("creating a missing standard library source invalidates transitive importers"):
+    // A worksheet cannot add a source between requests to the same compiler cache.
+    val (fs, compiler) = createCompiler()
+    val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
+    fs.write("/Main.mls", wasm + "import \"./Middle.mls\"\nfun Main() = Middle()")
+    fs.write("/Middle.mls", wasm + "import \"std/Added.mls\"\nfun Middle() = Added()")
+    val missing = compiler.compile("/Main.mls")
+    assert(!missing.compiled && missing.diagnostics.nonEmpty, js.JSON.stringify(missing))
+
+    fs.write("/std/Added.mls", wasm + "fun Added() = 42")
+    val repaired = compiler.compile("/Main.mls")
+    assert(repaired.compiled && repaired.diagnostics.isEmpty, js.JSON.stringify(repaired))
+    assert(fs.exists(Path("/std/Added.wat")))
+
   test("compiler can compile a simple program"):
     val (fs, compiler) = createCompiler()
     
     // Write test program to the file system
-    val code = """|import "./std/Option.mls"
-                  |import "./std/Stack.mls"
+    val code = """|import "/std/Option.mls"
+                  |import "std/Stack.mls"
                   |import "./std/Predef.mls"
                   |
                   |open Stack
@@ -71,14 +297,14 @@ class CompilerTest extends AnyFunSuite:
                   |    else findFirst(xs', f)
                   |
                   |let nums = 1 :: 2 :: 3 :: 4 :: 5 :: Nil
-                  |let result = nums |. findFirst \ _ * 6 is 24
+                  |let result = (nums |. findFirst) \ _ * 6 is 24
                   |""".stripMargin
     val inputPath = "/findFirstTest.mls"
     val outputPath = "/findFirstTest.mjs"
     
     fs.write(inputPath, code)
     
-    val diagnostics = compiler.compile(inputPath)
+    val diagnostics = compiler.compile(inputPath).diagnostics
     
     val hasErrors = diagnostics.exists: perFile =>
       val fileDiagnostics = perFile.diagnostics.asInstanceOf[scala.scalajs.js.Array[scala.scalajs.js.Dynamic]]
@@ -91,6 +317,17 @@ class CompilerTest extends AnyFunSuite:
     val output = fs.read(outputPath)
     assert(output.contains("findFirst"), "Output should contain the findFirst function")
   
+  // Diff tests run the compiler on the JVM. This checks lowering stack usage under Scala.js,
+  // where retaining the continuation frames of earlier declarations exhausts the JS stack.
+  test("compiler lowers large module initializers without overflowing the JavaScript stack"):
+    val (fs, compiler) = createCompiler()
+    val fields = (0 until 80).map(i => s"val field$i = {value: $i}").mkString("\n")
+    fs.write("/Large.mls", s"#lang(0.3.x)\n\nmodule Large with ...\n$fields\n")
+
+    val result = compiler.compile("/Large.mls")
+    assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.exists(Path("/Large.mjs")), "Compilation should produce the module")
+
   test("compiler can compile two files that import each other"):
     val (fs, compiler) = createCompiler()
     
@@ -139,8 +376,10 @@ class CompilerTest extends AnyFunSuite:
           |""".stripMargin
 
     fs.write("/A.mls", source("", "before"))
+    // Export the value so module emission must retain the inlined suffix even
+    // when it can discard a pure final expression.
     fs.write("/B.mls", """import "./A.mls"
-                           |A.exposed()
+                           |val B = A.exposed()
                            |""".stripMargin)
     compiler.compile("/A.mls")
     compiler.compile("/B.mls")
@@ -209,6 +448,8 @@ class CompilerTest extends AnyFunSuite:
           |  fun exposed() = helper() + $importedName
           |""".stripMargin
 
+    fs.write("/Alpha.js", "export default 1;")
+    fs.write("/Zulu.js", "export default 2;")
     fs.write("/Z.mls", source("Z", "Alpha"))
     fs.write("/A.mls", source("A", "Zulu"))
     // Reverse source order makes UID-only ordering expose state-local UID ties from the two
@@ -221,12 +462,11 @@ class CompilerTest extends AnyFunSuite:
     compiler.compile("/B.mls")
 
     val js = fs.read("/B.mjs")
-    val defaultDependencies = js.linesIterator.filter: line =>
-      line.startsWith("import Alpha") || line.startsWith("import Zulu")
+    val hostDependencies = js.linesIterator.filter(_.startsWith("import * as "))
     val privateDependencies = js.linesIterator.filter(_.contains("modulePrivate")).toList
-    assert(defaultDependencies.toList == List(
-      "import Alpha from \"./Alpha.js\";",
-      "import Zulu from \"./Zulu.js\";",
+    assert(hostDependencies.toList == List(
+      "import * as Alpha from \"./Alpha.js\";",
+      "import * as Zulu from \"./Zulu.js\";",
     ))
     assert(privateDependencies == List(
       "import { _$_modulePrivate_$_helper as helper } from \"./A.mjs\";",
@@ -437,7 +677,7 @@ class CompilerTest extends AnyFunSuite:
     
     fs.write("/test.mls", """fun f(x) = x + y""") // `y` is not defined.
     
-    val diagnostics = compiler.compile("/test.mls")
+    val diagnostics = compiler.compile("/test.mls").diagnostics
     
     assert(diagnostics.length is 1, "Should report diagnostics for only one file")
     
@@ -446,3 +686,111 @@ class CompilerTest extends AnyFunSuite:
       fileDiagnostics.exists(_.kind is "error")
     
     assert(hasErrors, "Compilation should report errors")
+
+  test("diagnostics of an imported source name that source in their group and locations"):
+    // A worksheet prints diagnostics as text, so it cannot check the structured result that
+    // a JavaScript host receives. A host marks the reported offsets in the file they name.
+    val (fs, compiler) = createCompiler()
+    val dependency = "#lang(0.3.x)\n\n\nval Dependency = missingName\n"
+    fs.write("/Dependency.mls", dependency)
+    fs.write("/Importer.mls", "#lang(0.3.x)\nimport \"./Dependency.mls\"\nval Importer = Dependency\n")
+    val result = compiler.compile("/Importer.mls")
+    val groups = result.diagnostics
+    assert(groups.map(_.path.toString).toList == ("/Dependency.mls" :: Nil), js.JSON.stringify(result))
+    val locations =
+      for
+        group <- groups
+        diagnostic <- group.diagnostics.asInstanceOf[js.Array[js.Dynamic]]
+        message <- diagnostic.allMessages.asInstanceOf[js.Array[js.Dynamic]]
+        if message.location != null
+      yield message.location
+    assert(locations.nonEmpty, js.JSON.stringify(result))
+    locations.foreach: location =>
+      assert(location.file is "/Dependency.mls", js.JSON.stringify(result))
+      val marked = dependency.substring(location.start.asInstanceOf[Int], location.end.asInstanceOf[Int])
+      assert(marked == "missingName", js.JSON.stringify(result))
+      assert(location.startLine is 4, js.JSON.stringify(result))
+
+  test("compiler says whether it wrote a WASM module whose cached errors it reports again"):
+    val (fs, compiler) = createCompiler()
+    fs.write("/Broken.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Broken() = missing")
+    val first = compiler.compile("/Broken.mls")
+    assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+    val failureLoader = fs.read(Path("/Broken.mjs"))
+    fs.write("/Broken.mjs", "export default () => 42;")
+    // The second request reuses the artifact that the first one built, which keeps its errors.
+    val second = compiler.compile("/Broken.mls")
+    assert(!second.compiled, js.JSON.stringify(second))
+    assert(js.JSON.stringify(second.diagnostics) == js.JSON.stringify(first.diagnostics), js.JSON.stringify(second))
+    assert(fs.read(Path("/Broken.mjs")) == failureLoader, "A cached failure must replace an existing loader")
+    assert(!fs.exists(Path("/Broken.wat")), "A WASM module with errors must not produce WAT")
+
+  test("WASM runtime errors replace existing loaders on fresh and cached requests"):
+    // Diff tests cannot replace the shared runtime source between requests or observe cached failure results
+    // and output replacement. The virtual filesystem also gives source edits deterministic cache versions.
+    val (fs, compiler) = createCompiler()
+    // Map.clear has a unit result in the shared prelude. Rebuilding the runtime must preserve that result type.
+    val runtime = fs.read(paths.runtimeSourceFile) + "\nfun clearEntries(entries: Map[Int, Int]): () = entries.clear()\n"
+    val brokenRuntime = runtime + "\nfun brokenRuntime() = missing\n"
+    val watOutputs = Vector(Path("/std/RuntimeWasm.wat"), Path("/Main.wat"))
+    fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Main() = ()")
+    fs.write(paths.runtimeSourceFile, brokenRuntime)
+
+    def checkFailure(): Unit =
+      val first = compiler.compile("/Main.mls")
+      assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+      // The errors are those of the runtime artifact, which the artifact of `Main` requested when it was built.
+      val cached = compiler.compile("/Main.mls")
+      assert(!cached.compiled, js.JSON.stringify(cached))
+      assert(js.JSON.stringify(cached.diagnostics) == js.JSON.stringify(first.diagnostics), js.JSON.stringify(cached))
+
+    checkFailure()
+    assert(watOutputs.forall(path => !fs.exists(path)),
+      "An erroneous runtime must block runtime and module WAT emission")
+    val failureLoader = fs.read(Path("/Main.mjs"))
+    assert(!fs.exists(Path("/std/RuntimeWasm.mjs")), "A runtime error must not create the host library")
+
+    // Fixing the runtime must invalidate both its failed artifact and the module that depends on it.
+    fs.write(paths.runtimeSourceFile, runtime)
+    val repaired = compiler.compile("/Main.mls")
+    assert(repaired.compiled && repaired.diagnostics.isEmpty, js.JSON.stringify(repaired))
+    assert(fs.read(Path("/Main.mjs")) != failureLoader, "A successful compilation must replace the diagnostic loader")
+    val existingWat = watOutputs.map(path => path -> fs.read(path))
+
+    fs.write(paths.runtimeSourceFile, brokenRuntime)
+    checkFailure()
+    assert(fs.read(Path("/Main.mjs")) == failureLoader, "A failed rebuild must replace the previous successful loader")
+    existingWat.foreach: (path, content) =>
+      assert(fs.read(path) == content, s"A failed compilation must preserve existing WAT at $path")
+
+  test("WASM failure loaders preserve the reserved host runtime path"):
+    // A real filesystem diff test cannot replace the host library source without affecting other tests.
+    val (fs, compiler) = createCompiler()
+    val source = "/std/RuntimeWasm.mls"
+    val loader = Path("/std/RuntimeWasm.mjs")
+    fs.write(source, "#lang(0.3.x)\n#config(target: Wasm)\nfun RuntimeWasm() = 42")
+    val first = compiler.compile(source)
+    assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+    assert(!fs.exists(loader), "A failed WASM source must not create the reserved runtime loader")
+
+    val hostLibrary = "export default {};"
+    fs.write(loader, hostLibrary)
+    val second = compiler.compile(source)
+    assert(!second.compiled && second.diagnostics.nonEmpty, js.JSON.stringify(second))
+    assert(fs.read(loader) == hostLibrary, "A failed WASM source must not overwrite the host library")
+
+object CompilerTest:
+  private[hkmc2] def loadStandardLibrary(): Map[String, String] =
+    val projectRoot = node.process.cwd()
+    val compilePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript-compile")
+    val preludePath = node.path.join(projectRoot, "hkmc2", "shared", "src", "test", "mlscript", "decls", "Prelude.mls")
+    
+    node.fs.readdirSync(compilePath).filter(name => name.endsWith(".mls") || name == "RuntimeJS.mjs").iterator.flatMap: fileName =>
+      val filePath = node.path.join(compilePath, fileName)
+      if node.fs.existsSync(filePath) then
+        Some(s"/std/$fileName" -> node.fs.readFileSync(filePath, "utf-8"))
+      else
+        None
+    .toMap + ("/std/Prelude.mls" -> node.fs.readFileSync(preludePath, "utf-8"))
+  
+  private[hkmc2] val paths = new Paths("/std/Prelude.mls", "/std/Runtime.mjs", "/std/Runtime.mls", "/std/Term.mjs")

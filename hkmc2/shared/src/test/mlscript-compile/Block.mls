@@ -3,11 +3,10 @@
 import "./Predef.mls"
 import "./Option.mls"
 import "./StrOps.mls"
-import "./Runtime.mls"
 
-open Predef
-open StrOps
-open Option
+open Predef.{ * }
+open StrOps.{ * }
+open Option.{ * }
 
 module Block with...
 
@@ -15,7 +14,7 @@ type Opt[A] = Option[A]
 
 // dependancies referenced in Block classes, referencing implementation in Term.mls
 
-type Literal = null | undefined | Str | Int | Num | Bool
+type Literal = null | unsafe.undefined | Str | Int | Num | Bool
 
 type ParamList = Array[Symbol]
 
@@ -99,7 +98,7 @@ fun indent(s: Str) = s.replaceAll("\n", "\n  ")
 
 fun showLiteral(l: Literal) =
   if l is 
-    undefined then "undefined"
+    unsafe.undefined then "undefined"
     null then "null"
     Str then "\"" + l.toString() + "\""
     else l.toString()
@@ -108,8 +107,7 @@ fun showSymbol(s: Symbol) = s.name.replaceAll("$", "_")
 
 fun showPath(p: Path): Str =
   if p is
-    // avoids needing to import the runtime module
-    Select(ValueSimpleRef(Symbol("runtime")), name) and name is ModuleSymbol(_, Runtime.Unit) and name.name is "Unit" then "()"
+    ValueMemberRef(ModuleSymbol(_, value)) and value === () then "()"
     Select(qual, name) then showPath(qual) + "." + showSymbol(name)
     DynSelect(qual, fld, false) then showPath(qual) + ".(" + showPath(fld) + ")"
     DynSelect(qual, fld, true) then showPath(qual) + ".[" + showPath(fld) + "]"

@@ -7,6 +7,7 @@ open annotations
 abstract class Read with
   fun read(): Str
 
+// Keep the resumption in non-tail position so the handler needs to suspend.
 // Reject the handler syntax at the transform itself, even if it would handle
 // all its effects locally. The same check applies in condition-only matches.
 
@@ -14,15 +15,15 @@ abstract class Read with
 fun directHandler() =
   "a" is ("" ~ ("a" => (
     handle e = Read with
-      fun read()(k) = k("X")
+      fun read()(k) = k("X") + ""
     in e.read()
   )))
 //│ ╔══[COMPILATION ERROR] Effect handlers are not supported inside compiled string pattern transforms.
-//│ ║  l.16: 	    handle e = Read with
+//│ ║  l.+3: 	    handle e = Read with
 //│ ║        	               ^^^^^^^^^
-//│ ║  l.17: 	      fun read()(k) = k("X")
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.18: 	    in e.read()
+//│ ║  l.+4: 	      fun read()(k) = k("X") + ""
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	    in e.read()
 //│ ╙──      	^^^^^^^^^^^^^^^^
 
 
@@ -34,19 +35,19 @@ fun declaredEffect() = handlers.await(Promise.resolve("a"))
 :e
 fun explicitCall() = "a" is @compile ("" ~ ("a" => handlers.await(Promise.resolve("a"))))
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.35: 	fun explicitCall() = "a" is @compile ("" ~ ("a" => handlers.await(Promise.resolve("a"))))
+//│ ║  l.+1: 	fun explicitCall() = "a" is @compile ("" ~ ("a" => handlers.await(Promise.resolve("a"))))
 //│ ╙──      	                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :e
 fun suspendCall(tag, resume) = "a" is ("" ~ ("a" => runtime.suspend(tag, resume)))
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.41: 	fun suspendCall(tag, resume) = "a" is ("" ~ ("a" => runtime.suspend(tag, resume)))
+//│ ║  l.+1: 	fun suspendCall(tag, resume) = "a" is ("" ~ ("a" => runtime.suspend(tag, resume)))
 //│ ╙──      	                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :e
 fun handlerCall(tag, body) = "a" is ("" ~ ("a" => runtime.handle_suspension(tag, body)))
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.47: 	fun handlerCall(tag, body) = "a" is ("" ~ ("a" => runtime.handle_suspension(tag, body)))
+//│ ║  l.+1: 	fun handlerCall(tag, body) = "a" is ("" ~ ("a" => runtime.handle_suspension(tag, body)))
 //│ ╙──      	                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 fun wrapper() = declaredEffect()
@@ -54,10 +55,10 @@ fun wrapper() = declaredEffect()
 :e
 fun wrappedCall() = "a" is ("" ~ ("a" => wrapper()))
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.32: 	fun declaredEffect() = handlers.await(Promise.resolve("a"))
+//│ ║  l.XX: 	fun declaredEffect() = handlers.await(Promise.resolve("a"))
 //│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── While compiling this string pattern transform.
-//│ ║  l.55: 	fun wrappedCall() = "a" is ("" ~ ("a" => wrapper()))
+//│ ║  l.+1: 	fun wrappedCall() = "a" is ("" ~ ("a" => wrapper()))
 //│ ╙──      	                                         ^^^^^^^^^
 
 // Recursive helpers close the analysis worklist without needing @pure.
@@ -85,7 +86,7 @@ indirect(() => "A")
 
 :re
 handle e = Read with
-  fun read()(k) = k("X")
+  fun read()(k) = k("X") + ""
 in
   indirect(() => e.read())
 //│ ═══[RUNTIME ERROR] Error: Effects cannot escape a compiled string pattern transform.
@@ -111,20 +112,20 @@ if "a!" is (("a" => callback()) ~ "!") as result then result
 :e
 pattern PrefixEffect = ("a" => declaredEffect()) ~ "!"
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.32: 	fun declaredEffect() = handlers.await(Promise.resolve("a"))
+//│ ║  l.XX: 	fun declaredEffect() = handlers.await(Promise.resolve("a"))
 //│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── While compiling this string pattern transform.
-//│ ║  l.112: 	pattern PrefixEffect = ("a" => declaredEffect()) ~ "!"
-//│ ╙──       	                               ^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	pattern PrefixEffect = ("a" => declaredEffect()) ~ "!"
+//│ ╙──      	                               ^^^^^^^^^^^^^^^^
 
 :e
 pattern DeferredEffect = (("x" ~ DeferredEffect) => declaredEffect()) | "a"
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.32: 	fun declaredEffect() = handlers.await(Promise.resolve("a"))
+//│ ║  l.XX: 	fun declaredEffect() = handlers.await(Promise.resolve("a"))
 //│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── While compiling this string pattern transform.
-//│ ║  l.121: 	pattern DeferredEffect = (("x" ~ DeferredEffect) => declaredEffect()) | "a"
-//│ ╙──       	                                                    ^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	pattern DeferredEffect = (("x" ~ DeferredEffect) => declaredEffect()) | "a"
+//│ ╙──      	                                                    ^^^^^^^^^^^^^^^^
 
 
 // Partial application does not execute the body. Fully applying the same
@@ -142,15 +143,15 @@ if "a" is ("" ~ (("a" => deferredHelper("A")) as pending)) then pending("!")
 :e
 fun fullApplication() = "a" is ("" ~ ("a" => deferredHelper("A")("!")))
 //│ ╔══[COMPILATION ERROR] Effect handlers are not supported inside compiled string pattern transforms.
-//│ ║  l.134: 	  handle e = Read with
-//│ ║         	             ^^^^^^^^^
-//│ ║  l.135: 	    fun read()(k) = k(value)
-//│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.136: 	  in e.read() + suffix
-//│ ║         	^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	  handle e = Read with
+//│ ║        	             ^^^^^^^^^
+//│ ║  l.XX: 	    fun read()(k) = k(value)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	  in e.read() + suffix
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── While compiling this string pattern transform.
-//│ ║  l.143: 	fun fullApplication() = "a" is ("" ~ ("a" => deferredHelper("A")("!")))
-//│ ╙──       	                                             ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun fullApplication() = "a" is ("" ~ ("a" => deferredHelper("A")("!")))
+//│ ╙──      	                                             ^^^^^^^^^^^^^^^^^^^^^^^^
 
 // Reading a source getter executes its body without application syntax.
 fun effectfulGetter = handlers.await(Promise.resolve("a"))
@@ -158,8 +159,8 @@ fun effectfulGetter = handlers.await(Promise.resolve("a"))
 :e
 fun getterRead() = "a" is ("" ~ ("a" => effectfulGetter))
 //│ ╔══[COMPILATION ERROR] Effect operations are not supported inside compiled string pattern transforms.
-//│ ║  l.156: 	fun effectfulGetter = handlers.await(Promise.resolve("a"))
-//│ ║         	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	fun effectfulGetter = handlers.await(Promise.resolve("a"))
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── While compiling this string pattern transform.
-//│ ║  l.159: 	fun getterRead() = "a" is ("" ~ ("a" => effectfulGetter))
-//│ ╙──       	                                        ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun getterRead() = "a" is ("" ~ ("a" => effectfulGetter))
+//│ ╙──      	                                        ^^^^^^^^^^^^^^^

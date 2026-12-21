@@ -11,7 +11,7 @@
 // the whole chains rather than of their tails, so a match with zero steps
 // is allowed: the alternatives then process the original scrutinee.
 
-open annotations { compile }
+open annotations.{ compile }
 
 data class Box(val value)
 data class Tag(val value)
@@ -20,7 +20,7 @@ pattern UnBox = Box(x) => x
 pattern UnTag = Tag(x) => x
 
 // Peel boxes and tags in any interleaving.
-pattern PeelBoth =
+@annotations.naiveMatching pattern PeelBoth =
   | UnBox as PeelBoth
   | UnTag as PeelBoth
   | _
@@ -68,7 +68,7 @@ pattern Ctx(pattern Hole) =
 pattern ProperStep = Ctx(Add(Lit(a), Lit(b)) => Lit(a + b))
 pattern SloppyStep = Ctx(Add(Lit(a), _) => Lit(a))
 
-pattern EvalSloppy =
+@annotations.naiveMatching pattern EvalSloppy =
   | ProperStep as EvalSloppy
   | SloppyStep as EvalSloppy
   | _
@@ -115,7 +115,7 @@ evalSloppyFast of Add(Add(Lit(1), Lit(2)), Tag(9))
 // nothing is lost and the machine is used.
 
 // Peel boxes and tags; the result must be a literal.
-pattern PeelToLit =
+@annotations.naiveMatching pattern PeelToLit =
   | UnBox as PeelToLit
   | UnTag as PeelToLit
   | Lit(_)
@@ -167,7 +167,7 @@ peelToLitFast(input3)
 
 pattern Rewrap = Box(x) => Tag(x)
 
-pattern PeelOrRewrap =
+@annotations.naiveMatching pattern PeelOrRewrap =
   | UnBox as PeelOrRewrap
   | Rewrap as PeelOrRewrap
   | Tag(_)
@@ -177,14 +177,14 @@ fun peelOrRewrapSlow(x) = if x is PeelOrRewrap(r) then r else "<no match>"
 :w
 fun peelOrRewrapFast(x) = if x is @compile PeelOrRewrap(r) then r else "<no match>"
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
-//│ ║  l.178: 	fun peelOrRewrapFast(x) = if x is @compile PeelOrRewrap(r) then r else "<no match>"
-//│ ║         	                                           ^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun peelOrRewrapFast(x) = if x is @compile PeelOrRewrap(r) then r else "<no match>"
+//│ ║        	                                           ^^^^^^^^^^^^^^^
 //│ ╟── Some recursive alternatives can rewrite the same term in more than one way, including this one
-//│ ║  l.171: 	  | UnBox as PeelOrRewrap
-//│ ║         	    ^^^^^
+//│ ║  l.XX: 	  | UnBox as PeelOrRewrap
+//│ ║        	    ^^^^^
 //│ ╟── and this one.
-//│ ║  l.172: 	  | Rewrap as PeelOrRewrap
-//│ ║         	    ^^^^^^
+//│ ║  l.XX: 	  | Rewrap as PeelOrRewrap
+//│ ║        	    ^^^^^^
 //│ ╙── Falling back to the naive translation.
 
 // Unboxing leads to the bare `5`, which is not a tag; re-wrapping does match.
@@ -209,7 +209,7 @@ peelOrRewrapFast of Box(5)
 // the search, which is why `unmatchedIntermediates` compares the steps group
 // by group rather than alternative by alternative.
 
-pattern PeelOrRewrapJoined = (UnBox | Rewrap) as PeelOrRewrapJoined | Tag(_)
+@annotations.naiveMatching pattern PeelOrRewrapJoined = (UnBox | Rewrap) as PeelOrRewrapJoined | Tag(_)
 
 fun joinedSlow(x) = if x is PeelOrRewrapJoined(r) then r else "<no match>"
 
@@ -228,7 +228,7 @@ joinedFast of Box(5)
 
 // A later alternative is still reached when the earlier one does not apply,
 // and the choice is remade at every iteration.
-pattern PeelJoined = (UnBox | UnTag) as PeelJoined | 42
+@annotations.naiveMatching pattern PeelJoined = (UnBox | UnTag) as PeelJoined | 42
 
 fun peelJoinedSlow(x) = if x is PeelJoined(r) then r else "<no match>"
 
@@ -246,7 +246,7 @@ peelJoinedFast of Box(Tag(42))
 // joined one commits to `UnBox`, and when that leads nowhere `Rewrap` is
 // retried on the same term — so the definition is still rejected.
 
-pattern MixedSteps =
+@annotations.naiveMatching pattern MixedSteps =
   | (UnTag | UnBox) as MixedSteps
   | Rewrap as MixedSteps
   | Tag(_)
@@ -256,14 +256,14 @@ fun mixedSlow(x) = if x is MixedSteps(r) then r else "<no match>"
 :w
 fun mixedFast(x) = if x is @compile MixedSteps(r) then r else "<no match>"
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
-//│ ║  l.257: 	fun mixedFast(x) = if x is @compile MixedSteps(r) then r else "<no match>"
-//│ ║         	                                    ^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun mixedFast(x) = if x is @compile MixedSteps(r) then r else "<no match>"
+//│ ║        	                                    ^^^^^^^^^^^^^
 //│ ╟── Some recursive alternatives can rewrite the same term in more than one way, including this one
-//│ ║  l.250: 	  | (UnTag | UnBox) as MixedSteps
-//│ ║         	             ^^^^^
+//│ ║  l.XX: 	  | (UnTag | UnBox) as MixedSteps
+//│ ║        	             ^^^^^
 //│ ╟── and this one.
-//│ ║  l.251: 	  | Rewrap as MixedSteps
-//│ ║         	    ^^^^^^
+//│ ║  l.XX: 	  | Rewrap as MixedSteps
+//│ ║        	    ^^^^^^
 //│ ╙── Falling back to the naive translation.
 
 :expect Tag(5)
@@ -283,7 +283,7 @@ mixedFast of Box(5)
 // overlap freely. Note the middle alternative: without one there is no post
 // pattern at all, and the wildcard's own totality never gets asked about.
 
-pattern PeelOrRewrapTotal =
+@annotations.naiveMatching pattern PeelOrRewrapTotal =
   | UnBox as PeelOrRewrapTotal
   | Rewrap as PeelOrRewrapTotal
   | Tag(_)
@@ -311,12 +311,12 @@ pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
 :w
 fun wildStep(x) = if x is @compile WildStep(r) then r else "<no match>"
 //│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
-//│ ║  l.312: 	fun wildStep(x) = if x is @compile WildStep(r) then r else "<no match>"
-//│ ║         	                                   ^^^^^^^^^^^
+//│ ║  l.+1: 	fun wildStep(x) = if x is @compile WildStep(r) then r else "<no match>"
+//│ ║        	                                   ^^^^^^^^^^^
 //│ ╟── Some recursive alternatives can rewrite the same term in more than one way, including this one
-//│ ║  l.309: 	pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
-//│ ║         	                   ^
+//│ ║  l.XX: 	pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
+//│ ║        	                   ^
 //│ ╟── and this one.
-//│ ║  l.309: 	pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
-//│ ║         	                                   ^^^^^
+//│ ║  l.XX: 	pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
+//│ ║        	                                   ^^^^^
 //│ ╙── Falling back to the naive translation.

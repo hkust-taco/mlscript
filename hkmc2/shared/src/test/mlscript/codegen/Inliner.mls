@@ -3,7 +3,7 @@
 
 #config(deadBranchRemoval: true)
 
-open annotations { noInline }
+open annotations.{ noInline }
 
 
 :soir
@@ -214,7 +214,7 @@ f()
 
 
 // Inline annotations
-open annotations
+open annotations.{ * }
 
 // f1 does not inline into f, despite being small enough
 // The threshold for inlining this is separate and stricter than the usual limit
@@ -325,7 +325,7 @@ module A with
 fun f() = if id(false) do f() + 1
 f()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
-//│ define f²² as fun f²³() { return runtime⁰.Unit⁰ }; return runtime⁰.Unit⁰
+//│ define f²² as fun f²³() { return () }; return ()
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 // Inlining limits
@@ -335,14 +335,15 @@ fun f() = if hide(false) do f() + 1
 f()
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define f²⁴ as fun f²⁵() {
-//│   let scrut;
-//│   set scrut = Predef⁰.hide⁰(false);
+//│   let scrut, tmp;
+//│   set scrut = (Predef⁰.hide⁰(false) as!! Bool⁰);
 //│   match scrut
 //│     true =>
-//│       do f²⁵();
-//│       return runtime⁰.Unit⁰
+//│       set tmp = f²⁵();
+//│       do +⁰(tmp, 1);
+//│       return ()
 //│     else
-//│       return runtime⁰.Unit⁰
+//│       return ()
 //│   end
 //│ };
 //│ return f²⁵()
@@ -383,7 +384,7 @@ makeFoo()
 
 // * Notice that the symbols are wired correctly
 :soir
-scope.locally of (
+scope.locally of {
   @inline private fun test() =
     module A with
       fun foo = B.bar()
@@ -391,7 +392,7 @@ scope.locally of (
       fun bar() = A.foo
     () => A.foo
   test()
-)
+}
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ let A, B, lambda;
 //│ define A as class A³

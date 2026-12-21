@@ -1,0 +1,13 @@
+:.
+:js
+:checkIR
+:lift
+
+open annotations.{ compile }
+
+// The lifted inner matcher must receive the tuple. When the matcher
+// was a captured function, dead constructor elimination dropped its input.
+:expect 1
+fun guarded(x) = if [x] is @compile ([v] where v > 0) then v else false
+guarded(1)
+//│ = 1

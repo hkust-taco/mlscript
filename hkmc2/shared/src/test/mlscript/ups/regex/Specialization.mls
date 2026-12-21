@@ -35,22 +35,22 @@ pattern Right(pattern P, pattern Q) = ("b" ~ Left(Q, P)) | ""
 :e
 "" is Left("x", "y")
 //│ ╔══[COMPILATION ERROR] Recursive specialization grows the arguments of pattern `Right`.
-//│ ║  l.32: 	pattern Left(pattern P, pattern Q) = ("a" ~ Right(Q, P ~ "b")) | ""
+//│ ║  l.XX: 	pattern Left(pattern P, pattern Q) = ("a" ~ Right(Q, P ~ "b")) | ""
 //│ ║        	                                            ^^^^^^^^^^^^^^^^
 //│ ╟── Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation.
 //│ ╟── Requested by this compiled pattern.
-//│ ║  l.36: 	"" is Left("x", "y")
+//│ ║  l.+1: 	"" is Left("x", "y")
 //│ ╙──      	      ^^^^^^^^^^^^^
 //│ = false
 
 :e
 "" is @compile Left("x", "y")
 //│ ╔══[COMPILATION ERROR] Recursive specialization grows the arguments of pattern `Right`.
-//│ ║  l.32: 	pattern Left(pattern P, pattern Q) = ("a" ~ Right(Q, P ~ "b")) | ""
+//│ ║  l.XX: 	pattern Left(pattern P, pattern Q) = ("a" ~ Right(Q, P ~ "b")) | ""
 //│ ║        	                                            ^^^^^^^^^^^^^^^^
 //│ ╟── Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation.
 //│ ╟── Requested by this compiled pattern.
-//│ ║  l.47: 	"" is @compile Left("x", "y")
+//│ ║  l.+1: 	"" is @compile Left("x", "y")
 //│ ╙──      	               ^^^^^^^^^^^^^
 //│ = false
 
@@ -61,11 +61,11 @@ pattern Duplicate(pattern P) = (P ~ Duplicate(P | P)) | ""
 :e
 "" is Duplicate("a")
 //│ ╔══[COMPILATION ERROR] Recursive specialization grows the arguments of pattern `Duplicate`.
-//│ ║  l.59: 	pattern Duplicate(pattern P) = (P ~ Duplicate(P | P)) | ""
+//│ ║  l.XX: 	pattern Duplicate(pattern P) = (P ~ Duplicate(P | P)) | ""
 //│ ║        	                                    ^^^^^^^^^^^^^^^
 //│ ╟── Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation.
 //│ ╟── Requested by this compiled pattern.
-//│ ║  l.62: 	"" is Duplicate("a")
+//│ ║  l.+1: 	"" is Duplicate("a")
 //│ ╙──      	      ^^^^^^^^^^^^^
 //│ = false
 
@@ -89,11 +89,11 @@ pattern StableUnion(pattern P) = ("a" ~ StableUnion(P | ("z" ..< "z"))) | P
 :expect true
 "aaa" is StableUnion("")
 //│ ╔══[COMPILATION ERROR] Recursive specialization grows the arguments of pattern `StableUnion`.
-//│ ║  l.86: 	pattern StableUnion(pattern P) = ("a" ~ StableUnion(P | ("z" ..< "z"))) | P
-//│ ║        	                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	pattern StableUnion(pattern P) = ("a" ~ StableUnion(P | ("z" ..< "z"))) | P
+//│ ║        	                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation.
 //│ ╟── Requested by this compiled pattern.
-//│ ║  l.90: 	"aaa" is StableUnion("")
+//│ ║  l.+1: 	"aaa" is StableUnion("")
 //│ ╙──      	         ^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
 //│ = false

@@ -1,0 +1,93 @@
+:..
+:noCodeGen
+
+// The constructor can arrive after its application, even in an unused signature.
+:e
+private fun before(x: Pair[Int, Int, Str]) = x
+class Pair[A, B]()
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	private fun before(x: Pair[Int, Int, Str]) = x
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 2 type arguments, but got 3.
+//│ ║  l.+1: 	private fun before(x: Pair[Int, Int, Str]) = x
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.+2: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+// Check the alias's parameters, even when its body has a different arity.
+:e
+private fun beforeAlias(x: Single[Int, Str]) = x
+type Single[A] = Pair[A, A]
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	private fun beforeAlias(x: Single[Int, Str]) = x
+//│ ║        	                           ^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Single' accepts at most 1 type argument, but got 2.
+//│ ║  l.+1: 	private fun beforeAlias(x: Single[Int, Str]) = x
+//│ ║        	                           ^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.+2: 	type Single[A] = Pair[A, A]
+//│ ╙──      	^^^^^^^^^^^^^
+
+// The first candidate cannot decide the arity of an ambiguous application.
+:e
+open Left.{ * }
+open Right.{ * }
+private fun ambiguous(x: Choice[Int, Str]) = x
+module Left {
+  type Choice[A] = A
+}
+module Right {
+  type Choice[A, B] = Pair[A, B]
+}
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
+//│ ║  l.+3: 	private fun ambiguous(x: Choice[Int, Str]) = x
+//│ ║        	                         ^^^^^^
+//│ ╟── This type is ambiguous, as it has multiple resolved targets
+//│ ║  l.+3: 	private fun ambiguous(x: Choice[Int, Str]) = x
+//│ ║        	                         ^^^^^^
+//│ ╟── candidate: type alias
+//│ ║  l.+8: 	  type Choice[A, B] = Pair[A, B]
+//│ ║        	  ^^^^^^^^^^^^^^^^
+//│ ╟── candidate: type alias
+//│ ║  l.+5: 	  type Choice[A] = A
+//│ ╙──      	  ^^^^^^^^^^^^^
+
+// A nested application has its own parameter count.
+:e
+private fun nested(x: Pair[Pair[Int, Str, Int], Str]) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	private fun nested(x: Pair[Pair[Int, Str, Int], Str]) = x
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 2 type arguments, but got 3.
+//│ ║  l.+1: 	private fun nested(x: Pair[Pair[Int, Str, Int], Str]) = x
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+// An unused alias must diagnose its application in the declaring block.
+:e
+type TooMany = Pair[Int, Int, Str]
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	type TooMany = Pair[Int, Int, Str]
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 2 type arguments, but got 3.
+//│ ║  l.+1: 	type TooMany = Pair[Int, Int, Str]
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+// A projected argument also needs validation inside its bound.
+:e
+private fun projected(x: Pair[out Pair[Int, Str, Int], Str]) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	private fun projected(x: Pair[out Pair[Int, Str, Int], Str]) = x
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 2 type arguments, but got 3.
+//│ ║  l.+1: 	private fun projected(x: Pair[out Pair[Int, Str, Int], Str]) = x
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^

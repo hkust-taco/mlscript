@@ -54,12 +54,16 @@ abstract class CompileTestRunnerBase(
         val wrap: (=> Unit) => Unit = body => this.synchronized(body)
         val report = ReportFormatter(System.out.println, mainTestDir, colorize = true, wrap = Some(wrap))
         val compiler = MLsCompiler(mkRaise = report.mkRaise)
-        compiler.compileModule(file)
+        val compiled = compiler.compileModule(file)
         
-        if report.badLines.nonEmpty then
-          fail(s"Unexpected diagnostic at: " +
-            report.badLines.distinct.sorted
-              .map("\n\t"+relativeName+"."+file.ext+":"+_).mkString(", "))
+        if report.hasDiagnostics then
+          val locations = report.badLines.distinct.sorted
+            .map("\n\t"+relativeName+"."+file.ext+":"+_)
+          fail(if locations.isEmpty then s"Unexpected diagnostic in: $relativeName.${file.ext}"
+            else "Unexpected diagnostic at: " + locations.mkString(", "))
+        // Every reason for not emitting a module comes with a diagnostic, which fails the test above.
+        if !compiled then
+          fail(s"Not compiled, although no diagnostic says why: $relativeName.${file.ext}")
   }
 
 end CompileTestRunnerBase

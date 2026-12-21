@@ -12,7 +12,7 @@ pattern Outer(pattern P) = Box(Inner(P))
 #config(patternSpecializationLimit: 1)
 Box(Box(1)) is @compile Outer(1)
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternSpecializationLimit` (1).
-//│ ║  l.13: 	Box(Box(1)) is @compile Outer(1)
+//│ ║  l.+2: 	Box(Box(1)) is @compile Outer(1)
 //│ ║        	                        ^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternSpecializationLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
@@ -24,10 +24,10 @@ Box(Box(1)) is @compile Outer(1)
 //│ = true
 
 :e
-#config(patternCompilationWorkLimit: 10)
-1 is @compile (1 ..= 100)
-//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternCompilationWorkLimit` (10).
-//│ ║  l.28: 	1 is @compile (1 ..= 100)
+#config(patternCompilationWorkLimit: 2)
+1 is @compile (1 | 2 | 3)
+//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternCompilationWorkLimit` (2).
+//│ ║  l.+2: 	1 is @compile (1 | 2 | 3)
 //│ ║        	               ^^^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternCompilationWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
@@ -35,7 +35,7 @@ Box(Box(1)) is @compile Outer(1)
 
 :expect true
 #config(patternCompilationWorkLimit: 2000000)
-1 is @compile (1 ..= 100)
+1 is @compile (1 | 2 | 3)
 //│ = true
 
 // General matcher generation has its own limit, independent of string automata.
@@ -45,7 +45,7 @@ Box(Box(1)) is @compile Outer(1)
 #config(patternMatcherWorkLimit: 1)
 Box(Box(1)) is @compile Outer(1)
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (1).
-//│ ║  l.46: 	Box(Box(1)) is @compile Outer(1)
+//│ ║  l.+2: 	Box(Box(1)) is @compile Outer(1)
 //│ ║        	                        ^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternMatcherWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
@@ -66,7 +66,7 @@ pattern Repeated = Both(Both(Both(Both(Both(Both(1))))))
 #config(patternMatcherWorkLimit: 100, patternSpecializationLimit: 1024)
 1 is @compile Repeated
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (100).
-//│ ║  l.67: 	1 is @compile Repeated
+//│ ║  l.+2: 	1 is @compile Repeated
 //│ ║        	              ^^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternMatcherWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
@@ -81,17 +81,17 @@ pattern Repeated = Both(Both(Both(Both(Both(Both(1))))))
 
 :e
 #config(patternMatcherWorkLimit: 500)
-1 is @compile (1 ..= 30)
+1 is @compile (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16)
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (500).
-//│ ║  l.84: 	1 is @compile (1 ..= 30)
-//│ ║        	               ^^^^^^^^
+//│ ║  l.+2: 	1 is @compile (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16)
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternMatcherWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
 //│ = false
 
 :expect true
 #config(patternMatcherWorkLimit: 100000)
-1 is @compile (1 ..= 30)
+1 is @compile (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16)
 //│ = true
 
 // Disjunctive record tests survive head specialization. Combining them causes
@@ -104,8 +104,8 @@ pattern Choices = Choice & Choice & Choice & Choice & Choice & Choice & Choice &
 #config(patternMatcherWorkLimit: 3000)
 {a: 1} is @compile Choices
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (3000).
-//│ ║  l.105: 	{a: 1} is @compile Choices
-//│ ║         	                   ^^^^^^^
+//│ ║  l.+2: 	{a: 1} is @compile Choices
+//│ ║        	                   ^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternMatcherWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
 //│ = false
@@ -128,8 +128,8 @@ pattern Peel = (Box(x) => x) as Peel | _
 #config(patternMatcherWorkLimit: 1)
 if Box(Box(42)) is @compile Peel(x) then x else -1
 //│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (1).
-//│ ║  l.129: 	if Box(Box(42)) is @compile Peel(x) then x else -1
-//│ ║         	                            ^^^^^^
+//│ ║  l.+2: 	if Box(Box(42)) is @compile Peel(x) then x else -1
+//│ ║        	                            ^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternMatcherWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
 //│ = -1
@@ -145,11 +145,11 @@ if Box(Box(42)) is @compile Peel(x) then x else -1
 pattern PeelThenRange = (Box(x) => x) as PeelThenRange | (1 ..= 100)
 
 :e
-#config(patternMatcherWorkLimit: 2000)
+#config(patternMatcherWorkLimit: 50)
 if Box(42) is @compile PeelThenRange(x) then x else -1
-//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (2000).
-//│ ║  l.149: 	if Box(42) is @compile PeelThenRange(x) then x else -1
-//│ ║         	                       ^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `patternMatcherWorkLimit` (50).
+//│ ║  l.+2: 	if Box(42) is @compile PeelThenRange(x) then x else -1
+//│ ║        	                       ^^^^^^^^^^^^^^^
 //│ ╟── Simplify this pattern or increase the limit with `#config(patternMatcherWorkLimit: ...)`.
 //│ ╙── This resource limit does not mean that the pattern's language is non-regular.
 //│ = -1
@@ -162,11 +162,11 @@ if Box(42) is @compile PeelThenRange(x) then x else -1
 :e
 #config(patternMatcherWorkLimit: 0)
 //│ ╔══[COMPILATION ERROR] Expected a positive integer
-//│ ║  l.163: 	#config(patternMatcherWorkLimit: 0)
-//│ ╙──       	                                 ^
+//│ ║  l.+1: 	#config(patternMatcherWorkLimit: 0)
+//│ ╙──      	                                 ^
 
 :e
 #config(patternMatcherWorkLimit: -1)
 //│ ╔══[COMPILATION ERROR] Expected a positive integer
-//│ ║  l.169: 	#config(patternMatcherWorkLimit: -1)
-//│ ╙──       	                                 ^^
+//│ ║  l.+1: 	#config(patternMatcherWorkLimit: -1)
+//│ ╙──      	                                 ^^

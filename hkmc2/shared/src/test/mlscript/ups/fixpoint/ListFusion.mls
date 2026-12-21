@@ -16,8 +16,8 @@
 
 import "../../../mlscript-compile/Option.mls"
 
-open annotations { compile }
-open Option { Some, None }
+open annotations.{ compile }
+open Option.{ Some, None }
 
 // Construction prints make every allocation visible, so unnecessary
 // reconstruction of list nodes shows up as extra `new ...` lines.
@@ -27,7 +27,7 @@ open Option { Some, None }
 let numObjectConstructed = 0
 //│ numObjectConstructed = 0
 
-fun withCounting(f) =
+private fun withCounting(f) =
   let before = numObjectConstructed
   let result = f()
   print("Constructed " + (numObjectConstructed - before) + " object(s)")
@@ -76,7 +76,7 @@ pattern Redex =
 
 pattern Step = Ctx(Redex)
 
-pattern Steps = Step as Steps | _
+@annotations.naiveMatching pattern Steps = Step as Steps | _
 
 fun runSlow(ops) = if ops is Steps(result) then result
 

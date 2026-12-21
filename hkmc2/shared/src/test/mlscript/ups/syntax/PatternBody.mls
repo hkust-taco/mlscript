@@ -4,8 +4,8 @@
 :todo // Patterns at parameter position are not supported yet.
 0 => false
 //│ ╔══[COMPILATION ERROR] Expected a valid parameter, found integer literal
-//│ ║  l.5: 	0 => false
-//│ ╙──     	^
+//│ ║  l.+1: 	0 => false
+//│ ╙──      	^
 //│ = fun
 
 :ucs ups
@@ -14,13 +14,13 @@ pattern BooleanLike = true | false | (0 => false) | (1 => true)
 
 import "../../../mlscript-compile/Stack.mls"
 
-open Stack
+open Stack.{ * }
 
 class Pair[A, B](val fst: A, val snd: B)
 
 :ucs ups
 pattern PlainList(pattern T) = (null => Nil) | (Pair(T as hd, PlainList(T) as tl) => hd :: tl)
-//│ elaborated pattern body: null => Nil‹open› ∨ member:Pair⁰(T⁰ as hd‹hd⁰›, member:PlainList⁰(T⁰) as tl‹tl⁰›) => ::‹open›(hd¹, tl¹)
+//│ elaborated pattern body: null => Nil‹import› ∨ member:Pair⁰^pattern:PlainList⁰(T⁰ as hd‹hd⁰›, member:PlainList¹^pattern:PlainList⁰(T⁰) as tl‹tl⁰›) => ::‹import›(hd¹, tl¹)
 
 :ucs ups
 // TODO: Decide on the relative operator precedence between `as` and `=>`.
@@ -40,99 +40,91 @@ pattern Sick = (0 as a as b as c as d as e as f) => a + b + c + d + e + f
 
 :ucs ups
 pattern PairLike = [fst, snd] => Pair(fst, snd)
-//│ elaborated pattern body: [fst‹fst⁰›, snd‹snd⁰›] => member:Pair⁰(fst¹, snd¹)
+//│ elaborated pattern body: [fst‹fst⁰›, snd‹snd⁰›] => member:Pair⁰^pattern:PairLike⁰(fst¹, snd¹)
 
 :ucs ups
 pattern PairLike(fst, snd) = Pair(fst, snd) | [fst, snd]
-//│ elaborated pattern body: member:Pair⁰(fst‹fst²›, snd‹snd²›) ∨ [fst‹fst²›, snd‹snd²›]
+//│ elaborated pattern body: member:Pair⁰^pattern:PairLike¹(fst‹fst²›, snd‹snd²›) ∨ [fst‹fst³›, snd‹snd³›]
 
 :w
 pattern UselessParameter = x
 //│ ╔══[WARNING] Unused pattern binding: x.
-//│ ║  l.50: 	pattern UselessParameter = x
+//│ ║  l.+1: 	pattern UselessParameter = x
 //│ ╙──      	                           ^
 
 :ucs ups
 pattern PlainList(pattern T) = (null => Nil) | ([T as hd, PlainList(T) as tl] => hd :: tl)
-//│ elaborated pattern body: null => Nil‹open› ∨ [T³ as hd‹hd²›, member:PlainList¹(T³) as tl‹tl²›] => ::‹open›(hd³, tl³)
+//│ elaborated pattern body: null => Nil‹import› ∨ [T³ as hd‹hd²›, member:PlainList²^pattern:PlainList³(T³) as tl‹tl²›] => ::‹import›(hd³, tl³)
 
 :ucs ups
 pattern Consistent = ((Int as x) | (Str as x)) => x.toString()
-//│ elaborated pattern body: (member:Int⁰ as x‹x⁴› ∨ member:Str⁰ as x‹x⁴›) => x⁵.toString()
+//│ elaborated pattern body: (member:Int⁰^pattern:Consistent⁰ as x‹x⁴› ∨ member:Str⁰^pattern:Consistent⁰ as x‹x⁵›) => x⁶.toString()
 
 :e
 pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
 //│ ╔══[COMPILATION ERROR] This pattern cannot be bound.
-//│ ║  l.64: 	pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
+//│ ║  l.+1: 	pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
 //│ ║        	                           ^^^
 //│ ╟── Because the pattern it belongs to is negated.
-//│ ║  l.64: 	pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
+//│ ║  l.+1: 	pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
 //│ ╙──      	                           ^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	pattern Inconsistent = ~(~(Int as x) | Str) => x.toString()
+//│ ╙──      	                                               ^
 
 :e
 pattern Inconsistent = (~(~((Int as x) => x)) | Str) => x.toString()
-//│ ╔══[COMPILATION ERROR] This selection of member 'toString' has no resolved target
-//│ ║  l.73: 	pattern Inconsistent = (~(~((Int as x) => x)) | Str) => x.toString()
-//│ ╙──      	                                                        ^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] This selection of member 'toString' has no resolved target
-//│ ║  l.73: 	pattern Inconsistent = (~(~((Int as x) => x)) | Str) => x.toString()
-//│ ╙──      	                                                        ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	pattern Inconsistent = (~(~((Int as x) => x)) | Str) => x.toString()
+//│ ╙──      	                                                        ^
 
 :ucs ups
 pattern Negated = ~(Int | Str)
-//│ elaborated pattern body: ¬(member:Int⁰ ∨ member:Str⁰)
+//│ elaborated pattern body: ¬(member:Int⁰^pattern:Negated⁰ ∨ member:Str⁰^pattern:Negated⁰)
 
-// FIXME: The precedence of `=>` is higher than `~`?
-:pt
+:e
 pattern BadNegated = ~(Int as x) => x
-//│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
-//│ TypeDef:
-//│   k = Pat
-//│   head = Ident of "BadNegated"
-//│   rhs = S of App:
-//│     lhs = Ident of "~"
-//│     rhs = Tup of Ls of
-//│       InfixApp:
-//│         lhs = Tup of Ls of
-//│           InfixApp:
-//│             lhs = Ident of "Int"
-//│             kw = Keywrd of keyword 'as'
-//│             rhs = Ident of "x"
-//│         kw = Keywrd of keyword '=>'
-//│         rhs = Ident of "x"
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ ╔══[COMPILATION ERROR] This pattern cannot be bound.
+//│ ║  l.+1: 	pattern BadNegated = ~(Int as x) => x
+//│ ║        	                       ^^^
+//│ ╟── Because the pattern it belongs to is negated.
+//│ ║  l.+1: 	pattern BadNegated = ~(Int as x) => x
+//│ ╙──      	                       ^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	pattern BadNegated = ~(Int as x) => x
+//│ ╙──      	                                    ^
 
 :ucs ups
 :e
 pattern BadNegated = (~(Int as x)) => x
 //│ ╔══[COMPILATION ERROR] This pattern cannot be bound.
-//│ ║  l.107: 	pattern BadNegated = (~(Int as x)) => x
-//│ ║         	                        ^^^
+//│ ║  l.+1: 	pattern BadNegated = (~(Int as x)) => x
+//│ ║        	                        ^^^
 //│ ╟── Because the pattern it belongs to is negated.
-//│ ║  l.107: 	pattern BadNegated = (~(Int as x)) => x
-//│ ╙──       	                        ^^^^^^^^
-//│ elaborated pattern body: ¬(member:Int⁰ as x‹›) => x‹open›
-//│ ╔══[COMPILATION ERROR] Name not found in wildcard opens: x
-//│ ║  l.107: 	pattern BadNegated = (~(Int as x)) => x
-//│ ╙──       	                                      ^
+//│ ║  l.+1: 	pattern BadNegated = (~(Int as x)) => x
+//│ ╙──      	                        ^^^^^^^^
+//│ elaborated pattern body: ¬(member:Int⁰^pattern:BadNegated⁰ as x‹x⁷›) => x‹import›
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	pattern BadNegated = (~(Int as x)) => x
+//│ ╙──      	                                      ^
 
 :ucs ups
 :e
 pattern BadNegated = (~Pair(Int, x)) => x
 //│ ╔══[COMPILATION ERROR] This variable cannot be accessed.
-//│ ║  l.121: 	pattern BadNegated = (~Pair(Int, x)) => x
-//│ ║         	                                 ^
+//│ ║  l.+1: 	pattern BadNegated = (~Pair(Int, x)) => x
+//│ ║        	                                 ^
 //│ ╟── Because the pattern it belongs to is negated.
-//│ ║  l.121: 	pattern BadNegated = (~Pair(Int, x)) => x
-//│ ╙──       	                       ^^^^^^^^^^^^
-//│ elaborated pattern body: ¬member:Pair⁰(member:Int⁰, x‹?›) => x‹open›
-//│ ╔══[COMPILATION ERROR] Name not found in wildcard opens: x
-//│ ║  l.121: 	pattern BadNegated = (~Pair(Int, x)) => x
-//│ ╙──       	                                        ^
+//│ ║  l.+1: 	pattern BadNegated = (~Pair(Int, x)) => x
+//│ ╙──      	                       ^^^^^^^^^^^^
+//│ elaborated pattern body: ¬member:Pair⁰^pattern:BadNegated¹(member:Int⁰^pattern:BadNegated¹, x‹x⁸›) => x‹import›
+//│ ╔══[COMPILATION ERROR] Name not found: x
+//│ ║  l.+1: 	pattern BadNegated = (~Pair(Int, x)) => x
+//│ ╙──      	                                        ^
 
 :ucs ups
 pattern DoubleNegated = ~(~Int)
-//│ elaborated pattern body: ¬¬member:Int⁰
+//│ elaborated pattern body: ¬¬member:Int⁰^pattern:DoubleNegated⁰
 
 :ucs ups
 pattern Nothing = ~_
@@ -148,11 +140,11 @@ pattern Origin = (x: 0, y: 0, z: 0)
 
 :ucs ups
 pattern PointLike = ((x: x, y: y)) => x + y
-//│ elaborated pattern body: {x: x‹x⁶›, y: y‹y⁰›} => builtin:+⁰(x⁷, y¹)
+//│ elaborated pattern body: {x: x‹x⁹›, y: y‹y⁰›} => builtin:+⁰(x¹⁰, y¹)
 
 :ucs ups
 pattern PointLike = ((:x, :y, :z)) => x + y
-//│ elaborated pattern body: {x: x‹x⁸›, y: y‹y²›, z: z‹z⁰›} => builtin:+⁰(x⁹, y³)
+//│ elaborated pattern body: {x: x‹x¹¹›, y: y‹y²›, z: z‹z⁰›} => builtin:+⁰(x¹², y³)
 
 :ucs ups
 pattern NestedTuple = [[[]]]
@@ -167,19 +159,19 @@ class SecretPair(a: Int, val b: Int)
 
 :ucs ups
 pattern KeepSecret(b) = SecretPair(_, b)
-//│ elaborated pattern body: member:SecretPair⁰(_, b‹b²›)
+//│ elaborated pattern body: member:SecretPair⁰^pattern:KeepSecret⁰(_, b‹b²›)
 
 :e
 pattern RebuildSecret = SecretPair(_, b => b + 1)
 //│ ╔══[COMPILATION ERROR] This pattern cannot be matched
-//│ ║  l.173: 	pattern RebuildSecret = SecretPair(_, b => b + 1)
-//│ ║         	                                   ^
+//│ ║  l.+1: 	pattern RebuildSecret = SecretPair(_, b => b + 1)
+//│ ║        	                                   ^
 //│ ╟── because the corresponding parameter `a` is not publicly accessible
-//│ ║  l.166: 	class SecretPair(a: Int, val b: Int)
-//│ ║         	                 ^
+//│ ║  l.XX: 	class SecretPair(a: Int, val b: Int)
+//│ ║        	                 ^
 //│ ╟── because rebuilding the matched `SecretPair` value requires reading every constructor argument
-//│ ║  l.173: 	pattern RebuildSecret = SecretPair(_, b => b + 1)
-//│ ║         	                        ^^^^^^^^^^
+//│ ║  l.+1: 	pattern RebuildSecret = SecretPair(_, b => b + 1)
+//│ ║        	                        ^^^^^^^^^^
 //│ ╙── Suggestion: mark this parameter with `val` so it becomes accessible
 
 :e
@@ -194,10 +186,10 @@ module HiddenCorner with
   class CantYouSeeMe(val wow: Int)
   val k = 0
 //│ ╔══[COMPILATION ERROR] This pattern cannot be matched
-//│ ║  l.189: 	pattern Naughty = HiddenCorner.m.m.YouCantSeeMe(n) => n + HiddenCorner.m.m.k
-//│ ║         	                                                ^
+//│ ║  l.+2: 	pattern Naughty = HiddenCorner.m.m.YouCantSeeMe(n) => n + HiddenCorner.m.m.k
+//│ ║        	                                                ^
 //│ ╟── because the corresponding parameter `wow` is not publicly accessible
-//│ ║  l.193: 	  class YouCantSeeMe(wow: Int)
-//│ ║         	                     ^^^
+//│ ║  l.+6: 	  class YouCantSeeMe(wow: Int)
+//│ ║        	                     ^^^
 //│ ╟── Suggestion: use a wildcard pattern `_` in this position
 //│ ╙── Suggestion: mark this parameter with `val` so it becomes accessible

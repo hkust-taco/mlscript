@@ -1,0 +1,68 @@
+#lang(0.3.x)
+
+:global
+:js
+
+import "../../../../hkmc2/shared/src/test/mlscript-compile/Benchmark.mls"
+
+// TreeTracer.print forwards a short slice immediately as call arguments.
+// A single read measures the cost of taking a snapshot without iterating it.
+:silent
+fun consume(...args) = args.length
+fun forwardLazy(xs) = if xs is [..prefix, Int as line] then consume(...prefix, line)
+fun forwardEager(xs) = if xs is [...prefix, Int as line] then consume(...prefix, line)
+fun readLazy(xs) = if xs is [_, ..middle, _] then middle.at(0)
+fun readEager(xs) = if xs is [_, ...middle, _] then middle.at(0)
+
+// As in the recursive palindrome pattern, each step consumes the previous
+// middle. Keep the checksum observable and the call stack bounded.
+:silent
+fun peelLazy(xs: IterableIndexable[Int]) =
+  let =xs
+  let sum = 0
+  while xs is [first, ..middle, _] do
+    set sum += first
+    set xs = middle
+  sum
+fun peelEager(xs: Array[Int]) =
+  let =xs
+  let sum = 0
+  while xs is [first, ...middle, _] do
+    set sum += first
+    set xs = middle
+  sum
+
+:silent
+let short = ["piece", 42]
+let mutable = mut ["piece", 42]
+let medium = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+let long = new mut Array(4096).fill(7)
+let large = new mut Array(16384).fill(7)
+
+:expect [2, 2, 2, 2, 9, 9, 7, 7]
+[
+  forwardLazy(short), forwardEager(short)
+  forwardLazy(mutable), forwardEager(mutable)
+  forwardLazy(medium), forwardEager(medium)
+  readLazy(long), readEager(long)
+]
+//│ = [2, 2, 2, 2, 9, 9, 7, 7]
+
+:expect [57344, 57344]
+[peelLazy(large), peelEager(large)]
+//│ = [57344, 57344]
+
+:silent
+let suite = Benchmark.mkSuite()
+suite.add("forward.lazy.1", () => forwardLazy(short))
+suite.add("forward.eager.1", () => forwardEager(short))
+suite.add("forward.mutable.lazy.1", () => forwardLazy(mutable))
+suite.add("forward.mutable.eager.1", () => forwardEager(mutable))
+suite.add("forward.lazy.8", () => forwardLazy(medium))
+suite.add("forward.eager.8", () => forwardEager(medium))
+suite.add("read.lazy.4094", () => readLazy(long))
+suite.add("read.eager.4094", () => readEager(long))
+suite.add("peel.lazy.16384", () => peelLazy(large))
+suite.add("peel.eager.16384", () => peelEager(large))
+Benchmark.runSuite(suite)
+Benchmark.writeResults(suite, "TupleSlices.json")

@@ -29,7 +29,7 @@ object MemberStorage:
       case cls: InnerSymbol => cls.asDefnSym.irClsLikeDefn.flatMap: definition =>
         if (definition.visibility is Visibility.Private)
         && definition.companion.forall(_.visibility is Visibility.Private)
-        then definition.owner.filterNot(_.isInstanceOf[TopLevelSymbol])
+        then definition.owner
         else N
       case _ => N
     if config.checkInvariants && sym.defn.isDefined then
@@ -41,6 +41,17 @@ object MemberStorage:
         s"The runtime storage of '${sym.nme}' is ${if owner.isDefined then "private" else "public"
           }, unlike what its source definitions imply")
     owner
+  
+  /** The visibility of the runtime binding that the source definitions of the class member `member` share, or
+    * `N` when none of them has runtime storage, as for a name that only defines a type alias. The binding is
+    * private when all the definitions that it holds are private (see `sourcePrivateDefinition`).
+    */
+  def sourceStorage(member: BlockMemberSymbol): Opt[Visibility] =
+    val stored = member.symbols.filter:
+      case _: TypeAliasSymbol => false
+      case _ => true
+    Option.when(stored.nonEmpty):
+      if stored.forall(_.defn.exists(_.visibility is Visibility.Private)) then Visibility.Private else Visibility.Public
   
   /** The counterpart of `privateOwner` for code that runs before lowering, when IR definitions do not exist yet:
     * the source definition of `sym` if `sym` is stored privately. ResolutionContext.checkAccess uses it to reject
@@ -59,12 +70,8 @@ object MemberStorage:
     */
   def sourcePrivateDefinition(sym: AnyDefinitionSymbol): Opt[Definition] =
     def privatelyStored(definition: Definition, owner: Opt[InnerSymbol]): Opt[Definition] = owner match
-      case S(_: TopLevelSymbol) | N => N
-      case S(_) =>
-        val stored = definition.bsym.symbols.filter:
-          case _: TypeAliasSymbol => false
-          case _ => true
-        Option.when(stored.nonEmpty && stored.forall(_.defn.exists(_.visibility is Visibility.Private)))(definition)
+      case N => N
+      case S(_) => Option.when(sourceStorage(definition.bsym).contains(Visibility.Private))(definition)
     sym match
       case ctor: ClassCtorSymbol => sourcePrivateDefinition(ctor.associatedCls)
       case member: TermSymbol => member.defn.flatMap(privatelyStored(_, member.owner))

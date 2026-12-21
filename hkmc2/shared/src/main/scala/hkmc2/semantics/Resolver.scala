@@ -10,7 +10,7 @@ import syntax.{Fun, Ins, Mod, ImmutVal, MutVal, SpreadKind}
 import syntax.Keyword.{`if`}
 import Elaborator.State
 import Resolvable.*
-import typing.Type
+import legacy.Type
 
 import semantics.ucs.FlatPattern
 
@@ -359,9 +359,9 @@ class Resolver(tl: TraceLogger)
   def traverseDefn(defn: Definition)(using ICtx): ICtx =
   trace(dbg"Resolving definition: $defn"):
     def traverseTermDef(tdf: TermDefinition) =
-      val TermDefinition(_k, _sym, _tsym, 
-        pss, tps, sign, body, TermDefFlags(isMethod, _), modulefulness, annotations, comp
-      ) = tdf
+      val TermDefinition(params = pss, tparams = tps, body = body,
+        flags = TermDefFlags(isMethod, _), annotations = annotations) = tdf
+      val modulefulness = tdf.modulefulness
       /** 
        * Add the contextual parameters in pss to the ICtx so that they
        * can later be referred (be resolved to) in the body of the term
@@ -383,7 +383,7 @@ class Resolver(tl: TraceLogger)
       
       pss.foreach(_.allParams.foreach(traverseParam(_)))
       tps.getOrElse(Nil).flatMap(_.subTerms).foreach(traverse(_, expect = NonModule(N)))
-      sign.foreach(traverseSign(_,
+      tdf.sign.foreach(traverseSign(_,
         expect = if modulefulness.modified
           then Module(S(msg"${tdf.k.desc.capitalize} marked as returning a 'module' must have a module return type."))
           else NonModule(S(msg"${tdf.k.desc.capitalize} must be marked as returning a 'module' in order to have a module return type."))
@@ -423,11 +423,11 @@ class Resolver(tl: TraceLogger)
     defn match
     
     // Case: instance definition. Add the instance to the context.
-    case defn @ TermDefinition(k = Ins, sym = sym, tsym = tsym, flags = TermDefFlags(isMethod, _), sign = sign) =>
+    case defn @ TermDefinition(k = Ins, sym = sym, tsym = tsym, flags = TermDefFlags(isMethod, _)) =>
       softAssert(defn.owner.isEmpty)
       log(dbg"Resolving instance definition ${defn.showDbg}")
       traverseTermDef(defn)
-      sign match
+      defn.sign match
         case N =>
           // By the syntax of instance defintiion, the type signature should be present.
           lastWords(s"No type signature for instance definition ${defn.showDbg} at ${defn.toLoc}")
@@ -660,11 +660,12 @@ class Resolver(tl: TraceLogger)
               case _ => (false, 0)
               
               (ps.paramCountUB, argCountUB) match
-                case (true, true) => if ps.paramCountLB != argCountLB then
-                  raise(ErrorReport(msg"Expected ${ps.paramCountLB.toString()} arguments, " +
+                // * The legacy resolver does not describe optional parameters in its messages.
+                case (true, true) => if ps.paramCountLB > argCountLB || ps.paramCountMax < argCountLB then
+                  raise(ErrorReport(msg"Expected ${ps.paramCountMax.toString()} arguments, " +
                     msg"got ${argCountLB.toString()}" -> as.toLoc :: Nil))
-                case (true, false) => if ps.paramCountLB < argCountLB then
-                  raise(ErrorReport(msg"Expected ${ps.paramCountLB.toString()} arguments, " +
+                case (true, false) => if ps.paramCountMax < argCountLB then
+                  raise(ErrorReport(msg"Expected ${ps.paramCountMax.toString()} arguments, " +
                     msg"got at least ${argCountLB.toString()}" -> as.toLoc :: Nil))
                 case (false, true) => if ps.paramCountLB > argCountLB then
                   raise(ErrorReport(msg"Expected at least ${ps.paramCountLB.toString()} arguments, " +
@@ -720,7 +721,7 @@ class Resolver(tl: TraceLogger)
               val args = as match
                 case Term.Tup(args) => args
                 case Term.CtxTup(args) => args
-                case spd => Spd(SpreadKind.Eager, spd) :: Nil
+                case spd => Spd(SpreadKind.Eager, spd, false) :: Nil
               
               // The lhs of the App is already traversed by the recursive
               // `traverse` or `resolve` at the beginning.
@@ -752,10 +753,13 @@ class Resolver(tl: TraceLogger)
               case (ps @ ParamList(
                 flags = ParamListFlags(ctx = false)
               )) :: pss if !inAppPrefix && pss.exists(_.flags.ctx) =>
-                val as = ps.params.map(p => Fld(p.flags, p.sym.ref().dontResolve, N))
+                def arg(p: Param) = Fld(p.flags, p.sym.ref().dontResolve, N)
+                // The variadic parameter is forwarded as a spread, followed by its trailing parameters.
+                val as = ps.params.map(arg) ::: ps.variadic.toList.flatMap: v =>
+                  Spd(SpreadKind.Eager, v.param.sym.ref().dontResolve, false) :: v.trailing.map(arg)
               //   val as = ps.params.map(p => Fld(p.flags, p.sym.ref().resolve, N))
                 val newLam = (t: Term) => 
-                  lam(Term.Lam(ps, t))
+                  lam(Term.Lam(ps, t)(N))
                 val newBod = (t: Term) =>
                   Term.App(bod(t), Term.Tup(as)(DummyTup))(DummyApp, N, FlowSymbol("implicit app")).dontResolve
                 expand(pss, newLam, newBod)

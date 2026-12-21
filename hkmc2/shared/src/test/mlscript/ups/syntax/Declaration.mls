@@ -5,21 +5,17 @@
 :e
 pattern Foo(val T) = null | T
 //│ ╔══[COMPILATION ERROR] Unexpected pattern parameter T with modifiers: val
-//│ ║  l.6: 	pattern Foo(val T) = null | T
-//│ ╙──     	                ^
+//│ ║  l.+1: 	pattern Foo(val T) = null | T
+//│ ╙──      	                ^
 //│ ╔══[COMPILATION ERROR] Name not found: T
-//│ ║  l.6: 	pattern Foo(val T) = null | T
-//│ ╙──     	                            ^
+//│ ║  l.+1: 	pattern Foo(val T) = null | T
+//│ ╙──      	                            ^
 
 
 pattern Foo(pattern T) = null | T
 
-:fixme // TODO: fix IR rebinding issue (each symbol should be bound at most once)
 :checkIR
 pattern Foo(pattern T) = null | T
-//│ ╔══[INTERNAL ERROR] [BlockChecker] Invalid IR: symbol T⁰ is bound more than once
-//│ ║  l.19: 	pattern Foo(pattern T) = null | T
-//│ ╙──      	                    ^
 
 
 :breakme

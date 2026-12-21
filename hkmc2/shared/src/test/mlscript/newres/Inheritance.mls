@@ -56,10 +56,10 @@ b.x
 :e
 b.y
 //│ ╔══[COMPILATION ERROR] Cannot access private member 'y' outside its declaring owner
-//│ ║  l.57: 	b.y
+//│ ║  l.+1: 	b.y
 //│ ║        	 ^^
 //│ ╟── private member declared here
-//│ ║  l.14: 	class Bar(y) extends Foo(y + 1) {
+//│ ║  l.XX: 	class Bar(y) extends Foo(y + 1) {
 //│ ╙──      	          ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -73,10 +73,10 @@ let b = new Bar(123)
 :e
 b.y
 //│ ╔══[COMPILATION ERROR] Cannot access private member 'y' outside its declaring owner
-//│ ║  l.74: 	b.y
+//│ ║  l.+1: 	b.y
 //│ ║        	 ^^
 //│ ╟── private member declared here
-//│ ║  l.14: 	class Bar(y) extends Foo(y + 1) {
+//│ ║  l.XX: 	class Bar(y) extends Foo(y + 1) {
 //│ ╙──      	          ^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
@@ -108,14 +108,14 @@ module Outer {
 :e
 object Derived extends Outer.Inner1
 //│ ╔══[COMPILATION ERROR] Extending a partially applied class is not supported
-//│ ║  l.109: 	object Derived extends Outer.Inner1
-//│ ╙──       	                       ^^^^^^^^^^^^
+//│ ║  l.+1: 	object Derived extends Outer.Inner1
+//│ ╙──      	                       ^^^^^^^^^^^^
 
 :sr
 :sir
 object Derived extends Outer.Inner1(11)
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
-//│   object Derived⁰::Derived¹ extends new Outer⁰.Inner1⁰(11) {  }
+//│   object Derived⁰::Derived¹ extends new Outer⁰^Derived¹.Inner1⁰(11) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Derived⁰ as object Derived¹ extends Outer⁰.Inner1⁰ {}; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -130,14 +130,14 @@ Derived."x"
 :e
 object Derived extends Outer.Inner2
 //│ ╔══[COMPILATION ERROR] Extending a partially applied class is not supported
-//│ ║  l.131: 	object Derived extends Outer.Inner2
-//│ ╙──       	                       ^^^^^^^^^^^^
+//│ ║  l.+1: 	object Derived extends Outer.Inner2
+//│ ╙──      	                       ^^^^^^^^^^^^
 
 :sr
 :sir
 object Derived extends Outer.Inner2(12)
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
-//│   object Derived²::Derived³ extends new Outer⁰.Inner2⁰(12) {  }
+//│   object Derived²::Derived³ extends new Outer⁰^Derived³.Inner2⁰(12) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Derived² as object Derived³ extends Outer⁰.Inner2⁰ {}; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

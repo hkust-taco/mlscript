@@ -1,7 +1,7 @@
 :.
 :js
 
-open annotations { compile }
+open annotations.{ compile }
 
 data class Pair[A, B](a: A, b: B)
 
@@ -151,12 +151,16 @@ fun (::) cons(head, tail) = Pair(head, tail)
 
 :e
 pattern List(a) = null | Pair(a, List)
-//│ ╔══[COMPILATION ERROR] Found an inconsistent variable in disjunction patterns.
-//│ ║  l.153: 	pattern List(a) = null | Pair(a, List)
-//│ ║         	                              ^
+//│ ╔══[COMPILATION ERROR] Extraction parameter 'a' must be bound in every alternative.
+//│ ║  l.+1: 	pattern List(a) = null | Pair(a, List)
+//│ ║        	                              ^
 //│ ╟── The variable is missing from this sub-pattern.
-//│ ║  l.153: 	pattern List(a) = null | Pair(a, List)
-//│ ╙──       	                  ^^^^
+//│ ║  l.+1: 	pattern List(a) = null | Pair(a, List)
+//│ ╙──      	                  ^^^^
+
+// Use a well-formed definition for the runtime check. The rejected
+// declaration above has no value to extract on its null alternative.
+pattern List(a) = (null as a) | Pair(a, List)
 
 null is @compile List
 //│ = true

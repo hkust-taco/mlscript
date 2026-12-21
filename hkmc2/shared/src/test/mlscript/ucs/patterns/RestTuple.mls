@@ -7,12 +7,21 @@ fun nonsense(xs) = if xs is
   [..ys] then ys
   [] then "empty"
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import * as LazyFingerTree from "./../../../mlscript-compile/LazyFingerTree.mjs";
 //│ let nonsense;
 //│ nonsense = function nonsense(xs) {
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 0) {
-//│     let tmp;
-//│     tmp = xs.length - 0;
-//│     return runtime.safeCall(xs.slice(0, tmp))
+//│     let arr, scrut, tmp;
+//│     if (xs instanceof globalThis.Array) {
+//│       arr = xs /* as! Array */;
+//│       scrut = arr.length <= 8192;
+//│       if (scrut === true) {
+//│         tmp = arr.length - 0;
+//│         return runtime.safeCall(arr.slice(0, tmp))
+//│       }
+//│       return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 0, 0));
+//│     }
+//│     return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 0, 0));
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ };
@@ -31,12 +40,9 @@ fun lead_and_last(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let lead_and_last;
 //│ lead_and_last = function lead_and_last(xs) {
-//│   let lastElement1$, element0$;
+//│   let element0$, lastElement1$;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
-//│     let tmp2;
 //│     element0$ = runtime.Tuple.get(xs, 0);
-//│     tmp2 = xs.length - 1;
-//│     runtime.safeCall(xs.slice(1, tmp2));
 //│     lastElement1$ = runtime.Tuple.get(xs, -1);
 //│     return element0$ + lastElement1$
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
@@ -66,19 +72,29 @@ fun nested_tuple_patterns(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let nested_tuple_patterns;
 //│ nested_tuple_patterns = function nested_tuple_patterns(xs) {
-//│   let lastElement1$, element0$, element1$, element0$1, tmp6, tmp7;
+//│   let element0$4, lastElement1$4, element1$, element0$5, tmp6, tmp7;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
-//│     let inlinedVal, tmp8;
-//│     element0$ = runtime.Tuple.get(xs, 0);
-//│     tmp8 = xs.length - 1;
-//│     inlinedVal = runtime.safeCall(xs.slice(1, tmp8));
-//│     lastElement1$ = runtime.Tuple.get(xs, -1);
+//│     let inlinedVal, arr, scrut, tmp8;
+//│     element0$4 = runtime.Tuple.get(xs, 0);
+//│     if (xs instanceof globalThis.Array) {
+//│       arr = xs /* as! Array */;
+//│       scrut = arr.length <= 8192;
+//│       if (scrut === true) {
+//│         tmp8 = arr.length - 1;
+//│         inlinedVal = runtime.safeCall(arr.slice(1, tmp8));
+//│       } else {
+//│         inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 1, 1));
+//│       }
+//│     } else {
+//│       inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 1, 1));
+//│     }
+//│     lastElement1$4 = runtime.Tuple.get(xs, -1);
 //│     if (runtime.Tuple.isArrayLike(inlinedVal) && inlinedVal.length === 2) {
-//│       element0$1 = runtime.Tuple.get(inlinedVal, 0);
+//│       element0$5 = runtime.Tuple.get(inlinedVal, 0);
 //│       element1$ = runtime.Tuple.get(inlinedVal, 1);
-//│       tmp6 = element0$ + element0$1;
+//│       tmp6 = element0$4 + element0$5;
 //│       tmp7 = tmp6 + element1$;
-//│       return tmp7 + lastElement1$
+//│       return tmp7 + lastElement1$4
 //│     }
 //│     throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
@@ -97,3 +113,9 @@ fun hack(tupleSlice) = if tupleSlice is
 :expect 4
 hack([1, 2, 3, 4])
 //│ = 4
+
+// The outer alias binds the collection being matched, even when slicing it makes a fresh value.
+:expect [true, [2, 3]]
+private fun parts(xs) = if xs is [_, ..middle, _] as whole then [whole === xs, middle]
+parts([1, 2, 3, 4])
+//│ = [true, [2, 3]]

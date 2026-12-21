@@ -1,85 +1,144 @@
 package hkmc2
 package semantics
 
-import scala.collection.mutable
-import scala.annotation.tailrec
-
 import hkmc2.utils.*, shorthands.*
-import hkmc2.utils.*
 import hkmc2.Message.MessageContext
 import hkmc2.io
-import utils.TraceLogger
+import hkmc2.syntax.{Keyword, Tree}
+import hkmc2.syntax.Tree.{Ident, StrLit}
 
 import Elaborator.*
-import hkmc2.syntax.LetBind
+
+
+object ImportSelection:
+  /** Recognize either spelling of a selector statement after desugaring declaration modifiers. */
+  def unapply(tree: Tree): Opt[(Keyword, Tree)] = tree match
+    case Tree.Open(body) => S(Keyword.`open` -> body)
+    case Tree.PrefixApp(Tree.Keywrd(Keyword.`import`), body) => S(Keyword.`import` -> body)
+    case _ => N
+  
+  /** The file at the root of a selector, if any. A nested group selects relative to
+    * its enclosing path, so its elements cannot introduce file dependencies. */
+  @scala.annotation.tailrec
+  def fileRoot(tree: Tree): Opt[StrLit] = tree match
+    case path: StrLit => S(path)
+    case Tree.Sel(prefix, _) => fileRoot(prefix)
+    case Tree.ImportIn(prefix, _) => fileRoot(prefix)
+    case Tree.Reft(prefix, _) => fileRoot(prefix)
+    case Tree.Jux(prefix, _: Tree.Block) => fileRoot(prefix)
+    case Tree.InfixApp(prefix, Tree.Keywrd(Keyword.`as`), _) => fileRoot(prefix)
+    case _ => N
 
 
 class Importer extends NewResolver:
   self: Elaborator =>
   import tl.*
 
+  // Keep explicit source imports separate from implicit runtime and cache dependencies.
+  // The linker needs the artifact whose symbols resolution used. A second path lookup
+  // can find a different revision or replay diagnostics the importer already received.
+  private val resolvedImports = collection.mutable.ListBuffer.empty[CompilerCache.SourceImport]
 
-  def importPath(path: Str, alias: Opt[syntax.Tree.Ident])(loc: Opt[Loc])(using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): Import =
-    // log(s"pwd: ${os.pwd}")
-    // log(s"wd: ${wd}")
+  /** The source bindings resolved by this elaborator, in import order. */
+  private[hkmc2] def sourceImports: Ls[CompilerCache.SourceImport] = resolvedImports.toList
+
+
+  /** Resolve a selector's file once and return its local identifier and import statement.
+    * An explicit alias takes precedence over the resolver's suggested name.
+    * An import of a path that names no file, or of a file with an unsupported extension, is
+    * reported as an error and has no statement. */
+  def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
+        (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Ident, Opt[Import]) =
+    // The namespace marker belongs to the import clause. Strip it before resolving
+    // vendor prefixes, URLs and source paths so all forms share one cache key.
+    val namespace = rawPath.value.endsWith("/*")
+    val path = rawPath.value.stripSuffix("/*")
+    val resolved = cctx.resolveImport(path, wd).getOrElse:
+      val file = io.Path.resolve(wd, path)
+      ModuleResolver.ResolvedModule.File(file, file.baseName)
     
-    val file = io.Path.resolve(wd, path)
+    // The receiver denotes the file. Keep its location on the path for loader and
+    // backend diagnostics. The selector retains the written alias for lexical errors.
+    val id = new Ident(alias.fold(resolved.moduleName)(_.name)).withLocOf(rawPath)
+    // A nested file import cannot supply a runtime binding. Use the same error
+    // recovery as for a missing file so references never reach codegen unbound.
+    if !ctx.isTopLevel then
+      raise(ErrorReport(msg"Imports must be at the top level" -> loc :: Nil,
+        source = Diagnostic.Source.Compilation))
+      return (id, N)
+    val kind = if namespace then ImportKind.Namespace else ImportKind.DefaultOrNamespace
     
-    val nme = file.baseName
-    val id = alias.getOrElse(new syntax.Tree.Ident(nme)) // TODO loc
+    lazy val sym = VarSymbol(id, erasedType = N, mut = false)
     
-    lazy val sym = VarSymbol(id, erasedType = N)
+    def dynamicImport(file: io.Path, specifier: Str): Import =
+      if newResolution then sym.currentShapes.add(DynShape())
+      Import(sym, specifier, file, kind)(loc)
     
-    if path.startsWith(".") || path.startsWith("/") then // leave alone imports like "fs"
+    val stmt = resolved match
+    case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
+      dynamicImport(wd / io.RelPath(name), specifier)
+    
+    case ModuleResolver.ResolvedModule.File(file, _) =>
       log(dbg"importing $file")
       
-      val nme = file.baseName
-      val id = new syntax.Tree.Ident(nme) // TODO loc
+      val target = cctx.importFileTarget(file) match
+        case S(target) => target
+        case N =>
+          raise(ErrorReport(msg"Cannot resolve the import path '$path'" -> rawPath.toLoc :: Nil))
+          return (id, N)
       
       file.ext match
       
       case "mjs" | "js" =>
-        if newResolution then sym.currentShapes.add(DynShape())
-        Import(sym, file.toString, file)(loc)
+        // Importers load a JavaScript asset from the path the resolver deploys it at, which is
+        // the asset's own path unless the resolver relocates it.
+        dynamicImport(file, target.toString)
         
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
+          cctx.recordImportCycle()
           raise:
             ErrorReport:
-                msg"Circular imports of `mls` files are not yet supported" -> N
+                msg"Circular imports of `mls` files are not yet supported" -> loc
                 :: files.map(f => msg"  importing ${f.toString}" -> N)
-          Import(sym, path, file)(loc)
+          Import(sym, path, file, kind)(loc)
 
         if cctx.beingCompiled.contains(file) then
-          reportCycle(cctx.allFilesBeingImported :+ file)
+          reportCycle((file :: cctx.allFilesBeingImported).reverse)
         else
           cctx.withActiveDependency(file)(reportCycle):
-            val importedSym = tl.trace(dbg">>> Importing $file"):
+            
+            val artifact = tl.trace(dbg">>> Importing $file"):
               given TL = tl
-              val artifact = cctx.getElaboratedBlock(file, prelude)
-              artifact.compilationUnit.defaultExport.getOrElse:
-                lastWords(s"File $file does not define a symbol named $nme")
-            val sym: VarSymbol | BlockMemberSymbol = alias.fold(importedSym): alias =>
-              VarSymbol(alias, erasedType = N)
-
-            // An import alias denotes the imported value, just like a local
-            // binding. Publish its shapes so selection and opens can follow it.
-            if newResolution then sym match
-              case local: VarSymbol =>
-                val ref = Term.MemberRef(importedSym)(local.id, FlowSymbol.memSym(importedSym))
-                rctx.recordLexicalBinders(ref, ctx.typeBinders)
-                pipeTerm(ref, local)
-              case _: BlockMemberSymbol => ()
-
-            val jsFile = file.up / io.RelPath(file.baseName + ".mjs")
-            Import(sym, jsFile.toString, jsFile)(loc)
+              cctx.getElaboratedBlock(file, prelude)
+            
+            // Source imports link the bindings that each unit's own backend compiles. Reporting a mismatch here
+            // makes it an error of the importing unit, which its artifact records like any other.
+            if !artifact.config.target.sameBackend(cfg.target) then raise(ErrorReport(
+              msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
+                loc :: Nil,
+              source = Diagnostic.Source.Compilation))
+            
+            val jsPath = artifact.compilationUnit.modulePath
+            if namespace then
+              // A JavaScript namespace is a dynamic object, including for .mls output.
+              // It cannot stand in for a source symbol in the WASM linker.
+              dynamicImport(file, jsPath)
+            else
+              // Only the lexical binding takes the resolver's name or alias. The file's
+              // basename determines its default export. Keeping the original symbol lets
+              // resolution follow its published shapes directly, without a separate shape
+              // subscription, and lets WASM link two aliases to the same definition.
+              val importedSym = artifact.compilationUnit.defaultExport.getOrElse:
+                val nme = file.baseName
+                raise(ErrorReport(msg"File '$path' does not define a default export named '$nme'" -> id.toLoc :: Nil))
+                BlockMemberSymbol(nme, Nil)
+              
+              resolvedImports += CompilerCache.SourceImport(importedSym, file, artifact, loc)
+              Import(importedSym, jsPath, file, ImportKind.Default)(loc)
         
       case _ =>
-        if file.ext =/= "mls" then raise:
-          ErrorReport(msg"Unsupported file extension: ${file.ext}" -> N :: Nil)
-        Import(sym, path, file)(loc)
-      
-    else
-      if newResolution then sym.currentShapes.add(DynShape())
-      Import(sym, path, file)(loc)
+        raise(ErrorReport(msg"Unsupported file extension: ${file.ext}" -> rawPath.toLoc :: Nil))
+        return (id, N)
     
+    (id, S(stmt))

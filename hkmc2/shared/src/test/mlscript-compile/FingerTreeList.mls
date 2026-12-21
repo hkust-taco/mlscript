@@ -2,10 +2,12 @@
 
 import "./Option.mls"
 import "./Iter.mls"
+import "./Predef.mls"
 
-open Option
-open Iter
-open FingerTreeList
+open Option.{ * }
+open Iter.{ * }
+open Predef.{ id"??" }
+open FingerTreeList.{ * }
 
 fun normIdx(idx, len) =
   if idx < 0 then idx + len
@@ -31,8 +33,8 @@ fun getNodeSize(node) = if node is
 object Nil
 data class View[T](e1: T, rest: FingerTree[T])
 
-class FingerTree[T] extends IterableBase with
-  override fun iterator() =
+class FingerTree[T] extends IterableBase[T] with
+  @annotations.jsSymbol(Symbol.iterator) override fun iterator(): Iterator[T] =
     let current = this
     IteratorImpl of () => if popFront(current) is
       Nil then Result.Done
@@ -42,18 +44,19 @@ class FingerTree[T] extends IterableBase with
   open override fun toString(): Str = "[" + this joined(", ") + "]"
   override fun length: Int = FingerTreeList.length(this)
   override fun at(i: Int): T = get(i)(this)
-  override fun concat(other: FingerTree[T] | Array[T]): FingerTree[T] = FingerTreeList.concat(this, other)
-  override fun slice(beg: Int, end: Int): FingerTree[T] = 
+  override fun concat(...xs: Array[FingerTree[T] | Array[T]]): FingerTree[T] =
+    xs.reduce((acc, other) => FingerTreeList.concat(acc, other), this)
+  override fun slice(start?: Int, end?: Int): FingerTree[T] = 
     let len = this.length
-    set beg = normIdxSlice(beg, len)
-    set end = normIdxSlice(end, len)
+    let beg = normIdxSlice(start ?? 0, len)
+    let fin = normIdxSlice(end ?? len, len)
     if beg >= len do
       return Empty
-    if end >= len do
-      set end = len
-    if end <= beg do
+    if fin >= len do
+      set fin = len
+    if fin <= beg do
       return Empty
-    FingerTreeList.dropLeftRight(beg, len - end)(this)
+    FingerTreeList.dropLeftRight(beg, len - fin)(this)
 
 object Empty extends FingerTree[Nothing] with
   override fun toString(): Str = "[" + this joined(", ") + "]"
@@ -61,12 +64,18 @@ object Empty extends FingerTree[Nothing] with
 class Single[T](val e: T) extends FingerTree[T] with
   override fun toString(): Str = "[" + this joined(", ") + "]"
 
-// prefix and suffix are at most length 4
+// The prefix and suffix each contain at most four elements. The middle
+// groups elements into nodes. Pass Node[T] explicitly when updating that
+// subtree so inference need not propagate both branch layouts through
+// each recursive call to determine the element type.
 class Deep[T](val size: Int, val prefix: Array[T], val middle: FingerTree[Node[T]], val suffix: Array[T]) extends FingerTree[T] with
   override fun toString(): Str = "[" + [...this].join(", ") + "]"
 
+// Each recursive step groups the bridge elements into nodes. Give both
+// helpers explicit array types so inference does not enumerate combinations
+// of prefix, bridge and suffix layouts at every level of the tree.
 // amortized O(log n)
-fun concatMiddle(ft1, middle, ft2) = if [ft1, middle, ft2] is
+fun concatMiddle[T](ft1: FingerTree[T], middle: Array[T], ft2: FingerTree[T]): FingerTree[T] = if [ft1, middle, ft2] is
   [Empty, [], right] then right
   [Empty, [x, ...xs], right] then cons(x, concatMiddle(Empty, xs, right))
   [Single(y), xs, right] then cons(y, concatMiddle(Empty, xs, right))
@@ -74,10 +83,13 @@ fun concatMiddle(ft1, middle, ft2) = if [ft1, middle, ft2] is
   [left, [...xs, x], Empty] then snoc(concatMiddle(left, xs, Empty), x)
   [left, xs, Single(y)] then snoc(concatMiddle(left, xs, Empty), y)
   [Deep(s1, pre1, dt1, ay1), middle, Deep(s2, ax2, dt2, post2)] then
-    Deep(s1 + s2 + middle.length, pre1, concatMiddle(dt1, toNodes([...ay1, ...middle, ...ax2]), dt2), post2)
+    // At internal levels a middle element is a branch covering several
+    // leaves. Counting branches shifts indices across the join.
+    Deep(s1 + s2 + getAffixSize(middle), pre1,
+      concatMiddle[Node[T]](dt1, toNodes([...ay1, ...middle, ...ax2]), dt2), post2)
 
 // arr should be at most size 8, and at least size 2
-fun toNodes(arr) = if arr is
+fun toNodes[T](arr: Array[T]): Array[Node[T]] = if arr is
   [] then []
   [a, b, c, d] then [Branch2(getNodeSize(a) + getNodeSize(b), a, b), Branch2(getNodeSize(c) + getNodeSize(d), c, d)]
   [a, b, c, ...rest] then [Branch3(getNodeSize(a) + getNodeSize(b) + getNodeSize(c), a, b, c), ...toNodes(rest)]
@@ -88,7 +100,7 @@ fun arrayOfNode(node) = if node is
   Branch2(_, a, b) then [a, b]
   Branch3(_, a, b, c) then [a, b, c]
 
-// affix should be at most size 4
+// Sum leaf counts for an affix or the bounded bridge between two trees.
 fun getAffixSize(arr) = if arr is
   [] then 0
   [a, ...rest] then getNodeSize(a) + getAffixSize(rest)
@@ -134,16 +146,25 @@ object SpliceMarker
 module FingerTreeList with...
 
 
-fun toFingerTree[T](xs: FingerTree[T] | Array[T]): FingerTree[T] = if xs is
+// A single pass avoids the JavaScript argument limit of mk(...xs).
+// Append directly so each element costs no extra callback invocation.
+fun toFingerTree[T](xs: Iterable[T]): FingerTree[T] = if xs is
   FingerTree then xs
-  else mk(...xs) // assume that the input is iterable if not a finger tree
+  else
+    let iterator = Iter.getIterator(xs)
+    let acc = Empty
+    let next = iterator.next()
+    while next.done is false do
+      set acc = snoc(acc, next.value)
+      set next = iterator.next()
+    acc
 
 // amortized O(1)
 fun (+:) cons[T](x: T, xs: FingerTree[T] | Array[T]): FingerTree[T] = if toFingerTree(xs) is
   Empty then Single(x)
   Single(y) then Deep(getNodeSize(y) + getNodeSize(x), [x], Empty, [y])
   Deep(s, ax, dt, ay) then if (ax.length >= 4)
-    then Deep(s + getNodeSize(x), [x, ax.0], cons(Branch3(
+    then Deep(s + getNodeSize(x), [x, ax.0], cons[Node[T]](Branch3(
       getNodeSize(ax.1) + getNodeSize(ax.2) + getNodeSize(ax.3),
       ax.1, ax.2, ax.3), dt), ay)
     else Deep(s + getNodeSize(x), [x, ...ax], dt, ay)
@@ -153,7 +174,7 @@ fun (:+) snoc[T](xs: FingerTree[T] | Array[T], x: T): FingerTree[T] = if toFinge
   Empty then Single(x)
   Single(y) then Deep(getNodeSize(y) + getNodeSize(x), [y], Empty, [x])
   Deep(s, ax, dt, ay) then if (ay.length >= 4)
-    then Deep(s + getNodeSize(x), ax, snoc(dt, Branch3(
+    then Deep(s + getNodeSize(x), ax, snoc[Node[T]](dt, Branch3(
       getNodeSize(ay.0) + getNodeSize(ay.1) + getNodeSize(ay.2),
       ay.0, ay.1, ay.2)), [ay.3, x])
     else Deep(s + getNodeSize(x), ax, dt, [...ay, x])
@@ -177,7 +198,7 @@ fun length[T]: (FingerTree[T] | Array[T]) -> Int = case
 fun popFront[T](ft: FingerTree[T] | Array[T]): Nil | View[T] = if toFingerTree(ft) is
   Empty then Nil
   Single(x) then View(x, Empty)
-  Deep(s, [x], dt, ay) then if (popFront(dt)) is
+  Deep(s, [x], dt, ay) then if (popFront[Node[T]](dt)) is
     Nil then if ay is
       [y] then View(x, Single(y))
       [...front, y] then View(x, Deep(s - getNodeSize(x), front, Empty, [y]))
@@ -190,7 +211,7 @@ fun popFront[T](ft: FingerTree[T] | Array[T]): Nil | View[T] = if toFingerTree(f
 fun popBack[T](ft: FingerTree[T] | Array[T]): Nil | View[T] = if toFingerTree(ft) is
   Empty then Nil
   Single(x) then View(x, Empty)
-  Deep(s, ax, dt, [x]) then if popBack(dt) is
+  Deep(s, ax, dt, [x]) then if popBack[Node[T]](dt) is
     Nil then if ax is
       [y] then View(x, Single(y))
       [y, ...front] then View(x, Deep(s - getNodeSize(x), [y], Empty, front))

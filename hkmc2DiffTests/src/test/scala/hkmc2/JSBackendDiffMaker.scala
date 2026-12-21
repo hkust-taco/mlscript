@@ -78,8 +78,8 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
   override def run(): Unit =
     try super.run() finally if hostCreated then host.terminate()
   
-  override def processTerm(blk: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
-    super.processTerm(blk, inImport)
+  override def processTerm(blk: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    super.processTerm(blk, imports)
     
     val importAliases = blk.stats.collect:
         case Import(sym = sym: VarSymbol) => sym
@@ -88,33 +88,22 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     def definedValues(includeNonTerms: Bool): Ls[(Str, ScopedSymbol, N)] =
       import Elaborator.Ctx.*
       curCtx.env.iterator.flatMap:
-        case (nme, e @ (_: RefElem)) =>
-          e.symbol match
-          case S(ts: TermSymbol) =>
+        // Import aliases reuse their target's storage; they do not declare another REPL binding.
+        case (nme, RefElem(sym = sym)) =>
+          sym match
+          case ts: TermSymbol =>
             softAssert(false, s"Unexpected term symbol in the top-level environment: ${ts.showDbg}")
             N
-          case S(ts: BlockMemberSymbol)
+          case ts: BlockMemberSymbol
             if includeNonTerms
             || ts.trmImplTree.exists(t => t.k.isInstanceOf[syntax.ValLike] && (t.k isnt syntax.Ins))
           => S((nme, ts, N))
-          case S(vs: VarSymbol) if !importAliases(vs) => S((nme, vs, N))
+          case vs: VarSymbol if !importAliases(vs) => S((nme, vs, N))
           case _ => N
         case _ => N
       .toList
     
     val symbolsToPreserve = definedValues(includeNonTerms = true).iterator.map(_._2).toSet
-    
-    lazy val blockPrinter =
-      given ShowCfg = ShowCfg(
-        showErasedTypes = showIRErasedTypes.isSet,
-        showExpansionMappings = false,
-        showFlowSymbols = true,
-        debug = debug.isSet,
-      )
-      given Elaborator.Ctx = curCtx
-      Printer()
-    val print = (p: codegen.Program) =>
-      blockPrinter.worksheet(p)(using irPrintingScp).mkString(output.ColWidth)
     
     Config.extractConfigFromStats(blk).givenIn {
     val loweringState = summon[Elaborator.State]
@@ -124,7 +113,18 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     
     if noCodeGen.isUnset then
       given Elaborator.Ctx = curCtx
-      given codegen.Erasure = codegen.Erasure(blk)
+      given codegen.Erasure = codegen.Erasure(blk, summon[Raise])
+      lazy val blockPrinter =
+        given ShowCfg = ShowCfg(
+          showErasedTypes = showIRErasedTypes.isSet,
+          showExpansionMappings = false,
+          showFlowSymbols = true,
+          debug = debug.isSet,
+        )
+        Printer()
+      val print = (p: codegen.Program) =>
+        blockPrinter.worksheet(p)(using irPrintingScp).mkString(output.ColWidth)
+      
       val low = ltl.givenIn:
         new codegen.Lowering()(using summon[Config], ltl, summon[Raise], loweringState, curCtx, summon[SymbolPrinter])
           with codegen.LoweringTraceLog(traceJS.isSet)
@@ -187,6 +187,7 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       
       if checkIR.isSet then
         BlockChecker().applyProgram(optimized)
+        BlockChecker.checkDefinitionIdentity(lowered, optimized)
       
       if showOptimizedIR.isSet then
         outputSeparator("Optimized IR")
@@ -214,10 +215,10 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
       val nestedScp = baseScp
       // val nestedScp = codegen.js.Scope(S(baseScp), curCtx.outer, collection.mutable.Map.empty) // * not needed
       
-      val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_._1).toSet
+      val importedSymbols: Set[ScopedSymbol] = pgrm.imports.iterator.map(_.local).toSet
       val exportedScoped = symbolsToPreserve -- importedSymbols
       
-      val resSym = new TempSymbol(N, erasedType = N, "block$res")
+      val resSym = new TempSymbol(N, initErasedType = N, "block$res")
       
       val resNme = nestedScp.allocateName(resSym)
       
@@ -228,18 +229,18 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
     
       if showJS.isSet then config.copy(sanityChecks = N).givenIn:
         val jsb = ltl.givenIn:
-          new JSBuilder
+          new JSBuilder(pgrm.copy(main = Scoped(exportedScoped, pgrm.main)))
         val je = nestedScp.nest.givenIn:
-          jsb.programBody(pgrm.copy(main = Scoped(exportedScoped, pgrm.main)), N, wd)
+          jsb.programBody(N, wd)
         val jsStr = je.stripBreaks.mkString(output.ColWidth)
         outputSeparator("JS (unsanitized)")
         output(jsStr)
       
       val jsb = ltl.givenIn:
-        new JSBuilder
+        new JSBuilder(loweredMapped)
           with JSBuilderArgNumSanityChecks
       val (pre, js) = nestedScp.givenIn:
-        jsb.worksheet(loweredMapped)
+        jsb.worksheet()
       val preStr = pre.stripBreaks.mkString(output.ColWidth)
       val jsStr = js.stripBreaks.mkString(output.ColWidth)
       if showSanitizedJS.isSet then

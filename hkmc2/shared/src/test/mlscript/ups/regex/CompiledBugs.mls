@@ -170,23 +170,16 @@ mixedCompiled(Box(2))
 //│ = false
 
 
-// ——— Transforms must run exactly once on the committed parse ———
-//
-// `multiMatcherStringBranch` used to call `matchWhole` in match-only mode
-// even when the region had transforms, so `@compile` silently dropped their
-// effects. Both call sites now consult `Compiled.recognitionSuffices`, so
-// the two spellings below must print alike.
+// Predicate-only string matches skip transformations on both paths.
 
 fun probe(x) = if x is ("a" => print("ran")) ~ "b" then "yes" else "no"
 
 probe("ab")
-//│ > ran
 //│ = "yes"
 
 fun probeCompiled(x) = if x is @compile (("a" => print("ran")) ~ "b") then "yes" else "no"
 
 probeCompiled("ab")
-//│ > ran
 //│ = "yes"
 
 

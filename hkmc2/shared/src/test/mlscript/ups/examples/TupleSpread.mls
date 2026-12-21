@@ -16,8 +16,10 @@ pattern FirstLast = ([x, ..._, y] => [x, y])
 [1] is FirstLast
 //│ = false
 
-// Test if a list is a palindrome. This example is not very good because it
-// outputs a boolean value, rather than rejecting the input.
+// Regression for a Boolean-valued recursive spread. This pattern accepts
+// every input and reports the answer as a Boolean. Its spread is ill-typed
+// because a Boolean cannot supply the middle elements of a tuple. The outer
+// transformation uses m directly, so execution never needs that tuple.
 pattern TestPalindrome =
   | [x, ...TestPalindrome as m, y] => m && x == y
   | ([_] | []) => true
@@ -35,7 +37,8 @@ pattern TestPalindrome =
 [1, 2] is TestPalindrome(true)
 //│ = false
 
-// A better palindrome tuple, which matches palindrome sequences exactly.
+// This version rejects non-palindromes, but its recursive branch also
+// produces a Boolean that cannot be spread into the surrounding tuple.
 pattern Palindrome =
   (([head, ...Palindrome, last] => head === last) as true) | [_] | []
 
@@ -57,9 +60,116 @@ pattern Palindrome =
 [1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1] is Palindrome
 //│ = true
 
+// The guard rejects mismatched ends. Returning the matched tuple keeps
+// the recursive spread iterable and the endpoint bindings local to this arm.
+pattern GuardedPalindrome =
+  | [] | [_]
+  | ([first, ...GuardedPalindrome, last] as xs where first == last) => xs
+
+:expect [true, true, true, true]
+[[] is GuardedPalindrome, [1] is GuardedPalindrome, [1, 2, 1] is GuardedPalindrome, [1, 1] is GuardedPalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is GuardedPalindrome, [1, 2, 3, 1] is GuardedPalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+GuardedPalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
+
+// A guard preserves the tuple output. A named recursive arm keeps its
+// endpoint bindings local without an explicit result transformation.
+pattern PlainPalindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ...PlainPalindrome, last] where first == last
+
+:expect [true, true, true, true]
+[[] is PlainPalindrome, [1] is PlainPalindrome, [1, 2, 1] is PlainPalindrome, [1, 1] is PlainPalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is PlainPalindrome, [1, 2, 3, 1] is PlainPalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+PlainPalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
+
+// Only the recursive alternative needs first and last. Its guard
+// preserves the tuple without an explicit transformation or helper.
+pattern InlinePalindrome =
+  | [] | [_]
+  | ([first, ...InlinePalindrome, last] where first == last)
+
+:expect [true, true, true, true]
+[[] is InlinePalindrome, [1] is InlinePalindrome, [1, 2, 1] is InlinePalindrome, [1, 1] is InlinePalindrome]
+//│ = [true, true, true, true]
+
+:expect [false, false]
+[[1, 2] is InlinePalindrome, [1, 2, 3, 1] is InlinePalindrome]
+//│ = [false, false]
+
+:expect [1, 2, 2, 1]
+InlinePalindrome.apply([1, 2, 2, 1])
+//│ = [1, 2, 2, 1]
+
+// Each compiled guard checks the endpoints of its own recursive slice.
+// Exercise recursion, a matching base case and a mismatch in the middle.
+open annotations.{ compile }
+
+:expect [[1, 2, 2, 1], [1], false]
+fun guarded(xs) = if xs is @compile GuardedPalindrome as result then result else false
+[guarded([1, 2, 2, 1]), guarded([1]), guarded([1, 2, 3, 1])]
+//│ = [[1, 2, 2, 1], [1], false]
+
+:expect [[1, 2, 2, 1], [1], false]
+fun plain(xs) = if xs is @compile PlainPalindrome as result then result else false
+[plain([1, 2, 2, 1]), plain([1]), plain([1, 2, 3, 1])]
+//│ = [[1, 2, 2, 1], [1], false]
+
+:expect [[1, 2, 2, 1], [1], false]
+fun inlinePalindrome(xs) = if xs is @compile InlinePalindrome as result then result else false
+[inlinePalindrome([1, 2, 2, 1]), inlinePalindrome([1]), inlinePalindrome([1, 2, 3, 1])]
+//│ = [[1, 2, 2, 1], [1], false]
+
+
+// The middle output supplies zero or more elements between the other outputs.
+pattern Duplicate = [x, y] => [x, x, y]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
+pattern Remove = [0, ...[_] => [], 9]
+
+:expect [5, 1, 1, 2, 4]
+Grow.apply([0, 1, 2, 9])
+//│ = [5, 1, 1, 2, 4]
+
+:expect [0, 9]
+if [0, 1, 9] is Remove as result then result
+//│ = [0, 9]
+
+:expect false
+[0, 1, 9] is Grow
+//│ = false
+
+// No leading or trailing fields. The alias captures the same middle
+// output that the lazy spread contributes to the enclosing tuple.
+pattern LazyMiddle = ([..Duplicate as mid] as whole) => [mid, whole]
+
+:expect [[1, 1, 2], [1, 1, 2]]
+LazyMiddle.apply([1, 2])
+//│ = [[1, 1, 2], [1, 1, 2]]
+
+// A scalar cannot be spread. Rebuilding the tuple must raise the ordinary
+// spread error rather than turning a successful match into a rejection.
+pattern Total = [x, y] => x + y
+pattern Broken = [0, ...Total, 9]
+
+:re
+Broken.apply([0, 1, 2, 9])
+//│ ═══[RUNTIME ERROR] TypeError: tmp39 is not iterable
+
 import "../../../mlscript-compile/Stack.mls"
 
-open Stack
+open Stack.{ * }
 
 pattern StackLike = ([] => Nil) | ([x, ...StackLike as xs] => x :: xs)
 

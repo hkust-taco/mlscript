@@ -37,8 +37,11 @@ x => x
 
 :e
 114 + "514"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	114 + "514"
+//│ ╙──      	      ^^^^^
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
-//│ ║  l.39: 	114 + "514"
+//│ ║  l.+1: 	114 + "514"
 //│ ║        	      ^^^^^
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Type: Int
@@ -55,8 +58,11 @@ let x = 1 in let y = 2 in x + y
 
 :e
 let x = 0 in x + "1"
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	let x = 0 in x + "1"
+//│ ╙──      	                 ^^^
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
-//│ ║  l.57: 	let x = 0 in x + "1"
+//│ ║  l.+1: 	let x = 0 in x + "1"
 //│ ║        	                 ^^^
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Type: Int
@@ -66,25 +72,25 @@ data class Foo(x: Int)
 :e
 new Nothingness(0)
 //│ ╔══[COMPILATION ERROR] Name not found: Nothingness
-//│ ║  l.67: 	new Nothingness(0)
+//│ ║  l.+1: 	new Nothingness(0)
 //│ ╙──      	    ^^^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Expected a statically known class; found ‹error›.
-//│ ║  l.67: 	new Nothingness(0)
+//│ ║  l.+1: 	new Nothingness(0)
 //│ ║        	    ^^^^^^^^^^^
 //│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
 //│ ╔══[COMPILATION ERROR] Not a valid class: ‹error›
-//│ ║  l.67: 	new Nothingness(0)
+//│ ║  l.+1: 	new Nothingness(0)
 //│ ╙──      	    ^^^^^^^^^^^
 //│ Type: ⊥
 
 :e
 new 42
 //│ ╔══[COMPILATION ERROR] Expected a statically known class; found integer literal.
-//│ ║  l.81: 	new 42
+//│ ║  l.+1: 	new 42
 //│ ║        	    ^^
 //│ ╙── The 'new' keyword requires a statically known class; use the 'new!' operator for dynamic instantiation.
 //│ ╔══[COMPILATION ERROR] Not a valid class: integer literal
-//│ ║  l.81: 	new 42
+//│ ║  l.+1: 	new 42
 //│ ╙──      	    ^^
 //│ Type: ⊥
 
@@ -102,11 +108,11 @@ new Point(0.0, 0.0, 0.0)
 :e
 new Foo("1!5!")
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
-//│ ║  l.103: 	new Foo("1!5!")
-//│ ╙──       	        ^^^^^^
+//│ ║  l.+1: 	new Foo("1!5!")
+//│ ╙──      	        ^^^^^^
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
-//│ ║  l.103: 	new Foo("1!5!")
-//│ ║         	        ^^^^^^
+//│ ║  l.+1: 	new Foo("1!5!")
+//│ ║        	        ^^^^^^
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Type: Foo
 
@@ -132,8 +138,8 @@ let t = new Some(true) in t.Some#value
 :e
 42.Some#value
 //│ ╔══[COMPILATION ERROR] Type error in field selection
-//│ ║  l.133: 	42.Some#value
-//│ ║         	^^^^^^^^^^^^^
+//│ ║  l.+1: 	42.Some#value
+//│ ║        	^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Int  <:  Some[in 'A out 'A]
 //│ Type: ⊥
 
@@ -141,7 +147,90 @@ let t = new Some(true) in t.Some#value
 data class Printer[T](f: T -> Str)
 
 fun foofoo(x) =
+  if x is Int then
+    let t = x + 1 in "foo"
+foofoo
+//│ Type: (¬Int ∨ Int) -> Str
+
+fun foofoo(x) =
   let t = x + 1 in "foo"
+
+:d
+foofoo
+//│ Elab: { member:foofoo⁰ }
+//│ 1. Typing { member:foofoo⁰‹508› }
+//│ | 1. Typing member:foofoo⁰‹508›
+//│ | : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
+//│ : ([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str, ⊥)
+//│ CONSTRAINT ⊥ <: ⊥
+//│ Type: [outer, 'x] -> 'x -> Str
+//│ Where:
+//│   'x <: Int
+//│ simplifyStructure(D( Int ))
+//│ | simplifyStructure(Int)
+//│ | = Int
+//│ | simplifyStructure(¬⊥)
+//│ | | simplifyStructure(⊥)
+//│ | | = ⊥
+//│ | = ⊤
+//│ = Int
+//│ simplifyStructure('x38_2 ->{⊥} Str)
+//│ | simplifyStructure('x38_2)
+//│ | = 'x38_2
+//│ | simplifyStructure(Str)
+//│ | = Str
+//│ | simplifyStructure(⊥)
+//│ | = ⊥
+//│ = 'x38_2 ->{⊥} Str
+//│ Simplifying type [outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str
+//│ | Analyse[+] [outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str  []
+//│ | | Analyse[+] 'x38_2 ->{⊥} Str  []
+//│ | | | Analyse[-] 'x38_2  []
+//│ | | | | Analyse[-] Int  ['x38_2]
+//│ | | | | | Level is < 0
+//│ | | | Analyse[+] Str  []
+//│ | | | | Level is < 0
+//│ | | | Analyse[+] ⊥  []
+//│ | | | | Level is < 0
+//│ Unif-pre: HashMap()
+//│ Occ#: TreeMap(InfVar(2,38,<>,false) -> 1)
+//│ Pos: TreeSet(InfVar(2,36,<>,true))
+//│ Neg: TreeSet(InfVar(2,36,<>,true), InfVar(2,38,<>,false))
+//│ Rec: TreeSet()
+//│ Unif: TreeMap()
+//│ subst([outer36_2, 'x38_2] -> 'x38_2 ->{⊥} Str)
+//│ | subst('x38_2 ->{⊥} Str)
+//│ | | subst('x38_2)
+//│ | | | Repr: 'x38_2
+//│ | | | subst(Int)
+//│ | | | = Int
+//│ | | = Int
+//│ | | subst(Str)
+//│ | | = Str
+//│ | | subst(⊥)
+//│ | | = ⊥
+//│ | = Int ->{⊥} Str
+//│ = [outer36_2, 'x38_2] -> Int ->{⊥} Str
+//│ Type: Int -> Str
+
+fun f() = new Printer(foofoo)
+f
+//│ Type: ['T] -> () -> Printer['T]
+//│ Where:
+//│   'T <: Int
+
+f().Printer#f(42)
+//│ Type: Str
+
+:e
+f().Printer#f("oops")
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'T
+//│ ║  l.+1: 	f().Printer#f("oops")
+//│ ║        	              ^^^^^^
+//│ ╟── because: cannot constrain  Str  <:  'T
+//│ ╟── because: cannot constrain  Str  <:  'T1
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Str
 
 new Printer(foofoo)
 //│ Type: Printer['T]
@@ -154,8 +243,8 @@ let ip = new Printer(foofoo) in ip.Printer#f(42)
 :e
 let ip = new Printer(foofoo) in ip.Printer#f("42")
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'T
-//│ ║  l.155: 	let ip = new Printer(foofoo) in ip.Printer#f("42")
-//│ ║         	                                             ^^^^
+//│ ║  l.+1: 	let ip = new Printer(foofoo) in ip.Printer#f("42")
+//│ ║        	                                             ^^^^
 //│ ╟── because: cannot constrain  Str  <:  'T
 //│ ╟── because: cannot constrain  Str  <:  'T
 //│ ╙── because: cannot constrain  Str  <:  Int
@@ -177,8 +266,8 @@ let tf = new TFun(inc) in tf.TFun#f(1)
 :e
 let tf = new TFun(inc) in tf.TFun#f("1")
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'T
-//│ ║  l.178: 	let tf = new TFun(inc) in tf.TFun#f("1")
-//│ ║         	                                    ^^^
+//│ ║  l.+1: 	let tf = new TFun(inc) in tf.TFun#f("1")
+//│ ║        	                                    ^^^
 //│ ╟── because: cannot constrain  Str  <:  'T
 //│ ╟── because: cannot constrain  Str  <:  'T
 //│ ╙── because: cannot constrain  Str  <:  Int
@@ -289,8 +378,8 @@ throw new Error("oops")
 :e
 throw 42
 //│ ╔══[COMPILATION ERROR] Type error in throw
-//│ ║  l.290: 	throw 42
-//│ ║         	^^^^^^^^
+//│ ║  l.+1: 	throw 42
+//│ ║        	^^^^^^^^
 //│ ╙── because: cannot constrain  Int  <:  Error
 //│ Type: ⊥
 

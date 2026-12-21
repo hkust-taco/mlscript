@@ -141,12 +141,12 @@ plain("<ba>")
 :e
 pattern Weird = ("a" ~ (~Weird)) | ""
 //│ ╔══[COMPILATION ERROR] This recursive use of pattern `Weird` is not in tail position.
-//│ ║  l.142: 	pattern Weird = ("a" ~ (~Weird)) | ""
-//│ ║         	                         ^^^^^
+//│ ║  l.+1: 	pattern Weird = ("a" ~ (~Weird)) | ""
+//│ ║        	                         ^^^^^
 //│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
 //│ ╟── The recursion involves this pattern.
-//│ ║  l.142: 	pattern Weird = ("a" ~ (~Weird)) | ""
-//│ ╙──       	                         ^^^^^
+//│ ║  l.+1: 	pattern Weird = ("a" ~ (~Weird)) | ""
+//│ ╙──      	                         ^^^^^
 
 
 // Transforms under a negation can never be observed and are rejected.
@@ -160,11 +160,11 @@ pattern Vowelish = ("a" | "e") => "vowel"
 :e
 fun bad(x) = if x is (~Vowelish) ~ "b" then "yes" else "no"
 //│ ╔══[COMPILATION ERROR] Negations of patterns with bindings or transformations are not supported within string patterns.
-//│ ║  l.158: 	pattern Vowelish = ("a" | "e") => "vowel"
-//│ ╙──       	        ^^^^^^^^
+//│ ║  l.XX: 	pattern Vowelish = ("a" | "e") => "vowel"
+//│ ╙──      	        ^^^^^^^^
 
 :e
 fun bad2(x) = if x is (~("a" => "z")) ~ "b" then "yes" else "no"
 //│ ╔══[COMPILATION ERROR] Negations of patterns with bindings or transformations are not supported within string patterns.
-//│ ║  l.167: 	fun bad2(x) = if x is (~("a" => "z")) ~ "b" then "yes" else "no"
-//│ ╙──       	                         ^^^^^^^^^^
+//│ ║  l.+1: 	fun bad2(x) = if x is (~("a" => "z")) ~ "b" then "yes" else "no"
+//│ ╙──      	                         ^^^^^^^^^^

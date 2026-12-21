@@ -1,0 +1,210 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+// The reference example. Both Boolean and value matches must check
+// every pair of endpoints, including the pair inside the outer slice.
+pattern Palindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
+pattern CompiledPalindrome = @compile Palindrome
+
+:expect [[1, 2, 1], [1, 2, 2, 1], false]
+[Palindrome.apply([1, 2, 1]), Palindrome.apply([1, 2, 2, 1]), [1, 2, 3, 1] is Palindrome]
+//│ = [[1, 2, 1], [1, 2, 2, 1], false]
+
+:expect [true, true, true, false, false]
+fun palindrome(xs) = xs is @compile Palindrome
+[palindrome([]), palindrome([1]), palindrome([1, 2, 1]), palindrome([1, 2]), palindrome([1, 2, 3, 1])]
+//│ = [true, true, true, false, false]
+
+:expect [[1, 2, 2, 1], false]
+[CompiledPalindrome.apply([1, 2, 2, 1]), [1, 2, 3, 1] is CompiledPalindrome]
+//│ = [[1, 2, 2, 1], false]
+
+
+// An enclosing guard tests the first successful alternative. A failed
+// guard on the whole choice cannot retry it with a different binding.
+pattern First = ([x, _] | [_, x]) where x > 0
+
+:expect [false, true]
+[[0, 1] is @compile First, [1, 0] is @compile First]
+//│ = [false, true]
+
+// A guard can use both its own bindings and values captured at the match site.
+fun above(xs, limit) = if xs is @compile ([x] where x > limit) then x else false
+
+:expect [3, false]
+[above([3], 2), above([3], 4)]
+//│ = [3, false]
+
+
+// Count evaluations to check that the guard and the result share the
+// transformed value, including when the guard rejects it.
+let calls = 0
+fun next(x) = {
+  set calls += 1
+  x + 1
+}
+pattern Increment = (Int as x) => next(x)
+pattern Small = Increment as n where n < 4
+//│ calls = 0
+
+:expect [3, 1]
+if 2 is @compile Small as result then [result, calls]
+//│ = [3, 1]
+
+:expect [false, 1]
+set calls = 0
+[3 is @compile Small, calls]
+//│ = [false, 1]
+
+// The same instantiated pattern may supply a Boolean at one position
+// and a transformed binding at another in a single matcher.
+pattern Pair = [Increment, Small]
+
+:expect [true, 1]
+set calls = 0
+[[2, 2] is @compile Pair, calls]
+//│ = [true, 1]
+
+
+// Neither a failed input pattern nor a skipped alternative can demand
+// the condition. It would throw on the inputs below.
+pattern Zero = 0
+pattern OnlyZero = Int as x where Zero.apply(x) == 0
+pattern Fallback = 1 | OnlyZero
+
+:expect [false, true, true]
+['text is @compile OnlyZero, 1 is @compile Fallback, 0 is @compile Fallback]
+//│ = [false, true, true]
+
+
+// Both arms match. The outer guard should see the first binding once.
+fun positive(x) = { print(x), x > 0 }
+pattern Checked = ([x, _] | [_, x]) where positive(x)
+
+:expect false
+[0, 2] is Checked
+//│ > 0
+//│ = false
+
+:expect false
+[0, 2] is @compile Checked
+//│ > 0
+//│ = false
+
+
+// Retrying the choice can throw even with a pure guard. The first arm
+// matched 0, so the matcher should never request the second arm's result.
+pattern FailingArm = 0 => Zero.apply(1)
+pattern GuardedChoice = (0 | FailingArm) as x where x > 0
+
+:expect false
+0 is GuardedChoice
+//│ = false
+
+:expect false
+0 is @compile GuardedChoice
+//│ = false
+
+
+// A guard inside the first arm can reject it. A guard outside the
+// disjunction must let the enclosing alternative handle rejection.
+pattern TryNext = (0 where false) | 0 => 2
+pattern Recover = (((0 | FailingArm) as x where x > 0) => x) | 0 => 3
+
+:expect [2, 3]
+[TryNext.apply(0), Recover.apply(0)]
+//│ = [2, 3]
+
+:expect [2, 3]
+if 0 is @compile TryNext as a and 0 is @compile Recover as b then [a, b]
+//│ = [2, 3]
+
+
+// The choice can be inside a tuple field. A successful guard passes
+// both the transformed output and the winning binding to its caller.
+pattern One = 0 => 1
+fun nested(p) = if p is ([(One | FailingArm) as x] where positive(x)) as xs then [xs, x] else false
+
+:expect [[1], 1]
+nested([0])
+//│ > 1
+//│ = [[1], 1]
+
+:expect false
+nested([1])
+//│ = false
+
+
+// A tuple component has no local fallback. A rejected guard must leave
+// the entire choice even when the next arm could have matched.
+:expect false
+[0] is [(0 | FailingArm) as x where x > 0]
+//│ = false
+
+// No bindings or output need to cross the choice.
+:expect false
+0 is ((0 | FailingArm) where false)
+//│ = false
+
+
+// A guard on a string prefix keeps the suffix of the winning arm.
+pattern Prefix = ("a" | "ab") as s where s == "ab"
+
+:w
+:expect [false, true]
+["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ║        	          ^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern Prefix = ("a" | "ab") as s where s == "ab"
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = [false, true]
+
+
+// The guard needs x but a Boolean match has no use for the other output.
+pattern FirstPositive = [x, 1 => Zero.apply(1)] where x > 0
+
+:expect [true, false]
+[[1, 1] is @compile FirstPositive, [0, 1] is @compile FirstPositive]
+//│ = [true, false]
+
+
+// A local declaration shadows the other binding, whose transformation
+// would throw. Only the outer x supplies an input to the guard.
+:w
+pattern Shadow = [x, (1 => Zero.apply(1)) as y] where { let y = 0, x > y }
+//│ ╔══[WARNING] Unused pattern binding: y.
+//│ ║  l.+1: 	pattern Shadow = [x, (1 => Zero.apply(1)) as y] where { let y = 0, x > y }
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^
+
+:expect true
+[1, 1] is @compile Shadow
+//│ = true
+
+// An inner guard needs its own binding. The enclosing guard needs a
+// different one, exported by either of the two successful alternatives.
+pattern Nested = (([x, y] where y == 0) | ([y, x] where y == 0)) where x > 0
+
+:expect [true, true, false]
+[[1, 0] is @compile Nested, [0, 1] is @compile Nested, [0, 0] is @compile Nested]
+//│ = [true, true, false]
+
+
+// A guard can stop a compiled fixed-point rewrite on a matching class.
+pattern Step = (Int as n where n > 0) => n - 1
+pattern Steps = @compile (Step as Steps | _)
+
+:expect [0, -1]
+[Steps.apply(3), Steps.apply(-1)]
+//│ = [0, -1]

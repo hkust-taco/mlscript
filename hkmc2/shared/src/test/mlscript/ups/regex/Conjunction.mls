@@ -61,14 +61,14 @@ if "a" is Choose2 as parts then parts
 //│ = ["a", ""]
 
 
-// Transforms in the driver run exactly once, and only on the committed
+// The demanded driver output runs exactly once on the committed
 // parse — a conjunction whose constraint fails runs no transform.
 
-fun probe(s) = if s is ((("a" ~ Str) => print("ran")) & (Str ~ "b")) ~ "!" then "yes" else "no"
+fun probe(s) = if s is ((("a" ~ Str) => print("ran")) & (Str ~ "b")) ~ "!" as output then output else "no"
 
 probe("aXb!")
 //│ > ran
-//│ = "yes"
+//│ = "(),aXb!"
 
 probe("aX!")
 //│ = "no"
@@ -128,5 +128,5 @@ isFenced("<x>")
 :e
 fun bad(s) = if s is ((("a" ~ Str) as x) & ((Str ~ "b") as y)) ~ "!" then [x, y] else "no"
 //│ ╔══[COMPILATION ERROR] Conjunctions where more than one branch carries bindings or transformations are not supported within string patterns.
-//│ ║  l.129: 	fun bad(s) = if s is ((("a" ~ Str) as x) & ((Str ~ "b") as y)) ~ "!" then [x, y] else "no"
-//│ ╙──       	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+1: 	fun bad(s) = if s is ((("a" ~ Str) as x) & ((Str ~ "b") as y)) ~ "!" then [x, y] else "no"
+//│ ╙──      	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
