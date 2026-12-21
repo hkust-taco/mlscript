@@ -2,8 +2,12 @@
 
 
 module Char with
-  // The range consumes exactly one UTF-16 code unit. A guard would force
-  // enclosing sequences to choose their prefix before checking the suffix.
+  // A range compiles to one transition. A length guard would force the
+  // sequence to choose a prefix before checking the suffix.
+  /** Matches one UTF-16 code unit, including either half of a surrogate pair.
+    * A character outside the Basic Multilingual Plane, such as `😀`, takes
+    * two consecutive `AnyChar` matches.
+    */
   pattern AnyChar = "\u0000" ..= "\uffff"
   pattern Lowercase = "a" ..= "z"
   pattern Uppercase = "A" ..= "Z"

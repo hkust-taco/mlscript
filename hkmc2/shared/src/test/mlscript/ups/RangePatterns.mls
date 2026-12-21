@@ -255,3 +255,13 @@ import "../../mlscript-compile/Char.mls"
 :expect false
 42 is Char.AnyChar
 //│ = false
+
+// A supplementary character occupies two transitions in a compiled sequence.
+fun units(s) = [
+  s is @compile (Char.AnyChar ~ "!"),
+  s is @compile (Char.AnyChar ~ Char.AnyChar ~ "!")
+]
+
+:expect [[true, false], [false, true], [false, false]]
+[units("a!"), units("😀!"), units("!")]
+//│ = [[true, false], [false, true], [false, false]]
