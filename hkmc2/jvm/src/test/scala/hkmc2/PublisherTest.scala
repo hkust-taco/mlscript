@@ -133,6 +133,29 @@ class PublisherTest extends AnyFunSuite:
     host.publish(4)
     assert(received.toList == List(1, 3, 2, 4))
 
+  // A diff test cannot distinguish which graph and substitution a callback
+  // received when the values themselves have no type parameters.
+  test("replay and later deliveries use the listener's graph with the delivering activation"):
+    given owner: Elaborator.State = new Elaborator.State
+    val source = owner.newResolverState.context
+    val consumer = new Elaborator.State().newResolverState.context
+    val scheme = semantics.testResolution(Term.UnitVal())
+    val parameter = VarSymbol(syntax.Tree.Ident("A"), mut = false)
+    def activation(context: ResolutionContext): ResolutionContext =
+      context.withInstances(context.instantiateTypeParameters(scheme, semantics.FlowSymbol.app(), parameter :: Nil, N))
+    val registration = activation(source)
+    val imported = activation(consumer)
+    val host = new IntHost
+    host.publish(1)(using source)
+    val received = ArrayBuffer.empty[(Int, ResolutionContext)]
+    val listener = ShapeListener.direct[Int]: value =>
+      received += value -> summon[ResolutionContext]
+      if value == 1 then host.publish(2)(using source)
+    host.subscribeDirect(listener)(using registration)
+    host.publish(3)(using imported)
+    assert(received.toList == List(1 -> registration, 2 -> source, 3 -> imported.inGraph(source)))
+    assert(host.currentShapes(using source).toList == List(1, 2))
+
   test("imported listeners route captured destinations through each consumer state"):
     val original = new Elaborator.State().newResolverState.context
     val first = new Elaborator.State().newResolverState.context

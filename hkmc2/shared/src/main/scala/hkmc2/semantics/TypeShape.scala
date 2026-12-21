@@ -468,7 +468,7 @@ object TypeResolution:
     rctx.recordTemplateBinders(node, scope)
     declared(node)
 
-  private[semantics] def iteration(source: Term)(make: TypeResolution => IterationFlow)
+  private[semantics] inline def iteration(source: Term)(inline make: TypeResolution => IterationFlow)
       (using ResolutionContext): IterationFlow =
     rctx.spreadFlow(source)(make(at(source)))
 

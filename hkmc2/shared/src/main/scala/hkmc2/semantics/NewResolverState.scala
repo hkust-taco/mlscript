@@ -58,7 +58,8 @@ object NewResolverState:
     /** Entries retained by this context, excluding those visible only through an inherited lookup. */
     private[semantics] def localSize(using context: ResolutionContext): Int =
       entries.get(context).fold(0)(_.size)
-    def getOrElseUpdate(key: K, value: => V)(using ResolutionContext): V =
+    // Inline the miss path so a cache hit needs no closure for the factory.
+    inline def getOrElseUpdate(key: K, inline value: => V)(using ResolutionContext): V =
       val previous = lookup(key)
       if previous != null then previous.nn else
         val result = value
@@ -249,7 +250,7 @@ final class NewResolverState(val owner: Elaborator.State):
   private[semantics] val typeReferences = new DeclaredType.References(substitutions)
   val membersCache: Cache[(ShapeIdentity.Key, MemberKey), (NonMarkedShape, MemberLookup)] =
     new Cache(_.membersCache, identity)
-  // Shape components of cache keys use ShapeIdentity.key, like hosts' candidates.
+  // Shape components of cache keys use interned versions of the portable candidate keys.
   private[semantics] val spreadInputs: Cache[Object, NewResolverState.SpreadInputs] =
     new Cache(_.spreadInputs, _.copy())
   // * The `FlowSymbol`s are currently used to uniquely identify terms
@@ -636,15 +637,19 @@ final class ResolutionContext private[semantics] (
   private[hkmc2] def local[A](ref: Publisher.Data[A]): Publisher.Data[A] =
     // Explicit references (notably type parameters) need the same intermediate
     // exporter lookup as references through their syntax or symbol host.
-    val origin = source.fold(ref)(_.peekReference(ref))
+    val origin = sourceReference(ref)
     if origin.isOpenIn(state) then origin
     else
       // Each key and its copy share A; recover that type when looking up the
       // heterogeneous graph-node map.
       state.copies.getOrElseUpdate(origin, origin.copy(state)).asInstanceOf[Publisher.Data[A]]
 
+  private def sourceReference[A](ref: Publisher.Data[A]): Publisher.Data[A] = source match
+    case N => ref
+    case S(parent) => parent.peekReference(ref)
+
   private def peekReference[A](ref: Publisher.Data[A]): Publisher.Data[A] =
-    val origin = source.fold(ref)(_.peekReference(ref))
+    val origin = sourceReference(ref)
     state.copies.get(origin).fold(origin)(_.asInstanceOf[Publisher.Data[A]])
 
   // Bind originals on first use. Symbols stay live across worksheet blocks.
@@ -965,11 +970,18 @@ final class ResolutionContext private[semantics] (
     * owning graph, as for named tuple records, so importers reuse the exporter's
     * shape instead of adding an equal copy to imported hosts.
     */
-  private def canonical[K, V](origin: Publisher[?] | Null, cache: NewResolverState => Cache[K, V], key: K)(make: => V): V =
-    val graph = if origin == null then null else origin.originalData.owner
-    val defining = if graph == null then this else inGraph(graph.context)
-    cache(state).getOrElseUpdate(key, cache(defining.state).get(key)(using defining).getOrElse(make))(using state.context)
-  def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]))(make: => TupleShape): TupleShape =
+  private inline def canonical[K, V](origin: Publisher[?] | Null, inline cache: NewResolverState => Cache[K, V],
+      key: K)(inline make: => V): V =
+    cache(state).getOrElseUpdate(key, {
+      // Only a miss in the consumer can need an imported graph. If both
+      // contexts coincide the first lookup has already ruled out a hit.
+      val graph = if origin == null then null else origin.originalData.owner
+      val defining = if graph == null then this else inGraph(graph.context)
+      val inherited = if defining eq state.context then N else cache(defining.state).get(key)(using defining)
+      inherited.getOrElse(make)
+    })(using state.context)
+  inline def canonicalTuple(key: (Term, Ls[TupleShape.Element], TypeSubstitution, Opt[TupleShape.Collection]))
+      (inline make: => TupleShape): TupleShape =
     canonical(key._1, _.tupleShapes, key)(shapeView(key._3)(make))
   private[semantics] def tupleProvenance(source: Term, edges: Ls[TupleProvenance.Edge]): TupleProvenance =
     canonical(source, _.tupleProvenances, (source, edges))(new TupleProvenance(edges))
@@ -1001,12 +1013,12 @@ final class ResolutionContext private[semantics] (
     */
   def alternativeField(fields: Ls[RecordFieldSymbol]): RecordFieldAlternativesSymbol =
     canonical(null, _.alternativeFields, fields.toSet)(new RecordFieldAlternativesSymbol(fields)(using owner))
-  def canonicalInstance(tpe: DeclaredType)(make: => InstanceShape): InstanceShape =
+  inline def canonicalInstance(tpe: DeclaredType)(inline make: => InstanceShape): InstanceShape =
     canonical(tpe.resolution, _.instanceShapes, tpe)(shapeView(tpe.instances)(make))
   /** All activations of a builtin application observe the same primitive result classes. */
   private[semantics] def operatorResult(site: App, cls: ClassSymbol)(make: => DeclaredType): DeclaredType =
     canonical(site, _.operatorResults, (site, cls))(make)
-  def spreadFlow(spread: Term)(make: => IterationFlow): IterationFlow =
+  inline def spreadFlow(spread: Term)(inline make: => IterationFlow): IterationFlow =
     canonical(spread, _.spreadElements, spread)(make)
   private[hkmc2] def spreadInputsOf(key: Object): NewResolverState.SpreadInputs =
     state.spreadInputs.getOrElseUpdate(key, new NewResolverState.SpreadInputs)
