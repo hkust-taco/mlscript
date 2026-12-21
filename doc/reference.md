@@ -1949,19 +1949,34 @@ a definition tries its alternatives one after the other. Where the
 definition uses another named pattern, it calls the matcher of that
 pattern.
 
-*Compiled matching* first replaces the named patterns that a definition
-uses with their own definitions. It then generates a matcher for the
-result as a whole. This matcher tests each part of the value once for all
-the alternatives that ask about it, and it turns a
+*Compiled matching* expands named patterns where it can and generates
+one matcher for the result. This matcher shares tests on each part of
+the value across alternatives. It can also turn a
 [fixed-point pattern](#fixed-point-patterns) into a loop.
 
 With the new resolver, named patterns use compiled matching by default.
 The compiler keeps ordinary matching where compiled matching does not
-apply. Examples are a definition that uses `>>` outside of a fixed-point
-pattern, and one that refers to a pattern defined in a class or in
-another file. A pattern can also be asked to match the beginning of a
-string and leave the rest to another pattern, instead of matching a whole
-value (see `unapplyStringPrefix` under
+apply. For example, a definition that uses `>>` outside of a fixed-point
+pattern uses ordinary matching.
+
+A compiled matcher can call a named pattern that takes no arguments.
+For example, `Parse` can compile the traversal of the boxes and call
+`Code` to process each leaf.
+
+```mlscript
+pattern Word = "a" ~ "b"
+pattern Code = Word >> ("ab" => 1)
+pattern Parse = [Code] | Box(Parse)
+Parse.apply(Box(["ab"]))    // Box([1])
+```
+
+The same applies to a named pattern defined in another file, a member
+of a class, or a pattern marked `@naiveMatching`. The call keeps the
+original receiver. The enclosing pattern can discard the output of a
+successful call if another part of the match fails.
+
+A pattern can also be asked to match the beginning of a string and
+leave the rest to another pattern (see `unapplyStringPrefix` under
 [Pattern Objects](#pattern-objects)). That kind of match always uses
 ordinary matching, whatever the annotations below say.
 
@@ -1974,10 +1989,10 @@ pattern Unbox = Box(x) => x
 ```
 
 A match such as `x is P` calls the matcher of `P`. An explicit `@compile`
-expands `P` at that place instead and compiles it together with the
-pattern around it, even if `P` is marked `@naiveMatching`. Place
-`@compile` on a pattern in a match or on the right-hand side of a
-definition.
+requests compilation at that place. It can combine local patterns even
+when their definitions are marked `@naiveMatching`. Other named patterns
+can use their own matchers as above. Place `@compile` on a pattern in a match
+or on the right-hand side of a definition.
 
 ```mlscript
 open annotations.{ compile }

@@ -49,11 +49,12 @@ bmi of weight: 70, height: 1.75
 bmi of height: 1.75
 //│ = None
 
-:todo // Make it happen!
+// Specialize MatchOrNone and use RoundedBMI's own matcher for the chain.
 fun bmi'(record) = if record is (@compile MatchOrNone(RoundedBMI)) as value then value
-//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
-//│ ║  l.XX: 	pattern RoundedBMI = CalculateBMI >> Rounded
-//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^^^^^
+
+:expect [Some(23), None]
+[bmi'({weight: 70, height: 1.75}), bmi'({height: 1.75})]
+//│ = [Some(23), None]
 
 // Calculate the area of different shapes
 pattern ShapeArea = 

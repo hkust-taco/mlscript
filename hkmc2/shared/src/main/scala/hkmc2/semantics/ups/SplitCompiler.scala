@@ -1644,7 +1644,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case ((symbol, value), tail) => value.toLet(entry(bindingsSymbol.safeRef, symbol.nme), tail)
     val used = bindings.iterator.collect { case (symbol, value) if !value.isPending => symbol }.toSet
     // Instantiate the pattern and all patterns used in it.
-    val instantiator = new Instantiator(this, Set.empty)
+    // An explicit request can combine local patterns that opted out
+    // separately, e.g. two recursive checks on the same list. Keep the
+    // root so an unsupported construct there gets its own diagnostic.
+    val instantiator = new Instantiator(this, Option.when(owner.isEmpty)(pattern))
     val (synonym, context) = owner match
       case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
       case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))

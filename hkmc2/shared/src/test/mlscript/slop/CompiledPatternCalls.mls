@@ -1,0 +1,70 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching }
+import "../../mlscript-compile/Char.mls"
+
+data class Box(value)
+class Offset(val n: Int) with
+  pattern Shift = (Int as x) => x + n
+let low = Offset(2)
+let high = Offset(5)
+//│ high = Offset(5)
+//│ low = Offset(2)
+
+pattern Word = "a" ~ "b"
+pattern Code = Word >> ("ab" => 1)
+
+// The enclosing matcher shares structural tests and recurses directly.
+// Calls to the same declaration must retain their respective receivers.
+pattern Parse = [low.Shift, high.Shift, Code, Char.Digit] | Box(Parse)
+@naiveMatching pattern Ordinary = [low.Shift, high.Shift, Code, Char.Digit] | Box(Ordinary)
+
+fun parse(x) = if x is @compile Parse as y then y else false
+
+:expect [Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"])]
+let input = Box([7, 7, "ab", "7"])
+[Ordinary.apply(input), Parse.apply(input), parse(input)]
+//│ = [Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"])]
+//│ input = Box([7, 7, "ab", "7"])
+
+:expect [false, false, false]
+let bad = Box([7, 7, "abc", "7"])
+[bad is Parse, parse(bad), bad is @compile Parse]
+//│ = [false, false, false]
+//│ bad = Box([7, 7, "abc", "7"])
+
+:expect [9, 12]
+if [7, 7] is @compile [low.Shift, high.Shift] as pair then pair
+//│ = [9, 12]
+
+// Rejecting the first field must skip the call. Rejecting a later
+// field must discard its transformation. Two reads share one result.
+let tests = 0
+let outputs = 0
+fun test() =
+  set tests += 1
+  true
+fun produce() =
+  set outputs += 1
+  outputs
+@naiveMatching pattern Leaf = (0 where test()) => produce()
+pattern Read = [1, Leaf as x, 2] => [x, x] | Box(Read)
+//│ outputs = 0
+//│ tests = 0
+
+:expect [false, 0, 0]
+[Box([0, 0, 2]) is Read, tests, outputs]
+//│ = [false, 0, 0]
+
+:expect [false, 1, 0]
+[Box([1, 0, 0]) is Read, tests, outputs]
+//│ = [false, 1, 0]
+
+:expect [Box([1, 1]), 2, 1]
+[Read.apply(Box([1, 0, 2])), tests, outputs]
+//│ = [Box([1, 1]), 2, 1]
+
+:expect [[2, 2], 3, 2]
+[if [1, 0, 2] is @compile Read as y then y, tests, outputs]
+//│ = [[2, 2], 3, 2]

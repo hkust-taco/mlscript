@@ -19,7 +19,7 @@ object Instantiator:
     lazy val value: Term = matcher
   type Subst = Map[VarSymbol, Argument]
 
-class Instantiator(splitCompiler: SplitCompiler, ordinary: Set[Identity[SP]])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
+class Instantiator(splitCompiler: SplitCompiler, expand: Opt[SP])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise) extends TermSynthesizer:
   import tl.*
   
   /** The map contains all instantiated patterns. The key is a pattern symbol
@@ -169,7 +169,6 @@ class Instantiator(splitCompiler: SplitCompiler, ordinary: Set[Identity[SP]])(us
     pattern.variables.varMap.valuesIterator.filter(binding => symbols.contains(binding.symbol))
 
   private def loop(pattern: SP)(using subst: Instantiator.Subst, outputs: Map[VarSymbol, VarSymbol]): Pat = pattern match
-    case ctor: SP.Constructor if ordinary.nonEmpty && ordinary.contains(Identity(pattern)) => RuntimeCall(ctor)
     // A term can denote a local variable whose value is a constructor.
     // Match the class selected by resolution while keeping the source path.
     case ctor @ SP.Constructor(target, arguments) =>
@@ -212,6 +211,10 @@ class Instantiator(splitCompiler: SplitCompiler, ordinary: Set[Identity[SP]])(us
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
           ClassLike(head, N, rebuild = false)
+        case S(symbol: PatternSymbol) if splitCompiler.newResolution &&
+            PatternAnalysis.ordinaryCall(symbol, arguments, explicit = expand.isDefined) &&
+            !expand.exists(_ is ctor) =>
+          RuntimeCall(ctor)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
