@@ -593,17 +593,35 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   // of several steps in a flat loop. Follow named forwarding definitions
   // for the warning only. A checked guarantee always uses the actual plan.
   private def recursiveStep(steps: Ls[Ls[SP]]): Bool =
-    @tailrec def loop(p: SP, seen: Set[PatternSymbol]): Bool = p match
-      case SP.Constructor(target, _) => target.resolvedSym.flatMap(_.asPat) match
-        case S(name) if !seen.contains(name) => name.defn match
-          case S(d) =>
-            d.pattern.subTerms.exists(_.resolvedSym.flatMap(_.asPat).contains(name)) ||
-              loop(d.pattern, seen + name)
-          case N => false
-        case _ => false
-      case SP.Annotated(inner, _) => loop(inner, seen)
-      case _ => false
-    steps.exists(_.exists(loop(_, Set.empty)))
+    enum Step:
+      case Flat, Recursive
+      case Forward(index: Int)
+    // Summarize each definition once. Expanding both calls in a chain of
+    // definitions like F(P) = G(G(P)) can otherwise take exponential time.
+    val summaries = collection.mutable.HashMap.empty[PatternSymbol, Step]
+    def summarize(d: PatternDef): Step = summaries.getOrElse(d.sym, {
+      summaries(d.sym) = Step.Flat // A forwarding cycle alone proves no recursion through a child.
+      val step =
+        if d.pattern.subTerms.exists(_.resolvedSym.flatMap(_.asPat).contains(d.sym)) then Step.Recursive
+        else loop(d.pattern, d.patternParams)
+      summaries(d.sym) = step
+      step
+    })
+    @tailrec def loop(p: SP, params: Ls[Param]): Step = p match
+      case SP.Constructor(target, args) => target.resolvedSym match
+        case S(sym: VarSymbol) =>
+          val index = params.indexWhere(_.sym is sym)
+          if index < 0 then Step.Flat else Step.Forward(index)
+        case sym => sym.flatMap(_.asPat).flatMap(_.defn) match
+          case S(d) => summarize(d) match
+            case Step.Forward(index) => d.useArguments(args) match
+              case PatternDef.UseArguments.Accepted(patterns, _) => loop(patterns(index), params)
+              case _ => Step.Flat
+            case step => step
+          case N => Step.Flat
+      case SP.Annotated(inner, _) => loop(inner, params)
+      case _ => Step.Flat
+    steps.exists(_.exists(loop(_, Nil) == Step.Recursive))
   
   private def flatPlan(contextual: => Bool, origin: Opt[Loc])(build: FixedPointCompiler => Machine): Plan =
     if !request.isInstanceOf[Request.Refocus] && contextual then
