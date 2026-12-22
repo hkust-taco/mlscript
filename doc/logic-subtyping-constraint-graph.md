@@ -124,6 +124,11 @@ method opening connects both ends to the selected receiver. A spread
 copies the source's read type and allocates fresh storage for each writable
 destination field.
 
+A mutable array literal such as `mut [1, 2]` allocates one such location for
+all its elements and has the type `Array[T]` of that location. A call to `pop`
+changes the length of the array and `reverse` moves its elements. The tuple
+type of the literal fixes both, so it describes the array only until such a call.
+
 For a union of record types, alternatives at the same label join their
 field types. For example, checking `{a: X} <: {a: Int} | {a: Str}` reduces
 to `X <: Int | Str`. Alternatives at distinct labels give a disjunction
@@ -169,7 +174,7 @@ the conditional result until it is consumed. To display it, the printer
 introduces a local result name and gives it the guarded lower bound
 `D <: ⊥ ∨ R <: 'res` in the `Where` clause. The name occurs covariantly,
 so its least solution is `R` when the domain is inhabited and `⊥` otherwise.
-[Known-call regressions](../hkmc2/shared/src/test/mlscript/slop/logicsub/Decomposition.mls)
+[Known-call regressions](../hkmc2/shared/src/test/mlscript/slop/logicsub/Decomposition.mls) · [Mutable arrays](../hkmc2/shared/src/test/mlscript/slop/logicsub/MutableArrays.mls)
 
 The reference revision is `2688085c7a` of the paper repository. Within its
 `logic-subtyping/` directory, see `sec/decltype.tex` for disjunction, and

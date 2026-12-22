@@ -2642,6 +2642,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Drop(value) =>
         evaluate(value)
         ctx.prim.unitTy
+      // A mutable array can change its length and each of its elements. Its type relates every value
+      // that it holds to one element type. The tuple type of the literal gives the initial length and
+      // positions, which `pop` and `reverse` change.
+      case Term.Mut(Term.Tup(fields)) =>
+        val slot = freshVar(TempSymbol(S(t), N, "element"), "")
+        markLocation(slot)
+        tupleElements(fields).foreach:
+          // The literal reads the elements of the array that it spreads.
+          case spread: Spd => tryMkMono(evaluate(spread.term).value, spread.term, Top).toBasic match
+            // A tuple type has no element type argument, and comparing it with an array type leaves
+            // a missing argument unrestricted. Its positions give the types of its elements.
+            case TupleType(positions) => positions.foreach((_, element) => constrain(element, slot))
+            case elements => constrain(elements, arrayOf(Wildcard.out(slot)))
+          case field => constrain(tryMkMono(evaluate(field.term).value, field.term, Top), slot)
+        arrayOf(Wildcard(slot, slot))
       case Term.Mut(underlying) => typeTerm(underlying)
       case Assgn(lhs, rhs) => lhs.withoutCaptures match
         case r: (SimpleRef | MemberRef) => assign(r.sym, rhs)

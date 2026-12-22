@@ -170,6 +170,8 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case SynthSel(pre, nme) => "selection"
       case DynSel(o, f, arrayIdx, checked) => if checked && arrayIdx then "array index" else "dynamic selection"
       case Tup(fields) => "tuple literal"
+      case Mut(_: Tup) => "mutable array literal"
+      case Mut(underlying) => s"mutable ${underlying.describe}"
       case CtxTup(fields) => "contextual tuple literal"
       case IfLike(_, IfLikeForm.ReturningIf, body) => "`if` expression"
       case IfLike(_, IfLikeForm.ImperativeIf, body) => "`if` statement"
