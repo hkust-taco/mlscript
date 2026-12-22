@@ -81,6 +81,31 @@ private[logicsub] object MatchCtx:
     * without distributing its fallback over every incoming path. */
   final class SplitTyping(using Elaborator.State, TL, Raise):
     private val subjects = mutable.HashMap.empty[Symbol, Subject]
+    private val reads = mutable.HashMap.empty[Symbol, (Symbol, TermSymbol)]
+
+    /** Repeated selections can share a test only when neither the receiver
+      * nor its field can change. A getter may compute a different result on
+      * every read, even if the receiver itself is immutable. */
+    private def stable(term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Opt[(Symbol, TermSymbol)] =
+      term.withoutCaptures match
+        case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty =>
+          (sel.prefix.withoutCaptures, sel.resolvedTargets) match
+            case (SimpleRef(root), (field: TermSymbol) :: Nil) if !ctx.evaluation.reassigned(root) &&
+                (field.k == syntax.ImmutVal || field.match
+                  case record: RecordFieldSymbol => !record.mutable
+                  case _ => false) => S(root -> field)
+            case _ => N
+        case _ => N
+
+    def remember(name: Symbol, term: Term)(using InfCtx, codegen.Erasure): Unit =
+      stable(term).foreach(key => reads(name) = key)
+
+    /** A split can have several unrelated tests of the same field. Only
+      * observations on the path reaching this read justify a refinement. */
+    def previous(term: Term, arm: Arm)(using InfCtx, codegen.Erasure): Opt[InfType] =
+      stable(term).flatMap: key =>
+        arm.path.tests.reverseIterator.map(_.subject.ref.sym).find(sym => reads.get(sym).contains(key)).flatMap(arm.binding)
+
     // A join introduced inside a polymorphic definition belongs to that
     // definition's constraint store and must be instantiated with its scheme.
     private val guards = mutable.HashMap.empty[(InfCtx, MatchCtx), Opt[Ls[SubOr]]]

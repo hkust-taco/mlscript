@@ -1421,6 +1421,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             val (value, effects) = flow.capture(synthesize(term))
             constrain(observeEffects(effects, CallDomain.always, term), eff)
             nested.env.update(name, value)
+            matching.remember(name, term)
             if !flow.guaranteed(value) then total = false
             flow.returned(value, term)
           visit(tail, entry)(using nested)
@@ -2530,7 +2531,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
             ctx.prim.recovery
           case _ => error(selectionLimitation(sel), N)
-        if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
+        val previous = ctx.arm.flatMap(a => a.split.previous(sel, a))
+        if previous.isDefined then previous.get
+        else if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
         else if sel.keyAccess.nonEmpty then unsupportedSelection()
         else if sel.hasDynamicTarget then structural(sel.prefix, sel.id, receiver)
         else if sel.cls.isEmpty && (sel.resolvedTargets.isEmpty ||

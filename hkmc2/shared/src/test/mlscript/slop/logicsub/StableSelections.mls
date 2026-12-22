@@ -1,0 +1,22 @@
+:.
+
+class Item(val value: Int | Str)
+fun read(x: Item) = if x.value is Int then x.value as Int else x.value as Str
+read(Item('ok))
+//│ Signature of read: (Item) -> Str | Int
+//│ Type: Str | Int
+
+class Cell(mut val value: Int | Str)
+
+:e
+fun changed(x: Cell) = if x.value is Int then {
+  set x.value = 'later
+  x.value as Int
+} else 0
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+3: 	  x.value as Int
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of changed: (Cell) -> Int
