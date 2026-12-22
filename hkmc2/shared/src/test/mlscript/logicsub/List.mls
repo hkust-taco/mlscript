@@ -9,13 +9,13 @@ let nil = new Nil()
 let cons(hd, tl) = new Cons(hd, tl)
 
 cons(0, 0)
-//│ Type: Cons['A, 'Tl]
+//│ Type: Cons[in 'A out 'A | 0, in 'Tl out 'Tl | 0]
 //│ Where:
 //│   0 <: 'A
 //│   0 <: 'Tl
 
 cons
-//│ Type: ('A, 'Tl) -> Cons['A, 'Tl]
+//│ Type: ('A, 'Tl) -> Cons[in 'A out 'A | 0, in 'Tl out 'Tl | 0]
 //│ Where:
 //│   0 <: 'A
 //│   0 <: 'Tl
@@ -62,27 +62,27 @@ cons(1, 2) map(x => x)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── because: cannot constrain  [Cons['A, 'Tl], ('x) -> 'x]  <:  ['xs, 'f]
+//│ ╟── because: cannot constrain  [Cons[in 'A out 'A1, in 'Tl out 'Tl1], ('x) -> 'x]  <:  ['xs, 'f]
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
-//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ('A1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['A1]  <:  ⊥
-//│ ╟── because: cannot constrain  'A1  <:  ⊥
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  ('A2) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['A2]  <:  ⊥
+//│ ╟── because: cannot constrain  'A2  <:  ⊥
 //│ ╟── because: cannot constrain  1  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  'app
 //│ ╟── because: cannot constrain  1  <:  'app
 //│ ╟── because: cannot constrain  1  <:  ⊥
-//│ ╟── because: cannot constrain  Cons & 'xs  <:  Cons[?, out 'Tl1]
-//│ ╟── because: cannot constrain  'xs  <:  ¬Cons | Cons[?, out 'Tl1]
-//│ ╟── because: cannot constrain  Cons['A, 'Tl]  <:  ¬Cons | Cons[?, out 'Tl1]
-//│ ╟── because: cannot constrain  'Tl  <:  'Tl1
-//│ ╟── because: cannot constrain  2  <:  'Tl1
+//│ ╟── because: cannot constrain  Cons & 'xs  <:  Cons[?, out 'Tl2]
+//│ ╟── because: cannot constrain  'xs  <:  ¬Cons | Cons[?, out 'Tl2]
+//│ ╟── because: cannot constrain  Cons[in 'A out 'A1, in 'Tl out 'Tl1]  <:  ¬Cons | Cons[?, out 'Tl2]
+//│ ╟── because: cannot constrain  'Tl1  <:  'Tl2
+//│ ╟── because: cannot constrain  2  <:  'Tl2
 //│ ╟── because: cannot constrain  2  <:  'xs
 //│ ╙── because: cannot constrain  2  <:  Nil | Cons
 //│ Type: 'res
 //│ Where:
-//│   'res <: 'Tl2
-//│   'res <: ⊥ ∨ Cons['A2, 'Tl2] <: 'res
-//│   1 <: 'A2
+//│   'res <: 'Tl3
+//│   'res <: ⊥ ∨ Cons[in 'A3 out 'A3 | 1, 'Tl3] <: 'res
+//│   1 <: 'A3
 
 cons(1, cons("", nil)) map(x => cons(x, true))
 //│ Type: Cons['A, 'Tl] | Nil
@@ -154,7 +154,7 @@ nil map(x => x)
 
 let c = cons(1, nil)
 c map(x => x)
-//│ Type: Cons['A, 'Tl]
+//│ Type: Cons[in 'A out 'A | 1, in 'Tl out 'Tl | Nil]
 //│ Where:
 //│   1 <: 'A
 //│   Nil <: 'Tl
@@ -164,35 +164,35 @@ cons(1, 2) map(x => x)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	cons(1, 2) map(x => x)
 //│ ║        	           ^^^^^^^^^^^
-//│ ╟── because: cannot constrain  [Cons['A, 'Tl], ('x) -> 'x]  <:  ['xs, 'f]
+//│ ╟── because: cannot constrain  [Cons[in 'A out 'A1, in 'Tl out 'Tl1], ('x) -> 'x]  <:  ['xs, 'f]
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  'f
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
 //│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  'r1
-//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl1, 'f2, 'r1) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  ['Tl1, 'f2, 'r1]  <:  ['xs1, 'f1, 'r]
-//│ ╟── because: cannot constrain  'Tl1  <:  ⊥
+//│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ('Tl2, 'f2, 'r1) ->{'eff1} 'app
+//│ ╟── because: cannot constrain  ['Tl2, 'f2, 'r1]  <:  ['xs1, 'f1, 'r]
+//│ ╟── because: cannot constrain  'Tl2  <:  ⊥
 //│ ╟── because: cannot constrain  2  <:  ⊥
 //│ ╟── because: cannot constrain  'f2  <:  ⊥
 //│ ╟── because: cannot constrain  ('x) -> 'x  <:  ⊥
 //│ ╟── because: cannot constrain  'r1  <:  ⊥
 //│ ╟── because: cannot constrain  ('xs1, 'f1, 'r) ->{'eff} 'res  <:  ⊥
-//│ ╟── because: cannot constrain  'Tl1  <:  'xs1
+//│ ╟── because: cannot constrain  'Tl2  <:  'xs1
 //│ ╟── because: cannot constrain  2  <:  'xs1
 //│ ╙── because: cannot constrain  2  <:  Nil | Cons
 //│ Type: ⊥
 
 let c = cons(nil, nil)
 c map(x => x map(x => (a: x)))
-//│ Type: Cons['A, 'Tl]
+//│ Type: Cons[in 'A out 'A | Nil, in 'Tl out 'Tl | Nil]
 //│ Where:
 //│   Nil <: 'A
 //│   Nil <: 'Tl
 
 let c = cons(cons(nil, nil), nil)
 c map(x => x map(x => (a: x)))
-//│ Type: Cons['A, 'Tl]
+//│ Type: Cons[in 'A out 'A | Cons['A1, 'Tl], in 'Tl1 out 'Tl1 | Nil]
 //│ Where:
-//│   Cons['A1, 'Tl1] <: 'A
+//│   Cons['A1, 'Tl] <: 'A
 //│   Object & {a: Nil} <: 'A1
-//│   Nil <: 'Tl1
 //│   Nil <: 'Tl
+//│   Nil <: 'Tl1

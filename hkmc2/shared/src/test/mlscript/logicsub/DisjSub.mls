@@ -101,7 +101,7 @@ idIIBB([1, 2])
 class Pair[out A, out B](fst: A, snd: B)
 
 new Pair(1, 2)
-//│ Type: Pair[in 'A out 'A, in 'B out 'B]
+//│ Type: Pair[in 'A out 'A | 1, in 'B out 'B | 2]
 //│ Where:
 //│   1 <: 'A
 //│   2 <: 'B
@@ -218,9 +218,9 @@ mapped(cons("s", nil()))
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	mapped(cons("s", nil()))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Ls['A]  <:  Ls['A1]
-//│ ╟── because: cannot constrain  'A  <:  'A1
-//│ ╟── because: cannot constrain  "s"  <:  'A1
+//│ ╟── because: cannot constrain  Ls[in 'A out 'A1]  <:  Ls['A2]
+//│ ╟── because: cannot constrain  'A1  <:  'A2
+//│ ╟── because: cannot constrain  "s"  <:  'A2
 //│ ╙── because: cannot constrain  "s"  <:  Int | Bool
 //│ Type: Ls['B]
 
@@ -231,12 +231,12 @@ map(nil())(idIB) as Ls[Str]
 //│ Type: Ls[Str]
 
 map(cons(1, nil()))(idIB)
-//│ Type: Ls['B]
+//│ Type: Ls[in 'B out 'B | Int]
 //│ Where:
 //│   Int <: 'B
 
 map(cons(1, cons(true, nil())))(idIB)
-//│ Type: Ls['B]
+//│ Type: Ls[in 'B out 'B | Int | Bool]
 //│ Where:
 //│   Int <: 'B
 //│   Bool <: 'B
@@ -250,8 +250,8 @@ let x = cons(1, cons(true, nil())) in
 //│ ╟── because: cannot constrain  ((Bool) -> Bool) & ((Int) -> Int)  <:  ('A) -> 'B
 //│ ╟── because: cannot constrain  ['A]  <:  [Bool] | [Int]
 //│ ╟── because: cannot constrain  'A  <:  Bool | Int
-//│ ╙── because: cannot constrain  Ls['A1]  <:  Bool | Int
-//│ Type: Ls['B]
+//│ ╙── because: cannot constrain  Ls[in 'A1 out 'A2]  <:  Bool | Int
+//│ Type: Ls[in 'B out 'B | Int | Bool]
 //│ Where:
 //│   Int <: 'B
 //│   Bool <: 'B

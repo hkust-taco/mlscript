@@ -216,12 +216,12 @@ fun optRest(f: (Int?, ...Array[Str]) -> Object) = [f(), f(1), f(1, 'a)]
 fun poly(f: [A] -> (...Array[A]) -> Array[A]) = [f(1), f('a, 'b)]
 poly((...xs) => xs)
 //│ = [[1], ["a", "b"]]
-//│ Signature of poly: ['A, 'A1] -> ([outer, 'A2] -> (...Array['A2]) -> Array['A2]) -> [Array['A], Array['A1]]
+//│ Signature of poly: ['A, 'A1] -> ([outer, 'A2] -> (...Array['A2]) -> Array['A2]) -> [Array[in 'A out 'A | 1], Array[in 'A1 out 'A1 | "b" | "a"]]
 //│ Where:
 //│   1 <: 'A
 //│   "b" <: 'A1
 //│   "a" <: 'A1
-//│ Type: [Array['A], Array['A1]]
+//│ Type: [Array[in 'A out 'A | 1], Array[in 'A1 out 'A1 | "b" | "a"]]
 //│ Where:
 //│   1 <: 'A
 //│   "b" <: 'A1
@@ -349,7 +349,7 @@ fun unannotated(a?, ...xs, z) = [a, xs, z]
 //│ Signature of unannotated: ['a, 'xs, 'z] -> ('a?, ...Array['xs], 'z) -> ['a, Array['xs], 'z]
 //│ Where:
 //│   null <: 'a
-//│ Type: [[null, Array['xs], 1], [1 | null, Array['xs1], 2], [1 | null, Array['xs2], 3]]
+//│ Type: [[null, Array['xs], 1], [1 | null, Array['xs1], 2], [1 | null, Array[in 'xs2 out 'xs2 | 2], 3]]
 //│ Where:
 //│   2 <: 'xs2
 

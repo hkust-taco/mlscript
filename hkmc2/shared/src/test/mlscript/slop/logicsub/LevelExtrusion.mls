@@ -263,8 +263,8 @@ new Target().read(new Source('bad))
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	new Target().read(new Source('bad))
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Source['A]  <:  Source[Int]
-//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╟── because: cannot constrain  Source[in 'A out 'A1]  <:  Source[Int]
+//│ ╟── because: cannot constrain  'A1  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 

@@ -537,10 +537,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       error(msg"Provide a function signature for this recursive definition. Its result contains a polymorphic function type." -> body.toLoc :: Nil, N)
 
   /** Renames a scheme's body and bounds together, preserving shared type nodes.
-    * Opening a binder simply renames its variables. Projecting a member also
-    * replaces the receiver's parameters by their input and output bounds. */
+    * A copy preserves exact arguments. Opening a scheme can expose fresh
+    * argument intervals. Projecting a member replaces the receiver's
+    * parameters by their input and output bounds. */
   private class SchemeRenaming(names: Map[InfVarSymbol, TypeArg], nestedLevel: Int, positive: Bool)
-      extends VariableMap(polarized = names.valuesIterator.exists(_.isInstanceOf[Wildcard])):
+      extends VariableMap(polarized = true):
     private val outputs = new java.util.IdentityHashMap[InfType, InfType]
     private lazy val inputs = new java.util.IdentityHashMap[InfType, InfType]
 
@@ -605,11 +606,26 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // of rigid and flexible variables when opening a nested scheme. That
     // lets a complement of the rigid variable enter an inferred lower bound.
     val bindings = outer.fold[Map[InfVarSymbol, Type]](map)(v => map.updated(v.sym, ctx.outRegAcc))
-    val rename = SchemeRenaming(captures ++ bindings, ctx.lvl + 1, positive = true)
+    // A freshly instantiated argument X can be exposed as [in X out Y]
+    // with X <: Y. Only widen positive occurrences. Widening a required
+    // input would let a function receive a value that lacks its writes.
+    val outputsByInput = HashMap.empty[InfVar, InfVar]
+    val rename = new SchemeRenaming(captures ++ bindings, ctx.lvl + 1, positive = true):
+      override def applyArg(pol: Bool)(arg: TypeArg): TypeArg = arg.negPart match
+        case v: InfVar if pol && v === arg.posPart && map.contains(v.sym) =>
+          val in = map(v.sym)
+          val out = outputsByInput.getOrElseUpdate(in, freshVar(v.sym, v.sym.hint))
+          Wildcard(in, out)
+        case _ => super.applyArg(pol)(arg)
     copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope), projection.map(_._1))
-    // TODO bound scheme
-    xbds.foreach(k => ctx.demand(rename(k)))
-    (rename.body(body, true), map)
+    val bounds = xbds.map(rename.apply)
+    val result = rename.body(body, true)
+    // Copy the entire graph before installing links. A bound can mention
+    // an argument whose state copyBounds has yet to initialize. A link
+    // names the same projection on every path and needs no caller guard.
+    outputsByInput.foreach((in, out) => ctx.unguarded.constrain(SubOr(in, out, N)))
+    bounds.foreach(ctx.demand)
+    (result, map)
 
   private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, N)._1
 

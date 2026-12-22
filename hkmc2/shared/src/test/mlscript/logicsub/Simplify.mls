@@ -413,9 +413,10 @@ fun emptyReg() =
   r
 emptyReg()
 //│ Signature of emptyReg: () -> Reg[?, ⊥]
-//│ Raw signature of emptyReg: [outer, 'E] -> () -> Reg[?, 'E]
+//│ Raw signature of emptyReg: [outer, 'E, 'E1] -> () -> Reg[?, in 'E out 'E1]
 //│ Where:
-//│   'E <: ⊥
+//│   'E <: 'E1
+//│   'E1 <: ⊥
 //│ Simplified signature of emptyReg: () -> Reg[?, ⊥]
 //│ Type: Reg[?, ⊥]
 //│ Raw type: Reg[?, ⊥]
@@ -443,9 +444,11 @@ fun fullReg() =
   r
 fullReg()
 //│ Signature of fullReg: () -> Reg[?, ⊤]
-//│ Raw signature of fullReg: [outer, 'E] -> () -> Reg[?, 'E]
+//│ Raw signature of fullReg: [outer, 'E, 'E1] -> () -> Reg[?, in 'E out 'E1]
 //│ Where:
 //│   ⊤ <: 'E
+//│   'E <: 'E1
+//│   ⊤ <: 'E1
 //│ Simplified signature of fullReg: () -> Reg[?, ⊤]
 //│ Type: Reg[?, ⊤]
 //│ Raw type: Reg[?, ⊤]

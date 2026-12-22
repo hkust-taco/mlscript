@@ -2431,8 +2431,14 @@ Inside `read`, the annotation means `Box[out Int]`. Its input is `Nothing`,
 so even writing `2` through `b` would be an error. Inside `put`, the input is
 `Int` and the output is `Num`. The constructor expression `new Box[Int](1)`
 specializes the constructor with `Int`, giving the result the exact type
-`Box[in Int out Int]`. Both functions accept that instance. In `new Box(1)`
-the compiler infers one argument shared by all aliases of that instance.
+`Box[in Int out Int]`. Both functions accept that instance.
+
+The logic-subtyping checker gives `new Box(1)` fresh endpoints `I` and `O`
+with `1 <: I <: O`. Writing a string through any alias adds it to the
+input and therefore to the output. This succeeds unless some use requires
+an incompatible bound, such as a read at type `Int`. Each construction
+has its own endpoints. Ordinary calls that return a parameterized value
+follow the same rule.
 
 Substitution selects the output part in positive positions and the input
 part in negative positions. Function inputs and type-argument input parts

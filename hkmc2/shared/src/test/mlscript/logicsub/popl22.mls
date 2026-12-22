@@ -168,7 +168,7 @@ prod(y(x => x), y(x => x)) as (Prod[Tru, Tru] | Prod[Fls, Fls])
 //│ Type: ‹error›
 
 prod(y(x => x), y(x => x))
-//│ Type: Prod['A, 'B]
+//│ Type: Prod[in 'A out 'A | Fls | Tru, in 'B out 'B | Fls | Tru]
 //│ Where:
 //│   Fls <: 'A
 //│   Tru <: 'A

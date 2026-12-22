@@ -145,7 +145,7 @@ fun reduce(xs, acc, f) =
 let xs = cons(1, cons(4, nil()))
 
 xs map(negate)
-//│ Type: Ls['B]
+//│ Type: Ls[in 'B out 'B | Int]
 //│ Where:
 //│   Int <: 'B
 

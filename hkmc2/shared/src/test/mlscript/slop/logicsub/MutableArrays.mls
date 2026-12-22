@@ -17,7 +17,7 @@ numbers
 :js
 [numbers.length, numbers.pop(), numbers.map(n => n + 1)]
 //│ = [2, 3, [2, 3]]
-//│ Type: [Int, 1 | 2 | 3 | (), Array['U]]
+//│ Type: [Int, 1 | 2 | 3 | (), Array[in 'U out 'U | Int]]
 //│ Where:
 //│   Int <: 'U
 
@@ -279,7 +279,7 @@ new mut Point(1) as Str
 //│ ╟── because: cannot constrain  'T  <:  'x
 //│ ╟── because: cannot constrain  ⊤  <:  'x
 //│ ╙── because: cannot constrain  ⊤  <:  Int | Num | BigInt | Str
-//│ Type: Array['U]
+//│ Type: Array[in 'U out 'U | Int | Num]
 //│ Where:
 //│   Int <: 'U
 //│   Num <: 'U

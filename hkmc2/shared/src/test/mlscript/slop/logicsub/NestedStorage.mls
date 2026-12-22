@@ -459,10 +459,12 @@ ledger.record('key, 'bad)
 ledger.find('key) as (Int | ())
 //│ = "bad"
 //│ ledger = Ledger()
-//│ Signature of record: ['value] -> (Str, 'value) -> Map['K, 'V]
+//│ Signature of record: ['value] -> (Str, 'value) -> Map[in 'K out 'K1, in 'V out 'V1]
 //│ Where:
 //│   'value <: 'V
+//│   'V <: 'V1
 //│   'value <: ⊥ ∨ Str <: 'K
+//│   'K <: 'K1
 //│ Signature of find: (Str) -> 'V | ()
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
 //│ ║  l.+8: 	ledger.find('key) as (Int | ())
@@ -606,6 +608,8 @@ access.get() as Int
 //│ Signature of put: ('A) -> ()
 //│ Where:
 //│   1 <: 'A
+//│   'A <: 'A1
+//│   1 <: 'A1
 //│ Signature of get: () -> 'A
 //│ Where:
 //│   1 <: 'A
@@ -632,6 +636,8 @@ methods.get() as Int
 //│ Signature of put: ('A) -> ()
 //│ Where:
 //│   1 <: 'A
+//│   'A <: 'A1
+//│   1 <: 'A1
 //│ Signature of get: () -> 'A
 //│ Where:
 //│   1 <: 'A
@@ -695,9 +701,11 @@ set alloc.stored.value = 'bad
 alloc.stored.value as Int
 //│ = "bad"
 //│ alloc = Alloc()
-//│ Signature of fresh: () -> Slot['A]
+//│ Signature of fresh: () -> Slot[in 'A out 'A1]
 //│ Where:
 //│   1 <: 'A
+//│   'A <: 'A1
+//│   1 <: 'A1
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+8: 	alloc.stored.value as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^
@@ -946,8 +954,9 @@ view.value as Int
 //│ ╔══[COMPILATION ERROR] Type error in assignment
 //│ ║  l.+3: 	set original.value = 'bad
 //│ ║        	    ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A1]  <:  Object & {mut value: in "bad" out ⊤}
 //│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╟── because: cannot constrain  "bad"  <:  'A1
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -1018,7 +1027,7 @@ viewOfCall.value
 //│ = 1
 //│ via = ViaCall()
 //│ viewOfCall = Slot(1)
-//│ Signature of allocate: ['A] -> () -> Slot['A]
+//│ Signature of allocate: ['A] -> () -> Slot[in 'A out 'A | 1]
 //│ Where:
 //│   1 <: 'A
 //│ Signature of throughCall: (ViaCall) -> Slot[in 1]
@@ -1038,7 +1047,7 @@ called.stored.value
 //│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Slot[in 1]  <:  Slot[out Int]
 //│ ╙── because: cannot constrain  ⊤  <:  Int
-//│ Type: "later" | 1
+//│ Type: 1 | "later"
 
 :e
 fun invalidWrite(c: ViaCall) = {
@@ -1140,3 +1149,38 @@ fun unsafeUpdate(c: ParamStore[out Int]) = c.slot as Slot[in Int]
 //│ ╟── because: cannot constrain  Int  <:  'A
 //│ ╙── because: cannot constrain  Int  <:  ⊥
 //│ Signature of unsafeUpdate: (ParamStore[out Int]) -> Slot[in Int]
+
+// A plain constructor call and a call returning a parameterized result
+// both allow widening. A second call has its own interval.
+:js
+:expect ["later", "later", 1]
+fun wrap[T](x: T) = new WriteBox[T](x)
+let one = new WriteBox(1)
+let two = wrap(1)
+let three = wrap(1)
+set one.value = 'later
+set two.value = 'later
+[one.value, two.value, three.value as 1]
+//│ = ["later", "later", 1]
+//│ one = WriteBox("later")
+//│ three = WriteBox(1)
+//│ two = WriteBox("later")
+//│ Signature of wrap: [T] -> (T) -> WriteBox[in T out T]
+//│ Type: [1 | "later", 1 | "later", 1]
+
+:js
+:expect "later"
+:e
+let result = wrap(1)
+let same = result
+set same.value = 'later
+result.value as Int
+//│ = "later"
+//│ result = WriteBox("later")
+//│ same = WriteBox("later")
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+4: 	result.value as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Type: Int

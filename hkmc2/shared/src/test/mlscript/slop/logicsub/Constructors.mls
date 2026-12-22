@@ -127,10 +127,10 @@ class Run[E](val g: () ->{E} Int) {
 
 fun runStr(f: () ->{Str} Int) = new Run(f)
 fun runBool(f: () ->{Bool} Int) = new Run(f)
-//│ Signature of runStr: ['E] -> (() ->{Str} Int) ->{'E} Run['E] & {x: Int}
+//│ Signature of runStr: ['E] -> (() ->{Str} Int) ->{'E} Run[in 'E out 'E | Str] & {x: Int}
 //│ Where:
 //│   Str <: 'E
-//│ Signature of runBool: ['E] -> (() ->{Bool} Int) ->{'E} Run['E] & {x: Int}
+//│ Signature of runBool: ['E] -> (() ->{Bool} Int) ->{'E} Run[in 'E out 'E | Bool] & {x: Int}
 //│ Where:
 //│   Bool <: 'E
 
@@ -228,7 +228,7 @@ fun invoked() = new Invoke()
 class Wrap[T](val x: T) {
   fun fresh() = new Wrap(1)
 }
-//│ Signature of fresh: ['T] -> () ->{'eff} Wrap['T]
+//│ Signature of fresh: ['T] -> () ->{'eff} Wrap[in 'T out 'T | 1]
 //│ Where:
 //│   1 <: 'T
 
@@ -237,13 +237,13 @@ class Nested[T](val input: () ->{T} Int) {
   fun again() = new Nested(input)
 }
 fun specific(input: () ->{Str} Int) = new Nested(input)
-//│ Signature of again: ['T] -> () ->{'eff} Nested['T]
+//│ Signature of again: ['T] -> () ->{'eff} Nested[in 'T out 'T | T1 | 'T2]
 //│ Where:
 //│   T1 <: 'T
 //│   'T2 <: 'T
 //│   T1 <: 'T2
 //│   'T <: 'T2
-//│ Signature of specific: ['T] -> (() ->{Str} Int) ->{'T} Nested['T]
+//│ Signature of specific: ['T] -> (() ->{Str} Int) ->{'T} Nested[in 'T out 'T | Str]
 //│ Where:
 //│   Str <: 'T
 

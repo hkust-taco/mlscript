@@ -542,6 +542,30 @@ applications, record fields, and state shared between closures. A class
 parameter's default `in` or `out` abbreviates a type argument in source
 annotations and plays no role in deciding which variables to share.
 
+For example, consider these two classes.
+
+```mlscript
+class Box[out A](mut val value: A)
+class Crate() {
+  val box = new Box(1)
+}
+```
+
+The inferred constructor quantifies the field's endpoints. In schematic
+notation, its type is `forall I, O where 1 <: I <: O. () -> Crate { box: Box[in I out O] }`.
+An ordinary function that allocates and returns the box gives the same
+constraints. Each construction may choose different endpoints, and every
+alias of one construction must honor the same choices. A string written
+to `c.box.value` flows from `I` to `O` on that instance alone.
+
+A parameter annotated `c: Crate` accepts all such instances. Selecting
+`c.box` therefore gives `Box[in 1 out Any]`, abbreviated `Box[in 1]`.
+The known lower bound permits writing `1`. The upper bound cannot exclude
+a string written through another alias. If the initializer also checks
+that the output is below `Int`, the class guarantees `Box[in 1 out Int]`.
+An annotation `val box: Box[Int]` promises only `Box[out Int]`, so that
+view permits no writes to `value`.
+
 [Recursive type arguments](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveTypeArguments.mls) · [Recursive writes](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Captured locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 
 [Dependency analysis](../hkmc2/shared/src/main/scala/hkmc2/typing/DefinitionGroups.scala) · [Recursive groups](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveGroups.mls) · [Cross-level calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LevelExtrusion.mls) · [Inferred members](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Generic fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/GenericFields.mls)
