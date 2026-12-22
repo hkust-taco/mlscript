@@ -94,7 +94,7 @@ class Instantiator(splitCompiler: SplitCompiler, expand: Opt[SP])(using codegen.
     * references, so one matcher can handle the root and its children.
     */
   def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
-    val key = Instantiation(name, Nil)(name.toLoc)
+    val key = Instantiation(name, Nil)(N)
     (Synonym(schedule(key, Nil)), runInstantiationLoop)
 
   /** Run the loop to recursively instantiate needed patterns. */
@@ -230,7 +230,7 @@ class Instantiator(splitCompiler: SplitCompiler, expand: Opt[SP])(using codegen.
             forwarded.getOrElse:
               new Instantiator.Argument(loop(source), close(splitCompiler.compileAnonymousPattern(source)))
           val args = arguments.getOrElse(Nil).map(argument)
-          val instantiation = Instantiation(symbol, args.map(_.pattern))(pattern.toLoc)
+          val instantiation = Instantiation(symbol, args.map(_.pattern))(S(ctor))
           Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
       case N if splitCompiler.newResolution => Never // Resolution reported the error.

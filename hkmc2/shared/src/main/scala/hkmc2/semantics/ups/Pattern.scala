@@ -585,11 +585,15 @@ object Pattern:
   
   type Head = syntax.Literal | ClassLikeHead
   
-  /** A representation of fully instantiated first-order patterns. */
+  /** A first-order pattern instance. Its source call supplies the original
+    * receiver for direct matching. Only the symbol and arguments determine
+    * the specialization. A definition compiled on its own has no call.
+    */
   final case class Instantiation(
       symbol: PatternSymbol,
       arguments: Ls[Pat]
-  )(val toLoc: Opt[Loc]) extends Located:
+  )(val source: Opt[SP.Constructor]) extends Located:
+    def toLoc: Opt[Loc] = source.fold(symbol.toLoc)(_.toLoc)
     def showDbg(using DebugPrinter): Str =
       val argumentsText = if arguments.isEmpty then "" else
         arguments.iterator.map(_.showDbg).mkString("[", ", ", "]")

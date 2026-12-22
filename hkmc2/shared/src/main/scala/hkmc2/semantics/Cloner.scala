@@ -433,7 +433,8 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   /** Register the bindings as their sites are copied, before copying
     * their enclosing guards, transformations or match continuations.
     */
-  private def pattern(source: Pattern): Pattern =
+  /** Copy a pattern and give each alias a fresh binding for this occurrence. */
+  def pattern(source: Pattern): Pattern =
     import Pattern.*
     val copy = source match
       case source @ Constructor(target, arguments) =>

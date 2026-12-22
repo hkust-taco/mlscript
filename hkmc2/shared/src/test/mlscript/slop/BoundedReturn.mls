@@ -118,3 +118,39 @@ pattern Guarded =
 //│ ║  l.+1: 	@refocus pattern Unbounded = Guarded >> Unbounded | _
 //│ ║        	^^^^^^^^
 //│ ╙── A parent and its child may both admit a rewrite.
+
+
+// The prefix and both arguments share the name op with the predicate's
+// private binding. Only the two numeric arguments should reach the guard.
+let probes = 0
+fun positive(n) = {
+  set probes = probes * 10 + n
+  n > 0
+}
+pattern Positive = Int as op where positive(op)
+pattern Sign = "-" | "!"
+data class Signed(sign, value)
+pattern Combine =
+  | ((Sign as op) :: (Positive as x) :: (Positive as y) :: rest where x < y) =>
+      Signed(op, y - x) :: rest
+  | ("(" | "[") :: Combine
+//│ probes = 0
+
+@refocus pattern Combined = Combine >> Combined | _
+
+fun run(xs) = {
+  set probes = 1
+  if xs is @compile Combined(ys) then [Stack.toReverseArray(ys), probes]
+}
+
+:expect [["(", Signed("-", 3)], 125]
+run("(" :: "-" :: 2 :: 5 :: Nil)
+//│ = [["(", Signed("-", 3)], 125]
+
+:expect [["!", 4, 1], 141]
+run("!" :: 4 :: 1 :: Nil)
+//│ = [["!", 4, 1], 141]
+
+:expect [["-", 0, 3], 10]
+run("-" :: 0 :: 3 :: Nil)
+//│ = [["-", 0, 3], 10]

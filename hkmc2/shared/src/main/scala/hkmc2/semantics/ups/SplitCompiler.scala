@@ -873,9 +873,22 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         case _: Range => budget - 3
         case _ => -1
 
+    // A guard can contain arbitrary code. Bound its expansion as well as
+    // the number of head tests, and keep binding scopes out of the copy.
+    def smallGuard(condition: Term): Bool =
+      var left = 12
+      def small(t: Term): Bool =
+        left -= 1
+        left >= 0 && (t match
+          case _: (Term.App | Term.Tup | Term.NewSel | Term.Capture | AnyRef_ | Term.Lit) => t.subTerms.forall(small)
+          case _ => false)
+      small(condition)
+
     definition.parameters.isEmpty && !definition.naiveMatching &&
       PatternAnalysis.localPattern(definition.sym) && directReference(target, definition.bsym, definition) &&
-      unused(definition.pattern, 4) >= 0
+      (definition.pattern match
+        case Guarded(Alias(inner, _), condition) => unused(inner, 4) >= 0 && smallGuard(condition)
+        case p => unused(p, 4) >= 0)
 
   /**
     * Make a split that matches the given pattern in the naive way. Note that
@@ -900,8 +913,13 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectSplit
     else if inlinePredicates && newResolution && arguments.isEmpty && canInlinePredicate(patternTerm, defn) then
-      val predicate = makeMatchSplit(scrutinee, defn.pattern, outputNeeded = false)
-      if !defn.pattern.isInstanceOf[Composition] then predicate
+      // The same guarded test can occur twice in one rule. Give its alias
+      // a fresh scope each time, even when the caller uses the same name.
+      val body = defn.pattern match
+        case p: Guarded => Cloner(SymbolSubst.Id).pattern(p)
+        case p => p
+      val predicate = makeMatchSplit(scrutinee, body, outputNeeded = false)
+      if !body.isInstanceOf[Composition | Guarded] then predicate
       else (makeConsequent, alternative) =>
         // Finish the choice before entering the caller. A failed guard
         // must not retry another arm. Passing the continuation to each
@@ -1586,10 +1604,17 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case _ => false
     eligible(pattern) && (step || hasInputs(pattern))
 
+  /** Recover a small local predicate without expanding its choice into
+    * the caller or exposing the bindings of its guard.
+    */
+  private def directPredicate(key: Pattern.Instantiation): Opt[Constructor] =
+    key.source.filter: call =>
+      call.arguments.isEmpty && key.symbol.defn.exists(canInlinePredicate(call.target, _))
+
   /** Recover a direct split for the rewrite rules left after separating
     * the descents of a recursive step. These no longer name a definition.
     * Each rule has a single success path and consumes its own bindings.
-    * Keep named calls opaque and leave nested choices to the multi-matcher.
+    * Named predicates finish their own choices before the rule continues.
     */
   private def directRules(pattern: Pat): Opt[SP] =
     import Compiler.mapOption
@@ -1601,6 +1626,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case Pattern.Literal(lit) => S(Literal(lit))
       case Pattern.Range(_, lo, hi, inclusive) => S(Range(lo, hi, inclusive))
       case Pattern.RuntimeCall(call: Constructor) => S(call)
+      case Pattern.Synonym(key) => directPredicate(key)
       // A transform discards the enclosing structure, but an alias can
       // observe it. Substitution may hide the need to rebuild a class
       // from its fields, e.g. when Box(P) matches a subclass and P is 1.
@@ -1614,6 +1640,11 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case Pattern.Tuple(fields, N, _) => tests(fields.iterator).map(Tuple(_, N))
       case _ => N
     def rule(p: Pat): Opt[SP] = p match
+      // A guard can use aliases that the transformation never reads.
+      // Keep joins that rename an exported binding in the general matcher.
+      case Pattern.Extract(Pattern.Guarded(inner, _, exports, guard), params, term)
+          if exports.forall((a, b) => a is b) =>
+        test(inner).map(p => Transform(Guarded(p, guard), params, term))
       case Pattern.Extract(inner, params, term) => test(inner).map(Transform(_, params, term))
       case _ => N
     pattern match
