@@ -600,8 +600,10 @@ type such as `{ value: Int | Str }` also describes the records and the
 instances whose `value` is mutable, which another reference can assign
 between the test and the read. In each of these cases a local binding can
 capture the value before testing it. A `val` of a foreign declaration counts
-as immutable like any other, so a foreign property that other code changes
-needs a `fun` declaration.
+as immutable like any other. `Array.length` is a `mut val`, so it can change
+through assignment or a method call and remains available to an
+`Array(length)` pattern. `Set.size` and `Map.size` are read-only getters.
+Calls such as `add` and `set` can change their results.
 
 The checker uses the pattern compiler's decision trees to infer a named
 pattern's matcher. A successful match supplies the transformed output in

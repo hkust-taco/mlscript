@@ -85,7 +85,7 @@ declare module RegExp
 declare class Set[V] {
   constructor(values?: Iterable[V] | null)
   @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[V]
-  val size: Int
+  fun size: Int
   fun add(value: V): Set[V]
   fun has(value: V): Bool
   fun delete(value: V): Bool
@@ -99,7 +99,7 @@ declare module Set
 declare class Map[K, V] {
   constructor(entries?: Iterable[[K, V]] | null)
   @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[[K, V]]
-  val size: Int
+  fun size: Int
   fun get(key: K): V | ()
   fun has(key: K): Bool
   fun delete(key: K): Bool

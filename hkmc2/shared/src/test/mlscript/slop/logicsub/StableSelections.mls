@@ -216,3 +216,53 @@ fun wrongLength(xs: Array[Int]) = set xs.length = 'many
 //│ ╟── because: cannot constrain  Array[Int]  <:  Object & {mut length: in "many" out ⊤}
 //│ ╙── because: cannot constrain  "many"  <:  Int
 //│ Signature of wrongLength: (Array[Int]) -> ()
+
+// Collection sizes can change through other references but cannot be assigned.
+:js
+:expect 1
+:e
+fun afterAdd(values: Set[Int]) = if values.size is 0 then {
+  values.add(1)
+  values.size as 0
+} else 0
+afterAdd(new Set[Int]())
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 0
+//│ ║  l.+3: 	  values.size as 0
+//│ ║        	  ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Int  <:  ¬0
+//│ ╙── because: cannot constrain  Int  <:  0
+//│ Signature of afterAdd: (Set[Int]) -> 0
+//│ Type: 0
+
+:js
+:expect 1
+:e
+fun afterSet(entries: Map[Int, Str]) = if entries.size is 0 then {
+  entries.set(1, 'one)
+  entries.size as 0
+} else 0
+afterSet(new Map[Int, Str]())
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 0
+//│ ║  l.+3: 	  entries.size as 0
+//│ ║        	  ^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Int  <:  ¬0
+//│ ╙── because: cannot constrain  Int  <:  0
+//│ Signature of afterSet: (Map[Int, Str]) -> 0
+//│ Type: 0
+
+:e
+fun writeSize(values: Set[Int]) = set values.size = 1
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'size'
+//│ ║  l.+1: 	fun writeSize(values: Set[Int]) = set values.size = 1
+//│ ║        	                                            ^^^^^
+//│ ╟── Defined here:
+//│ ║  in ../../decls/Prelude.mls
+//│ ║  l.XX: 	  fun size: Int
+//│ ╙──      	      ^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun writeSize(values: Set[Int]) = set values.size = 1
+//│ ║        	                                      ^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Set[Int]  <:  Object & {mut size: in 1 out ⊤}
+//│ Signature of writeSize: (Set[Int]) -> ()
