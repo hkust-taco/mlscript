@@ -2328,6 +2328,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
+      case Term.Throw(value) =>
+        evaluate(value)
+        Bot
+      case Term.Try(body, cleanup) =>
+        // A throw or a control transfer also runs the cleanup. Only the
+        // normal continuation needs both expressions to have returned.
+        val result = synthesize(body)
+        evaluate(cleanup)
+        result
       case Drop(value) =>
         evaluate(value)
         ctx.prim.unitTy
