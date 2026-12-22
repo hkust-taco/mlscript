@@ -36,82 +36,93 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   private val objectsWithClassUses = collection.mutable.Set.empty[InnerSymbol]
   private val privateAccessorSymbols = LinkedHashMap.empty[DefinitionSymbol[?], semantics.TempSymbol]
   
-  // The same packed machine can occur after inlining or with different
-  // transformation closures. Only its decoded graph belongs to the module.
-  private val stringCalls = LinkedHashMap.empty[BuiltinSymbol.StringPattern, StringCall]
-  private final class StringRunner(name: Str) extends TempSymbol(N, initErasedType = N, name)
-  private final class StringCall(val program: ups.StringCompiler.Program):
-    val body = StringPatternJS.emit(program)
-    var uses = 0
-    var runner: Opt[StringRunner] = N
+  /** Collects string operations in this module and chooses direct JavaScript
+    * or a shared, lazily decoded table for each group of call sites.
+    */
+  private object StringPatterns:
+    // The same packed machine can occur after inlining or with different
+    // transformation closures. Only its decoded graph belongs to the module.
+    private val sites = LinkedHashMap.empty[BuiltinSymbol.StringPattern, Site]
+    final class Runner(name: Str) extends TempSymbol(N, initErasedType = N, name)
+    private final class Site(val program: ups.StringCompiler.Program):
+      val body = StringPatternJS.emit(program)
+      var uses = 0
+      var runner: Opt[Runner] = N
 
-    // The emitter embeds machine integers and escaped string literals.
-    // Evaluate actions and input once, outside its private variable scope.
-    def direct(code: Document, actuals: Document)(using Raise, Scope): Document = program match
-      case _: ups.StringCompiler.Matcher => doc"((s) => $code)($actuals)"
-      case p: ups.StringCompiler.Parser =>
-        if p.slots > 0 then doc"((a,s,R,U) => $code)($actuals, $runtimeVar.StrPat, $unitValue)"
-        else doc"((a,s,R) => $code)($actuals, $runtimeVar.StrPat)"
+      // The emitter embeds machine integers and escaped string literals.
+      // Evaluate actions and input once, outside its private variable scope.
+      def direct(code: Document, actuals: Document)(using Raise, Scope): Document = program match
+        case _: ups.StringCompiler.Matcher => doc"((s) => $code)($actuals)"
+        case p: ups.StringCompiler.Parser =>
+          if p.slots > 0 then doc"((a,s,R,U) => $code)($actuals, $runtimeVar.StrPat, $unitValue)"
+          else doc"((a,s,R) => $code)($actuals, $runtimeVar.StrPat)"
 
-    // Pass the mode at each call. The graph alone determines the
-    // decoding, even if whole and prefix callers share a program.
-    def packed(name: Str, actuals: Document): Document = program match
-      case _: ups.StringCompiler.Matcher => doc"$name($actuals)"
-      case p: ups.StringCompiler.Parser => doc"$name($actuals,${(p.mode == ups.StringCompiler.Mode.Prefix).toString})"
+      // Pass the mode at each call. The graph alone determines the
+      // decoding, even if whole and prefix callers share a program.
+      def packed(name: Str, actuals: Document): Document = program match
+        case _: ups.StringCompiler.Matcher => doc"$name($actuals)"
+        case p: ups.StringCompiler.Parser => doc"$name($actuals,${(p.mode == ups.StringCompiler.Mode.Prefix).toString})"
 
-    def emit(actuals: Document, loc: Opt[Loc])(using Raise, Scope): Document = runner match
-      case S(sym) => packed(scope.lookup_!(sym, loc), actuals)
-      case N =>
-        val source = body.getOrElse(lastWords("Missing packed string runner"))
-        direct(braced(Document.text(source)), actuals)
+      def emit(actuals: Document, loc: Opt[Loc])(using Raise, Scope): Document = runner match
+        case S(sym) => packed(scope.lookup_!(sym, loc), actuals)
+        case N =>
+          val source = body.getOrElse(lastWords("Missing packed string runner"))
+          direct(braced(Document.text(source)), actuals)
 
-    // Count the wrappers exactly and omit the identical arguments. Use
-    // the unindented body as a lower bound so close decisions favor JS.
-    def savings(name: Str)(using Raise, Scope): Long =
-      val wrapper = direct(doc"{}", Document.empty).mkString().length
-      val call = packed(name, Document.empty).mkString().length
-      (body.fold(0L)(_.length.toLong) + wrapper - call) * uses
+      // Count the wrappers exactly and omit the identical arguments. Use
+      // the unindented body as a lower bound so close decisions favor JS.
+      def savings(name: Str)(using Raise, Scope): Long =
+        val wrapper = direct(doc"{}", Document.empty).mkString().length
+        val call = packed(name, Document.empty).mkString().length
+        (body.fold(0L)(_.length.toLong) + wrapper - call) * uses
 
-  private def stringDeclarations()(using Raise, Scope): Document =
-    // The packed formats have different section counts (four for
-    // recognition, six for parsing). A table uniquely selects its decoder.
-    val groups = LinkedHashMap.empty[Str, Ls[StringCall]]
-    stringCalls.valuesIterator.foreach: call =>
-      if config.optimizer.compactStringAutomata || call.body.isEmpty then
-        val table = call.program.table
-        groups(table) = call :: groups.getOrElse(table, Nil)
+    def record(op: BuiltinSymbol.StringPattern): Unit =
+      sites.getOrElseUpdate(op, new Site(op.program)).uses += 1
 
-    val decls = List.newBuilder[Document]
-    groups.iterator.zipWithIndex.foreach:
-      case ((table, calls), index) =>
-        val field = TempSymbol(N, initErasedType = N, s"strTable$index")
-        val runner = new StringRunner(s"strRun$index")
-        // Measure with the names the module would allocate, without
-        // reserving names when the direct code wins.
-        val trial = scope.nest
-        val slot = trial.allocateName(field)
-        val name = trial.allocateName(runner)
-        val literal = makeStringLiteral(table)
-        val engine = doc"$runtimeVar.StrPat"
-        val run = calls.head.program match
-          case _: ups.StringCompiler.Matcher =>
-            doc"(s)=>$engine.matchDecoded($slot??=$engine.decodeMatcher($literal),s)"
-          case _: ups.StringCompiler.Parser =>
-            doc"(a,s,p)=>$engine.parseDecoded($slot??=$engine.decodeProgram($literal),a,s,p)"
-        val decl = doc"let $slot;const $name=$run;"
-        // A shared table pays for one declaration regardless of the
-        // number of inlined sites or distinct transformation closures.
-        if calls.exists(_.body.isEmpty) || calls.iterator.map(_.savings(name)).sum > decl.mkString().length + 1L then
-          scope.addToBindings(field, slot, shadow = false)
-          scope.addToBindings(runner, name, shadow = false)
-          calls.foreach(_.runner = S(runner))
-          decls += decl
-        else calls.foreach(_.runner = N)
-    decls.result().mkDocument(doc" # ")
+    def emit(op: BuiltinSymbol.StringPattern, actuals: Document, loc: Opt[Loc])(using Raise, Scope): Document =
+      sites(op).emit(actuals, loc)
+
+    def declarations()(using Raise, Scope): Document =
+      if sites.isEmpty then return Document.empty
+      // The packed formats have different section counts (four for
+      // recognition, six for parsing). A table uniquely selects its decoder.
+      val groups = LinkedHashMap.empty[Str, Ls[Site]]
+      sites.valuesIterator.foreach: call =>
+        if config.optimizer.compactStringAutomata || call.body.isEmpty then
+          val table = call.program.table
+          groups(table) = call :: groups.getOrElse(table, Nil)
+
+      val decls = List.newBuilder[Document]
+      groups.iterator.zipWithIndex.foreach:
+        case ((table, calls), index) =>
+          val field = TempSymbol(N, initErasedType = N, s"strTable$index")
+          val runner = new Runner(s"strRun$index")
+          // Measure with the names the module would allocate, without
+          // reserving names when the direct code wins.
+          val trial = scope.nest
+          val slot = trial.allocateName(field)
+          val name = trial.allocateName(runner)
+          val literal = makeStringLiteral(table)
+          val engine = doc"$runtimeVar.StrPat"
+          val run = calls.head.program match
+            case _: ups.StringCompiler.Matcher =>
+              doc"(s)=>$engine.matchDecoded($slot??=$engine.decodeMatcher($literal),s)"
+            case _: ups.StringCompiler.Parser =>
+              doc"(a,s,p)=>$engine.parseDecoded($slot??=$engine.decodeProgram($literal),a,s,p)"
+          val decl = doc"let $slot;const $name=$run;"
+          // A shared table pays for one declaration regardless of the
+          // number of inlined sites or distinct transformation closures.
+          if calls.exists(_.body.isEmpty) || calls.iterator.map(_.savings(name)).sum > decl.mkString().length + 1L then
+            scope.addToBindings(field, slot, shadow = false)
+            scope.addToBindings(runner, name, shadow = false)
+            calls.foreach(_.runner = S(runner))
+            decls += decl
+          else calls.foreach(_.runner = N)
+      decls.result().mkDocument(doc" # ")
 
   private def withModuleDecls(imports: Document)(using Raise, Scope): Document =
     val prelude = withPrivateAccessorDecls(imports)
-    val machines = if stringCalls.isEmpty then Document.empty else stringDeclarations()
+    val machines = StringPatterns.declarations()
     if machines.isEmpty then prelude else prelude :/: machines
 
   // TODO use this to avoid parens when we generate recomposed expressions later
@@ -210,7 +221,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       override def applyResult(r: Result): Unit =
         r match
           case Call(Value.SimpleRef(op: BuiltinSymbol.StringPattern), _) =>
-            stringCalls.getOrElseUpdate(op, new StringCall(op.program)).uses += 1
+            StringPatterns.record(op)
           case _ => ()
         super.applyResult(r)
       override def applyPath(p: Path): Unit = p match
@@ -453,7 +464,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
           doc"${valueDoc} /* as${if check then "!" else "!!"} $name */"
         case _ => valueDoc
     case Call(Value.SimpleRef(op: BuiltinSymbol.StringPattern), args :: Nil) =>
-      stringCalls(op).emit(args.map(argument).mkDocument(", "), r.toLoc)
+      StringPatterns.emit(op, args.map(argument).mkDocument(", "), r.toLoc)
     case Call(Value.SimpleRef(l: BuiltinSymbol), (lhs :: rhs :: Nil) :: Nil) if !l.functionLike =>
       if l.binary then
         val res = doc"${operand(lhs)} ${l.nme} ${operand(rhs)}"
@@ -696,7 +707,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
               // A packed call refers to the runner only after JS emission,
               // so its name cannot appear among the IR free variables.
               case S(otherSym: FreeSymbol) if (otherSym isnt sym) &&
-                  (bod.freeVars.contains(otherSym) || otherSym.isInstanceOf[StringRunner]) =>
+                  (bod.freeVars.contains(otherSym) || otherSym.isInstanceOf[StringPatterns.Runner]) =>
                 doc"${varName} = $functionKeyword ($params) ${ braced(bodyDoc) };"
               case _ =>
                 doc"${varName} = $functionKeyword ${sym.nme}($params) ${ braced(bodyDoc) };"
