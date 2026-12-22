@@ -540,6 +540,64 @@ narrower read types. Mutable fields must also accept all inherited writes.
 
 [Curried constructors](../hkmc2/shared/src/test/mlscript/slop/logicsub/CurriedConstructors.mls) · [Anonymous instances](../hkmc2/shared/src/test/mlscript/slop/logicsub/RefinedInstances.mls) · [Override checks](../hkmc2/shared/src/test/mlscript/slop/logicsub/Overrides.mls)
 
+## Checking a compilation unit
+
+A source file opts into checking with `#lang(0.3.x, typeCheck: TypeChecking())`.
+A direct compilation request checks that file. Importing it only requires the
+interfaces available after resolution. The compiler caches check diagnostics
+separately from the diagnostics it replays to importers, so the order of
+direct and transitive requests makes no difference.
+
+For an imported `class Box[A](val x: A)`, the checker can infer `A` at a call
+and substitute it into the declaration of `x`. For an imported
+`fun inc(x) = x + 1`, the missing result type gives callers only `Any`.
+A caller that needs an `Int` gets a diagnostic pointing back to the missing
+annotation. Computed access `x.(key)` also yields `Any`. Explicitly unchecked
+operations such as `x!a`, `x!(key)` and `new! C(x)` yield `dyn`. The checker
+keeps the effects of evaluating the receiver, key and arguments in each case.
+
+[Imported members](../hkmc2/shared/src/test/mlscript/slop/logicsub/ImportedMembers.mls) · [Dynamic operations](../hkmc2/shared/src/test/mlscript/slop/logicsub/Dynamic.mls)
+
+### Matching and stored values
+
+A test of `x.value` refines later reads along the same branch if the path
+denotes stable storage. A mutable field can change between reads. A getter
+can return a different value on each call. In either case a local binding
+can capture the value before testing it.
+
+The checker uses the pattern compiler's decision trees to infer a named
+pattern's matcher. A successful match supplies the transformed output in
+`MatchSuccess`. A call to `apply` projects that output because failure throws.
+A pattern parameter requires the public `unapply` operation. The private
+worker that can delay computing the output is a runtime optimization.
+
+[Stable reads](../hkmc2/shared/src/test/mlscript/slop/logicsub/StableSelections.mls) · [Named patterns](../hkmc2/shared/src/test/mlscript/slop/logicsub/NamedPatterns.mls)
+
+### Scoped effects and transfers of control
+
+Each handler binds a fresh rigid effect variable. An operation uses its
+declared parameter and response types and carries that effect. Its
+continuation accepts the response and returns the answer of the entire
+handled computation. For example, an implementation of `read(key: Str): Int`
+can call `resume(1)` even when the surrounding computation returns a string.
+
+The handler discharges its own effect and propagates the rest. A helper
+can call `h.read(key)` inside the handler. Returning a closure that calls
+the helper later would carry the rigid variable through the result type.
+The checker rejects that escape when it moves the constraints to the
+enclosing level. This also catches a closure stored in an outer variable.
+Nonlocal returns and labelled exits use the same scope check. A `throw`
+has no normal result and adds no checked exception effect. A `finally`
+block contributes its effects even on an exit path.
+
+An async function checks the payload against the written result type.
+Callers see a promise with nested promises flattened. An abstract payload
+whose fulfillment type is unknown gives only `Any` on awaiting it. A
+generator defers its body effects until the iterator's `next()` call.
+The step's `value` admits both yielded elements and the final return.
+
+[Handlers and escaping closures](../hkmc2/shared/src/test/mlscript/slop/logicsub/Handlers.mls) · [Control transfers](../hkmc2/shared/src/test/mlscript/slop/logicsub/ControlTransfers.mls) · [Async functions and generators](../hkmc2/shared/src/test/mlscript/slop/logicsub/ResultWrappers.mls)
+
 ## Solving under a shared guard
 
 At generalization and when displaying an inferred type, the simplifier takes
