@@ -614,6 +614,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           depth -= 1
           compared(key) = answer
           answer
+    // Many rules test the same constructor with different fields. If the
+    // constructor alone rules out a choice (e.g. no step accepts a Lit),
+    // share that proof across all those tests.
+    lazy val constructors = collection.mutable.HashMap.empty[ClassLikeHead, ClassLike]
     def compare(a: Pat, b: Pat): Bool = (a, b) match
       case (Synonym(i), _) => loop(i.body, b)
       case (_, Synonym(i)) => loop(a, i.body)
@@ -626,11 +630,15 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       case (Test(p), _) => loop(p, b)
       case (_, Test(p)) => loop(a, p)
       case (Or(ps), _) => ps.exists(loop(_, b))
+      case (ClassLike(h, S(_), _), Or(ps)) =>
+        val head = constructors.getOrElseUpdate(h, ClassLike(h, N, rebuild = false))
+        loop(head, b) && ps.exists(loop(a, _))
       case (_, Or(ps)) => ps.exists(loop(a, _))
       case (And(ps), _) => ps.forall(loop(_, b))
       case (_, And(ps)) => ps.forall(loop(a, _))
       case (ClassLike(x, S(xs), _), ClassLike(y, S(ys), _)) if x == y =>
         xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
+      case (ClassLike(head = x), ClassLike(head = y)) => x == y || !disjointHeads(x, y)
       case (Record(xs, _), Record(ys, _)) =>
         xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
       case (Tuple(xs, N, _), Tuple(ys, N, _)) =>
@@ -864,7 +872,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         else layer(Shape(S(head), arity), arguments.valuesIterator.toList)
       case Tuple(fields, N, _) => layer(Shape(N, fields.size), fields)
       case _ => L(msg"A descent must use class patterns or fixed-length tuples.")
-    lazy val rules = Or(redexAlternatives)
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
@@ -875,7 +882,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     else
       val (errors, flat) = descentAlternatives.partitionMap(parse)
       if errors.nonEmpty then L(errors.head)
-      else if descentAlternatives.exists(mayOverlap(rules, _)) then
+      // Compare the two choices together so all descents share the same pair cache.
+      else if descentAlternatives.nonEmpty && mayOverlap(Or(redexAlternatives), Or(descentAlternatives)) then
         L(msg"A parent and its child may both admit a rewrite.")
       // Each exhausted bit belongs to an outer field. It can stand for
       // several alternatives only if they all visit exactly the same path.
