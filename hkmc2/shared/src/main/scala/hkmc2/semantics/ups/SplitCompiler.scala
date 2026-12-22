@@ -1855,9 +1855,12 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     // compilation does not support fall back to the naive translation.
     // An imported pattern or a member can refer to private names and
     // instance fields. Keep even a fixed-point machine on its receiver.
+    // A parametric string site needs its arguments here. Sending it back
+    // to matchDefinition would request the same specialization again.
     pattern match
-      case Constructor(target, _) if newResolution && request == Request.Explicit &&
-          target.resolvedSym.flatMap(_.asPat).exists(!PatternAnalysis.localPattern(_)) =>
+      case Constructor(target, args) if newResolution && request == Request.Explicit &&
+          target.resolvedSym.flatMap(_.asPat).exists(name =>
+            !PatternAnalysis.localPattern(name) && !isParametricStringSite(name, args)) =>
         return makeMatchSplit(scrutinee, pattern, outputNeeded)
       case _ => ()
     val compiler = FixedPointCompiler(this, request, budget)
