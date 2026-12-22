@@ -3154,7 +3154,15 @@ extends Importer:
             case S(sym: TermSymbol) if sym.k is ParamBind =>
               whoops
               go(sts, Nil, Term.Error().withLocOf(id) :: acc)(N)
-            case S(sym: (LocalSymbol | TermSymbol)) => go(sts, Nil, defineVar(sym, r)(statementLoc) :: acc)(N)
+            case S(sym: (LocalSymbol | TermSymbol)) =>
+              // A later definition can cross function and class boundaries.
+              // Resolve its value along the same capture path as a write,
+              // before reducing the target to the symbol stored in DefineVar.
+              val binding = if newResolution then
+                assignVariable(elem.ref(S(id)), r)
+                DefineVar(sym, r)(statementLoc)
+              else defineVar(sym, r)(statementLoc)
+              go(sts, Nil, binding :: acc)(N)
             case S(sym) =>
               whoops
               go(sts, Nil, Term.Error().withLocOf(id) :: acc)(N)
