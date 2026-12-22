@@ -936,7 +936,8 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
     member.tsym = S(term)
 
     /** A symbol-keyed entry point for nested matches. It takes the same arguments
-      * as the public method but returns its output as a suspended computation. */
+      * as the public method. It returns a MatchSuccess with a suspended output
+      * on success and false on failure. */
     lazy val deferred: Method = Method(name + "$match")
   /** The method that matches a whole value against this pattern. */
   val unapply: Method = Method("unapply")
