@@ -1951,7 +1951,8 @@ class NewResolver:
             val Marked(interface, context) = shape
             val generic = interface match
               case callable: CallableTypeShape if !isByName(td) =>
-                val parameters = td.signatureHeader.tparams.toList.flatten.map(p => declaredParameter(p.sym)) ::: callable.tparams
+                val parameters = td.signatureHeader.tparams.toList.flatten.map(p => declaredParameter(p.sym, capturedBindings)) :::
+                  callable.tparams
                 CallableTypeShape(callable.source, callable.paramLists, callable.result,
                   if parameters.isEmpty then N else S(TypeScheme(td.tsym, parameters)), callable.supplied,
                   S(CallableDeclaration(td, td.publicParams, TypeSubstitution.empty)),
@@ -2035,11 +2036,15 @@ class NewResolver:
     case value: TermShape => host.publish(value)
     case _ => ()
 
-  private def declaredParameter(symbol: VarSymbol)(using ResolutionContext): DeclaredTypeParameter =
+  /** The type parameter `symbol` of a selected member, with the bounds that its header declares.
+    * `bindings` gives the type arguments of the receiver: a bound can name a parameter of the
+    * class that declares the member, as the types of the member's parameters and result can. */
+  private def declaredParameter(symbol: VarSymbol, bindings: Map[VarSymbol, TypeArgument])
+      (using ResolutionContext): DeclaredTypeParameter =
     symbol.decl match
       case S(p: TyParam) =>
-        DeclaredTypeParameter(rctx.typeParameter(symbol), p.lower.map(t => declaredType(typeResolution(t), Map.empty)),
-          p.upper.map(t => declaredType(typeResolution(t), Map.empty)))
+        DeclaredTypeParameter(rctx.typeParameter(symbol), p.lower.map(t => declaredType(typeResolution(t), bindings)),
+          p.upper.map(t => declaredType(typeResolution(t), bindings)))
       case _ => DeclaredTypeParameter(rctx.typeParameter(symbol), N, N)
 
   private[semantics] def bindTypeArguments(parameters: Ls[TypeShape.Parameter], marks: Ls[Marks], arguments: Ls[TypeArgument])
