@@ -1184,3 +1184,49 @@ result.value as Int
 //│ ╟── because: cannot constrain  'A  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
 //│ Type: Int
+
+// Inherited members get their bounds from the declaration as seen from
+// the child. Its type parameters can have different names and positions.
+:js
+:expect [2, 1]
+open class BaseStore[T](seed: T) {
+  val slot = new Slot(seed)
+  mut val current = 1
+  fun read() = current
+}
+class DerivedStore[U, V](seed: V) extends BaseStore[V](seed)
+fun inherited(c: DerivedStore[Str, Int]) = {
+  let s = c.slot as Slot[in Int]
+  set s.value = 2
+  c.read()
+}
+let derived = new DerivedStore[Str, Int](1)
+let current = inherited(derived)
+[derived.slot.value as Int, current]
+//│ = [2, 1]
+//│ current = 1
+//│ derived = DerivedStore(_)
+//│ Signature of read: () -> 'current
+//│ Where:
+//│   1 <: 'current
+//│ Signature of inherited: (DerivedStore[Str, Int]) -> ⊤
+//│ Type: [Int, ⊤]
+
+:e
+fun wrongEndpoint(c: DerivedStore[Int, Str]) = c.slot as Slot[in Int]
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Slot[in Int]
+//│ ║  l.+1: 	fun wrongEndpoint(c: DerivedStore[Int, Str]) = c.slot as Slot[in Int]
+//│ ║        	                                               ^^^^^^
+//│ ╟── because: cannot constrain  Slot[in 'A out 'A1]  <:  Slot[in Int]
+//│ ╟── because: cannot constrain  Int  <:  'A
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of wrongEndpoint: (DerivedStore[Int, Str]) -> Slot[in Int]
+
+:e
+fun unsafeInherited(c: DerivedStore[Str, Int]) = c.read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	fun unsafeInherited(c: DerivedStore[Str, Int]) = c.read() as Int
+//│ ║        	                                                 ^^^^^^^^
+//│ ╟── because: cannot constrain  'current  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Signature of unsafeInherited: (DerivedStore[Str, Int]) -> Int

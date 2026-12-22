@@ -502,12 +502,32 @@ case class ClassLikeType(
     case _ => N
 
   /** A nominal annotation forgets the construction's field refinements.
-    * Each instance satisfies the unconditional bounds required by its class. */
-  def field(label: FieldLabel)(using ctx: KCtx): Opt[FieldType] = fieldsByLabel.get(label)
-    .orElse(declaration(label).flatMap(_._2)).orElse:
-    sym match
-      case n: NominalTag => n.sym.asClsOrMod.flatMap(ctx.receiver).flatMap(_.guarantee(label, args))
-      case _ => N
+    * Each instance satisfies the unconditional bounds of the declaration
+    * that supplies the field, including a declaration on an ancestor. */
+  def field(label: FieldLabel)(using ctx: KCtx): Opt[FieldType] = fieldsByLabel.get(label).orElse:
+    val declared = declaration(label)
+    declared.flatMap(_._2).orElse:
+      // An ancestor's slots can permute, omit or combine the child's type
+      // arguments. Project before substituting them into the guarantee.
+      def from(tag: NominalTag): Opt[FieldType] = for
+        owner <- tag.sym.asClsOrMod
+        receiver <- ctx.receiver(owner) if receiver.hasInput(label)
+        view <- atAncestor(tag, checkingHeader = false)
+        bound <- receiver.guarantee(label, view.args)
+      yield bound
+      val member = label match
+        case privateField: TermSymbol => S(privateField)
+        case _ => declared.map(_._1)
+      member.flatMap(_.owner) match
+        case S(owner: BaseTypeSymbol) => from(ctx.prim.classTag(owner))
+        case _ => sym match
+          case tag: NominalTag => from(tag).orElse:
+            // Labels of captured rows are unique to one class. They
+            // have no source member and cannot be shadowed by a child.
+            if label.isInstanceOf[InfVarSymbol] then
+              tag.ancestors.collect { case base: NominalTag => base }.flatMap(from).nextOption()
+            else N
+          case _ => N
 
   /** Whether this view imposes no bounds on any argument, as for a runtime tag test. */
   def hasUnrestrictedArguments: Bool = args.forall(_ === Wildcard.empty)
