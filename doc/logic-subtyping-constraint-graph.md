@@ -563,12 +563,23 @@ class Crate() {
 }
 ```
 
-The inferred constructor quantifies the field's endpoints. In schematic
-notation, its type is `forall I, O where 1 <: I <: O. () -> Crate { box: Box[in I out O] }`.
-An ordinary function that allocates and returns the box gives the same
-constraints. Each construction may choose different endpoints, and every
-alias of one construction must honor the same choices. A string written
-to `c.box.value` flows from `I` to `O` on that instance alone.
+The inferred constructor quantifies the field's type argument. In
+schematic notation, its type is
+`forall X where 1 <: X. () -> Crate { box: Box[in X out X] }`.
+The input and output share a single variable. Introducing an additional
+output `Y` with `X <: Y` in this result would add no flexibility. Since
+`Y` occurs only positively in the result, choosing `Y = X` satisfies
+every demand that any larger `Y` can satisfy. The same reasoning applies
+to an ordinary function that allocates and returns the box.
+
+Each construction chooses its own `X`. A write of a string through an
+alias adds a lower bound to that instance's `X`. A getter returning a
+private `let b = Box(1)` shares the same choice across all its reads.
+When projecting the getter through a receiver, the checker introduces
+`I <: X <: O`. The least output satisfying both `I <: O` and `1 <: O`
+is `I | 1`. The projected result can therefore print as
+`Box[in I out I | 1]` with no separate bound on `I`. The `1` keeps the
+initial value readable even when `I` is empty.
 
 A parameter annotated `c: Crate` accepts all such instances. Selecting
 `c.box` therefore gives `Box[in 1 out Any]`, abbreviated `Box[in 1]`.
@@ -578,7 +589,7 @@ that the output is below `Int`, the class guarantees `Box[in 1 out Int]`.
 An annotation `val box: Box[Int]` promises only `Box[out Int]`, so that
 view permits no writes to `value`.
 
-[Recursive type arguments](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveTypeArguments.mls) · [Recursive writes](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Captured locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
+[Recursive type arguments](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveTypeArguments.mls) · [Recursive writes](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Captured locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls) · [Private getters](../hkmc2/shared/src/test/mlscript/slop/logicsub/PrivateGetters.mls)
 
 [Dependency analysis](../hkmc2/shared/src/main/scala/hkmc2/typing/DefinitionGroups.scala) · [Recursive groups](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveGroups.mls) · [Cross-level calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LevelExtrusion.mls) · [Inferred members](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Generic fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/GenericFields.mls)
 

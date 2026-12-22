@@ -2433,12 +2433,13 @@ so even writing `2` through `b` would be an error. Inside `put`, the input is
 specializes the constructor with `Int`, giving the result the exact type
 `Box[in Int out Int]`. Both functions accept that instance.
 
-The logic-subtyping checker gives `new Box(1)` fresh endpoints `I` and `O`
-with `1 <: I <: O`. Writing a string through any alias adds it to the
-input and therefore to the output. This succeeds unless some use requires
-an incompatible bound, such as a read at type `Int`. Each construction
-has its own endpoints. Ordinary calls that return a parameterized value
-follow the same rule.
+The logic-subtyping checker gives `Box(1)` and `new Box(1)` the type
+`Box[in X out X]` with one fresh variable `X` and the bound `1 <: X`.
+Writing a string through any alias adds another lower bound on `X`.
+This succeeds unless some use requires an incompatible bound, such as
+a read at type `Int`. Each construction has its own variable. An ordinary
+call returning an exact type argument follows the same rule. A function
+that promises only a projected result retains that projection.
 
 Substitution selects the output part in positive positions and the input
 part in negative positions. Function inputs and type-argument input parts

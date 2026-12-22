@@ -14,14 +14,10 @@ alias
 //│ = Box(1)
 //│ alias = Box(1)
 //│ c = C
-//│ Signature of get: Box[in 'A out 'A1]
+//│ Signature of get: Box[in 'A out 'A]
 //│ Where:
 //│   1 <: 'A
-//│   'A <: 'A1
-//│   1 <: 'A1
 //│ Type: Box[in 'A out 'A | 1]
-//│ Where:
-//│   1 <: 'A
 
 :js
 :expect ["later", "later", 1]
@@ -89,7 +85,7 @@ set first.value = 'later
 //│ = ["later", 1]
 //│ first = Box("later")
 //│ fresh = Fresh
-//│ Signature of get: ['A] -> Box[in 'A out 'A | 1]
+//│ Signature of get: ['A] -> Box[in 'A out 'A]
 //│ Where:
 //│   1 <: 'A
 //│ Type: [1 | "later", 1]

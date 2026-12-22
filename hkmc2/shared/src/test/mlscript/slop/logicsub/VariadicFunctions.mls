@@ -7,7 +7,7 @@ fun foo(...xs, y) = [xs, y]
 [foo(1), foo(1, 2, 3)]
 //│ = [[[], 1], [[1, 2], 3]]
 //│ Signature of foo: ['xs, 'y] -> (...Array['xs], 'y) -> [Array['xs], 'y]
-//│ Type: [[Array['xs], 1], [Array[in 'xs1 out 'xs1 | 2 | 1], 3]]
+//│ Type: [[Array['xs], 1], [Array['xs1], 3]]
 //│ Where:
 //│   2 <: 'xs1
 //│   1 <: 'xs1

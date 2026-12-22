@@ -170,7 +170,7 @@ wf(new Pair(0, ""))
 //│ Type: 0
 
 wf(new Tri(new Pair(0, ""), 0, ""))
-//│ Type: Pair[in 'A out 'A | 0, in 'B out 'B | ""]
+//│ Type: Pair['A, 'B]
 //│ Where:
 //│   0 <: 'A
 //│   "" <: 'B

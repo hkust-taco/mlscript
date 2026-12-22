@@ -460,12 +460,10 @@ ledger.record('key, 'bad)
 ledger.find('key) as (Int | ())
 //│ = "bad"
 //│ ledger = Ledger()
-//│ Signature of record: ['value] -> (Str, 'value) -> Map[in 'K out 'K1, in 'V out 'V1]
+//│ Signature of record: ['value] -> (Str, 'value) -> Map['K, 'V]
 //│ Where:
 //│   'value <: 'V
-//│   'V <: 'V1
 //│   'value <: ⊥ ∨ Str <: 'K
-//│   'K <: 'K1
 //│ Signature of find: (Str) -> 'V | ()
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
 //│ ║  l.+8: 	ledger.find('key) as (Int | ())
@@ -609,8 +607,6 @@ access.get() as Int
 //│ Signature of put: ('A) -> ()
 //│ Where:
 //│   1 <: 'A
-//│   'A <: 'A1
-//│   1 <: 'A1
 //│ Signature of get: () -> 'A
 //│ Where:
 //│   1 <: 'A
@@ -637,8 +633,6 @@ methods.get() as Int
 //│ Signature of put: ('A) -> ()
 //│ Where:
 //│   1 <: 'A
-//│   'A <: 'A1
-//│   1 <: 'A1
 //│ Signature of get: () -> 'A
 //│ Where:
 //│   1 <: 'A
@@ -702,11 +696,9 @@ set alloc.stored.value = 'bad
 alloc.stored.value as Int
 //│ = "bad"
 //│ alloc = Alloc()
-//│ Signature of fresh: () -> Slot[in 'A out 'A1]
+//│ Signature of fresh: () -> Slot['A]
 //│ Where:
 //│   1 <: 'A
-//│   'A <: 'A1
-//│   1 <: 'A1
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+8: 	alloc.stored.value as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^
@@ -955,9 +947,8 @@ view.value as Int
 //│ ╔══[COMPILATION ERROR] Type error in assignment
 //│ ║  l.+3: 	set original.value = 'bad
 //│ ║        	    ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A1]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A]  <:  Object & {mut value: in "bad" out ⊤}
 //│ ╟── because: cannot constrain  "bad"  <:  'A
-//│ ╟── because: cannot constrain  "bad"  <:  'A1
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -1028,7 +1019,7 @@ viewOfCall.value
 //│ = 1
 //│ via = ViaCall()
 //│ viewOfCall = Slot(1)
-//│ Signature of allocate: ['A] -> () -> Slot[in 'A out 'A | 1]
+//│ Signature of allocate: ['A] -> () -> Slot['A]
 //│ Where:
 //│   1 <: 'A
 //│ Signature of throughCall: (ViaCall) -> Slot[in 1]
@@ -1048,7 +1039,7 @@ called.stored.value
 //│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Slot[in 1]  <:  Slot[out Int]
 //│ ╙── because: cannot constrain  ⊤  <:  Int
-//│ Type: 1 | "later"
+//│ Type: "later" | 1
 
 :e
 fun invalidWrite(c: ViaCall) = {
@@ -1369,11 +1360,9 @@ forwarded.Slot#value
 //│ forwarded = Slot("later")
 //│ stash = Stash()
 //│ Signature of get: (Stash) ->{'effboxeff} 'box
-//│ Signature of box: Slot[in 'A out 'A1]
+//│ Signature of box: Slot['A]
 //│ Where:
 //│   1 <: 'A
-//│   'A <: 'A1
-//│   1 <: 'A1
 //│ Signature of forwarder: () ->{'eff} Forwarder
 //│ Type: ⊤
 

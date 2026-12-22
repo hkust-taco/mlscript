@@ -14,7 +14,7 @@ new OnlyNums('bad)
 //│ ║        	             ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Num
-//│ Type: OnlyNums[in 'A out 'A | "bad"]
+//│ Type: OnlyNums['A]
 //│ Where:
 //│   "bad" <: 'A
 //│   'A <: Num

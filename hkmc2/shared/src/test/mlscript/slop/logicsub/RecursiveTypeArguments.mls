@@ -147,7 +147,7 @@ class Unknown[A](val x) {
   val checked: A = x
   fun child(y) = new Unknown(y)
 }
-//│ Signature of child: ['y, 'A] -> ('y) ->{'eff} Unknown[in 'A out 'A | 'A1] & {x: 'y}
+//│ Signature of child: ['y, 'A] -> ('y) ->{'eff} Unknown['A] & {x: 'y}
 //│ Where:
 //│   'A1 <: 'A
 //│   'A <: 'A1
