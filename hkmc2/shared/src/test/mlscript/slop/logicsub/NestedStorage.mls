@@ -428,11 +428,11 @@ m.borrow().x as 1
 
 // Variables that are no locations can also relate the members of an instance: the argument
 // of a generic class with a mutable field, or the type of two closures that share a record.
-// Each selection opens such a variable with fresh bounds, so a write through one selection
-// does not reach a read through another: the checker accepts each of these programs,
-// which then reads a value that its type excludes.
+// The body of a class computes such a value once for the instance, so all selections on that
+// instance share the variable: a write through one selection reaches a read through another.
+// Each of these programs reads a value that the written type excludes, and is rejected.
 :js
-:breakme
+:e
 :e
 class Slot[A](mut val value: A)
 class Shelf() {
@@ -443,10 +443,15 @@ set shelf.slot.value = 'bad
 shelf.slot.value as Int
 //│ = "bad"
 //│ shelf = Shelf()
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+7: 	shelf.slot.value as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 :js
-:breakme
+:e
 :e
 class Ledger() {
   let entries = new Map()
@@ -463,10 +468,16 @@ ledger.find('key) as (Int | ())
 //│   'value <: 'V
 //│   'value <: ⊥ ∨ Str <: 'K
 //│ Signature of find: (Str) -> 'V | ()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
+//│ ║  l.+8: 	ledger.find('key) as (Int | ())
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'V | ()  <:  Int | ()
+//│ ╟── because: cannot constrain  'V  <:  Int | ()
+//│ ╙── because: cannot constrain  "bad"  <:  Int | ()
 //│ Type: Int | ()
 
 :js
-:breakme
+:e
 :e
 fun accessors() = {
   let cell = { mut x: 1 }
@@ -481,11 +492,18 @@ remote.ops.1() as Int
 //│ = "bad"
 //│ remote = Remote()
 //│ Signature of accessors: ['y] -> () -> [('y) -> (), () -> 'y | 1]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+10: 	remote.ops.1() as Int
+//│ ║         	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  ()  <:  ⊥
+//│ ╟── because: cannot constrain  'app1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
-// An object has a single instance, whose members get fresh bounds at each selection too.
+// An object has a single instance, whose members share those variables in the same way.
 :js
-:breakme
+:e
 :e
 object Shared {
   val slot = new Slot(1)
@@ -493,6 +511,11 @@ object Shared {
 set Shared.slot.value = 'bad
 Shared.slot.value as Int
 //│ = "bad"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+5: 	Shared.slot.value as Int
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 // The members of a module share its level, so they keep the bounds of every use.

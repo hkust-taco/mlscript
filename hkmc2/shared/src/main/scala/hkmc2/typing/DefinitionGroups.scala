@@ -16,10 +16,17 @@ import utils.*, shorthands.*
   * of a member from outside that graph needs the enclosing instance signature.
   */
 private[logicsub] object DefinitionGroups:
+  /** Whether `term` is a function literal that the checker types as a function. Evaluating one
+    * creates a function and runs none of its body. The checker supports no literal that takes
+    * context parameters, which counts as an ordinary expression. */
+  def closure(term: Term): Bool = term match
+    case Lam(ps, _) => !ps.flags.ctx
+    case _ => false
+
   /** Only a function body or a literal closure can wait until a call to
     * run. Other initializers must run once in strict statement order. */
   def delayed(td: TermDefinition): Bool = td.k === Fun || (td.k === ImmutVal && td.sign.isEmpty &&
-    td.body.exists { case Lam(ps, _) => !ps.flags.ctx; case _ => false })
+    td.body.exists(closure))
 
   /** A statement of the block, at position `index` among its vertices. `initializer` tells whether the
     * statement is the definition that directly follows the declaration of its variable, as in

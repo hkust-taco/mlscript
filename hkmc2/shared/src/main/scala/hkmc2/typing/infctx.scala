@@ -155,12 +155,30 @@ type Binding = WhenInhabited[InfType] | Getter
   * A getter's scheme includes the implicit read and its latent effect. */
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 
-/** A class may capture writable locations in otherwise immutable values.
-  * This private row relates those locations to the instance, including in
-  * early views of this (result) and selections from cousins (pending).
-  * Neither the row nor its entries name fields in the source language. */
+/** The variables of a class body that the members of one instance share. Each selection opens the
+  * type of a member with fresh bounds, which suits a variable that stands for the choice of one
+  * use, such as the parameter type of a function member. A variable that types storage of the
+  * instance must keep the bounds of every use of that instance: a write through one selection
+  * decides what a read through another selection returns. The type of each instance holds such
+  * variables in a private row, and each selection relates the variables of the member that it
+  * opens to that row, including in early views of this (result) and selections from cousins
+  * (pending). Neither the row nor its entries name fields in the source language. */
 private[logicsub] final class CapturedLocations(val result: InfVar, val pending: InfVar)(using InfCtx):
-  val slots = scala.collection.mutable.LinkedHashSet.empty[InfVar]
+  private val captured = scala.collection.mutable.LinkedHashSet.empty[InfVar]
+  // `PendingClass.captureLocations` seals the row after it has built the field that the type of
+  // each instance holds. A variable added later would be missing from that field, so that each
+  // selection of a member that mentions the variable would fail.
+  private var complete = false
+
+  def slots: collection.Set[InfVar] = captured
+
+  /** Adds `v` to the row, unless the row is complete. A selection that opens a member before the
+    * end of the class body adds the variables of that member, since the body has not yet told
+    * which ones type storage. */
+  def capture(v: InfVar): Unit = if !complete then captured += v
+
+  /** Completes the row: the class body has been checked and has told every shared variable. */
+  def seal(): Unit = complete = true
 
   // These are type witnesses, not strict fields. A zero-argument arrow
   // is covariant in its result and inhabited even if the result is empty.
@@ -198,8 +216,10 @@ private[logicsub] final class Receiver(
   private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
 
-  def capture(v: InfVar)(using ctx: InfCtx): Unit =
-    if ctx.varSt.get(v.sym).exists(_.location) && !inputSet(v) then captures.foreach(_.slots += v)
+  /** Records that the members of one instance share `v`, when `v` is a writable location or
+    * `shared` holds. A constructor input needs no record: the instance type holds it as a field. */
+  def capture(v: InfVar, shared: Bool)(using ctx: InfCtx): Unit =
+    if (shared || ctx.varSt.get(v.sym).exists(_.location)) && !inputSet(v) then captures.foreach(_.capture(v))
 
   /** Collect the unconditional requirements a constructor enforces on each
     * input. Only bounds expressible with the written parameters survive

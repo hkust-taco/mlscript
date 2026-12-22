@@ -656,6 +656,63 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if bound(v) || follow(v) then super.visitVariable(v)
     protected def follow(v: InfVar): Bool
 
+  /** Follows the bounds that a use of a value can change. Visiting a type at positive polarity
+    * stands for a use that gives the type an upper bound, and at negative polarity for one that
+    * gives it a lower bound: the type `(A) -> B` of a function lets a call supply an argument,
+    * which is a lower bound of `A`, and use the result, which is an upper bound of `B`. An upper
+    * bound of a variable reaches the lower bounds of the variable. A lower bound reaches its upper
+    * bounds, and the alternatives of each guarded one, which the solver requires once the variable
+    * has a value. A variable below `level` belongs to an enclosing scope, where every use shares
+    * it: the traversal leaves its bounds out. */
+  private class BoundChanges(level: Int)(using ctx: InfCtx) extends TypeTraverser:
+    private def nodes = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
+    private val positive = nodes
+    private val negative = nodes
+    private val upper = HashSet.empty[InfVarSymbol]
+    private val lower = HashSet.empty[InfVarSymbol]
+
+    /** Whether a visit gave `v` a lower bound: some use can supply a value of the type `v`. */
+    def receives(v: InfVar): Bool = lower(v.sym)
+
+    /** Receives each variable of `level` or deeper once, at the first polarity that reaches it. */
+    protected def reached(v: InfVar): Unit = ()
+
+    def visit(ty: InfType, pol: Bool): Unit = ty match
+      case WhenInhabited(domain, value) =>
+        // The value exists where each type of the domain has a value, so a use reads those types.
+        domain.types.foreach: t =>
+          apply(true)(t)
+          if !pol then apply(false)(t)
+        visit(value, pol)
+      case t: Type => apply(pol)(t)
+      case PolyFunType(args, ret, eff, _) =>
+        args.foreach(visit(_, !pol))
+        visit(ret, pol)
+        apply(pol)(eff)
+      case PolyType(_, _, bounds, body) =>
+        // Opening the scheme requires each bound. A scheme in negative position is one that a
+        // caller supplies; its bounds are assumptions there, visited in both directions.
+        bounds.foreach: bound =>
+          apply(bound)
+          if !pol then
+            apply(false)(bound.x)
+            apply(true)(bound.y)
+        visit(body, pol)
+
+    override def apply(pol: Bool)(ty: Type): Unit =
+      if (if pol then positive else negative).add(ty) then ty.toBasic match
+        case AliasName(_) => super.apply(pol)(ty)
+        case v: InfVar =>
+          if v.lvl >= level then
+            if !upper(v.sym) && !lower(v.sym) then reached(v)
+            if pol then
+              if upper.add(v.sym) then ctx.varSt.get(v.sym).foreach(_.lowerBounds.foreach(apply(true)))
+            else if lower.add(v.sym) then
+              ctx.varSt.get(v.sym).foreach(_.upperBounds.iterator.foreach: bound =>
+                apply(false)(bound.y)
+                bound.cs.foreach(_.foreach(apply)))
+        case _ => super.apply(pol)(ty)
+
   /** Collect the free variables owned by this level. Bounds and fallbacks can
     * mention variables absent from the result. Each instantiation needs
     * fresh copies of those variables as well. */
@@ -1160,8 +1217,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             field.member.defn.flatMap(td => ctx.completed(td.sym)).map: (declaring, binding) =>
               // This member is already available inside the component,
               // before the enclosing class has collected its captures.
+              // Only the end of the class body tells which variables type
+              // storage of the instance, so this selection shares them all.
               val member = memberType(binding, info)(using declaring)
-              member.scheme.tvs.foreach(v => info.capture(v)(using declaring))
+              member.scheme.tvs.foreach(v => info.capture(v, shared = true)(using declaring))
               member
           available match
             case N =>
@@ -2311,7 +2370,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // The locations captured by a class are only known after checking
     // its body. Earlier views of this and recursive construction results
     // need a place to receive that information once it is available.
-    private val environment = Option.when(body.stats.exists:
+    // Only a value that the body computes or inherits can hold storage:
+    // a variable, a field, a nested object, or the instance of the parent.
+    private val environment = Option.when(cls.ext.isDefined || body.stats.exists:
       case _: (DefineVar | ModuleOrObjectDef) => true
       case td: TermDefinition => !generated(td) && td.k.isInstanceOf[syntax.Val]
       case _ => false
@@ -2420,24 +2481,64 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case _ => ()
       receiver.pending.clear()
 
-    /** Store only locations captured at construction. Variables allocated
-      * when opening a method or linking a recursive call are fresh at
-      * each use and must not become part of the enclosing instance. */
-    private def captureLocations(c: CapturedLocations): Ls[(FieldLabel, FieldType)] =
+    /** Tells the variables of this class body that the members of one instance share, and gives the
+      * field that holds them in the type of each instance. `parent` is the instance of the parent
+      * class that the body extends. Three kinds of variables of the member types are shared:
+      *  - a writable location;
+      *  - a variable that types storage which the body allocates once for the instance. The body
+      *    runs once, so each value that it computes is one value of the instance. A use of that
+      *    value which supplies a value of the type `v` writes storage that other uses read: `A` in
+      *    the type `Slot[A]` of `val slot = new Slot(1)`, where `Slot` has a mutable field of type
+      *    `A`. A function literal allocates nothing until a call, and is no such value;
+      *  - a variable whose bounds change with those of a shared variable, such as the result type
+      *    of a function that reads a location.
+      * Variables allocated when opening a method or linking a recursive call are fresh at each
+      * use and do not become part of the enclosing instance. */
+    private def captureLocations(c: CapturedLocations, parent: Opt[ClassLikeType]): Ls[(FieldLabel, FieldType)] =
       val roots = receiver.roots.toSet
+      val stored = new BoundChanges(local.lvl)
+      def value(sym: Symbol, writable: Bool): Unit = local.get(sym).foreach: binding =>
+        stored.visit(memberValue(binding), true)
+        // An assignment supplies a value of the type of the binding.
+        if writable then stored.visit(memberValue(binding), false)
+      parent.foreach(stored(true))
+      body.stats.foreach:
+        case DefineVar(sym, rhs) =>
+          val assigned = local.evaluation.reassigned(sym)
+          if assigned || !DefinitionGroups.closure(rhs) then value(sym, assigned)
+        case td: TermDefinition if !generated(td) && td.k.isInstanceOf[syntax.Val] && !DefinitionGroups.delayed(td) =>
+          value(td.sym, td.k === MutVal)
+        case obj: ModuleOrObjectDef => value(obj.bsym, false)
+        case _ => ()
+      val candidates = HashSet.empty[InfVar]
       object Collect extends FreeVariables:
         protected def follow(v: InfVar): Bool =
           if v.lvl =/= local.lvl || roots(v) || receiver.explicit(v) then false
           else
-            receiver.capture(v)
+            candidates += v
+            receiver.capture(v, stored.receives(v))
             true
       body.stats.foreach:
         case td: TermDefinition if !generated(td) =>
           local.get(td.sym).foreach(binding => Collect.visitType(memberValue(binding)))
         case _ => ()
-      c.row(S(_)).toList.map: row =>
+      // A selection that gives a shared variable a bound changes the bounds that this traversal
+      // reaches. The members that mention those variables must see the change on the same instance.
+      val changed = scala.collection.mutable.Queue.from(c.slots)
+      object Changes extends BoundChanges(local.lvl):
+        override protected def reached(v: InfVar): Unit =
+          if candidates(v) && !c.slots(v) then
+            receiver.capture(v, shared = true)
+            changed += v
+      while changed.nonEmpty do
+        val v = changed.dequeue()
+        Changes(true)(v)
+        Changes(false)(v)
+      val fields = c.row(S(_)).toList.map: row =>
         local.unguarded.constrain(SubOr(row, c.result, N))
         c.field(row)
+      c.seal()
+      fields
 
     def infer(): PolyFunType =
       val live = CallDomain.of(parameterLists.iterator.flatMap((types, params) => params.arity.requiredInputs(types).flatMap(mono)))
@@ -2456,7 +2557,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         evaluate(body)
         parent.foreach(checkOverrides(body, _))
         parent.foreach(checkThen(cls.body, _, root = cls.ext.isEmpty))
-        val storage = environment.toList.flatMap(captureLocations)
+        val storage = environment.toList.flatMap(captureLocations(_, parent))
         val fields = instanceFields(instanceFields(inherited, receiver.storage(inputs)), inferredFields(body))
         WhenInhabited.result(flow.reach, instance.copy(refinement = storage ::: fields))
       val effect = observeEffects(effects, live, body)
