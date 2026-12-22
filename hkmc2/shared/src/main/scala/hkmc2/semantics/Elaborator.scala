@@ -4335,6 +4335,11 @@ extends Importer:
         case p @ InfixApp(_: Ident, Keywrd(Keyword.`:`), _) :: Nil => record(p)
         case lhs :: Nil => arrow(lhs, rhs)
         case _ :: _ | Nil => ??? // TODO: this case reached by, eg, `pattern p = () => Unit`
+      // A refinement in pattern position tests the fields of the matched
+      // value. Chaining keeps the record pattern's usual binding rules and
+      // evaluates the input once, including when the head fails.
+      case Reft(base, Block(fields)) if newResolution =>
+        Chain(go(base), record(fields)).withLocOf(t)
       case p as q => q match
         // New resolution distinguishes bindings from constructors by capitalization.
         case id: Ident if newResolution =>

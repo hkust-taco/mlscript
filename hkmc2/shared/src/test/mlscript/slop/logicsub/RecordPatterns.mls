@@ -78,11 +78,28 @@ passes(new Sized(1))
 //│ Signature of passes: (Sized) -> Int
 //│ Type: Int
 
-// The syntax of a class type with field types is no pattern.
-:e // TODO: allow?
-class Sized(val size: Int | Str)
-fun refined(x: Sized) = if x is Sized { size: Int } then 1 else 0
-//│ ╔══[COMPILATION ERROR] Unrecognized pattern (refinement).
-//│ ║  l.+2: 	fun refined(x: Sized) = if x is Sized { size: Int } then 1 else 0
-//│ ╙──      	                                ^^^^^^^^^^^^^^^^^^^
-//│ Signature of refined: (Sized) -> 1
+// A type test does not introduce a binding. The outer count stays in
+// scope. An alias, a variable pattern and a pun each bind the field.
+:js
+:expect [9, 2, 2, 2, 0, 0, "two"]
+class Item(val count: Int | Str)
+fun check(x, count) = if x is Item { count: Int } then count else 0
+fun alias(x) = if x is Item { count: Int as count } then count + 1 else 0
+fun variable(x) = if x is Item { count: count } then count else 0
+fun pun(x) = if x is Item { :count } then count else 0
+let item = new Item(2)
+[check(item, 9), alias(new Item(1)), variable(item), pun(item),
+  check(new Item('two), 9), check({count: 2}, 9), pun(new Item('two))]
+//│ = [9, 2, 2, 2, 0, 0, "two"]
+//│ item = Item(2)
+//│ Signature of check: ['res, 'field_count$, 'count] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}, 'count) -> 'res
+//│ Where:
+//│   0 <: 'res
+//│   'field_count$ >:< Int => 'count <: 'res
+//│ Signature of alias: ['eff, 'res, 'field_count$] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}) ->{'eff} 'res
+//│ Where:
+//│   0 <: 'res
+//│   'field_count$ >:< Int => ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff} 'res
+//│ Signature of variable: ['field_count$] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}) -> 0 | 'field_count$
+//│ Signature of pun: ['field_count$] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}) -> 0 | 'field_count$
+//│ Type: [9 | 0, Int, ⊤, ⊤, 9 | 0, 9 | 0, ⊤]

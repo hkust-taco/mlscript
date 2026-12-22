@@ -985,11 +985,19 @@ abstract class Parser(
   private def newlineLeftPrec(kw: Keyword): Int =
     if kw is Keyword.backslash then NoElsePrec + 1 else kw.leftPrecOrMin
   
+  // The lexer leaves a space between the colon and the operand of
+  // `{ : T }`. An adjacent identifier starts a field pun, as in the
+  // prefix expression `{:field}`, even after a constructor pattern.
+  private def startsFieldPun(toks: Ls[TokLoc]): Bool = toks match
+    case (IDENT(":", _), _) :: (IDENT(_, false), _) :: _ => true
+    case _ => false
+
   /** Whether a block starting with `toks` continues the preceding expression with an infix operator,
    *  as in `foo { + 1 }`, `foo { .bar }`, `foo { as T }`, or `foo { and bar }`.
    *  Such blocks are handled by the corresponding cases of `exprContImpl`
    *  and should never be parsed as refinements. */
   private def startsInfixCont(toks: Ls[TokLoc]): Bool = toks match
+    case _ if startsFieldPun(toks) => false
     case (tok, _) :: _ => opSplitLeftPrec(tok) > Int.MinValue || tok.match
       case KEYWORD(kw) => infixRules.kwAlts.contains(kw.name)
       case _ => false
@@ -1124,7 +1132,7 @@ abstract class Parser(
       
       // * Parse operator splits
       case (br @ Bracketed(bk: Indent_Curly, toks @ ((tok, l0) :: _)), loc) :: _
-      if opSplitLeftPrec(tok) > prec
+      if opSplitLeftPrec(tok) > prec && !(bk == Curly && startsFieldPun(toks))
       =>
         consume
         val isSplit = toks.collectFirst{ case (_: NEWLINE_COMMA, _) => }.isDefined
@@ -1277,6 +1285,7 @@ abstract class Parser(
       case (br @ Bracketed(bk @ (_: Indent_Curly), toks @ ((KEYWORD(kw), _) :: _)), loc) :: _
       if kw.leftPrecOrMin > prec
       && infixRules.kwAlts.contains(kw.name)
+      && !(bk == Curly && startsFieldPun(toks))
       =>
         consume
         if bk is Curly then closedCurlyCont(br, prec, allowNewlines)(_ => acc)
