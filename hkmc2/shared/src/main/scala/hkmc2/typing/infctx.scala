@@ -377,6 +377,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   val objSym = classTag(builtins.Object)
   val errSym = classTag(builtins.Error)
   private[logicsub] val recovery = InfCtx.mkTag(new RecoveryTag)
+  private[logicsub] val dynamic = InfCtx.mkTag(new DynamicTag)
   val fnSym = classTag(builtins.Function)
   val arrSym = classTag(builtins.Array)
   val boolTy = InfCtx.mkTag(classTag(builtins.Bool))

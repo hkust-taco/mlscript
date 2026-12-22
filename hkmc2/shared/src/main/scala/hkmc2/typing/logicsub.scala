@@ -167,6 +167,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
         case _ if failedResolution(ty) => ctx.prim.recovery
+        case DynTy() => ctx.prim.dynamic
         case SimpleRef(sym: LocalSymbol) => lookup(sym)
         case Term.TyApp(cls, targs) =>
           // log(s"Type application: ${cls.nme} with ${targs}")
@@ -870,6 +871,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // explains the failure, whatever the number of arguments.
     opened match
       case ty: Type if ty.toBasic === ctx.prim.recovery => return unchecked
+      case ty: Type if ty.toBasic === ctx.prim.dynamic =>
+        flow.returned(lhs, target)
+        fields.foreach(field => evaluate(field.term))
+        return WhenInhabited.always(ctx.prim.dynamic)
       case _ => ()
     val spreads = fields.count(_.isInstanceOf[Spd])
     if spreads > 0 then
@@ -1408,6 +1413,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case (p: PolyType, _) => subsume(instantiateFor(p, expected), expected, domain)
       case (w: WhenInhabited[InfType], _) => subsume(w.value, expected, domain ++ w.domain)
       case (Bot, _) | (_, Top) => ()
+      case _ if supplied === ctx.prim.dynamic || expected === ctx.prim.dynamic => ()
       case _ => (mono(supplied), mono(expected)) match
         case (S(x), S(y)) => ctx.demand(domain.guard(SubOr(x, y, N)))
         case _ if supplied === ctx.prim.recovery || expected === ctx.prim.recovery => ()
@@ -2301,6 +2307,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         evaluate(value)
         ctx.prim.unitTy
       case Assgn(lhs, rhs) => lhs.withoutCaptures match
+        case DynSel(prefix, key, _, checked) =>
+          evaluate(prefix)
+          evaluate(key)
+          evaluate(rhs)
+          if checked then unsupported() else ctx.prim.unitTy
         case sel: NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty && sel.tupleIndex.isEmpty =>
           val receiver = evaluate(sel.prefix)
           val value = evaluate(rhs)
@@ -2312,8 +2323,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case _ => unsupported()
       // A quoted field uses a runtime lookup, but its literal key fixes
       // the label required of the receiver.
-      case DynSel(prefix = prefix, fld = key @ Lit(StrLit(name)), arrayIdx = false, checked = false) =>
+      case DynSel(prefix = prefix, fld = key @ Lit(StrLit(name)), arrayIdx = false, checked = true) =>
         withReceiver(prefix)(structural(prefix, new Tree.Ident(name).withLocOf(key), _))
+      case DynSel(prefix, key, _, checked) =>
+        evaluate(prefix)
+        evaluate(key)
+        if checked then Top else ctx.prim.dynamic
+      case DynNew(cls, args) =>
+        evaluate(cls)
+        args.foreach:
+          case Term.Tup(fields) => fields.foreach(field => evaluate(field.term))
+          case arg => evaluate(arg)
+        ctx.prim.dynamic
       // The diagnostic names the member, since the checker types other members
       // of the same module. An implicit Predef receiver also has no source
       // location at which to report the module as untyped.
@@ -2338,7 +2359,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
             ctx.prim.recovery
           case _ => error(selectionLimitation(sel), N)
-        if sel.hasDynamicTarget || sel.keyAccess.nonEmpty then unsupportedSelection()
+        if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
+        else if sel.keyAccess.nonEmpty then unsupportedSelection()
+        else if sel.hasDynamicTarget then structural(sel.prefix, sel.id, receiver)
         else if sel.cls.isEmpty && (sel.resolvedTargets.isEmpty ||
             sel.resolvedTargets.exists(_.isInstanceOf[RecordFieldSymbol])) then
           // Tuple indices and structural selections have no nominal owner.

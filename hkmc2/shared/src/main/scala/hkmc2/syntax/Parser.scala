@@ -1094,12 +1094,12 @@ abstract class Parser(
         consume
         val inner = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.expr(0, allowNewlines = true))
         continueWith(DynAccess(acc, Bra(bk, inner), true))
-      // `obj.[idx]` indexes an array; `obj.(fld)` should eventually no longer be dynamic either.
+      // Keep computed dot access distinct from the unchecked ! operator.
       case (PERIOD, l0) :: (br @ Bracketed(bk @ (Round | Square), toks), l1) :: _ =>
         consume
         consume
         val inner = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.expr(0, allowNewlines = true))
-        continueWith(DynAccess(acc, Bra(bk, inner), bk is Round).withLoc(S(l0 ++ l1)))
+        continueWith(DynAccess(acc, Bra(bk, inner), false).withLoc(S(l0 ++ l1)))
       
       case (PERIOD, l0) :: (br @ Bracketed(_: Indent_Curly, _), l1) :: _ =>
         consume
@@ -1110,7 +1110,7 @@ abstract class Parser(
       case (PERIOD, l0) :: (LITVAL(lit: (Tree & Literal)), l1) :: _ =>
         consume
         consume
-        continueWith(DynAccess(acc, lit.withLoc(S(l1)), true).withLoc(S(l0 ++ l1)))
+        continueWith(DynAccess(acc, lit.withLoc(S(l1)), false).withLoc(S(l0 ++ l1)))
         
         /* 
       case (PERIOD, l0) :: (br @ BRACKETS(Square, toks), l1) :: _ =>

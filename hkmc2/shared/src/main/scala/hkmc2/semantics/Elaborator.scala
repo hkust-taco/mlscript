@@ -2508,7 +2508,7 @@ extends Importer:
     case DynAccess(obj, rhs, dynamic) =>
       rhs match
       case Bra(bk @ (Round | Square), fld) => Term.DynSel(subterm(obj), subterm(fld), bk is Square, !dynamic)
-      case fld: Literal => Term.DynSel(subterm(obj), subterm(fld), false, false)
+      case fld: Literal => Term.DynSel(subterm(obj), subterm(fld), false, !dynamic)
       case id: Ident =>
         Term.DynSel(subterm(obj), Term.Lit(StrLit(id.name)).withLocOf(id), false, false)
       case _ =>

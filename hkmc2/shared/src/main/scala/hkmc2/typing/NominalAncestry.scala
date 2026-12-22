@@ -61,6 +61,13 @@ private[logicsub] final class RecoveryTag extends ClsTag:
   def parent = N
   protected def knownRoot = false
 
+/** A source-level escape from static checking. The runtime value can
+  * belong to any class, so a tag test cannot exclude it. */
+private[logicsub] final class DynamicTag extends ClsTag:
+  def nme = "dyn"
+  def parent = N
+  protected def knownRoot = false
+
 /** A singleton literal and the narrowest class known to contain it. */
 final case class LiteralTag(sym: LitSymbol, parent: Opt[NominalTag]) extends ClsTag:
   def nme = sym.nme

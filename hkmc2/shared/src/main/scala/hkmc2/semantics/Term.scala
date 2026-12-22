@@ -385,9 +385,9 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     (val tree: Tree.App, val typ: Opt[Type], val resSym: FlowSymbol) extends Term, ResolvableImpl, AppImpl
   case TyApp(lhs: Term, targs: Ls[Term])
     (val typ: Opt[Type]) extends Term, ResolvableImpl
-  /** `checked` asks resolution to validate the receiver and determine the element
-    * interface (`obj.[idx]`); it does not require a compile-time index value.
-    * `arrayIdx` independently selects array indexing in the generated code. */
+  /** Dot access requests checking. The ! operator opts out, even for a literal key.
+    * For `obj.[idx]`, resolution determines the element interface without requiring
+    * a compile-time index. `arrayIdx` independently selects array indexing in the generated code. */
   case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool)
   case Tup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
   case Mut(underlying: Tup | Rcd | New | DynNew)
