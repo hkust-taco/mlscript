@@ -194,13 +194,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                     // A projected Cell[T] must accept only the receiver's
                     // input bound, even though it can return its output bound.
                     lazy val out = mono(t, pol)
-                    TypeArg.forParameter(if transparent.nonEmpty || bounded then N else tp.vce,
+                    TypeArg.forParameter(if transparent.nonEmpty then N else tp.vce,
                       if bindings.polarized then mono(t, !pol) else out, out)
+                // A declaration supplies shorthand for a plain argument.
+                // Apply bounds to the resulting interval exactly as for an
+                // explicit interval, without discarding either endpoint.
                 val ts = if !bounded then written else
-                  val params = defn.tparams.take(written.length)
-                  val checked = boundedArguments(ty, params, written)
-                  if transparent.nonEmpty then checked else
-                    params.lazyZip(checked).map((p, arg) => TypeArg.forParameter(p.vce, arg.negPart, arg.posPart))
+                  boundedArguments(ty, defn.tparams.take(written.length), written)
                 transparent match
                   case S(alias) => applyAlias(alias, ts, pol)
                   case N => ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, ts.map(_ => false), N)

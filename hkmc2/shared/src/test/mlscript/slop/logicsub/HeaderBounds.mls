@@ -82,3 +82,27 @@ new Lower[Str]()
 //│ ║        	^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: Lower[Str]
+
+// An explicit input and output replace the shorthand, even on a bounded parameter.
+class Meter[out A extends Num](mut val value: A)
+fun update(m: Meter[in Int out Num]) = set m.value = 2
+fun observe(m: Meter[in Int out Num]) = m.value as Num
+//│ Signature of update: (Meter[in Int out Num]) -> ()
+//│ Signature of observe: (Meter[in Int out Num]) -> Num
+
+:e
+fun readOnly(m: Meter[Int]) = set m.value = 2
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun readOnly(m: Meter[Int]) = set m.value = 2
+//│ ║        	                                  ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Meter[out Int & Num]  <:  Object & {mut value: in 2 out ⊤}
+//│ ╙── because: cannot constrain  2  <:  ⊥
+//│ Signature of readOnly: (Meter[out Int]) -> ()
+
+class Sink[in A extends Num](mut val value: A)
+fun exactRead(s: Sink[in Int out Int]) = s.value as Int
+fun shorthand(s: Sink[Int]) = s.value as Num
+fun explicit(s: Sink[in Int]) = s.value as Num
+//│ Signature of exactRead: (Sink[Int]) -> Int
+//│ Signature of shorthand: (Sink[in Int out Num]) -> Num
+//│ Signature of explicit: (Sink[in Int out Num]) -> Num
