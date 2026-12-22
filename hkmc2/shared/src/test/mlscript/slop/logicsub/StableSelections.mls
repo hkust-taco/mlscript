@@ -20,3 +20,17 @@ fun changed(x: Cell) = if x.value is Int then {
 //│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  Int
 //│ Signature of changed: (Cell) -> Int
+
+fun changing: () -> (Int | Str)
+fun getter = changing()
+//│ Signature of getter: Int | Str
+
+:e
+fun unsafe() = if getter is Int then getter as Int else 0
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type Int
+//│ ║  l.+1: 	fun unsafe() = if getter is Int then getter as Int else 0
+//│ ║        	                                     ^^^^^^
+//│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of unsafe: () -> Int

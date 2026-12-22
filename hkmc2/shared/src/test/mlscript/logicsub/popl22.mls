@@ -693,15 +693,9 @@ detailed_ex as ((Int -> (Int | Bool)) | Prod[Int, Int | Bool], Int) -> Bool
 a
 //│ Type: ((Int) -> Int | Bool) | Prod[Int, Int | Bool]
 
-:fixme
 if a is
   Prod then true
   else a(1)
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+3: 	  else a(1)
-//│ ║        	       ^^^^
-//│ ╟── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  Prod
-//│ ╙── because: cannot constrain  ((Int) -> Int | Bool) | Prod[Int, Int | Bool]  <:  (1) ->{'eff} 'app
 //│ Type: Int | Bool | true
 
 (x => if x is

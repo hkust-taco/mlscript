@@ -1925,7 +1925,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
       case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
-      case S(result: WhenInhabited[InfType]) => result
+      case S(result: WhenInhabited[InfType]) =>
+        ctx.arm.flatMap(a => a.split.previous(t, a)).fold(result)(WhenInhabited.always)
       case N => sym.asMod match
         case S(module) => WhenInhabited.always(InfCtx.mkTag(ctx.prim.classTag(module)))
         case N =>

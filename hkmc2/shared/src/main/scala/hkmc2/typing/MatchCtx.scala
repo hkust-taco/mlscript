@@ -81,13 +81,17 @@ private[logicsub] object MatchCtx:
     * without distributing its fallback over every incoming path. */
   final class SplitTyping(using Elaborator.State, TL, Raise):
     private val subjects = mutable.HashMap.empty[Symbol, Subject]
-    private val reads = mutable.HashMap.empty[Symbol, (Symbol, TermSymbol)]
+    private type Read = Symbol | (Symbol, TermSymbol)
+    private val reads = mutable.HashMap.empty[Symbol, Read]
 
     /** Repeated selections can share a test only when neither the receiver
       * nor its field can change. A getter may compute a different result on
       * every read, even if the receiver itself is immutable. */
-    private def stable(term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Opt[(Symbol, TermSymbol)] =
+    private def stable(term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Opt[Read] =
       term.withoutCaptures match
+        case ref: Term.MemberRef if !ctx.evaluation.reassigned(ref.sym) &&
+            ref.resolvedSym.flatMap(_.asTrm).exists(t => t.k == syntax.ImmutVal || t.k == syntax.Fun) =>
+          ctx.completed(ref.sym).collect { case (_, _: WhenInhabited[?]) => ref.sym }
         case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty =>
           (sel.prefix.withoutCaptures, sel.resolvedTargets) match
             case (SimpleRef(root), (field: TermSymbol) :: Nil) if !ctx.evaluation.reassigned(root) &&
