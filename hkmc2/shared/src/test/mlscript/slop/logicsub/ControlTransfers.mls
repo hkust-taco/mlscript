@@ -43,3 +43,73 @@ fun repeat(f: () ->{Str} Bool) = do loop:
   if f() do loop.continue
   loop.break(1)
 //│ Signature of repeat: (() ->{Str} Bool) ->{Str} 1
+
+
+// A `return` in a definition that has no parameter list gives the value of that definition.
+
+:js
+fun answer: Int = return 42
+answer
+//│ = 42
+//│ Type: Int
+
+:js
+fun chosen(flag: Bool) = {
+  fun inner: Int = {
+    if flag do return 1
+    2
+  }
+  inner + 1
+}
+[chosen(true), chosen(false)]
+//│ = [2, 3]
+//│ Signature of chosen: (Bool) -> Int
+//│ Type: [Int, Int]
+
+:js
+:e
+fun enclosing(text) = {
+  fun inner: Int = return text
+  inner + 1
+}
+enclosing('text)
+//│ = "text1"
+//│ Signature of enclosing: (Int) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	enclosing('text)
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "text"  <:  Int
+//│ Type: Int
+
+:js
+class Label(val text: Str) {
+  fun annotated: Str = return text
+  fun inferred = return text
+}
+let label = new Label('name)
+[label.annotated, label.inferred]
+//│ = ["name", "name"]
+//│ label = Label("name")
+//│ Signature of inferred: Str
+//│ Type: [Str, Str]
+
+// A type parameter of the header names the same type in the returned value.
+:js
+fun identity[A]: (A -> A) = {
+  let same = (x: A) => x
+  return same
+}
+[identity(1), identity('text)]
+//│ = [1, "text"]
+//│ Type: [1, "text"]
+
+:js
+:e
+fun constant[A]: (A -> A) = return ((x: A) => 1)
+constant('text)
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type A
+//│ ║  l.+1: 	fun constant[A]: (A -> A) = return ((x: A) => 1)
+//│ ║        	                                              ^
+//│ ╙── because: cannot constrain  1  <:  A
+//│ Type: "text"

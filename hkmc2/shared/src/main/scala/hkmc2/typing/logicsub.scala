@@ -406,14 +406,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def checkMember(td: TermDefinition, body: Term, signature: InfType, accessEffect: Type)
       (using ctx: InfCtx, scope: Scope): Unit =
     given CCtx = CCtx.init(body, S(signature))
+    // A function literal receives the `return`s of its own body. The body of a definition that
+    // has no parameter list is not one, and a `return` in it gives the value of the definition.
     signature match
       case p: PolyType =>
-        checkForall(body, p, td.typeParamSymbols)
+        checkForall(body, p, td.typeParamSymbols, definitionBody = true)
         ()
       case _ =>
         val local = ctx.nextLevel
         local.givenIn:
-          constrain(ascribe(body, signature)._2, accessEffect)
+          withReturns(new ReturnTarget(signature)):
+            constrain(ascribe(body, signature)._2, accessEffect)
         ConstraintSolver.extrudeChecked(local, ctx)
 
   /** A strict initializer in a cycle can call a function or a constructor
@@ -1496,11 +1499,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     ConstraintSolver.extrudeChecked(local, ctx)
     result
 
-  private def checkForall(term: Term, pt: PolyType, names: Ls[VarSymbol])
+  /** Check `term` against an arbitrary instance of `pt`. The type parameters `names` denote the
+    * binders of `pt` in the term. `definitionBody` tells whether `term` is the body of a definition
+    * that `pt` declares, where a `return` outside any function literal gives a value of that instance. */
+  private def checkForall(term: Term, pt: PolyType, names: Ls[VarSymbol], definitionBody: Bool)
       (using ctx: InfCtx, cc: CCtx, scope: Scope): Checked =
     withSkolems(pt, names): (local, expected) =>
       local.givenIn:
-        val (inner, effects) = local.evaluation.isolated(CallDomain.always)(checked(term, expected))
+        val (inner, effects) = local.evaluation.isolated(CallDomain.always):
+          if definitionBody then withReturns(new ReturnTarget(expected))(checked(term, expected))
+          else checked(term, expected)
         constrain(observeEffects(effects, CallDomain.always, term), Bot) // * never generalize terms with effects
         Checked(pt, inner.actual)
 
@@ -1621,7 +1629,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       arrow(ft) match
         case S(fn) => checked(lhs, fn)
         case N => checkResult(lhs, ft)
-    case (term, pt: PolyType) => checkForall(term, pt, Nil)
+    case (term, pt: PolyType) => checkForall(term, pt, Nil, definitionBody = false)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       Checked(ty, typeSplit(split.getExpandedSplit, IfLikeForm.ReturningIf, S(ty)))
     case (Term.Asc(term, ty), rhs) =>
@@ -2536,20 +2544,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           method <- member.defn
           header <- memberSignature(method)
         yield header.projected(classBindings(owner, view.args))
-        val ps = td.params.head
-        val params = FunctionParams(ps)
-        val (args, response) = signature match
-          case S(fn: PolyFunType) if td.params.tail.isEmpty && params.arity == fn.arity =>
-            ps.allParams.lazyZip(fn.args).foreach: (param, ty) =>
-              param.sign.foreach(t => subsume(ty, typeType(t), CallDomain.always))
-              clause += param.sym -> ty
-            fn.args -> fn.ret
-          case _ if h.isAbortive =>
-            bindParams(ps)(using clause) -> Bot
-          case _ =>
-            error(msg"Handler operation '${td.tsym.nme}' needs a matching method signature." -> td.headerLoc :: Nil, N)
-            bindParams(ps)(using clause) -> local.prim.recovery
-        val operation = PolyFunType(args, response, token, params)
+        val (operation, response) = td.params match
+          // Elaboration reports a clause that has only the parameter list of its continuation,
+          // and keeps the clause without any parameter list.
+          case Nil => (local.prim.recovery, local.prim.recovery)
+          case ps :: rest =>
+            val params = FunctionParams(ps)
+            val (args, response) = signature match
+              case S(fn: PolyFunType) if rest.isEmpty && params.arity == fn.arity =>
+                ps.allParams.lazyZip(fn.args).foreach: (param, ty) =>
+                  param.sign.foreach(t => subsume(ty, typeType(t), CallDomain.always))
+                  clause += param.sym -> ty
+                fn.args -> fn.ret
+              case _ if h.isAbortive =>
+                bindParams(ps)(using clause) -> Bot
+              case _ =>
+                error(msg"Handler operation '${td.tsym.nme}' needs a matching method signature." -> td.headerLoc :: Nil, N)
+                bindParams(ps)(using clause) -> local.prim.recovery
+            (PolyFunType(args, response, token, params), response)
         // Resuming runs the suspended body under this handler. The
         // continuation itself is scoped, even if its body is pure.
         clause += handler.resumeSym -> PolyFunType(response :: Nil, answer, token | residual, FunctionParams.fixed(1))
@@ -2567,7 +2579,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             inner.demand(e.assuming(inner.evaluation.inputs).domain.guard(SubOr(e.value, allowed, N)))
       computation(h.body)
       operations.foreach: (td, clause, _) =>
-        td.body.foreach(body => computation(body)(using clause))
+        // A `return` in a clause ends the handled computation with the value that it gives.
+        td.body.foreach(body => withReturns(new ReturnTarget(answer))(computation(body)(using clause)))
 
     var escaped = false
     ConstraintSolver.extrudeScoped(local, ctx): v =>

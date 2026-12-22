@@ -175,3 +175,48 @@ fun deferredHelper() = {
 //│ ║  l.+5: 	  () => fetch(h)
 //│ ╙──      	^^^^^^^^^^^^^^^^
 //│ Signature of deferredHelper: () -> ‹error›
+
+
+// A `return` in a clause ends the handled computation with the value that it gives.
+:js
+abstract class Stop {
+  fun stop(): Int
+}
+fun stopped(text) = {
+  let handled = {
+    handle h = Stop with
+      fun stop()(resume) = return text
+    h.stop() + 1
+  }
+  [handled]
+}
+stopped('text)
+//│ = ["text"]
+//│ Signature of stopped: ['text] -> ('text) -> ['text | Int]
+//│ Type: ["text" | Int]
+
+:js
+:e
+stopped('text).0 as Int
+//│ = "text"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	stopped('text).0 as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'text | Int  <:  ⊥
+//│ ╟── because: cannot constrain  'text  <:  ⊥
+//│ ╟── because: cannot constrain  "text"  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "text"  <:  Int
+//│ Type: Int
+
+// Elaboration reports a clause that has only the parameter list of its continuation.
+:e
+fun malformed() = {
+  handle h = Ask with
+    fun read(resume) = resume(1)
+  h.read('name)
+}
+//│ ╔══[COMPILATION ERROR] Handler function must have a parameter list before its continuation parameter list
+//│ ║  l.+3: 	    fun read(resume) = resume(1)
+//│ ╙──      	    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of malformed: () -> ‹error›

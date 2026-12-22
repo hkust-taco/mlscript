@@ -593,13 +593,17 @@ declared parameter and response types and carries that effect. Its
 continuation accepts the response and returns the answer of the entire
 handled computation. For example, an implementation of `read(key: Str): Int`
 can call `resume(1)` even when the surrounding computation returns a string.
+A `return` in a clause ends the handled computation, so the value that it
+gives has the type of that answer.
 
 The handler discharges its own effect and propagates the rest. A helper
 can call `h.read(key)` inside the handler. Returning a closure that calls
 the helper later would carry the rigid variable through the result type.
 The checker rejects that escape when it moves the constraints to the
 enclosing level. This also catches a closure stored in an outer variable.
-Nonlocal returns and labelled exits use the same scope check. A `throw`
+Nonlocal returns and labelled exits use the same scope check. A `return`
+gives the value of the `fun` definition whose body contains it, including a
+definition that has no parameter list. A `throw`
 has no normal result and adds no checked exception effect. A `finally`
 block contributes its effects even on an exit path.
 
