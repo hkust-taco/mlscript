@@ -2067,6 +2067,24 @@ Parse.apply(Box(["ab"]))    // Box([1])
 matching: its matcher handles the box and the tuple, and calls the
 matcher of `Code` on the element of the tuple.
 
+A pattern defined in a class belongs to an object, and its definition
+can use the fields of that object. The matcher calls the pattern of the
+object that the use names.
+
+```mlscript
+class Offset(val n: Int) {
+  pattern Shift = (Int as x) => x + n
+}
+let low = Offset(2)
+let high = Offset(5)
+pattern Shifts = [low.Shift, high.Shift]
+Shifts.apply([7, 7])    // [9, 12]
+```
+
+`Shifts` uses compiled matching. Its matcher handles the tuple, and
+calls `low.Shift` on the first element and `high.Shift` on the second
+one.
+
 A [string sequence](#string-sequence-patterns) has a matcher of its own,
 which decides how to cut the string among all the parts of the sequence
 at once.
