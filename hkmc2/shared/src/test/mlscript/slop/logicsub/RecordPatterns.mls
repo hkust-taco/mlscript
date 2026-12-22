@@ -130,3 +130,42 @@ fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
 //│ ╟── because: cannot constrain  'field_size$  <:  Int
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Signature of badField: (Shape) -> Int
+
+:js
+:expect [2, 0]
+fun classified(x: Item) = if x is Item { count: Int } then 2 else 0
+[classified(new Item(1)), classified(new Item('one))]
+//│ = [2, 0]
+//│ Signature of classified: (Item) -> 0 | 2
+//│ Type: [0 | 2, 0 | 2]
+
+:js
+:expect 1
+class Moving(mut val count: Int | Str)
+fun saved(x: Moving) = if x is Moving { count: Int as old } then {
+  set x.count = 'later
+  old as Int
+} else 0
+saved(new Moving(1))
+//│ = 1
+//│ Signature of saved: (Moving) -> Int
+//│ Type: Int
+
+:js
+:expect "later"
+:e
+fun changed(x: Moving) = if x is Moving { count: Int } then {
+  set x.count = 'later
+  x.count as Int
+} else 0
+changed(new Moving(1))
+//│ = "later"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+3: 	  x.count as Int
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  Moving  <:  ¬Moving | ¬(Object & {count: ⊤})
+//│ ╟── because: cannot constrain  'field_count$  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of changed: (Moving) -> Int
+//│ Type: Int

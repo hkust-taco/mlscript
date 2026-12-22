@@ -1437,6 +1437,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     var total = true
     val res = if form.isImperative then ctx.prim.unitTy else sign.getOrElse(freshVar(new TempSymbol(N, N, "res"), ""))
     val eff = freshVar(new TempSymbol(N, N, "eff"), "")
+    val branches = new flow.Branches
     val matching = ctx.arm.fold(new SplitTyping)(_.split)
     val incoming = ctx.arm.fold[MatchCtx](Always)(_.path)
 
@@ -1503,7 +1504,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         flow.scoped:
           if matching.impossible(entry)(using lexical.unguarded) then
             flow.stop()
-          if !flow.unreachable(e) then
+          if !branches.unreachable(e) then
             matching.under(entry, lexical).givenIn:
               val (arm, effects) = flow.capture:
                 if form.isImperative then synthesize(e) else checked(e, res).actual
@@ -1514,9 +1515,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Split.Let(_, term, _) if flow.dead || matching.impossible(entry)(using lexical.unguarded) =>
         flow.scoped:
           flow.stop()
-          flow.unreachable(term)
+          branches.unreachable(term)
         Never
       case Split.Let(name, term, tail) =>
+        branches.reached(term)
         val nested = matching.under(entry, lexical).nest
         flow.scoped:
           nested.givenIn:
@@ -1531,6 +1533,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ => ???
 
     val uncovered = incoming.and(visit(split, incoming))
+    branches.report()
     if uncovered != Never && !flow.dead then
       // A failed test terminates an imperative conditional or loop normally.
       if form.isImperative then

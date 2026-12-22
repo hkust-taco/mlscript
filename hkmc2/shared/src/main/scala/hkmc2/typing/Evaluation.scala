@@ -79,12 +79,29 @@ private[logicsub] final class Evaluation:
 
   /** A sequence of dead expressions merits a single warning on its first
     * source expression. The implicit end of a block has no source to warn on. */
-  def unreachable(t: Term)(using Raise): Bool =
+  def unreachable(t: Term)(using Raise): Bool = checkDead(t)(warn)
+
+  private def checkDead(t: Term)(report: Loc => Unit): Bool =
     if dead && !warned && !t.isInstanceOf[Term.OmittedResult] then
       t.toLoc.foreach: loc =>
         warned = true
-        warn(loc)
+        report(loc)
     dead
+
+  /** A pattern split can repeat the same continuation on several paths.
+    * A source expression merits a warning only if every path to it fails.
+    * For example, a successful class test can leave a later field test
+    * that takes the same fallback as a failed class test. */
+  final class Branches:
+    private val skipped = scala.collection.mutable.LinkedHashMap.empty[Loc, Bool]
+
+    def reached(term: Term): Unit = term.toLoc.foreach(loc => skipped(loc) = false)
+
+    def unreachable(term: Term): Bool =
+      if !dead then reached(term)
+      checkDead(term)(loc => skipped.getOrElseUpdate(loc, true))
+
+    def report()(using Raise): Unit = skipped.foreach((loc, dead) => if dead then warn(loc))
 
   def emit(effect: WhenInhabited[Type]): Unit =
     if !dead && effect.value != Bot then
