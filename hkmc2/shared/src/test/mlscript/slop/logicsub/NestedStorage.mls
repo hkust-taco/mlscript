@@ -869,3 +869,50 @@ snap.current as Int
 //│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
+
+// An out declaration does not prevent writes on the precise receiver.
+:js
+:expect "bad"
+:e
+class WriteBox[out A](mut val value: A)
+class WriteCrate() {
+  val box = new WriteBox(1)
+}
+fun readBox(crate: WriteCrate): WriteBox[Int] = crate.box
+let writable = new WriteCrate()
+set writable.box.value = 'bad
+readBox(writable).value as Int
+//│ = "bad"
+//│ writable = WriteCrate()
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+5: 	fun readBox(crate: WriteCrate): WriteBox[Int] = crate.box
+//│ ║        	                                                ^^^^^^^^^
+//│ ╟── because: cannot constrain  WriteCrate  <:  WriteCrate
+//│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╙── because: cannot constrain  ⊤  <:  Object
+//│ Signature of readBox: (WriteCrate) -> WriteBox[out Int]
+//│ Type: Int
+
+// A box that exposes only the immutable field has no such write.
+:js
+:expect 1
+:fixme
+class Box[out A](val content: A)
+class Crate() {
+  val box = new Box(1)
+}
+fun unpack(crate: Crate) = crate.box
+(unpack(new Crate()) as Box[Int]).content as Int
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+5: 	fun unpack(crate: Crate) = crate.box
+//│ ║        	                           ^^^^^^^^^
+//│ ╟── because: cannot constrain  Crate  <:  Crate
+//│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╙── because: cannot constrain  ⊤  <:  Object
+//│ Signature of unpack: ['A] -> (Crate) -> Box['A]
+//│ Where:
+//│   1 <: 'A
+//│ Type: Int
