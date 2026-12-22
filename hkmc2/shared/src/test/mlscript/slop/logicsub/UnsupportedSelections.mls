@@ -26,16 +26,17 @@ class Right(val item: Int) with
 fun readShared(v: Left | Right) = v.shared
 //│ Signature of readShared: (Left | Right) -> Int
 
-// The checker could soundly read the field through the class that declares it.
+// A qualified read uses the declaring class for the field's type and the qualifier for its receiver.
 class Parent(val item: Int)
 class Child() extends Parent(1)
 
-:todo
 fun viaChild(c: Child) = c.Child#item
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support projecting a field through a class that inherits it.
-//│ ║  l.+1: 	fun viaChild(c: Child) = c.Child#item
-//│ ║        	                         ^^^^^^^^^^^^
-//│ ╟── Field 'item' is declared in class 'Parent'.
-//│ ║  l.XX: 	class Parent(val item: Int)
-//│ ╙──      	                 ^^^^
-//│ Signature of viaChild: (Child) -> ‹error›
+//│ Signature of viaChild: (Child) -> Int
+
+:e
+fun invalidParent(p: Parent) = p.Child#item
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun invalidParent(p: Parent) = p.Child#item
+//│ ║        	                               ^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Parent  <:  Child
+//│ Signature of invalidParent: (Parent) -> Int

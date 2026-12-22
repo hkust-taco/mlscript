@@ -1028,8 +1028,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ => N
 
   /** A receiver with several possible classes needs a projection for each
-    * declaration. An explicit projection must name the declaring class. */
-  private def projectedFields(sel: NewSel)(using InfCtx): Ls[Projection] =
+    * declaration. An explicit projection can select an inherited declaration. */
+  private def projectedFields(sel: NewSel)(using ctx: InfCtx): Ls[Projection] =
     if sel.isErroneous || sel.tupleIndex.nonEmpty || sel.hasAmbiguousClass then Nil
     else
       val declarations = sel.resolvedTargets.distinct
@@ -1037,7 +1037,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if fields.lengthCompare(declarations) =/= 0 then Nil
       else sel.cls match
         case S(qualifier) => fields match
-          case field :: Nil if qualifier.resolvedSym.contains(field.owner) => fields
+          case field :: Nil if qualifier.resolvedSym.flatMap(_.asClsOrMod).exists(q =>
+              ctx.prim.classTag(q).isSubtagOf(ctx.prim.classTag(field.owner))) => fields
           case _ => Nil
         case N => fields
 
@@ -1115,6 +1116,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val instance = tryMkMono(ty, prefix, Top)
     // The solver compares each class of the receiver with the view that has
     // its tag, which bounds the arguments of that view alone.
+    sel match
+      case s: NewSel => s.cls.flatMap(_.resolvedSym).flatMap(_.asClsOrMod).foreach: qual =>
+        // The declaration supplies the member type. The qualifier can
+        // require a more specific receiver than that declaration does.
+        if qual != fields.head.owner then constrain(instance, ctx.prim.classPattern(qual))
+      case _ => ()
     constrain(instance, views.iterator.map(_._1).reduceLeft[Type](_ | _))
     // Exclude impossible declarations before deciding whether to instantiate
     // any field. A branch can leave a single polymorphic field, whose uses
@@ -1598,16 +1605,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case (S(_: ClassSymbol), _) =>
             unsupported("selecting a field declared in a class body") :: declared("field", member) :: Nil
           case _ => unexplained
-        case S(_) => unexplained
-        // The checker projects these fields, unless the selection names a
-        // class other than the one that declares its field.
-        case N => declarations match
-          case (member: TermSymbol) :: Nil => member.owner match
-            case S(owner: ClassSymbol) if sel.cls.exists(!_.resolvedSym.contains(owner)) =>
-              unsupported("projecting a field through a class that inherits it") ::
-                msg"Field '${member.nme}' is declared in class '${owner.nme}'." -> member.toLoc :: Nil
-            case _ => unexplained
-          case _ => unexplained
+        case _ => unexplained
 
   private def generated(td: TermDefinition): Bool = td.tsym.decl.exists(_.isInstanceOf[Param])
 
