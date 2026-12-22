@@ -2058,10 +2058,10 @@ The compiler keeps ordinary matching where compiled matching does not
 apply. An example is a definition that uses `>>` outside of a fixed-point
 pattern.
 
-A compiled matcher calls the matchers of the named patterns that it does
-not replace, as ordinary matching does. These are the patterns defined
-as a `>>` chain or as a string sequence, the patterns marked
-`@naiveMatching`, and the patterns defined in a class or in another file.
+A compiled matcher can call another pattern's matcher when the use
+supplies no arguments. This includes a `>>` chain, a choice with a chain
+as one of its alternatives, a string sequence, and patterns marked
+`@naiveMatching` or defined in a class or another file.
 
 ```mlscript
 pattern Word = "a" ~ "b"
@@ -2072,7 +2072,10 @@ Parse.apply(Box(["ab"]))    // Box([1])
 
 `Code` is a chain, so it uses ordinary matching. `Parse` uses compiled
 matching: its matcher handles the box and the tuple, and calls the
-matcher of `Code` on the element of the tuple.
+matcher of `Code` on the element of the tuple. The same applies
+when the element pattern has its own loop. For example, given
+`pattern Peel = (Box(x) => x) >> Peel | _`, the matcher for `[Peel]`
+calls that loop, which strips zero or more boxes.
 
 A pattern defined in a class belongs to an object, and its definition
 can use the fields of that object. The matcher calls the pattern of the
@@ -2104,10 +2107,11 @@ pattern Unbox = Box(x) => x
 @naiveMatching pattern Peel = Unbox >> Peel | _
 ```
 
-A match such as `x is P` calls the matcher of `P`. An explicit `@compile`
-uses compiled matching at that place instead: the compiler compiles `P`
-together with the pattern around it. Under `@compile`, it also replaces
-the patterns marked `@naiveMatching` with their definitions.
+A match such as `x is Peel` calls the ordinary matcher of `Peel` above.
+An explicit `x is @compile Peel` asks the compiler to turn that definition
+into a loop at this use. In `x is @compile [Peel]`, the compiler generates
+a matcher for the tuple, which calls the ordinary matcher of `Peel` on
+its element.
 
 Place `@compile` on a pattern in a match or on the right-hand side of a
 definition to ensure that it is compiled.

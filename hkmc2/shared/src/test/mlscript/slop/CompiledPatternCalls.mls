@@ -143,17 +143,25 @@ fun eitherLetter(x) = if x is @compile [Either(Letter), Letter] as y then y else
 //│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 
-// A pattern defined as a chain is called. A pattern with a chain as one of
-// the alternatives of its definition is not, and has no compiled form.
+// Each element calls its own loop. Only Peel can succeed without
+// first taking a step.
 pattern PeelSome = (Box(x) => x) >> (PeelSome | _)
 pattern Peel = (Box(x) => x) >> Peel | _
+pattern Wrapped = [Peel]
 
 :expect [[3], 3, 3]
 [if [Box(Box(3))] is @compile [PeelSome] as y then y, Peel.apply(Box(Box(3))), if Box(3) is @compile Peel as y then y]
 //│ = [[3], 3, 3]
 
-:e // TODO? call the matcher of Peel here, as for PeelSome
 fun peel(x) = if x is @compile [Peel] as y then y else false
-//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
-//│ ║  l.XX: 	pattern Peel = (Box(x) => x) >> Peel | _
-//│ ╙──      	                ^^^^^^^^^^^^^^^^^^^^
+
+:expect [[3], [3], [3], false, false]
+[Wrapped.apply([Box(Box(3))]), peel([Box(Box(3))]), peel([3]), peel(3), [3] is @compile [PeelSome]]
+//│ = [[3], [3], [3], false, false]
+
+// The chain can also be a later alternative of a non-recursive pattern.
+pattern MaybeCode = 0 | (Word >> ("ab" => 1))
+
+:expect [[0, 1], false]
+[if [0, "ab"] is @compile [MaybeCode, MaybeCode] as y then y, ["a"] is @compile [MaybeCode]]
+//│ = [[0, 1], false]

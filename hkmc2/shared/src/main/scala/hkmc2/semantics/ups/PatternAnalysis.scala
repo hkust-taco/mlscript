@@ -155,15 +155,20 @@ private[hkmc2] object PatternAnalysis:
     * the scope of private names and the choice of matching strategy.
     */
   private[ups] def ordinaryCall(name: PatternSymbol, args: Opt[Ls[SP]], explicit: Bool)(using Ctx, State): Bool =
-    def separate(p: SP): Bool = p match
-      case _: (SP.Chain | SP.Concatenation | SP.Annotated | SP.Negation) => true
-      case SP.Transform(inner, _, _) => separate(inner)
-      case SP.Guarded(inner, _) => separate(inner)
+    // Both Step >> (Repeat | Last) and Step >> Repeat | Last can
+    // run in their own loop. A chain in either alternative needs its
+    // enclosing matcher to choose the next alternative on failure.
+    def separate(p: SP, alternative: Bool): Bool = p match
+      case _: SP.Chain => true
+      case SP.Composition(true, left, right) => separate(left, true) || separate(right, true)
+      case _: (SP.Concatenation | SP.Annotated | SP.Negation) => !alternative
+      case SP.Transform(inner, _, _) => separate(inner, alternative)
+      case SP.Guarded(inner, _) => separate(inner, alternative)
       case _ => false
     // No pattern arguments to close over and no extraction arguments
     // whose bindings would have to escape the ordinary matcher.
     args.isEmpty && name.defn.exists: d =>
-      d.patternParams.isEmpty && (!localPattern(name) || (!explicit && d.naiveMatching) || separate(d.pattern))
+      d.patternParams.isEmpty && (!localPattern(name) || (!explicit && d.naiveMatching) || separate(d.pattern, alternative = false))
 
   // The direct matcher calls a definition without a selected receiver.
   // Two receivers can give the same declaration different captured values.
