@@ -82,8 +82,9 @@ private[logicsub] object MatchCtx:
     // definition's constraint store and must be instantiated with its scheme.
     private val guards = mutable.HashMap.empty[(InfCtx, MatchCtx), Opt[Ls[SubOr]]]
 
-    def subject(ref: SimpleRef, tpe: => Type): Subject =
-      subjects.getOrElseUpdate(ref.sym, Subject(ref, tpe))
+    def subject(ref: SimpleRef, tpe: => Type)(using ctx: InfCtx): Subject =
+      if ctx.evaluation.reassigned(ref.sym) then Subject(ref, tpe)
+      else subjects.getOrElseUpdate(ref.sym, Subject(ref, tpe))
 
     /** Returns emptiness checks whose disjunction proves that the arm is
       * unreachable, or None when the pattern tests already rule out the arm. */
@@ -126,7 +127,8 @@ private[logicsub] object MatchCtx:
         val active = Arm(this, path, lexical.arm)(using lexical.unguarded)
         new ThenCtx(lexical.unguarded, lexical, active):
           override def get(sym: Symbol): Opt[Binding] =
-            active.binding(sym).map(WhenInhabited.always).orElse(super.get(sym))
+            if evaluation.reassigned(sym) then super.get(sym)
+            else active.binding(sym).map(WhenInhabited.always).orElse(super.get(sym))
 
   /** The lexical refinements and guarded constraints of one arm. Nested splits
     * extend its path before computing reachability, so they can reuse facts

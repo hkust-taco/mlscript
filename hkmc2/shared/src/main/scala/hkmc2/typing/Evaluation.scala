@@ -16,6 +16,30 @@ private[logicsub] final class Evaluation:
   private var prefix = CallDomain.always
   private var warned = false
 
+  private val writes = scala.collection.mutable.HashSet.empty[Symbol]
+
+  /** Record assignments before checking closures and guards. A write in a
+    * nested closure affects the same location as a read in its parent.
+    * A single initializing definition does not make a binding mutable. */
+  def indexWrites(root: Term): Unit =
+    val seen = scala.collection.mutable.HashSet.empty[Identity[Statement]]
+    val initialized = scala.collection.mutable.HashSet.empty[Symbol]
+    def visit(s: Statement): Unit = if seen.add(Identity(s)) then
+      s match
+        case Term.Assgn(lhs, _) => lhs.withoutCaptures match
+          case r: (Term.SimpleRef | Term.MemberRef) => writes += r.sym
+          case _ => ()
+        case DefineVar(sym, _) if !initialized.add(sym) => writes += sym
+        case _ => ()
+      s match
+        case td: TermDefinition => td.body.foreach(visit)
+        case cls: ClassLikeDef => cls.ext.foreach(visit); visit(cls.body.blk)
+        case Term.Rcd(_, stats) => stats.foreach(visit)
+        case _ => s.subStatements.foreach(visit)
+    visit(root)
+
+  def reassigned(sym: Symbol): Bool = writes(sym)
+
   def reach: CallDomain = prefix
   def dead: Bool = prefix.contains(Bot)
 

@@ -17,17 +17,10 @@ fun declared(x)
 declared(1)
 //│ Type: ⊤
 
-:e
 let z
 set z = 1
 z
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this variable declaration 'z'.
-//│ ║  l.+1: 	let z
-//│ ╙──      	    ^
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this assignment.
-//│ ║  l.+2: 	set z = 1
-//│ ╙──      	    ^^^^^
-//│ Type: ‹error›
+//│ Type: 1
 
 // A transparent alias and its definition accept the same values.
 type Alias = Int

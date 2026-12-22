@@ -319,6 +319,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   def typePurely(t: Term)(using InfCtx, Scope) =
     given CCtx = CCtx.init(t, N)
     val ctx = summon[InfCtx]
+    ctx.evaluation.indexWrites(t)
     val (result, effects) = ctx.evaluation.isolated(CallDomain.always)(synthesize(t))
     effects.foreach(e => ctx.constrain(e.domain.guard(SubOr(e.value, Bot, N))))
     observe(result, t)
@@ -1730,7 +1731,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case term: Term => evaluate(term)
           case field: RcdField => record.get.add(field)
           case spread: RcdSpread => record.get.spread(spread.rcd)
-          case DefineVar(sym, rhs) if node.initializer => ctx.env.update(sym, evaluate(rhs))
+          case LetDecl(sym, _) =>
+            val slot = freshVar(sym, "")
+            markLocation(slot)
+            ctx += sym -> slot
+          case DefineVar(sym, rhs) if node.initializer =>
+            if ctx.evaluation.reassigned(sym) then
+              val slot = freshVar(sym, "")
+              markLocation(slot)
+              evaluateChecked(rhs, slot)
+              ctx += sym -> slot
+            else ctx.env.update(sym, evaluate(rhs))
+          case DefineVar(sym, rhs) => assign(sym, rhs)
           // Only the definition of an async or generator function carries the
           // annotation: a separate signature is another statement of the block.
           case td: TermDefinition if resultWrapper(td).nonEmpty =>
@@ -2334,6 +2346,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         msg"This function body is unreachable." -> lam.body.toLoc :: Nil))
     PolyFunType(tvs, bodyTy, eff, params)
 
+  /** Writes constrain the location shared by all readers, including earlier
+    * closures. No assignment may replace the binding's inferred scheme. */
+  private def assign(sym: Symbol, rhs: Term)(using ctx: InfCtx, cc: CCtx, scope: Scope): Type =
+    ctx.get(sym) match
+      case S(WhenInhabited(_, slot)) => evaluateChecked(rhs, slot)
+      case _ =>
+        evaluate(rhs)
+        error(msg"Cannot assign to '${sym.nme}'." -> rhs.toLoc :: Nil, N)
+    ctx.prim.unitTy
+
   private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): InfType =
   trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
@@ -2386,7 +2408,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Drop(value) =>
         evaluate(value)
         ctx.prim.unitTy
+      case Term.Mut(underlying) => typeTerm(underlying)
       case Assgn(lhs, rhs) => lhs.withoutCaptures match
+        case r: (SimpleRef | MemberRef) => assign(r.sym, rhs)
         case DynSel(prefix, key, _, checked) =>
           evaluate(prefix)
           evaluate(key)

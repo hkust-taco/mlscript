@@ -1,0 +1,58 @@
+:.
+
+fun updated(x) = {
+  let v = x
+  set v = 'later
+  v
+}
+updated(0)
+//│ Signature of updated: ['x] -> ('x) -> 'x | "later"
+//│ Type: 0 | "later"
+
+fun delayed() = {
+  let result
+  result = 42
+  result
+}
+delayed()
+//│ Signature of delayed: () -> 42
+//│ Type: 42
+
+:e
+fun captured() = {
+  let v = 0
+  fun read(): Int = v
+  set v = 'wrong
+  read()
+}
+//│ Signature of read: () -> Int
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'v
+//│ ║  l.+4: 	  set v = 'wrong
+//│ ║        	          ^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'v
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Signature of captured: () -> Int
+
+:e
+fun changed(x: Int | Str) = {
+  let v = x
+  if v is Int then {
+    set v = 'later
+    v as Int
+  } else 1
+}
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+5: 	    v as Int
+//│ ║        	    ^
+//│ ╟── because: cannot constrain  'v  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'v  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+5: 	    v as Int
+//│ ║        	    ^
+//│ ╟── because: cannot constrain  'v  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'v  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of changed: (Int | Str) -> Int

@@ -45,6 +45,9 @@ private[logicsub] object DefinitionGroups:
         val node = add(binding, strict = true)
         definitions(sym) = node
         collect(rest)
+      case (decl @ LetDecl(sym, _)) :: rest =>
+        definitions(sym) = add(decl, strict = true)
+        collect(rest)
       case stat :: rest =>
         stat match
           case mod: ModuleOrObjectDef if Inheritance.isExternal(mod) => ()
@@ -60,7 +63,7 @@ private[logicsub] object DefinitionGroups:
             if td.body.isDefined || td.tsym.defn.forall(_.body.isEmpty) then
               definitions(td.sym) = node
               definitions(td.tsym) = node
-          case _ => add(stat, strict = stat.isInstanceOf[Term | RcdField | RcdSpread])
+          case _ => add(stat, strict = stat.isInstanceOf[Term | DefineVar | RcdField | RcdSpread])
         collect(rest)
     collect(stats)
 
