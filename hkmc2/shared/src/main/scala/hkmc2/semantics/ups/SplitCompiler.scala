@@ -1652,7 +1652,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         arms.iterator.mapOption(rule).map(_.reverse.reduceLeft(Composition(true, _, _)))
       case single => rule(single)
 
-  /** Recognize a parameterized scan with at most one recursive call per step.
+  /** Recognize a scan with at most one recursive call per step.
     * A multi-matcher would specialize that call for each combination of tests
     * on the remaining input, even when the first rule already succeeded.
     */
@@ -1661,11 +1661,19 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     // Only the rules can invoke a parameter. Repeated calls on the same
     // input need the multi-matcher to share their result.
     var seenCall = false
+    lazy val check = FixedPointCompiler(this, Request.Automatic)
+    var seenChoice = false
     def test(p: Pat, inRule: Bool): Bool = p match
       case And(Nil) | _: Pattern.Literal | _: Pattern.Range => true
       case ClassLike(_, fields, _) => fields.forall(_.valuesIterator.forall(test(_, inRule)))
       case Rename(inner: Structured[?], _) if inner.rebuild => false
       case Rename(inner, _) => test(inner, inRule)
+      case Synonym(key) => directPredicate(key).nonEmpty
+      // An inline choice can duplicate its continuation. Allow one pair
+      // of disjoint tests, so a failing call cannot enter the other arm.
+      case Or(l :: r :: Nil) if !inRule && !seenChoice =>
+        seenChoice = true
+        test(l, inRule) && test(r, inRule) && !check.mayOverlap(l, r)
       case RuntimeCall(_: VarSymbol) if inRule && !seenCall =>
         seenCall = true
         true
@@ -1678,10 +1686,14 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case ClassLike(h, S(fields), _) if fields.nonEmpty && !Compiler.plainData(h) =>
         fields.valuesIterator.take(fields.size - 1).forall(test(_, inRule = false)) && descent(fields.last._2)
       case _ => false
-    body match
-      case Or(arms) if defn.patternParams.nonEmpty && defn.extractionParams.isEmpty &&
+    val root = body match
+      case Synonym(key) => summon[Context].get(key)
+      case _ => body
+    root match
+      case Or(arms) if defn.extractionParams.isEmpty &&
           PatternAnalysis.localPattern(defn.sym) =>
         val (rules, paths) = arms.partitionMap:
+          case Extract(pattern = Guarded(pattern = p)) => L(p)
           case Extract(pattern = p) => L(p)
           case path => R(path)
         // Bound the pairwise check. Disjointness must follow from tests
@@ -1690,7 +1702,6 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val prefixes = paths.collect:
           case path @ ClassLike(h, S(fields), _) if fields.nonEmpty && descent(path) =>
             ClassLike(h, S(fields.updated(fields.last._1, Pattern.Wildcard)), rebuild = false)
-        lazy val check = FixedPointCompiler(this, Request.Automatic)
         paths.size == prefixes.size && rules.forall(test(_, inRule = true)) &&
           prefixes.tails.forall:
             case first :: rest => !rest.exists(check.mayOverlap(first, _))
@@ -1907,6 +1918,19 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
       case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
     if variables.isEmpty && owner.flatMap(_.defn).exists(d => directScan(d, synonym)(using context)) then
+      // A guard can fail after testing a long prefix. Separate scrutinees
+      // let normalization share the remaining alternatives across failures
+      // without specializing them for every earlier field test. Unguarded
+      // scans benefit from merging common constructor tests.
+      def guardedRule(p: SP): Bool = p match
+        case Composition(true, l, r) => guardedRule(l) || guardedRule(r)
+        case Transform(_: Guarded, _, _) => true
+        case _ => false
+      def rules(p: SP, rest: Split): Split = p match
+        case Composition(true, l, r) => rules(l, rules(r, rest))
+        case _ => tempLet("scan", scrutinee()): local =>
+          makeMatchSplit(local.toScrut, p, outputNeeded)(makeConsequent, rest)
+      if guardedRule(pattern) then return rules(pattern, alternative)
       return makeMatchSplit(scrutinee, pattern, outputNeeded)(makeConsequent, alternative)
     // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.

@@ -154,3 +154,42 @@ run("!" :: 4 :: 1 :: Nil)
 :expect [["-", 0, 3], 10]
 run("-" :: 0 :: 3 :: Nil)
 //│ = [["-", 0, 3], 10]
+
+
+// The public one-step method takes the same disjoint paths as the loop.
+// A failed second predicate stops the rule before the transformation.
+fun single(xs) = {
+  set probes = 1
+  let result = if xs is Combine as ys then Stack.toReverseArray(ys) else false
+  [result, probes]
+}
+
+:expect [["[", "(", Signed("!", 2), 7], 124]
+single("[" :: "(" :: "!" :: 2 :: 4 :: 7 :: Nil)
+//│ = [["[", "(", Signed("!", 2), 7], 124]
+
+:expect [false, 120]
+single("[" :: "-" :: 2 :: 0 :: Nil)
+//│ = [false, 120]
+
+
+// A choice inside a single descent can also overlap. Retrying the same
+// suffix through both arms doubles the number of probes at each level.
+let visits = 0
+fun reject(s) = {
+  set visits += 1
+  false
+}
+pattern Rejected = Str as s where reject(s)
+pattern Visit =
+  | ((Rejected as s) :: tail) => s :: tail
+  | ("x" | Str) :: Visit
+//│ visits = 0
+
+:expect false
+("x" :: "x" :: "x" :: "x" :: Nil) is Visit
+//│ = false
+
+:expect 4
+visits
+//│ = 4
