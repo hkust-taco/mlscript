@@ -44,6 +44,32 @@ Recursive.parse(input(3, true))
 //│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
 
 
+// Both NIER matchers consume the same tokens as the explicit two-stack parser.
+import "../../mlscript-compile/patterns/Nier26.mls"
+import "../../mlscript-compile/Stack.mls"
+import "../../mlscript-compile/Runtime.mls"
+
+fun sums(xs) = {
+  let expected = ShiftReduce.parse(xs)
+  assert xs is ShiftReduce.State(_, tokens)
+  let tree = Runtime.render(expected)
+  assert Runtime.render(Nier26.letters(tokens)) == tree
+  assert Runtime.render(Nier26.Recursive.letters(tokens)) == tree
+  assert Runtime.render(Nier26.parse(tokens)) == tree
+  assert Runtime.render(Nier26.Recursive.parse(tokens)) == tree
+  expected
+}
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+sums(input(3, true))
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+:expect [Op(Id("ab"), "+", Id("cd")), Op(Id("ab"), "+", Id("cd"))]
+fun longNames(xs) = [Nier26.parse(xs), Nier26.Recursive.parse(xs)]
+longNames(Stack.fromArray(["ab", "+", "cd"]))
+//│ = [Op(Id("ab"), "+", Id("cd")), Op(Id("ab"), "+", Id("cd"))]
+
+
 fun parities(odd: Function) = {
   open Parity.{ A, B, Node }
   [odd(Node(A, A, A)), odd(Node(B, A, A))]

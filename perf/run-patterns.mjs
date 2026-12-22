@@ -10,6 +10,7 @@ const load = async name => (await import(pathToFileURL(resolve(dir, name + ".mjs
 const evaluator = await load("Evaluator");
 const fusion = await load("Fusion");
 const parser = await load("ShiftReduce");
+const nier = await load("Nier26");
 const parity = await load("Parity");
 const rewrite = await load("Rewrite");
 const search = await load("Search");
@@ -145,6 +146,8 @@ for (const size of sizes) {
   const term = evaluator.input(n), list = fusion.input(n);
   const queries = searchWorkload(n), plans = fileWorkload(n);
   const flat = parser.input(n, false), nested = parser.input(n, true);
+  // Both grammars share the exact token lists, AST constructors and checks.
+  const sums = (run, isNested) => measure(reps, run, t => checkParse(n, isNested, t));
   const odd = tree(n, true), even = tree(n, false);
   const normalize = edits => {
     const t = rewriteTree(n, edits);
@@ -177,8 +180,12 @@ for (const size of sizes) {
     cbv: measure(reps, () => evaluator.cbv(term), checkInt),
     cbn: measure(reps, () => evaluator.cbn(term), checkInt),
     fusion: measure(reps, () => fusion.run(list), xs => checkItems(n, xs)),
-    flat: measure(reps, () => parser.parse(flat), t => checkParse(n, false, t)),
-    nested: measure(reps, () => parser.parse(nested), t => checkParse(n, true, t)),
+    flat: sums(() => parser.parse(flat), false),
+    nested: sums(() => parser.parse(nested), true),
+    "nier-letters-flat": sums(() => nier.letters(flat.input), false),
+    "nier-letters-nested": sums(() => nier.letters(nested.input), true),
+    "nier-ident-flat": sums(() => nier.parse(flat.input), false),
+    "nier-ident-nested": sums(() => nier.parse(nested.input), true),
     invoice: measure(reps, () => invoice.total(bill), value => assert.equal(value, cents)),
     parity: measure(reps, () => Number(parity.odd(odd)) - Number(parity.odd(even)),
       difference => assert.equal(difference, 1)),

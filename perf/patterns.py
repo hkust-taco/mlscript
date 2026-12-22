@@ -13,10 +13,14 @@ MODES = ("recursive", "ordinary", "compiled")
 LARGE_MODES = ("recursive", "compiled")
 SHARED = ("4", "32", "256")
 LARGE = ("8192",)
-PARSERS = ("flat", "nested")
+PARSERS = (
+    ("flat", "nested"),
+    ("nier-letters-flat", "nier-letters-nested", "nier-ident-flat", "nier-ident-nested"),
+)
 OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files", "invoice")
-MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Rewrite": 2, "Search": 1, "FilePlan": 1, "Invoice": 1}
-CASES = OTHERS + PARSERS
+MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Nier26": 2,
+           "Rewrite": 2, "Search": 1, "FilePlan": 1, "Invoice": 1}
+CASES = OTHERS + tuple(case for parser in PARSERS for case in parser)
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()
 
 
@@ -73,9 +77,10 @@ def score(process, sizes, batches):
         for samples in cases.values():
             if len(samples) != batches or not all(math.isfinite(x) and x > 0 for x in samples):
                 raise ValueError(f"Invalid pattern timings at size {size}")
-        # The two input shapes together have the weight of one parser.
+        # Give each parser one vote across its input shapes and lexical variants.
         values.extend(median(cases[name]) for name in OTHERS)
-        values.append(geometric_mean(median(cases[name]) for name in PARSERS))
+        for parser in PARSERS:
+            values.append(geometric_mean(median(cases[name]) for name in parser))
     return geometric_mean(values)
 
 

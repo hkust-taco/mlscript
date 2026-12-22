@@ -25,12 +25,12 @@ class PatternTests(unittest.TestCase):
                 matches += source.count("@compile")
                 self.assertNotIn("@annotations.refocus", source)
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
-            self.assertEqual(matches, 10)
+            self.assertEqual(matches, 12)
 
     def test_only_the_selected_implementation_contributes_to_compilation_time(self):
         with tempfile.TemporaryDirectory() as root:
             baseline = patterns.prepare(root, "recursive")
-            self.assertEqual(len(baseline), 8)
+            self.assertEqual(len(baseline), 9)
             for file in baseline:
                 functions = Path(root, file).read_text()
                 self.assertNotRegex(functions, r"(?m)^\s*pattern ")
@@ -58,7 +58,7 @@ class PatternTests(unittest.TestCase):
                         self.fail(f"missing opt-out in {file}: {line}")
                 self.assertIn("@annotations.naiveMatching pattern ", source)
 
-    def test_compiled_evaluators_and_fusion_require_refocusing_when_available(self):
+    def test_compiled_traversals_require_refocusing_when_available(self):
         with tempfile.TemporaryDirectory() as root:
             prelude = Path(root, patterns.PRELUDE)
             prelude.parent.mkdir(parents=True)
@@ -71,16 +71,19 @@ class PatternTests(unittest.TestCase):
                     for line in source.splitlines():
                         if "@annotations.refocus pattern " in line:
                             checked.append((Path(file).stem, line.split()[2]))
-                expected = [("Evaluator", "ByValue"), ("Evaluator", "ByName"), ("Fusion", "Steps")]
+                expected = [("Evaluator", "ByValue"), ("Evaluator", "ByName"), ("Fusion", "Steps"),
+                            ("Nier26", "Parse"), ("Nier26", "Letters")]
                 self.assertEqual(checked, expected if has_refocus else [])
 
     def test_equal_weight_per_size_and_workload_after_batch_medians(self):
         process = samples(patterns.SHARED, 3, 1)
-        # The two parser shapes together have the weight of one workload.
-        count = len(patterns.SHARED) * (len(patterns.OTHERS) + 1)
+        # Two ShiftReduce shapes and four NIER variants each form one workload.
+        count = len(patterns.SHARED) * (len(patterns.OTHERS) + 2)
         process["32"]["flat"] = [1, 2**(count - 3), 2**(count + 4)]
         process["32"]["nested"] = [2**(count + 3), 2**(count + 4), 1]
         self.assertAlmostEqual(patterns.score(process, patterns.SHARED, 3), 2)
+        process["32"]["nier-ident-flat"] = [2**(4 * count)] * 3
+        self.assertAlmostEqual(patterns.score(process, patterns.SHARED, 3), 4)
         del process["32"]["flat"]
         with self.assertRaises(ValueError):
             patterns.score(process, patterns.SHARED, 3)
@@ -115,6 +118,7 @@ class PatternTests(unittest.TestCase):
         self.assertIn("| invoice | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
         self.assertIn("| invoice | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
         self.assertIn("| flat | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
+        self.assertIn("| nier-ident-nested | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
         self.assertIn("| flat | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
 
     def test_only_recheck_requested_group_and_prepare_js_once_per_revision(self):
