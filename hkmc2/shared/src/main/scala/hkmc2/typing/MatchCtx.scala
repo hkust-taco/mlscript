@@ -48,7 +48,10 @@ private[logicsub] enum MatchCtx:
     * each value has a most specific matching tag or misses every test. */
   def partition(s: MatchCtx.Subject)(using ctx: InfCtx): Ls[(Type, MatchCtx)] =
     val patterns = tests.iterator.collect { case Test(`s`, p, _) => p }.distinct.toVector
-    def sub(p: ClassLikeType, q: ClassLikeType) = p.sym.isSubtagOf(q.sym)
+    // Record tests check for the presence of their keys. Distinct rows
+    // can overlap even when neither implies the other.
+    def sub(p: ClassLikeType, q: ClassLikeType) = p.sym.isSubtagOf(q.sym) &&
+      q.refinement.forall((label, _) => p.fieldsByLabel.contains(label))
     // If incomplete declarations leave two tests' overlap unknown, all paths
     // consistent with the other scrutinees must remain possible.
     if patterns.indices.exists(i => patterns.iterator.take(i).exists(q =>

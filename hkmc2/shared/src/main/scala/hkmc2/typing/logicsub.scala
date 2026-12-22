@@ -1356,6 +1356,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Split.Cons(Branch(ref, pat, cons), alts) =>
         val pattern = pat match
           case cp: FlatPattern.ClassLike => ctx.prim.classPattern(cp.symbol) :: Nil
+          case FlatPattern.Record(entries) =>
+            InfCtx.refinedObj(entries.map((key, _) => key -> Top)) :: Nil
           case FlatPattern.Lit(literal) =>
             // Floating-point patterns compare numerically. Both signed zeros take the
             // same branch even though their signs are observable in arithmetic.
@@ -1371,7 +1373,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               tryMkMono(typeCheck(ref)._1, ref, Top))
             val hit = rest.foldLeft[MatchCtx](Test(s, p, true))((r, alt) => r.or(Test(s, alt, true)))
             val miss = rest.foldLeft[MatchCtx](Test(s, p, false))((r, alt) => r.and(Test(s, alt, false)))
-            val residual = visit(cons, entry.and(hit))
+            // Pattern variables are snapshots taken only after the runtime
+            // test succeeds. Constrain their reads under that same test.
+            val bindings: Ls[(FieldLabel, LocalVarSymbol)] = pat match
+              case FlatPattern.Record(entries) => entries
+              case FlatPattern.ClassLike(symbol = cls: ClassSymbol, arguments = S(args)) =>
+                cls.destructuredFields.getOrElse(Nil).lazyZip(args).map((field, arg) => FieldLabel.of(field) -> arg._1)
+              case _ => Nil
+            val accepted = entry.and(hit)
+            val inside = if bindings.isEmpty then lexical else
+              val nested = lexical.nest
+              matching.under(accepted, nested).givenIn:
+                val fields = bindings.map: (key, sym) =>
+                  val v = freshVar(sym, "")
+                  nested += sym -> v
+                  key -> v
+                constrain(s.tpe & p, InfCtx.refinedObj(fields))
+              nested
+            val residual = visit(cons, accepted)(using inside)
             // miss ∨ (hit ∧ residual) is equivalent to miss ∨ residual.
             val next = miss.or(residual)
             next.and(visit(alts, entry.and(next)))

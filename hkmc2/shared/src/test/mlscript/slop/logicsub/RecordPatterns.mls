@@ -1,0 +1,33 @@
+:.
+
+fun read(x: {a: Int}) = if x is {a: value} then value
+read({a: 1})
+//│ Signature of read: (Object & {a: Int}) -> Int
+//│ Type: Int
+
+fun fallback(x) = if x is {a: 1} then true else false
+fallback({a: 1})
+fallback({b: 2})
+//│ Signature of fallback: ['x, 'res, 'field_a$] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Object & {a: ⊤} ∧ ('x <: ¬(Object & {a: ⊤}) ∨ 'field_a$ <: 1) ∨ false <: 'res
+//│   'x >:< Object & {a: ⊤} =>
+//│       'field_a$ >:< 1 => true <: 'res
+//│       'x & Object & {a: ⊤} <: Object & {a: 'field_a$}
+//│ Type: false | true
+
+:e
+fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+1: 	fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
+//│ ║        	                                                 ^^^^^
+//│ ╟── because: cannot constrain  Object & {a: Str}  <:  ¬(Object & {a: ⊤})
+//│ ╟── because: cannot constrain  'field_a$  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of wrong: (Object & {a: Str}) -> Int
+
+class Box[A](val item: A)
+fun unbox(x: Box[Int]) = if x is Box(v) then v
+unbox(Box(1))
+//│ Signature of unbox: (Box[Int]) -> Int
+//│ Type: Int
