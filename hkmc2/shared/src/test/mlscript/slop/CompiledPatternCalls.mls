@@ -165,3 +165,37 @@ pattern MaybeCode = 0 | (Word >> ("ab" => 1))
 :expect [[0, 1], false]
 [if [0, "ab"] is @compile [MaybeCode, MaybeCode] as y then y, ["a"] is @compile [MaybeCode]]
 //│ = [[0, 1], false]
+
+
+// Only the second use of Pass belongs to the sequence. Its argument is
+// Char.Digit. The first use can call Letter on the whole first field.
+pattern Pass(pattern P) = P
+
+:expect ["A", "x7"]
+if ["a", "x7"] is @compile [Pass(Letter), "x" ~ Char.Digit] as y then y
+//│ = ["A", "x7"]
+
+fun through(x) = if x is @compile [Pass(Letter), "x" ~ Pass(Char.Digit)] as y then y else false
+
+:expect [["A", "x7"], false, false]
+[through(["a", "x7"]), through(["c", "x7"]), through(["b", "xx"])]
+//│ = [["A", "x7"], false, false]
+
+// Forwarding the parameter and swapping the fields must preserve the
+// distinction. The chosen split must leave the last digit for the suffix.
+pattern Forward(pattern P) = Pass(P)
+pattern Digits = Char.Digit ~ (Digits | "")
+fun forwarded(x) = if x is @compile ["x" ~ Forward(Digits) ~ "7", Forward(Letter)] as y then y else false
+
+:expect [["x127", "B"], false]
+[forwarded(["x127", "b"]), forwarded(["x7", "a"])]
+//│ = [["x127", "B"], false]
+
+// The second alternative only tests a whole string. Combining it with
+// the first would put two transformed operands in one automaton.
+pattern Label = ("a" ~ "b") => 1
+fun both(x) = if x is @compile ("x" ~ "y" | (Label & Label)) as y then y else false
+
+:expect ["xy", [1, 1], false]
+[both("xy"), both("ab"), both("cd")]
+//│ = ["xy", [1, 1], false]

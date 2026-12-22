@@ -2097,7 +2097,10 @@ one.
 
 A [string sequence](#string-sequence-patterns) has a matcher of its own,
 which decides how to cut the string among all the parts of the sequence
-at once.
+at once. This applies to the arguments of each use. For example, given
+`pattern Pass(pattern P) = P`, the sequence in
+`[Pass(Code), "x" ~ Pass(Word)]` needs the definition of `Word`.
+The first element can call the matcher of `Code` independently.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 

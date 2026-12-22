@@ -18,60 +18,7 @@ private[hkmc2] object PatternAnalysis:
     case SP.Guarded(inner, _) => inner :: Nil
     case _ => pattern.children.collect { case child: SP => child }.toList
 
-  /** Find the named patterns that an explicit specialization of `root` has to
-    * replace with their definitions because a string sequence uses them. A
-    * sequence can occur in a field or use a parameter supplied by an enclosing
-    * pattern. Follow the arguments supplied to each such parameter, including
-    * through forwarding calls. Only the sequences that the specialization
-    * contains count. The specialization calls the matcher of a definition
-    * that `ordinaryCall` selects, and that matcher handles the sequences of
-    * its own body.
-    */
-  private[ups] def sequenceCalls(root: SP)(using codegen.Erasure, Ctx, State): collection.Set[PatternSymbol] =
-    val calls = HashSet.empty[PatternSymbol]
-    // The definitions whose bodies the specialization contains.
-    val expanded = HashSet.empty[PatternSymbol]
-    // A parameter is in `required` once a sequence uses it. Until then, `arguments`
-    // holds the patterns supplied to it. The two visits below can reach a use of a
-    // parameter and an argument for it in either order.
-    val arguments = HashMap.empty[VarSymbol, Ls[SP]]
-    val required = HashSet.empty[VarSymbol]
-    val visited = HashSet.empty[Identity[SP]]
-    // Visit a pattern that the specialization contains.
-    def include(p: SP): Unit =
-      p match
-        case _: SP.Concatenation => requireBody(p)
-        case SP.Constructor(target, args) => target.resolvedSym.flatMap(_.asPat).foreach: name =>
-          name.defn.foreach: d =>
-            // Extraction arguments follow the pattern arguments and do not
-            // supply a pattern for any parameter.
-            args.getOrElse(Nil).lazyZip(d.patternParams).foreach: (arg, param) =>
-              if required(param.sym) then requireBody(arg)
-              else arguments(param.sym) = arg :: arguments.getOrElse(param.sym, Nil)
-            // The specialization expands its root, whatever the root names. It does not
-            // contain the body of a definition that it calls. Requiring the names used
-            // by a sequence of that body would expand them at their other uses, where a
-            // definition such as a chain has to be called.
-            if ((p is root) || !ordinaryCall(name, args, explicit = true)) && expanded.add(name) then
-              include(d.pattern)
-        case _ => ()
-      children(p).foreach(include)
-    // Require the names used by a part of a sequence that the specialization contains.
-    def requireBody(p: SP): Unit = if visited.add(Identity(p)) then p match
-      case SP.Constructor(target, _) => target.resolvedSym match
-        case S(param: VarSymbol) =>
-          if required.add(param) then arguments.remove(param).foreach(_.foreach(requireBody))
-        case sym => sym.flatMap(_.asPat).foreach: name =>
-          if calls.add(name) then name.defn.foreach: d =>
-            // The specialization contains the body of a required definition, whose
-            // uses of parametric patterns supply arguments to their parameters.
-            if expanded.add(name) then include(d.pattern)
-            requireBody(d.pattern)
-      case _ => children(p).foreach(requireBody)
-    include(root)
-    calls
-
-  /** Check finite specialization before constructing any instantiated keys.
+  /** Check finite specialization before expanding the requested definitions.
     * Ignore subtrees that the caller will discard before instantiation.
     * An edge records a parameter passed to another definition's parameter;
     * it grows when the actual argument wraps that parameter in a pattern.
@@ -86,7 +33,8 @@ private[hkmc2] object PatternAnalysis:
     * disjunction stabilizes under `Pattern.or` despite wrapping the parameter
     * in the source syntax.
     */
-  private[ups] def hasGrowingRecursion(root: SP, skip: SP => Bool)(using codegen.Erasure, Raise): Bool =
+  private[ups] def hasGrowingRecursion(roots: Iterator[SP], skip: SP => Bool, site: => Opt[Loc])
+      (using codegen.Erasure, Raise): Bool =
     case class Edge(from: VarSymbol, to: VarSymbol, grows: Bool, callee: PatternSymbol, site: SP)
     val edges = collection.mutable.ArrayBuffer.empty[Edge]
     val visited = collection.mutable.Set.empty[PatternSymbol]
@@ -112,7 +60,7 @@ private[hkmc2] object PatternAnalysis:
                 visit(definition.pattern, definition.patternParams.iterator.map(_.sym).toSet)
         case _ => ()
       children(pattern).foreach(visit(_, parameters))
-    visit(root, Set.empty)
+    roots.foreach(visit(_, Set.empty))
     val outgoing = edges.groupMap(_.from)(_.to)
     def reaches(start: VarSymbol, target: VarSymbol): Bool =
       val seen = collection.mutable.Set.empty[VarSymbol]
@@ -127,7 +75,7 @@ private[hkmc2] object PatternAnalysis:
         error(
           msg"Recursive specialization grows the arguments of pattern `${edge.callee.nme}`." -> edge.site.toLoc,
           msg"Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation." -> N,
-          msg"Requested by this compiled pattern." -> root.toLoc)
+          msg"Requested by this compiled pattern." -> site)
         true
       case N => false
 

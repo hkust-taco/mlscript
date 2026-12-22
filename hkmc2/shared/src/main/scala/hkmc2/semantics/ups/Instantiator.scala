@@ -22,7 +22,6 @@ object Instantiator:
 class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: Opt[SP])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import tl.*
   private val budget = new PatternCompilationBudget
-  private lazy val sequenceCalls = expand.map(PatternAnalysis.sequenceCalls)
   
   /** Each declaration, receiver and list of pattern arguments determines
     * one substituted body. A pending instantiation has no body yet.
@@ -93,11 +92,44 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     * bindings of `pattern`, and no other variable of `pattern`.
     */
   def apply(pattern: SP, exported: Iterator[SP.Binding]): (Pat, Context) = scoped("ucs:instantiation"):
-    if PatternAnalysis.hasGrowingRecursion(pattern, skipSpecialization) then (Never, new Context(Map.empty))
+    if PatternAnalysis.hasGrowingRecursion(Iterator.single(pattern), skipSpecialization, pattern.toLoc) then (Never, new Context(Map.empty))
     else
       val entryPoint = inScope(pattern, exported)(using Map.empty)
       (entryPoint, runInstantiationLoop)
   
+  /** Expand calls inside one string sequence after substituting its pattern
+    * arguments. The automaton needs the definitions to choose a split.
+    * Other uses of the same name or parameter can keep calling its matcher.
+    */
+  def stringRegion(root: Pat)(using outer: Context): (Pat, Context) =
+    softAssert(stringPosition, "A string region needs string instantiation")
+    val calls = collection.mutable.ArrayBuffer.empty[SP.Constructor]
+    def visit(p: Pat): Pat = p.map:
+      case Concat(parts) => Concat(parts.map(visit))
+      case ref @ Synonym(inst) =>
+        // Mark the instance before visiting its body. Recursive sequences
+        // refer back to this same instance, including through arguments.
+        if !progress.contains(inst) then
+          budget.newSpecialization(progress.size)
+          progress(inst) = N
+          val body = outer.get(inst)
+          budget.visit(body)
+          progress(inst) = S(visit(body))
+        ref
+      case RuntimeCall(ctor: SP.Constructor) =>
+        // A call to unapply would commit to a single split. Only
+        // parameterless calls can be opaque, so no substitution is needed.
+        calls += ctor
+        inScope(ctor, Iterator.empty)(using Map.empty)
+      case other => other
+    budget.visit(root)
+    val sequence = visit(root)
+    // The enclosing matcher stopped at these calls. Check their shared
+    // graph once before instantiating any of the queued bodies.
+    if calls.nonEmpty && PatternAnalysis.hasGrowingRecursion(calls.iterator, nonStringLeaf, root.diagnosticLoc)
+    then (Never, new Context(Map.empty))
+    else (sequence, runInstantiationLoop)
+
   /** Instantiate the steps and final alternatives of a fixed point under
     * the same pattern arguments. Aliases do not escape these matches.
     */
@@ -118,8 +150,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
 
   private def callMatcher(ctor: SP.Constructor, symbol: PatternSymbol): Bool =
     !stringPosition && splitCompiler.newResolution && !expand.exists(_ is ctor) &&
-      PatternAnalysis.ordinaryCall(symbol, ctor.arguments, explicit = expand.isDefined) &&
-      !sequenceCalls.exists(_.contains(symbol))
+      PatternAnalysis.ordinaryCall(symbol, ctor.arguments, explicit = expand.isDefined)
 
   // A separate matcher owns its own recursion. The growth check must
   // follow exactly the definitions that this instantiation expands.
@@ -274,8 +305,6 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
           ClassLike(head, N, rebuild = false)
-        // The string automaton needs the whole sequence to choose its
-        // boundaries. A call to unapply would commit to a single split.
         case S(symbol: PatternSymbol) if callMatcher(ctor, symbol) =>
           RuntimeCall(ctor)
         case S(symbol: PatternSymbol) =>

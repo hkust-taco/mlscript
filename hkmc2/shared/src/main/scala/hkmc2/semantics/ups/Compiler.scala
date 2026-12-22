@@ -228,9 +228,30 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
       p.components.exists:
         case _: (Concat | CharClass) => true
         case _ => false
+    // In (P ~ "," ~ List(P)) | P the same argument also occurs outside
+    // the sequence. Keep both uses in one automaton if P can match only
+    // strings. Other calls must stay separate, even for the same name.
+    lazy val stringCalls =
+      val calls = MutMap.empty[Identity[RuntimeCall], Bool]
+      val seen = collection.mutable.Set.empty[Instantiation]
+      def visit(p: Pat): Unit = p.components.foreach:
+        case Concat(parts) => parts.foreach(visit)
+        case Synonym(i) if seen.add(i) =>
+          val body = summon[Context].get(i)
+          budget.visit(body)
+          visit(body)
+        case call @ RuntimeCall(ctor: semantics.Pattern.Constructor) =>
+          calls.getOrElseUpdate(Identity(call), StringRegion.stringOnlyAlternatives(ctor))
+        case _ => ()
+      expanded.foreach: (_, p) =>
+        p.components.foreach:
+          case sequence: Concat => visit(sequence)
+          case _ => ()
+      calls.withDefaultValue(false)
     val expandedPatterns = if !strings then expanded else expanded.map: (label, p) =>
       val other: ExPat = p.map:
         case _: (Concat | CharClass) | Literal(_: StrLit) => Never
+        case call: RuntimeCall if stringCalls(Identity(call)) => Never
         case r: Range if r.domain.symbol is ctx.builtins.Str => Never
         case c: ClassLike if c.head.symbol is ctx.builtins.Str => Never
         case other => other
@@ -286,6 +307,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
           case lit @ Literal(_: StrLit) => Concat(lit :: Nil)
           case c: ClassLike if c.head.symbol is ctx.builtins.Str => Wildcard
           case r: Range if r.domain.symbol is ctx.builtins.Str => r
+          case call: RuntimeCall if stringCalls(Identity(call)) => Concat(call :: Nil)
           case other: (Guarded | RuntimeCall | Test) => other
           case _ => Never
         val fragment = projected.simplify
@@ -788,8 +810,10 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
       // A sequence needs one global splitting decision. Treat it as an
       // atomic test so ordinary head specialization can keep surrounding
       // choices, guards and aliases in their source order.
-      val compiled = new StringCompiler(new PatternCompilationBudget)
-        .compile(region, StringCompiler.Mode.Whole, region.diagnosticLoc)
+      val (sequence, context) = new Instantiator(splitCompiler, stringPosition = true, expand = N)
+        .stringRegion(region)
+      val compiled = new StringCompiler(new PatternCompilationBudget)(using context)
+        .compile(sequence, StringCompiler.Mode.Whole, region.diagnosticLoc)
       (makeConsequent, alternative) => compiled match
         case N => alternative
         case S(program) =>
