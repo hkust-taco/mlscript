@@ -128,6 +128,26 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               case S(WhenInhabited(_, value: Type)) => value
               case _ => untyped("type variable", sym, rhs)
 
+  // A bound can mention the class being defined. Check each application
+  // in the source once along a recursive path through the bounds.
+  private lazy val checkingBounds = HashSet.empty[Term]
+
+  private def boundedArguments(site: Term, params: Ls[TyParam], args: Ls[TypeArg])
+      (using bindings: TypeBindings, ctx: InfCtx, cc: CCtx): Ls[TypeArg] =
+    if !checkingBounds.add(site) then return args
+    try
+      val local = new TypeBindings(bindings.arguments ++ params.lazyZip(args).map((p, t) => p.sym -> t))
+      def bound(t: Term, positive: Bool) = monoOrErr(typeAndSubstType(t, positive)(using local), t)
+      params.lazyZip(args).map: (p, arg) =>
+        val lo = p.lower.fold(Bot)(bound(_, true))
+        val hi = p.upper.fold(Top)(bound(_, false))
+        checkStorage(site, lo, arg.posPart)
+        checkStorage(site, arg.negPart, hi)
+        arg match
+          case _: Wildcard => Wildcard(arg.negPart | lo, arg.posPart & hi)
+          case _ => arg
+    finally checkingBounds.remove(site)
+
   private def typeAndSubstType(ty: Term, pol: Bool)
       (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx)
     : InfType =
@@ -162,7 +182,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 if targs.length > defn.tparams.length || targs.length < defn.tparams.length && transparent.isEmpty
                 then return typeArgumentError(ty, defn, targs.length)
                 // Missing trailing alias arguments receive unrestricted bounds.
-                val ts = defn.tparams.lazyZip(targs).map: (tp, t) =>
+                val bounded = defn.tparams.exists(p => p.upper.nonEmpty || p.lower.nonEmpty)
+                val written = defn.tparams.lazyZip(targs).map: (tp, t) =>
                   t match
                   case Term.WildcardTy(in, out) => Wildcard(
                       in.fold(Bot)(t => mono(t, !pol)),
@@ -172,8 +193,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                     // A projected Cell[T] must accept only the receiver's
                     // input bound, even though it can return its output bound.
                     lazy val out = mono(t, pol)
-                    TypeArg.forParameter(if transparent.nonEmpty then N else tp.vce,
+                    TypeArg.forParameter(if transparent.nonEmpty || bounded then N else tp.vce,
                       if bindings.polarized then mono(t, !pol) else out, out)
+                val ts = if !bounded then written else
+                  val params = defn.tparams.take(written.length)
+                  val checked = boundedArguments(ty, params, written)
+                  if transparent.nonEmpty then checked else
+                    params.lazyZip(checked).map((p, arg) => TypeArg.forParameter(p.vce, arg.negPart, arg.posPart))
                 transparent match
                   case S(alias) => applyAlias(alias, ts, pol)
                   case N => ClassLikeType(ctx.prim.classTag(tpeSym), ts, Nil, ts.map(_ => false), N)
@@ -252,13 +278,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def genPolyType(tvs: Ls[QuantVar], outer: InfVar, pol: Bool, body: => InfType)
       (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx) =
-    val bds = tvs.map:
-      case qv @ QuantVar(sym, ub, lb) =>
-        val tv = freshVar(sym, "")
-        ctx += sym -> tv // TODO: a type var symbol may be better...
-        tv -> qv
-    bds.foreach:
-      case (tv, QuantVar(_, ub, lb)) =>
+    val variables = bindTypes(tvs, rigid = false)
+    installBounds(variables, tvs, pol)
+    PolyType(variables, S(outer), Nil, body)
+
+  private def bindTypes(params: Ls[QuantVar], rigid: Bool)(using ctx: InfCtx): Ls[InfVar] =
+    params.map: param =>
+      val v = InfVar(ctx.lvl, InfVarSymbol(param.sym, ""), rigid)
+      ctx += param.sym -> v
+      v
+
+  private def installBounds(vars: Ls[InfVar], params: Ls[QuantVar], pol: Bool)
+      (using bindings: TypeBindings, ctx: InfCtx, cc: CCtx): Unit =
+    vars.lazyZip(params).foreach:
+      case (tv, QuantVar(_, ub, lb)) if ub.isDefined || lb.isDefined =>
         val v = ctx.varSt.getOrElseUpdate(tv.sym, new InfVarState)
         // A method's bounds can mention parameters of the declaring class.
         // Project each side in the same direction as a subtype obligation.
@@ -267,7 +300,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val lbty = ctx.lbs(tv.sym).foldLeft[Type](Bot)(_ | _)
         val ubty = ctx.ubs(tv.sym).foldLeft[Type](Top)(_ & _)
         constrain(lbty, ubty)
-    PolyType(bds.map(_._1), S(outer), Nil, body)
+      case _ => ()
 
   private def typeType(ty: Term)(using ctx: InfCtx, cctx: CCtx): InfType =
     typeAndSubstType(ty, true)(using new TypeBindings(Map.empty))
@@ -326,7 +359,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case params =>
           val outer = freshOuter(header.sym)
           ctx.nestWithOuter(outer).givenIn:
-            genPolyType(params.map(QuantVar(_, N, N)), outer, true, declared)(using bindings)
+            genPolyType(params.map(quantifier), outer, true, declared)(using bindings)
 
   private def memberSignature(td: TermDefinition): Opt[MemberSignature] =
     val header = td.signatureHeader
@@ -342,11 +375,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   /** Explicit type parameters stand for arbitrary types while checking the
     * definition. An inferred member abstracts over them when it closes. */
-  private def rigidParameters(params: Ls[VarSymbol])(using ctx: InfCtx): Ls[InfVar] =
-    params.map: sym =>
-      val v = InfVar(ctx.lvl, InfVarSymbol(sym, ""), true)
-      ctx += sym -> v
-      v
+  private def rigidParameters(params: Ls[VarSymbol])(using ctx: InfCtx, cc: CCtx): Ls[InfVar] =
+    val bounds = params.map(quantifier)
+    val variables = bindTypes(bounds, rigid = true)
+    installBounds(variables, bounds, true)(using new TypeBindings(Map.empty))
+    variables
+
+  private def quantifier(symbol: VarSymbol): QuantVar = symbol.decl match
+    case S(param: TyParam) => param.quantified
+    case _ => QuantVar(symbol, N, N)
 
   /** Check the implementation at the signature's own level. A type parameter
     * repeated on the implementation names the corresponding rigid binder. */
@@ -1117,6 +1154,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           else ctx.demand(SubOr(instance, ~pattern, S(read :: Nil)))
         result
 
+  /** Substituting a written argument removes its binder. Keep its obligations
+    * in the residual scheme so each use must satisfy all declared bounds,
+    * including bounds referring to another parameter on the same list. */
+  private def specialize(scheme: PolyType, written: Ls[Term])(using ctx: InfCtx, cc: CCtx): PolyType =
+    val (explicit, inferred) = scheme.tvs.splitAt(written.length)
+    require(explicit.lengthCompare(written) === 0)
+    val names = explicit.lazyZip(written).map((v, t) => v.sym -> typeMonoType(t)).toMap
+    val bounds = explicit.flatMap: v =>
+      ctx.varSt.get(v.sym).toList.flatMap: st =>
+        st.lowerBounds.map(t => SubOr(t, v, N)) ::: st.upperBounds.iterator.toList
+    copyScheme(scheme.copy(tvs = inferred, xbds = bounds ::: scheme.xbds), names, ctx.lvl + 1, positive = true)._1
+
   /** Fix the written type parameters of a constructor while leaving its
     * inferred inputs polymorphic. A parent can specify a type argument
     * independently of the value arguments, even one used only in an effect. */
@@ -1127,10 +1176,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         if written.lengthCompare(declaration.tparams) =/= 0 then
           return typeArgumentError(cls, declaration, written.length)
         // Generalization puts the explicit binders before the inferred ones.
-        val (explicit, inferred) = scheme.tvs.splitAt(written.length)
-        require(explicit.lengthCompare(written) === 0)
-        val names = explicit.lazyZip(written).map((v, t) => v.sym -> typeMonoType(t)).toMap
-        copyScheme(scheme.copy(tvs = inferred), names, ctx.lvl + 1, positive = true)._1
+        specialize(scheme, written)
       case _ => scheme
     specialized match
       case PolyType(Nil, N, Nil, body) => body

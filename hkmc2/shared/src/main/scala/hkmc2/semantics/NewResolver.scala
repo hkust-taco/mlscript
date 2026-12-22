@@ -2032,7 +2032,11 @@ class NewResolver:
     case _ => ()
 
   private def declaredParameter(symbol: VarSymbol)(using ResolutionContext): DeclaredTypeParameter =
-    DeclaredTypeParameter(rctx.typeParameter(symbol), N, N)
+    symbol.decl match
+      case S(p: TyParam) =>
+        DeclaredTypeParameter(rctx.typeParameter(symbol), p.lower.map(t => declaredType(typeResolution(t), Map.empty)),
+          p.upper.map(t => declaredType(typeResolution(t), Map.empty)))
+      case _ => DeclaredTypeParameter(rctx.typeParameter(symbol), N, N)
 
   private[semantics] def bindTypeArguments(parameters: Ls[TypeShape.Parameter], marks: Ls[Marks], arguments: Ls[TypeArgument])
       (using ResolutionContext): Unit =

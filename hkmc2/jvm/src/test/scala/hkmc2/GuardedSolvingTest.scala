@@ -28,7 +28,7 @@ class GuardedSolvingTest extends AnyFunSuite:
     val parameter = new VarSymbol(Tree.Ident("T"), mut = false)
     val symbol = new TypeAliasSymbol(Tree.Ident("Dup"))
     val definition = TypeDef(N, symbol, new BlockMemberSymbol("Dup", Nil),
-      TyParam(FldFlags.empty, N, parameter)(N) :: Nil, S(Term.Rcd(false, Nil)), N, Nil)(N, N)
+      TyParam(FldFlags.empty, N, parameter)(N, N, N) :: Nil, S(Term.Rcd(false, Nil)), N, Nil)(N, N)
     var visits = 0
     val template = new AliasTemplate(new AliasScope, definition, Set.single(parameter), env =>
       visits += 1

@@ -2063,7 +2063,7 @@ extends Importer:
       val boundVars = mutable.HashMap.empty[Str, VarSymbol]
       def genSym(id: Tree.Ident) =
         val sym = VarSymbol(id, erasedType = N, mut = false)
-        sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc)) // TODO vce
+        sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc, N, N)) // TODO vce
         boundVars += id.name -> sym
         sym
       val syms = (tvs.collect:
@@ -3224,7 +3224,7 @@ extends Importer:
               given Ctx = headerCtx
               
               log(dbg"Processing term definition $nme")
-              val tps = td.typeParams.map(typeParams)
+              val tps = td.typeParams.map(ts => typeParams(ts, variance = false).map(p => Param.simple(p.sym)))
               val own = tps.iterator.flatten.map(_.sym).toList
               if newResolution then registerTypeParameters(tsym, own)
               var newCtx = headerCtx ++ own.iterator.map(p => p.name -> p)
@@ -3387,25 +3387,7 @@ extends Importer:
             case s: InnerSymbol => s
           .fold(ctx.nest(OuterCtx.NonReturnContext(S(td.symbol))))(ctx.nestInner(_))
         
-        val tps = td.typeParams match
-          case S(ts) =>
-            ts.tys.flatMap: targ =>
-              def mk(id: Ident, vce: Opt[Bool]): Ls[TyParam] =
-                val vs = VarSymbol(id, erasedType = N, mut = false)
-                val res = TyParam(FldFlags.empty, vce, vs)(targ.toLoc)
-                vs.decl = S(res)
-                res :: Nil
-              targ match
-                case id: Ident =>
-                  mk(id, N)
-                case Modified(Keywrd(Keyword.`in`), id: Ident) =>
-                  mk(id, S(false))
-                case Modified(Keywrd(Keyword.`out`), id: Ident) =>
-                  mk(id, S(true))
-                case _ =>
-                  raise(ErrorReport(msg"Unsupported type parameter shape: ${targ.describe}" -> targ.toLoc :: Nil))
-                  Nil
-          case N => Nil
+        val tps = td.typeParams.toList.flatMap(ts => typeParams(ts, variance = true)(using newCtx))
         
         newCtx ++= tps.map(tp => tp.sym.name -> tp.sym) // TODO: correct ++?
         if newResolution && (k isnt Als) then registerTypeParameters(td.symbol, tps.map(_.sym))
@@ -4441,14 +4423,35 @@ extends Importer:
       else warnIfUnused(local.binding)
     result
   
-  private def typeParams(t: TyTup): Ls[Param] = t.tys.flatMap:
-    case id: Ident =>
-      val sym = VarSymbol(id, erasedType = N, mut = false)
-      sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc))
-      Param.simple(sym) :: Nil
-    case t =>
-      raise(ErrorReport(msg"Unsupported type parameter shape: ${t.describe}" -> t.toLoc :: Nil))
-      Nil
+  /** All parameters of a header are in scope in each other's bounds,
+    * including a forward reference to a parameter on the same list. */
+  private def typeParams(t: TyTup, variance: Bool)(using Ctx): Ls[TyParam] =
+    val entries = t.tys.flatMap: arg =>
+      val (base, upper, lower) = arg match
+        case InfixApp(InfixApp(p, Keywrd(Keyword.`extends`), u), Keywrd(Keyword.`restricts`), l) if newResolution =>
+          (p, S(u), S(l))
+        case InfixApp(p, Keywrd(Keyword.`extends`), u) if newResolution => (p, S(u), N)
+        case InfixApp(p, Keywrd(Keyword.`restricts`), l) if newResolution => (p, N, S(l))
+        case _ => (arg, N, N)
+      def bind(id: Ident, vce: Opt[Bool]) =
+        val sym = VarSymbol(id, erasedType = N, mut = false)
+        val param = TyParam(FldFlags.empty, vce, sym)(arg.toLoc, N, N)
+        sym.decl = S(param)
+        (param, upper, lower) :: Nil
+      base match
+        case id: Ident => bind(id, N)
+        case Modified(Keywrd(Keyword.`in`), id: Ident) if variance => bind(id, S(false))
+        case Modified(Keywrd(Keyword.`out`), id: Ident) if variance => bind(id, S(true))
+        case _ =>
+          raise(ErrorReport(msg"Unsupported type parameter shape: ${arg.describe}" -> arg.toLoc :: Nil))
+          Nil
+    lazy val scope = ctx ++ entries.iterator.map((p, _, _) => p.sym.name -> p.sym)
+    entries.map:
+      case (p, N, N) => p
+      case (p, upper, lower) =>
+        val bounded = p.copy()(p.toLoc, upper.map(term(_, Tpe)(using scope)), lower.map(term(_, Tpe)(using scope)))
+        p.sym.decl = S(bounded)
+        bounded
   
   def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] =
     given UnderCtx = UnderCtx.none

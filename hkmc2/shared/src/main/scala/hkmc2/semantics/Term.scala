@@ -1430,7 +1430,9 @@ final case class Spd(k: SpreadKind, term: Term, droppable: Bool) extends Elem:
   def showDbg(using DebugPrinter): Str = dropStr + k.str + term.showDbg
   def children: Vector[Located] = Vector.single(term)
 
-final case class TyParam(flags: FldFlags, vce: Opt[Bool], sym: VarSymbol)(val toLoc: Opt[Loc]) extends Declaration:
+final case class TyParam(flags: FldFlags, vce: Opt[Bool], sym: VarSymbol)(
+    val toLoc: Opt[Loc], val upper: Opt[Term], val lower: Opt[Term]) extends Declaration:
+  def quantified: QuantVar = QuantVar(sym, upper, lower)
   
   def showDbg(using DebugPrinter): Str =
     vce.fold("")(if _ then "out " else "in ") + "‹" + flags.show + "›" + sym.showDbg

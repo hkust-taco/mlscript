@@ -444,7 +444,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
     val scheme = testResolution(Term.UnitVal())
     def binder(name: Str): VarSymbol =
       val symbol = VarSymbol(Tree.Ident(name), mut = false)
-      symbol.decl = S(TyParam(FldFlags.empty, N, symbol)(N))
+      symbol.decl = S(TyParam(FldFlags.empty, N, symbol)(N, N, N))
       symbol
     def instance(binder: VarSymbol): TypeParameterInstance = instanceAt(binder, Set.empty)
     /** An instance of `binder` at a site where `site` are the binders in scope. */
@@ -796,7 +796,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
         TypeResolution.synthesized(TypeShape.Contextual(ContextualType(child, Nil)))
       val inputs = Vector.tabulate(4)(_ => TypeArgument.invariant(root.withPolarity(false).withPolarity(true)))
       for positive <- false :: true :: Nil do
-        val parameter = TyParam(FldFlags.empty, S(positive), h.binder("T"))(N)
+        val parameter = TyParam(FldFlags.empty, S(positive), h.binder("T"))(N, N, N)
         val expected = h.resolver.argumentType(TypeArgument.invariant(root), parameter, root.resolution.source)
         inputs.foreach(input => assert(h.resolver.argumentType(input, parameter, root.resolution.source) == expected))
         val repetitions = 1000
@@ -913,7 +913,7 @@ class SubstitutionGrowthTest extends AnyFunSuite:
       val symbol = TypeAliasSymbol(Tree.Ident("Identity"))
       val member = BlockMemberSymbol("Identity", Nil)
       val body = h.typeOf(formal)
-      symbol.defn = S(TypeDef(N, symbol, member, List(TyParam(FldFlags.empty, N, formal)(N)), S(body.resolution.source), N, Nil)(N, N))
+      symbol.defn = S(TypeDef(N, symbol, member, List(TyParam(FldFlags.empty, N, formal)(N, N, N)), S(body.resolution.source), N, Nil)(N, N))
       // The use is written where B is in scope.
       val use = Term.UnitVal()
       h.state.recordLexicalBinders(use, Set(b))

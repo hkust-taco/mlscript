@@ -1,0 +1,84 @@
+:.
+
+class OnlyNums[A extends Num](val value: A) {
+  fun read(): Num = value
+}
+new OnlyNums(1).read()
+//│ Signature of read: () -> Num
+//│ Type: Num
+
+:e
+new OnlyNums('bad)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'A
+//│ ║  l.+1: 	new OnlyNums('bad)
+//│ ║        	             ^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Num
+//│ Type: OnlyNums['A]
+//│ Where:
+//│   "bad" <: 'A
+//│   'A <: Num
+
+:e
+OnlyNums[Str]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	OnlyNums[Str]('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Type: OnlyNums[Str]
+
+:e
+fun invalid(x: OnlyNums[Str]) = x
+//│ ╔══[COMPILATION ERROR] Type error in type application
+//│ ║  l.+1: 	fun invalid(x: OnlyNums[Str]) = x
+//│ ║        	               ^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Signature of invalid: (OnlyNums[Str]) -> OnlyNums[Str]
+
+fun keep[A extends Int](x: A): A = x
+keep(1)
+//│ Signature of keep: [A] -> (A) -> A
+//│ Where:
+//│   A <: Int
+//│ Type: 1
+
+:e
+keep('no)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	keep('no)
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  "no"  <:  'A
+//│ ╙── because: cannot constrain  "no"  <:  Int
+//│ Type: 'A
+//│ Where:
+//│   "no" <: 'A
+//│   'A <: Int
+
+class Related[A extends B, B extends Num](val left: A, val right: B)
+new Related[Int, Num](1, 1.5)
+//│ Type: Related[Int, Num]
+
+:e
+new Related[Num, Int](2.5, 1)
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation
+//│ ║  l.+1: 	new Related[Num, Int](2.5, 1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Num  <:  Int
+//│ Type: Related[Num, Int]
+
+class Lower[A restricts Int]() {
+  fun number(): A = 1
+}
+new Lower[Num]().number()
+//│ Signature of number: () -> A
+//│ Where:
+//│   Int <: A
+//│ Type: Num
+
+:e
+new Lower[Str]()
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation
+//│ ║  l.+1: 	new Lower[Str]()
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Lower[Str]

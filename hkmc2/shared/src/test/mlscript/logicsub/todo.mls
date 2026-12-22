@@ -28,45 +28,31 @@ type Ty = [Int, Int]
 type Ty = [1, 2] | [Int]
 
 
-:todo
 class C[A extends Num](val y: A) {
   fun foo(x) = x + y
 }
-//│ ╔══[COMPILATION ERROR] Unsupported type parameter shape: infix operator 'extends'
-//│ ║  l.+1: 	class C[A extends Num](val y: A) {
-//│ ╙──      	        ^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Name not found: A
-//│ ║  l.+1: 	class C[A extends Num](val y: A) {
-//│ ╙──      	                              ^
 //│ Signature of foo: ['x, 'app] -> ('x) -> 'app
 //│ Where:
 //│   'x >:< Int =>
-//│       Int & ‹error› <: ⊥ ∨ Int <: 'app
-//│       Num & ‹error› <: Int ∨ Num <: 'app
-//│   'x <: ¬Num | Int ∨ Num & ‹error› <: ⊥ ∨ Num <: 'app
-//│   'x >:< BigInt => BigInt & ‹error› <: ⊥ ∨ BigInt <: 'app
-//│   'x >:< Str => Str & ‹error› <: ⊥ ∨ Str <: 'app
+//│       Int & A <: ⊥ ∨ Int <: 'app
+//│       Num & A <: Int ∨ Num <: 'app
+//│   A <: Num
+//│   'x <: ¬Num | Int ∨ Num & A <: ⊥ ∨ Num <: 'app
 //│   'x <: Int ∨
-//│       (¬Num | Int) & ‹error› <: Num | BigInt | Str
-//│       ‹error› <: Num | BigInt | Str
-//│   'x <: Num ∨
-//│       (¬Num | Int) & ‹error› <: BigInt | Str
-//│       ‹error› <: BigInt | Str
+//│       (¬Num | Int) & A <: Num | BigInt | Str
+//│       A <: Num | BigInt | Str
+//│   'x <: Num
 //│   'x <: Int | BigInt ∨
-//│       (¬Num | Int) & ‹error› <: Num | Str
-//│       ‹error› <: Num | Str
-//│   'x <: Num | BigInt ∨
-//│       (¬Num | Int) & ‹error› <: Str
-//│       ‹error› <: Str
+//│       (¬Num | Int) & A <: Num | Str
+//│       A <: Num | Str
+//│   'x <: Num | BigInt
 //│   'x <: Int | Str ∨
-//│       (¬Num | Int) & ‹error› <: Num | BigInt
-//│       ‹error› <: Num | BigInt
-//│   'x <: Num | Str ∨
-//│       (¬Num | Int) & ‹error› <: BigInt
-//│       ‹error› <: BigInt
+//│       (¬Num | Int) & A <: Num | BigInt
+//│       A <: Num | BigInt
+//│   'x <: Num | Str
 //│   'x <: Int | BigInt | Str ∨
-//│       (¬Num | Int) & ‹error› <: Num
-//│       ‹error› <: Num
+//│       (¬Num | Int) & A <: Num
+//│       A <: Num
 //│   'x <: Num | BigInt | Str
 
 
