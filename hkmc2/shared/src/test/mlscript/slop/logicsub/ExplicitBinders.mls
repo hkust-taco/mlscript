@@ -103,3 +103,47 @@ class BadField[A]() {
 //│ ║  l.+2: 	  val wrong: A = 1
 //│ ║        	                 ^
 //│ ╙── because: cannot constrain  1  <:  A
+
+identity[Int](1)
+forward[Str]('ok)
+let integerIdentity = identity[Int]
+integerIdentity(2)
+//│ Type: Int
+
+:e
+integerIdentity('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	integerIdentity('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+fun same[T extends Num](x: T): T = x
+same[Num](1)
+//│ Signature of same: [T] -> (T) -> T
+//│ Where:
+//│   T <: Num
+//│ Type: Num
+
+:e
+same[Str]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in type application
+//│ ║  l.+1: 	same[Str]('bad)
+//│ ║        	^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Type: Str
+
+class Methods(val tag: Int) {
+  fun select[A](x: A) = x
+}
+new Methods(0).select[Str]('ok)
+//│ Signature of select: [A] -> (A) -> A
+//│ Type: Str
+
+:e
+new Methods(0).select[Int]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Methods(0).select[Int]('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int

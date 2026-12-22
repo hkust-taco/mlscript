@@ -1793,6 +1793,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case r: (MemberRef | UnresolvedRef | Term.Super) if failedResolution(r) =>
         WhenInhabited.always(ctx.prim.recovery)
       case ConstructorFunction(scheme) => WhenInhabited.always(scheme)
+      case Term.TyApp(prefix, written) =>
+        val function = synthesize(prefix)
+        val result = function.value match
+          case scheme: PolyType if scheme.tvs.lengthCompare(written) >= 0 =>
+            val residual = specialize(scheme, written)
+            if residual.tvs.isEmpty then instantiate(residual) else residual
+          case ty if ty === ctx.prim.recovery || ty === Bot => ty
+          case _ => error(msg"This expression does not accept ${written.length} type ${"argument".pluralized(written.length)}." ->
+            t.toLoc :: Nil, N)
+        WhenInhabited.result(function.domain, result)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
       case SelfRef(sym) => reference(sym)
       case ModuleFunction(signature) => WhenInhabited.always(signature.toType)
