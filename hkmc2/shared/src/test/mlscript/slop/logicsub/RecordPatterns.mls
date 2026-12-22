@@ -31,3 +31,58 @@ fun unbox(x: Box[Int]) = if x is Box(v) then v
 unbox(Box(1))
 //│ Signature of unbox: (Box[Int]) -> Int
 //│ Type: Int
+
+// A class pattern chained with a record pattern matches the instances of the class whose fields match.
+:js
+open class Shape(val name: Str)
+class Sized(val size: Int | Str) extends Shape('sized)
+fun measured(x: Shape) = if x is Sized as { size: Int as n } then n + 1 else 0
+[measured(new Sized(1)), measured(new Sized('large)), measured(new Shape('plain))]
+//│ = [2, 0, 0]
+//│ Signature of measured: (Shape) -> Int
+//│ Type: [Int, Int, Int]
+
+// Such a chain gives the instance that it matched. The checker types this value as the scrutinee.
+:js
+:fixme
+open class Shape(val name: Str)
+class Sized(val size: Int | Str) extends Shape('sized)
+fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size else 0
+[whole(new Sized(1)), whole(new Sized('large)), whole(new Shape('plain))]
+//│ = [1, 0, 0]
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+3: 	fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size else 0
+//│ ║        	                                                                     ^^^^^^^^^^
+//│ ╟── because: cannot constrain  'field_size$  <:  ¬Int
+//│ ╟── because: cannot constrain  ⊤  <:  ¬Int
+//│ ╙── because: cannot constrain  Shape  <:  Sized
+//│ Signature of whole: (Shape) -> 0 | Str | Int
+//│ Type: [0 | Str | Int, 0 | Str | Int, 0 | Str | Int]
+
+// A test of an immutable field refines the later reads of the field, and leaves the type of the instance.
+:js
+:e // TODO: allow?
+class Sized(val size: Int | Str)
+fun needs(sized: Sized { size: Int }) = sized.size + 1
+fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
+passes(new Sized(1))
+//│ = 2
+//│ Signature of needs: (Sized & {size: Int}) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+3: 	fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
+//│ ║        	                                                     ^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
+//│ ╟── because: cannot constrain  Sized  <:  Sized & {size: Int}
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of passes: (Sized) -> Int
+//│ Type: Int
+
+// The syntax of a class type with field types is no pattern.
+:e // TODO: allow?
+class Sized(val size: Int | Str)
+fun refined(x: Sized) = if x is Sized { size: Int } then 1 else 0
+//│ ╔══[COMPILATION ERROR] Unrecognized pattern (refinement).
+//│ ║  l.+2: 	fun refined(x: Sized) = if x is Sized { size: Int } then 1 else 0
+//│ ╙──      	                                ^^^^^^^^^^^^^^^^^^^
+//│ Signature of refined: (Sized) -> 1
