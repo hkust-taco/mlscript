@@ -729,7 +729,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Collect the free variables owned by this level. Bounds and fallbacks can
     * mention variables absent from the result. Each instantiation needs
     * fresh copies of those variables as well. */
-  private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], parameters: Set[InfVar])
+  private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], parameters: InfVar => Bool)
       (using ctx: InfCtx): Ls[InfVar] =
     val vars = List.newBuilder[InfVar]
     object Collect extends FreeVariables:
@@ -1902,12 +1902,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _: PatternDef => true
           case _ => false) then ctx.nestWithOuter(outer) else ctx.nextLevel
       lazy val shared = if strict then ctx else group
+      lazy val links = new RecursiveVariables(shared.lvl)
       val classes = HashMap.empty[Symbol, PendingClass]
       val constructors = List.newBuilder[(PendingClass, PolyFunType)]
       members.foreach: node =>
         node.statement match
           case cls: (ClassDef | ModuleOrObjectDef) =>
-            classes(cls.sym) = new PendingClass(cls, group, ctx, shared)
+            classes(cls.sym) = new PendingClass(cls, group, ctx, shared, links)
           case pd: PatternDef =>
             patterns(pd.sym) = new PendingPattern(pd, group, ctx)
           case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && !ctx.env.contains(td.sym) &&
@@ -1991,9 +1992,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         ctx.evaluation.fresh:
           val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
           completed.foreach((cls, _) => cls.linkMembers())
-          if recursive && completed.nonEmpty then
-            val calls = completed.iterator.flatMap(_._1.callVariables).toSet
-            completed.foreach((cls, _) => cls.linkInputs(calls))
+          if recursive then completed.foreach((cls, _) => cls.linkInputs())
+          completed.foreach((cls, _) => cls.recordGuarantees())
           if strict || classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
           inferred.foreach((fn, ty) => fn.publish(ty, outer))
           patterns.valuesIterator.foreach(_.publish(outer))
@@ -2313,7 +2313,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 members(td.tsym) = MemberType(PolyType(Nil, N, Nil, ty), binding.isInstanceOf[Getter])
             case _ => ()
           val parameters = captures.result()
-          local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty, N)
+          local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty, N, N)
           // Only the anonymous tag has these extra slots. They let an
           // escaping method recover the captures of the selected instance,
           // even across separate instantiations of the enclosing function.
@@ -2347,7 +2347,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** A constructor and its members share the parameters of the enclosing
     * instance. Each external selection opens a member scheme under the
     * receiver's type arguments and inferred field refinements. */
-  private final class PendingClass(cls: ClassDef | ModuleOrObjectDef, group: InfCtx, enclosing: InfCtx, shared: InfCtx)
+  private final class PendingClass(cls: ClassDef | ModuleOrObjectDef, group: InfCtx, enclosing: InfCtx,
+      shared: InfCtx, links: RecursiveVariables)
       (using scope: Scope):
     private val body = cls.body.blk
     private given cc: CCtx = CCtx.init(body, N)
@@ -2384,15 +2385,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       val slot = freshVar(td.sym, "")
       local += td.sym -> slot
       FieldLabel.of(td.tsym) -> slot
-    private val recursiveEffect = freshVar(TempSymbol(S(body), N, "eff"), "")(using shared)
-    private val sharedInputs = if shared.lvl === local.lvl then inputs else
-      inputs.map((label, v) => label -> sharedInput(v, shared))
+    private val recursiveEffect = links.fresh(TempSymbol(S(body), N, "eff"), "")
+    private val writable = mutableFields.iterator.map(f => FieldLabel.of(f.tsym)).toSet
+    private val sharedInputs = inputs.map: (label, v) =>
+      label -> (if writable(label) then links.interval(v.sym) else sharedInput(v, shared))
     // Each recursive use may choose different written type arguments. Keep
     // those choices with the inferred inputs they constrain, separately
     // from both the receiver and other uses of the same constructor.
     private case class Request(args: Ls[InfVar], inputs: Ls[InfVar])
     private val requests = scala.collection.mutable.ListBuffer.empty[Request]
-    def callVariables: Iterator[InfVar] = requests.iterator.flatMap(r => r.args.iterator ++ r.inputs)
     // The locations captured by a class are only known after checking
     // its body. Earlier views of this and recursive construction results
     // need a place to receive that information once it is available.
@@ -2402,19 +2403,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _: (LetDecl | DefineVar | ModuleOrObjectDef) => true
       case td: TermDefinition => !generated(td) && td.k.isInstanceOf[syntax.Val]
       case _ => false
-    )(new CapturedLocations(freshVar(symbol, ""), freshVar(symbol, "")(using shared)))
+    )(new CapturedLocations(freshVar(symbol, ""), links.fresh(symbol, ""), links.fresh(symbol, "")))
     private val recursiveSlots: Ls[(FieldLabel, InfVar)] =
       environment.fold(inputs)(c => (c.result.sym -> c.result) :: inputs)
     private val receiver = new Receiver(explicit, inputs, sharedInputs,
-      cls.tparams.map(p => freshWildcard(p.sym)(using shared)), HashMap.empty,
-      mutableFields.iterator.map(f => FieldLabel.of(f.tsym)).toSet, environment)
+      cls.tparams.map(p => links.interval(p.sym)), HashMap.empty,
+      writable, environment, S(links))
     inputs.foreach((label, v) => if receiver.writable(label) then markLocation(v))
     private def storage(slots: Ls[(FieldLabel, InfVar)]): Ls[(FieldLabel, FieldType)] = slots match
       case (_: InfVarSymbol, v) :: rest => environment.get.field(v) :: receiver.storage(rest)
       case _ => receiver.storage(slots)
     private val instance = ClassLikeType(tag, explicit, storage(recursiveSlots), explicit.map(_ => false), N)
     private def provisional(): PolyType =
-      def supplied(v: InfVar): InfVar = freshVar(v.sym, "")(using shared)
+      def supplied(v: InfVar): InfVar = links.fresh(v.sym, "")
       val request = Request(explicit.map(supplied), recursiveSlots.map(s => supplied(s._2)))
       requests += request
       val slots = recursiveSlots.map: (label, v) =>
@@ -2451,9 +2452,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     body.stats.foreach:
       case td: TermDefinition if td.body.isDefined && !generated(td) =>
         receiver.pending(td.tsym) = new RecursiveBinding({
-          val value = freshVar(td.sym, "")(using shared)
+          val value = links.fresh(td.sym, "")
           if td.k === Fun && td.params.isEmpty && !td.body.exists(_.isInstanceOf[Term.Lam]) then
-            new Getter(PolyFunType(Nil, value, freshVar(td.sym, "eff")(using shared), FunctionParams.fixed(0)))
+            new Getter(PolyFunType(Nil, value, links.fresh(td.sym, "eff"), FunctionParams.fixed(0)))
           else WhenInhabited.always(value)
         })
       case _ => ()
@@ -2462,9 +2463,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       * inferred from the body. All constructors in this component share
       * the recursive call sites, including links to a constructor whose
       * input requirements have yet to be installed. */
-    def linkInputs(calls: Set[InfVar]): Unit =
+    def linkInputs(): Unit =
       if requests.nonEmpty then
-        val variables = quantify(Top, Nil, recursiveSlots.map(_._2), calls ++ receiver.explicit)
+        val variables = quantify(Top, Nil, recursiveSlots.map(_._2), v => links.contains(v) || receiver.explicit(v))
         val domain = PolyType(variables, N, Nil, Top)
         requests.foreach: request =>
           // This is before publication. No constructor guarantees have
@@ -2480,9 +2481,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       * Open the nested method in a fresh scope and transfer its bounds
       * to the shared ancestor before any enclosing signature freezes. */
     def linkMembers(): Unit =
-      if receiver.pending.valuesIterator.exists(_.wasRead) then
-        environment.foreach: c =>
-          c.row(S(_)).foreach(row => local.unguarded.constrain(SubOr(c.pending, row, N)))
+      lazy val slots =
+        val direct = inputs.lazyZip(sharedInputs).collect:
+          case ((label, v), (_, arg)) if writable(label) => v.sym -> arg
+        environment match
+          case N => direct.toMap
+          case S(c) =>
+            // The recursive call is monomorphic. All its receivers must
+            // supply the same projected inputs and outputs. Equating the
+            // locations themselves would preclude a nominal receiver.
+            val projected = c.slots.iterator.map(v => v.sym -> links.interval(v.sym)).toMap
+            c.row(v => projected.get(v.sym)).foreach(row => local.unguarded.constrain(SubOr(c.pending, row, N)))
+            // Returning this returns the row of the selected receiver.
+            direct.toMap ++ projected + (c.result.sym -> c.pending)
       body.stats.foreach:
         case td: TermDefinition if receiver.pending.get(td.tsym).exists(_.wasRead) =>
           val target = receiver.pending(td.tsym).read()
@@ -2491,13 +2502,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             // The callee's written class parameters denote the bounds of
             // the selected receiver, even when the caller has its own
             // unrelated rigid parameters at the same numeric level.
-            val args = explicit.lazyZip(receiver.recursiveArgs).map((v, arg) => v.sym -> arg).toMap
-            def project(value: InfType): InfType = value match
+            val args = receiver.bindings(receiver.recursiveArgs)
+            // A class-level alias can mention the receiver only in a
+            // bound (for example, the result of identity(this)). Reopen
+            // those bounds with the same projections as the arrow. Leave
+            // the recursive links and constructor inputs monomorphic.
+            def project(value: InfType): InfType =
+              val projected = if slots.isEmpty then value else
+                val variables = quantify(value, Nil, Nil, v =>
+                  links.contains(v) || receiver.explicit(v) || receiver.inputSet(v) || slots.contains(v.sym)
+                )(using local)
+                openScheme(PolyType(variables, N, Nil, value), S(receiver -> slots))._1
               // Check the method's own obligations for an arbitrary receiver
               // before specializing its public arrow to a particular call.
-              case p: PolyType => project(instantiate(p))
-              case _ if args.isEmpty => value
-              case _ => SchemeRenaming(args, nested.lvl + 1, true).body(value, true)
+              @tailrec def specialize(ty: InfType): InfType = ty match
+                case p: PolyType => specialize(instantiate(p))
+                case _ if args.isEmpty => ty
+                case _ => SchemeRenaming(args, nested.lvl + 1, true).body(ty, true)
+              specialize(projected)
             (local.get(td.sym), target) match
               case (S(WhenInhabited(_, value)), WhenInhabited(_, v: InfVar)) =>
                 constrain(recursiveResult(project(value), body), v)
@@ -2629,10 +2651,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case _ => t
       scheme.copy(tvs = groups.getOrElse(0, Nil), body = nested(scheme.body, 0))
 
+    def recordGuarantees(): Unit = receiver.recordGuarantees()
+
     def publish(fn: PolyFunType): Unit =
       val scheme = staged(generalize(fn, N, explicit).scheme)
       enclosing.constructors(symbol) = () => scheme
-      receiver.recordGuarantees()
       body.stats.foreach:
         case td: TermDefinition if !generated(td) =>
           local.get(td.sym).foreach(binding => receiver.members(td.tsym) = memberType(binding, receiver))

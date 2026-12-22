@@ -155,6 +155,19 @@ type Binding = WhenInhabited[InfType] | Getter
   * A getter's scheme includes the implicit read and its latent effect. */
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 
+/** Monomorphic variables shared by the bodies of a recursive component.
+  * A provisional constructor or member can depend on one of these variables
+  * before its defining bound is available. Keep the variable itself when
+  * opening an intermediate scheme so that the bound reaches every use. */
+private[logicsub] final class RecursiveVariables(level: Int)(using Elaborator.State):
+  private val variables = scala.collection.mutable.HashSet.empty[InfVar]
+  def contains(v: InfVar): Bool = variables(v)
+  def fresh(sym: Symbol, hint: Str): InfVar =
+    val v = InfVar(level, InfVarSymbol(sym, hint), false)
+    variables += v
+    v
+  def interval(sym: Symbol): Wildcard = Wildcard(fresh(sym, ""), fresh(sym, ""))
+
 /** The variables of a class body that the members of one instance share. Each selection opens the
   * type of a member with fresh bounds, which suits a variable that stands for the choice of one
   * use, such as the parameter type of a function member. A variable that types storage of the
@@ -163,7 +176,7 @@ private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
   * variables in a private row, and each selection relates the variables of the member that it
   * opens to that row, including in early views of this (result) and selections from cousins
   * (pending). Neither the row nor its entries name fields in the source language. */
-private[logicsub] final class CapturedLocations(val result: InfVar, val pending: InfVar)(using InfCtx):
+private[logicsub] final class CapturedLocations(val result: InfVar, val pending: InfVar, nominal: InfVar)(using InfCtx):
   private val captured = scala.collection.mutable.LinkedHashSet.empty[InfVar]
   // `PendingClass.captureLocations` seals the row after it has built the field that the type of
   // each instance holds. A variable added later would be missing from that field, so that each
@@ -187,9 +200,9 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
   private def witness(t: Type)(using InfCtx): Type =
     InfCtx.funTy(Nil, t, Bot, FunctionParams.fixed(0))
 
-  // Until the class body is checked, a pending selection may turn out
-  // to need no slots. A completed class supplies a bound for each slot.
-  val pendingView: Type = witness(Top)
+  // A nominal receiver can be selected before we know which slots
+  // it has. Its witness receives the guaranteed row when the body closes.
+  val pendingView: Type = witness(nominal)
   def field(t: Type)(using InfCtx): (FieldLabel, Type) = result.sym -> witness(t)
 
   /** Build the private row of a construction or a selection. A construction
@@ -208,17 +221,19 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
   * bounds. An inferred immutable field supplies only a read bound. */
 private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
-  val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard],
+  val recursiveInputs: Ls[(FieldLabel, TypeArg)], val recursiveArgs: Ls[Wildcard],
   val members: HashMap[TermSymbol, MemberType], val writable: Set[FieldLabel],
-  val captures: Opt[CapturedLocations]
+  val captures: Opt[CapturedLocations], private var recursion: Opt[RecursiveVariables]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
-  private lazy val inputSet = roots.toSet
+  lazy val inputSet = roots.toSet
   val explicit = parameters.toSet
   private val mutableInputs = inputs.iterator.collect { case (label, v) if writable(label) => v }.toSet
-  private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: FieldType)))
-  captures.foreach(c => guarantees(c.result.sym) = c.pendingView)
+  private val guarantees = HashMap.empty[FieldLabel, FieldType]
+  // Before the body finishes a nominal read knows the fields, but
+  // neither their bounds nor the contents of the private row.
+  private var provisional = (inputs.iterator ++ captures.iterator.map(c => c.result.sym -> c.result)).toMap
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
 
   /** Bind the written parameters of a member to the selected receiver. */
@@ -237,7 +252,7 @@ private[logicsub] final class Receiver(
   /** Collect the unconditional requirements a constructor enforces on each
     * input. Only bounds expressible with the written parameters survive
     * widening to the nominal class. */
-  def recordGuarantees()(using ctx: InfCtx): Unit =
+  def recordGuarantees()(using ctx: InfCtx, cc: CCtx, tl: TL, raise: Raise): Unit =
     def expressible(t: Type): Bool =
       object Check extends TypeTraverser:
         var valid = true
@@ -260,20 +275,30 @@ private[logicsub] final class Receiver(
       val lowers = ctx.varSt.get(v.sym).iterator.flatMap(_.lowerBounds)
       val lower = lowers.filter(t => t.lvl === 0 || expressible(t)).foldLeft[Type](Bot)(_ | _)
       Wildcard(lower, upperBound(v))
+    // An early use could not open the constructor yet. Complete each
+    // such projection with what holds for all written arguments before
+    // generalizing anything in this recursive component.
+    val early = guarantees.toList
+    provisional = Map.empty
+    recursion = N
     inputs.foreach: (label, v) =>
       guarantees(label) = if writable(label) then
         val bounds = interval(v)
         Writable(bounds.in, bounds.out)
       else upperBound(v)
     captures.foreach: c =>
-      c.row(v => S(interval(v))).foreach(row => guarantees += c.field(row))
+      guarantees += c.field(c.row(v => S(interval(v))).getOrElse(Top))
+    early.foreach: (label, required) =>
+      val actual = guarantee(label, Nil).get
+      ctx.unguarded.constrain(SubOr(actual.read, required.read, N))
+      required.write.foreach(in => ctx.unguarded.constrain(SubOr(in, actual.write.get, N)))
 
   /** Construction has already checked these bounds. Replaying an input
     * requirement such as x <: A on a read through C[out Int] would require
     * x <: Nothing, even though the receiver guarantees x <: Int. */
   def established(c: SubOr): Bool = checked(c)
 
-  def hasInput(label: FieldLabel): Bool = guarantees.contains(label)
+  def hasInput(label: FieldLabel): Bool = guarantees.contains(label) || provisional.contains(label)
 
   /** Both a constructor and each method opening must use the receiver's
     * location in both directions. A one-way link would lose writes made by
@@ -282,7 +307,17 @@ private[logicsub] final class Receiver(
     slots.map: (label, v) =>
       label -> (if writable(label) then Writable(v.negPart, v.posPart) else v.posPart)
 
+  /** The bounds shared by all instances with these arguments. Before
+    * the constructor closes, reserve endpoints at the common scope of
+    * the component. Each writable field needs two distinct endpoints. */
   def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[FieldType] =
+    if provisional.nonEmpty then return provisional.get(label).map: source =>
+      guarantees.getOrElseUpdate(label, {
+        def endpoint() = recursion.get.fresh(source.sym, "")
+        if writable(label) then Writable(endpoint(), endpoint())
+        else if label.isInstanceOf[InfVarSymbol] then captures.get.pendingView
+        else endpoint()
+      })
     guarantees.get(label).map: bound =>
       if bound.level === 0 then bound else
         // Tag tests can erase all of a class's arguments.

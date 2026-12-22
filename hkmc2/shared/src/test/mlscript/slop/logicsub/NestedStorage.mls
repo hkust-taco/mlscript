@@ -342,11 +342,10 @@ new Maker().make().get() as Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
-// An erased nominal argument no longer identifies the location used
-// to read the field. It cannot justify the result of this access.
+// The call precedes the definition of get. A nominal argument permits
+// a read, but loses the upper bound on the contents of the location.
 :js
 :expect "bad"
-:e
 class Client() {
   fun step(other: Store) = other.get()
 }
@@ -357,7 +356,7 @@ class Store() {
 }
 let c = new Store()
 set c.cell.x = 'bad
-c.ping().step(c) as Int
+c.ping().step(c)
 //│ = "bad"
 //│ c = Store()
 //│ Signature of step: ['app, 'eff] -> (Store) ->{'eff} 'app
@@ -368,15 +367,17 @@ c.ping().step(c) as Int
 //│   'xx <: ⊥ ∨ 'xx <: 'app
 //│   1 <: 'xx
 //│ Signature of ping: () ->{'eff} Client
-//│ ╔══[COMPILATION ERROR] Type error in block
-//│ ║  l.+5: 	  val cell = { mut x: 1 }
-//│ ║        	                   ^^^^^^
-//│ ║  l.+6: 	  fun get() = cell.x
-//│ ║        	^^^^^^^^^^^^^^^^^^^^
-//│ ║  l.+7: 	  fun ping() = new Client()
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'Store  <:  Object
-//│ ╙── because: cannot constrain  ⊤  <:  Object
+//│ Type: ⊤
+
+:e
+c.ping().step(c) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	c.ping().step(c) as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Type: Int
 
 // The same call pattern without a mutable capture needs no extra information.
@@ -1230,3 +1231,167 @@ fun unsafeInherited(c: DerivedStore[Str, Int]) = c.read() as Int
 //│ ╟── because: cannot constrain  'current  <:  Int
 //│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Signature of unsafeInherited: (DerivedStore[Str, Int]) -> Int
+
+// A call within the same group can return the receiver itself. Its
+// private row must describe the original instance across both calls.
+:js
+:expect "later"
+class Courier() {
+  fun pass(other: Dispatch) = other.self()
+  fun indirect(other: Dispatch) = other.alias()
+}
+class Dispatch() {
+  val cell = { mut value: 1 }
+  fun self() = this
+  let saved = identity(this)
+  fun alias() = saved
+  fun read() = cell.value
+  fun write(value) = set cell.value = value
+  fun courier() = new Courier()
+}
+let sent = new Dispatch()
+let received = sent.courier().pass(sent)
+set sent.cell.value = 'later
+received.Dispatch#read()
+//│ = "later"
+//│ received = Dispatch()
+//│ sent = Dispatch()
+//│ Signature of pass: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
+//│ Where:
+//│   'self <: () ->{'eff} 'app
+//│ Signature of indirect: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
+//│ Where:
+//│   'alias <: () ->{'eff} 'app
+//│ Signature of self: () -> Dispatch
+//│ Signature of alias: () -> 'x
+//│ Where:
+//│   Dispatch <: 'x
+//│ Signature of read: ['app] -> () -> 'app
+//│ Where:
+//│   'valuevalue <: ⊥ ∨ 'valuevalue <: 'app
+//│   1 <: 'valuevalue
+//│ Signature of write: ['value, 'app] -> ('value) -> 'app
+//│ Where:
+//│   'valuevalue <: ⊥ ∨
+//│       'value <: 'valuevalue
+//│       () <: 'app
+//│   1 <: 'valuevalue
+//│ Signature of courier: () ->{'eff} Courier
+//│ Type: ⊤
+
+:e
+received.Dispatch#read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	received.Dispatch#read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+:e
+received.Dispatch#write('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	received.Dispatch#write('wrong)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'value
+//│ ╟── because: cannot constrain  "wrong"  <:  'value1
+//│ ╙── because: cannot constrain  "wrong"  <:  1
+
+:js
+:expect "later"
+:e
+sent.courier().indirect(sent).Dispatch#read() as Int
+//│ = "later"
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	sent.courier().indirect(sent).Dispatch#read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+// A writable field also loses its precise bounds through a nominal
+// receiver, including during a recursive selection.
+:js
+:expect "later"
+class ReaderOfCounter() {
+  fun read(counter: Counter) = counter.read()
+}
+class Counter() {
+  mut val n = 1
+  fun read() = n
+  fun reader() = new ReaderOfCounter()
+}
+let counter = new Counter()
+set counter.n = 'later
+counter.reader().read(counter)
+//│ = "later"
+//│ counter = Counter()
+//│ Signature of read: ['app, 'eff] -> (Counter) ->{'eff} 'app
+//│ Where:
+//│   'read <: () ->{'eff} 'app
+//│ Signature of read: () -> 'n
+//│ Where:
+//│   1 <: 'n
+//│ Signature of reader: () ->{'eff} ReaderOfCounter
+//│ Type: ⊤
+
+:e
+counter.reader().read(counter) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	counter.reader().read(counter) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'n  <:  ⊥
+//│ ╟── because: cannot constrain  "later"  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+// Reading a stored generic value through a cousin getter also projects
+// the bounds of its private variables before the class is published.
+:js
+:expect "later"
+class Forwarder() {
+  fun get(other: Stash) = other.box
+}
+class Stash() {
+  let stored = Slot(1)
+  fun box = stored
+  fun forwarder() = new Forwarder()
+}
+let stash = new Stash()
+let forwarded = stash.forwarder().get(stash)
+set forwarded.Slot#value = 1
+set stash.box.value = 'later
+forwarded.Slot#value
+//│ = "later"
+//│ forwarded = Slot("later")
+//│ stash = Stash()
+//│ Signature of get: (Stash) ->{'effboxeff} 'box
+//│ Signature of box: Slot[in 'A out 'A1]
+//│ Where:
+//│   1 <: 'A
+//│   'A <: 'A1
+//│   1 <: 'A1
+//│ Signature of forwarder: () ->{'eff} Forwarder
+//│ Type: ⊤
+
+:e
+forwarded.Slot#value as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	forwarded.Slot#value as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+:e
+set forwarded.Slot#value = 'wrong
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	set forwarded.Slot#value = 'wrong
+//│ ║        	    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'box  <:  Object & {mut value: in "wrong" out ⊤}
+//│ ╟── because: cannot constrain  Slot[in 'A out 'A1]  <:  Object & {mut value: in "wrong" out ⊤}
+//│ ╟── because: cannot constrain  "wrong"  <:  'A
+//│ ╙── because: cannot constrain  "wrong"  <:  1

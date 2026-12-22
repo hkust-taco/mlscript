@@ -496,6 +496,18 @@ Selecting a member relates the variables it uses back to the row on the
 receiver. This also applies to a selection made before a cousin's body
 has been checked.
 
+An early selection reserves a projection in the common scope of the
+recursive component. When the body finishes, the checker opens the
+selected member with this projection, including any bounds that refer
+to the receiver indirectly. For example, in `let saved = identity(this)`
+the receiver can occur only in a lower bound on the type of `saved`.
+Copying the method's arrow alone would lose that connection. Pending
+calls keep their monomorphic variables throughout this step, so bounds
+that arrive later reach all of them. A nominal receiver supplies only
+what the constructor guarantees for *all* written type arguments at
+this stage. After the component closes, ordinary selections can also
+use the arguments of the particular nominal type.
+
 A strict initializer such as `val slot = make()` runs once per instance,
 including when `make` calls back into the class. If it returns a
 `Slot[A]` with a mutable field of type `A`, two selections of `slot`
