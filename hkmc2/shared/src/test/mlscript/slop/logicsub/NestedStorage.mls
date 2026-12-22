@@ -424,3 +424,102 @@ m.borrow().x as 1
 //│   1 <: 'xxx
 //│   'M <: Object
 //│ Type: 1
+
+
+// Variables that are no locations can also relate the members of an instance: the argument
+// of a generic class with a mutable field, or the type of two closures that share a record.
+// Each selection opens such a variable with fresh bounds, so a write through one selection
+// does not reach a read through another: the checker accepts each of these programs,
+// which then reads a value that its type excludes.
+:js
+:breakme
+:e
+class Slot[A](mut val value: A)
+class Shelf() {
+  val slot = new Slot(1)
+}
+let shelf = new Shelf()
+set shelf.slot.value = 'bad
+shelf.slot.value as Int
+//│ = "bad"
+//│ shelf = Shelf()
+//│ Type: Int
+
+:js
+:breakme
+:e
+class Ledger() {
+  let entries = new Map()
+  fun record(key: Str, value) = entries.set(key, value)
+  fun find(key: Str) = entries.get(key)
+}
+let ledger = new Ledger()
+ledger.record('key, 'bad)
+ledger.find('key) as (Int | ())
+//│ = "bad"
+//│ ledger = Ledger()
+//│ Signature of record: ['value] -> (Str, 'value) -> Map['K, 'V]
+//│ Where:
+//│   'value <: 'V
+//│   'value <: ⊥ ∨ Str <: 'K
+//│ Signature of find: (Str) -> 'V | ()
+//│ Type: Int | ()
+
+:js
+:breakme
+:e
+fun accessors() = {
+  let cell = { mut x: 1 }
+  [y => set cell.x = y, () => cell.x]
+}
+class Remote() {
+  val ops = accessors()
+}
+let remote = new Remote()
+remote.ops.0('bad)
+remote.ops.1() as Int
+//│ = "bad"
+//│ remote = Remote()
+//│ Signature of accessors: ['y] -> () -> [('y) -> (), () -> 'y | 1]
+//│ Type: Int
+
+// An object has a single instance, whose members get fresh bounds at each selection too.
+:js
+:breakme
+:e
+object Shared {
+  val slot = new Slot(1)
+}
+set Shared.slot.value = 'bad
+Shared.slot.value as Int
+//│ = "bad"
+//│ Type: Int
+
+// The members of a module share its level, so they keep the bounds of every use.
+:js
+:e
+module Central {
+  val slot = new Slot(1)
+}
+set Central.slot.value = 'bad
+Central.slot.value as Int
+//│ = "bad"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+5: 	Central.slot.value as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// A nominal annotation forgets the captured locations of the instance,
+// which makes the methods that use them unavailable.
+:e // TODO: allow?
+fun drain(hidden: Hidden) = hidden.get()
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun drain(hidden: Hidden) = hidden.get()
+//│ ║        	                            ^^^^^^^^^^
+//│ ╟── because: cannot constrain  Hidden  <:  Hidden
+//│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╙── because: cannot constrain  ⊤  <:  Object
+//│ Signature of drain: (Hidden) -> 1

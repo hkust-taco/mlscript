@@ -156,3 +156,24 @@ fun relay() = {
 relay().next().value
 //│ Signature of relay: () -> Object & {next: () -> Object & {value: 1 | 0 | 2, done: Bool}}
 //│ Type: 1 | 0 | 2
+
+
+// A promise adopts the result that the `then` method of its value passes on. Awaiting the promise of
+// an instance that has such a method gives this result, which the type of the instance does not describe.
+:js
+:await
+:breakme
+:e
+class Thenable {
+  fun id"then"(resolve: Str -> (), reject: Any -> ()) = resolve('adopted)
+}
+@annotations.async
+fun wrapped() = new Thenable()
+@annotations.async
+fun unwrapped() = handlers.await(wrapped()) as Thenable
+unwrapped()
+//│ = "adopted"
+//│ Signature of then: ((Str) -> (), (⊤) -> ()) -> ()
+//│ Signature of wrapped: () -> Promise[out Thenable]
+//│ Signature of unwrapped: () -> Promise[out Thenable]
+//│ Type: Promise[out Thenable]

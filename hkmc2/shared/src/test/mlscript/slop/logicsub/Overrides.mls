@@ -588,3 +588,26 @@ tagWith(2).tag(true)
 //│ ╟── because: cannot constrain  2  <:  'x
 //│ ╙── because: cannot constrain  2  <:  1
 //│ Type: [2, true]
+
+
+// An open field without a type annotation requires its overrides to have the type of its initializer.
+:js
+:e // TODO: allow?
+class Titled {
+  open val title = 'base
+  fun shout() = title.toUpperCase()
+}
+class Renamed extends Titled {
+  override val title = 'other
+}
+new Renamed().shout()
+//│ = "OTHER"
+//│ Signature of shout: () -> Str
+//│ ╔══[COMPILATION ERROR] Member 'title' does not satisfy the inherited type.
+//│ ║  l.+6: 	  override val title = 'other
+//│ ║        	  ^^^^^^^^^^^^^^^^^^
+//│ ╟── The inherited member is declared here.
+//│ ║  l.+2: 	  open val title = 'base
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "other"  <:  "base"
+//│ Type: Str
