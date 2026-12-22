@@ -6,12 +6,77 @@ import hkmc2.utils.*, shorthands.*
 import collection.mutable.{HashMap, HashSet}
 import semantics.Pattern as SP
 import Elaborator.{Ctx, State}
+import Message.MessageContext, ucs.error
 
-/** Determine when a pattern can return its input directly. The caller
-  * can avoid rebuilding a structure with unchanged fields. A definition
-  * that always preserves its input needs no deferred matcher.
+/** Analyze source patterns before specializing them or choosing a matcher.
+  * A definition that always preserves its input needs no deferred matcher.
+  * The caller can avoid rebuilding a structure with unchanged fields.
   */
 private[hkmc2] object PatternAnalysis:
+  /** Check finite specialization before constructing any instantiated keys.
+    * Ignore subtrees that the caller will discard before instantiation.
+    * An edge records a parameter passed to another definition's parameter;
+    * it grows when the actual argument wraps that parameter in a pattern.
+    * A cycle containing a growing edge can create unbounded argument trees.
+    * Copying, permutation, and replacement by a closed pattern do not grow a
+    * cycle, and remain supported. This is a syntactic compilation restriction,
+    * not a claim about the regularity of the pattern's language. With eager
+    * substitution over a finite set of constructors that never erase wrappers,
+    * a growing cycle is exactly what makes argument depth unbounded. Without
+    * one, growth can only cross finitely many acyclic parameter dependencies.
+    * The check is conservative for normalized arguments: appending an empty
+    * disjunction stabilizes under `Pattern.or` despite wrapping the parameter
+    * in the source syntax.
+    */
+  private[ups] def hasGrowingRecursion(root: SP, skip: SP => Bool)(using codegen.Erasure, Raise): Bool =
+    case class Edge(from: VarSymbol, to: VarSymbol, grows: Bool, callee: PatternSymbol, site: SP)
+    val edges = collection.mutable.ArrayBuffer.empty[Edge]
+    val visited = collection.mutable.Set.empty[PatternSymbol]
+    def children(pattern: SP): Ls[SP] = pattern match
+      case SP.Record(fields) => fields.map(_._2)
+      case SP.Guarded(inner, _) => inner :: Nil
+      case _ => pattern.children.collect { case child: SP => child }.toList
+    def dependencies(pattern: SP, wrapped: Bool): Ls[(VarSymbol, Bool)] =
+      if skip(pattern) then Nil else pattern match
+        case SP.Constructor(target, N) => target.resolvedSym match
+          case S(symbol: VarSymbol) => (symbol, wrapped) :: Nil
+          case _ => Nil
+        // Annotations disappear during instantiation.
+        case SP.Annotated(inner, _) => dependencies(inner, wrapped)
+        case _ => children(pattern).flatMap(dependencies(_, true))
+    def visit(pattern: SP, parameters: Set[VarSymbol]): Unit = if !skip(pattern) then
+      pattern match
+        case SP.Constructor(target, arguments) =>
+          target.resolvedSym.flatMap(_.asPat).foreach: symbol =>
+            symbol.defn.foreach: definition =>
+              // Only supplied pattern arguments contribute edges. Extraction arguments follow them.
+              arguments.getOrElse(Nil).lazyZip(definition.patternParams).foreach: (argument, formal) =>
+                dependencies(argument, false).foreach: (parameter, grows) =>
+                  if parameters.contains(parameter) then
+                    edges += Edge(parameter, formal.sym, grows, symbol, pattern)
+              if visited.add(symbol) then
+                visit(definition.pattern, definition.patternParams.iterator.map(_.sym).toSet)
+        case _ => ()
+      children(pattern).foreach(visit(_, parameters))
+    visit(root, Set.empty)
+    val outgoing = edges.groupMap(_.from)(_.to)
+    def reaches(start: VarSymbol, target: VarSymbol): Bool =
+      val seen = collection.mutable.Set.empty[VarSymbol]
+      val pending = collection.mutable.Stack(start)
+      while pending.nonEmpty do
+        val current = pending.pop()
+        if current is target then return true
+        if seen.add(current) then outgoing.get(current).foreach(_.foreach(pending.push(_)))
+      false
+    edges.find(edge => edge.grows && reaches(edge.to, edge.from)) match
+      case S(edge) =>
+        error(
+          msg"Recursive specialization grows the arguments of pattern `${edge.callee.nme}`." -> edge.site.toLoc,
+          msg"Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation." -> N,
+          msg"Requested by this compiled pattern." -> root.toLoc)
+        true
+      case N => false
+
   /** Select a calling convention from the definition alone, independent
     * of its callers' arguments. A pattern parameter can supply a transformation
     * even if a particular match passes a literal. Traverse each reachable
