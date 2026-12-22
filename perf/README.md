@@ -218,9 +218,9 @@ checks them on small inputs during the regular test suite.
   and the tree rewrite shares unchanged branches.
 - **ordinary** removes the match annotations and `@refocus`, then marks every pattern definition
   with `@naiveMatching` on compilers that support it.
-- **compiled** keeps explicit `@compile` at each match site. The two evaluators
-  and list fusion, along with both NIER parsers, require `@refocus` so losing the
-  context stack fails compilation.
+- **compiled** keeps explicit `@compile` at each match site. Both evaluators,
+  list fusion, the two NIER variants and the precedence parser require `@refocus`
+  so losing the context stack fails compilation.
   The shift-reduce parser uses a flat loop with its own explicit stack. When testing
   a revision whose prelude predates `@refocus`, the harness omits that annotation.
 
@@ -236,6 +236,7 @@ checks them on small inputs during the regular test suite.
 | Nested bindings | Balanced invoice tree of n lines, each with a nested quantity and price | Sum of units times price in cents |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
 | NIER parser | The same sums, with either a single-letter range or the recursive identifier grammar | The same complete trees as the shift-reduce parser |
+| Precedence parser | n operands in a disjunction of pricing rules, four per clause | Every clause tree and the left-associated chain joining them |
 
 The [search planner](../hkmc2/shared/src/test/mlscript-compile/patterns/Search.mls) recognizes
 conjunctive and disjunctive normal forms at every document boundary. Each
@@ -254,6 +255,14 @@ token stack directly. On a nested sum, ordinary matching repeatedly walks the
 enclosing parentheses. Refocusing keeps that context between steps. Both NIER
 variants receive the same one-letter names. `letters` tests a character range and
 `ident` accepts one or more lowercase letters.
+
+The [precedence parser](../hkmc2/shared/src/test/mlscript-compile/patterns/Precedence.mls)
+consumes a stack of tokens. Each reduction uses one operator of lookahead
+to decide whether to shift or reduce. It supports identifiers, integers,
+grouping, single-argument calls, unary `-` and `!`, and 14 binary operators.
+Exponentiation associates to the right and binds tighter than unary minus.
+The recursive baseline uses precedence climbing. Both implementations share
+the operator table, so the runner spells out the expected trees independently.
 
 Each mode contributes a JVM compilation time for all modules together (compilations
 41–50) and a JavaScript running time for sizes 4, 32 and 256. The chart for size

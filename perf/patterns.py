@@ -17,8 +17,9 @@ PARSERS = (
     ("flat", "nested"),
     ("nier-letters-flat", "nier-letters-nested", "nier-ident-flat", "nier-ident-nested"),
 )
-OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance", "search", "files", "invoice")
-MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Nier26": 2,
+OTHERS = ("cbv", "cbn", "fusion", "parity", "unchanged", "sparse", "dense", "distance",
+          "search", "files", "invoice", "precedence")
+MODULES = {"Evaluator": 2, "Fusion": 1, "Parity": 1, "ShiftReduce": 1, "Nier26": 2, "Precedence": 1,
            "Rewrite": 2, "Search": 1, "FilePlan": 1, "Invoice": 1}
 CASES = OTHERS + tuple(case for parser in PARSERS for case in parser)
 RUNNER = Path(__file__).with_name("run-patterns.mjs").resolve()

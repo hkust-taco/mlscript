@@ -25,12 +25,12 @@ class PatternTests(unittest.TestCase):
                 matches += source.count("@compile")
                 self.assertNotIn("@annotations.refocus", source)
                 self.assertEqual(Path(root, plain).read_text(), source.replace("@compile ", ""))
-            self.assertEqual(matches, 12)
+            self.assertEqual(matches, 13)
 
     def test_only_the_selected_implementation_contributes_to_compilation_time(self):
         with tempfile.TemporaryDirectory() as root:
             baseline = patterns.prepare(root, "recursive")
-            self.assertEqual(len(baseline), 9)
+            self.assertEqual(len(baseline), 10)
             for file in baseline:
                 functions = Path(root, file).read_text()
                 self.assertNotRegex(functions, r"(?m)^\s*pattern ")
@@ -72,7 +72,7 @@ class PatternTests(unittest.TestCase):
                         if "@annotations.refocus pattern " in line:
                             checked.append((Path(file).stem, line.split()[2]))
                 expected = [("Evaluator", "ByValue"), ("Evaluator", "ByName"), ("Fusion", "Steps"),
-                            ("Nier26", "Parse"), ("Nier26", "Letters")]
+                            ("Nier26", "Parse"), ("Nier26", "Letters"), ("Precedence", "Parse")]
                 self.assertEqual(checked, expected if has_refocus else [])
 
     def test_equal_weight_per_size_and_workload_after_batch_medians(self):
@@ -119,6 +119,7 @@ class PatternTests(unittest.TestCase):
         self.assertIn("| invoice | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
         self.assertIn("| flat | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
         self.assertIn("| nier-ident-nested | 256 | 2.000 | 12.000 (6.00×) | 4.000 (2.00×) | 3.00× |", report)
+        self.assertIn("| precedence | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
         self.assertIn("| flat | 8192 | 2.000 | — | 4.000 (2.00×) | — |", report)
 
     def test_only_recheck_requested_group_and_prepare_js_once_per_revision(self):
