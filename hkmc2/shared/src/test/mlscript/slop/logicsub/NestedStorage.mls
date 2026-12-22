@@ -988,3 +988,30 @@ read(box)
 //│ Signature of read: (WriteBox[out Int]) -> Int
 //│ Signature of put: (WriteBox[in Int out Num]) -> ()
 //│ Type: Int
+
+// A field annotation states a guarantee for every instance. A constructor
+// specialization can also fix both endpoints without a field annotation.
+:js
+:expect [1, 2]
+class Labeled() {
+  val projected: WriteBox[Int] = new WriteBox(1)
+  val fixed = new WriteBox[Int](1)
+}
+fun useLabeled(c: Labeled) = {
+  let fixed = c.fixed as WriteBox[in Int out Int]
+  set fixed.value = 2
+  [c.projected.value as Int, fixed.value as Int]
+}
+useLabeled(new Labeled())
+//│ = [1, 2]
+//│ Signature of useLabeled: (Labeled) -> [Int, Int]
+//│ Type: [Int, Int]
+
+:e
+fun writeProjected(c: Labeled) = set c.projected.value = 2
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun writeProjected(c: Labeled) = set c.projected.value = 2
+//│ ║        	                                     ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  WriteBox[out Int]  <:  Object & {mut value: in 2 out ⊤}
+//│ ╙── because: cannot constrain  2  <:  ⊥
+//│ Signature of writeProjected: (Labeled) -> ()
