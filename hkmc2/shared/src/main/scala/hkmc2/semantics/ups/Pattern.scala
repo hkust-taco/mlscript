@@ -594,6 +594,46 @@ object Pattern:
     */
   final case class Concat(patterns: Ls[Pat]) extends NonCompositional[Kind.Specialized]
 
+  /** Compile a character range to a pattern over UTF-16 code units.
+    * Two BMP bounds describe one code unit. A supplementary bound makes
+    * the range match one Unicode scalar, excluding isolated surrogates.
+    * A range of astral code points becomes high-surrogate/
+    * low-surrogate pairs, split into at most three alternatives (a partial
+    * first high surrogate, the full middle high surrogates, and a partial
+    * last high surrogate) — the standard decomposition used by regular
+    * expression engines. A range spanning both planes is the disjunction of
+    * its two halves.
+    */
+  private[ups] def codePointRange(lo: Int, upper: Int, rightInclusive: Bool): Pat =
+    val hi = if rightInclusive then upper else upper - 1
+    def surrogates(cp: Int): (Int, Int) =
+      (0xD800 + ((cp - 0x10000) >> 10), 0xDC00 + ((cp - 0x10000) & 0x3FF))
+    def pairRange(highLo: Int, highHi: Int, lowLo: Int, lowHi: Int): Pat =
+      Concat(CharClass(highLo, highHi) :: CharClass(lowLo, lowHi) :: Nil)
+    // An empty range matches nothing. This must be a fresh node (not the
+    // shared `Never` singleton) because the caller attaches a location to it.
+    if hi < lo then Or(Nil)
+    // Inspect the written bound even when excluding U+10000 leaves U+FFFF.
+    else if upper <= 0xFFFF then CharClass(lo, hi)
+    else if lo <= 0xFFFF then
+      // A one-unit alternative containing a high surrogate could accept
+      // half of a pair, even when the full code point exceeds the bound.
+      val after = CharClass(lo.max(0xE000), 0xFFFF)
+      val bmp = if lo < 0xD800 then CharClass(lo, 0xD7FF) or after else after
+      if hi == 0xFFFF then bmp else bmp or codePointRange(0x10000, upper, rightInclusive)
+    else
+      val (loHigh, loLow) = surrogates(lo)
+      val (hiHigh, hiLow) = surrogates(hi)
+      if loHigh == hiHigh then pairRange(loHigh, loHigh, loLow, hiLow)
+      else
+        val first = pairRange(loHigh, loHigh, loLow, 0xDFFF)
+        val middle =
+          if hiHigh > loHigh + 1
+          then pairRange(loHigh + 1, hiHigh - 1, 0xDC00, 0xDFFF) :: Nil
+          else Nil
+        val last = pairRange(hiHigh, hiHigh, 0xDC00, hiLow)
+        Or(first :: middle ::: last :: Nil)
+
   /** Matches a single-character string whose sole UTF-16 code unit lies in the
     * inclusive range `lo` to `hi`. This is the compiled form of string range
     * patterns such as `"a" ..= "z"`; keeping the range symbolic (instead of
