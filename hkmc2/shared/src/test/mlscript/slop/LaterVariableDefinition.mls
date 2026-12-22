@@ -1,0 +1,47 @@
+:..
+:js
+
+// A variable declared without a value receives it from a later definition.
+
+:expect "text"
+fun direct() = {
+  let held
+  held = 'text
+  held
+}
+direct()
+//│ = "text"
+
+:fixme // The argument crosses the scope of the function that defines the variable of the enclosing function.
+fun stored() = {
+  let held
+  fun put(value) = { held = value }
+  put('text)
+  held
+}
+stored()
+//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: term:put⁰ vs term:stored⁰ for IntroShape("text")
+
+:fixme // The argument crosses the scope of the method that defines the variable of its class.
+class Holder {
+  let held = 0
+  fun put(value) = { held = value }
+  fun get() = held
+}
+let holder = new Holder()
+holder.put('text)
+holder.get()
+//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: term:Holder⁰/put¹ vs class:Holder⁰ for IntroShape("text")
+
+// An assignment of the same variable resolves.
+:expect "text"
+class Kept {
+  let held = 0
+  fun put(value) = { set held = value }
+  fun get() = held
+}
+let kept = new Kept()
+kept.put('text)
+kept.get()
+//│ = "text"
+//│ kept = Kept
