@@ -525,10 +525,22 @@ The row uses private labels and adds no written type arguments or runtime
 fields. A zero-argument arrow with result `T` represents a covariant type
 witness for `T`. It stays inhabited even for `Nothing`, so a pending witness
 cannot make the entire receiver empty. Each captured location uses the
-same witness for its input and output, enforcing invariance. A plain
-nominal annotation forgets the row. An access that depends on a forgotten
-location can therefore be rejected. Separate constructions and allocations
-inside a method call still get fresh locations.
+same witness for its input and output at construction. A member selection
+opens two fresh variables for the location. If the instance chose `X`,
+the requested input `I` and output `O` satisfy `I <: X <: O`. Substitution
+uses `I` in negative positions and `O` in positive ones throughout the
+member's type, including the bounds of nested functions. Two reads can
+have different endpoints while a write through one always reaches the other.
+Only variables local to a member use get fresh copies of their bounds.
+
+A nominal annotation forgets the particular `X`. It keeps the unconditional
+lower and upper bounds that the constructor establishes in terms of the
+written class parameters. With no such bounds, the input is `Nothing` and
+the output is `Any`. Separate constructions and allocations inside a method
+call get fresh locations. These rules apply to inferred results of ordinary
+applications, record fields, and state shared between closures. A class
+parameter's default `in` or `out` abbreviates a type argument in source
+annotations and plays no role in deciding which variables to share.
 
 [Recursive type arguments](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveTypeArguments.mls) · [Recursive writes](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Captured locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 

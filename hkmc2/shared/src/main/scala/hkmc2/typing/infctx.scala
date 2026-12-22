@@ -187,17 +187,20 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
   private def witness(t: Type)(using InfCtx): Type =
     InfCtx.funTy(Nil, t, Bot, FunctionParams.fixed(0))
 
-  // A nominal annotation has forgotten the instance's captures. Until
-  // the body is checked, a pending selection can still turn out not to
-  // need any of them.
-  val erased: Type = witness(Top)
-  def field(t: Type)(using InfCtx): (FieldLabel, FieldType) = result.sym -> witness(t)
+  // Until the class body is checked, a pending selection may turn out
+  // to need no slots. A completed class supplies a bound for each slot.
+  val pendingView: Type = witness(Top)
+  def field(t: Type)(using InfCtx): (FieldLabel, Type) = result.sym -> witness(t)
 
-  def row(lookup: InfVar => Opt[InfVar])(using InfCtx): Opt[Type] =
+  /** Build the private row of a construction or a selection. A construction
+    * stores one exact witness per variable. A selection asks for an input
+    * below that witness and an output above it, just like a class argument. */
+  def row(lookup: InfVar => Opt[TypeArg])(using InfCtx): Opt[Type] =
     val fields = slots.iterator.flatMap: v =>
       lookup(v).map: slot =>
-        val t = witness(slot)
-        v.sym -> Writable(t, t)
+        val out = witness(slot.posPart)
+        val in = if slot.negPart eq slot.posPart then out else witness(slot.negPart)
+        v.sym -> Writable(in, out)
     if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
 
 /** The receiver parameters left free by the member schemes of a class.
@@ -214,7 +217,13 @@ private[logicsub] final class Receiver(
   private lazy val inputSet = roots.toSet
   val explicit = parameters.toSet
   private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
+  captures.foreach(c => guarantees(c.result.sym) = c.pendingView)
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
+
+  /** Bind the written parameters of a member to the selected receiver. */
+  def bindings(args: Ls[TypeArg]): Map[InfVarSymbol, TypeArg] =
+    require(parameters.lengthCompare(args) === 0)
+    parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
 
   /** Records that the members of one instance share `v`, when `v` is a writable location or
     * `shared` holds. A constructor input needs no record: the instance type holds it as a field. */
@@ -234,12 +243,22 @@ private[logicsub] final class Receiver(
           case _ => super.apply(pol)(ty)
       Check.apply(true)(t)
       Check.valid
-    inputs.foreach: (label, v) =>
+    def upperBound(v: InfVar): Type =
       val uppers = ctx.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator).collect:
         case c @ SubOr(_, upper, N) if upper.lvl === 0 || expressible(upper) =>
           checked += c
           upper
-      guarantees(label) = uppers.foldLeft[Type](Top)(_ & _)
+      uppers.foldLeft[Type](Top)(_ & _)
+    inputs.foreach((label, v) => guarantees(label) = upperBound(v))
+    captures.foreach: c =>
+      // A nominal annotation forgets which variable was chosen, but
+      // every construction satisfies its unconditional bounds. The
+      // endpoints may mention the written parameters in either polarity.
+      def interval(v: InfVar): Opt[TypeArg] =
+        val lowers = ctx.varSt.get(v.sym).iterator.flatMap(_.lowerBounds)
+        val lower = lowers.filter(t => t.lvl === 0 || expressible(t)).foldLeft[Type](Bot)(_ | _)
+        S(Wildcard(lower, upperBound(v)))
+      c.row(interval).foreach(row => guarantees += c.field(row))
 
   /** Construction has already checked these bounds. Replaying an input
     * requirement such as x <: A on a read through C[out Int] would require
@@ -256,17 +275,14 @@ private[logicsub] final class Receiver(
       label -> (if writable(label) then Writable(v, v) else v)
 
   def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[Type] =
-    if label.isInstanceOf[InfVarSymbol] then
-      return captures.filter(_.result.sym === label).map(_.erased)
     guarantees.get(label).map: bound =>
       if bound.lvl === 0 then bound else
         // Tag tests can erase all of a class's arguments.
         val actual = args.padTo(parameters.length, Wildcard.empty)
-        require(actual.lengthCompare(parameters) === 0)
-        val bindings = parameters.lazyZip(actual).toMap
+        val argsByName = bindings(actual)
         object Read extends VariableMap(polarized = true):
           protected def variable(v: InfVar, pol: Bool): Type =
-            if pol then bindings(v).posPart else bindings(v).negPart
+            if pol then argsByName(v.sym).posPart else argsByName(v.sym).negPart
         Read.apply(true)(bound)
 
 /** The provisional type available while inferring a recursive component.

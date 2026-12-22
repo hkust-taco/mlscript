@@ -49,7 +49,7 @@ hidden.get() as Int
 //│ ║        	^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'xxx  <:  ⊥
 //│ ╟── because: cannot constrain  "bad"  <:  ⊥
-//│ ╟── because: cannot constrain  'xxx1  <:  Int
+//│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -140,7 +140,7 @@ via.get() as Int
 //│ ║        	^^^^^^^^^
 //│ ╟── because: cannot constrain  'xxxx  <:  ⊥
 //│ ╟── because: cannot constrain  "bad"  <:  ⊥
-//│ ╟── because: cannot constrain  'xxxx1  <:  Int
+//│ ╟── because: cannot constrain  'xx  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -241,12 +241,14 @@ link.next().cell.x as 1
 //│ link = Linked()
 //│ Signature of self: () -> Linked
 //│ Signature of next: () ->{'eff} Linked
-//│ Signature of change: ['xxx, 'xxx1] -> () ->{'eff} 'xxx1 | 1
+//│ Signature of change: ['app, 'x, 'x1, 'reach, 'x2, 'tmp] -> () ->{'eff} 'app
 //│ Where:
-//│   "bad" <: 'xxx
-//│   1 <: 'xxx
-//│   1 <: 'xxx1
-//│   'Linked <: Object
+//│   'x1 <: ⊥ ∨
+//│       'reach <: ⊥ ∨ 'tmp <: 'app
+//│       'x2 <: ⊥ ∨ ⊤ <: 'reach
+//│       'Linked <: Object
+//│       "bad" <: 'x
+//│   'reach <: ⊥ ∨ 'x2 <: 'tmp
 //│   'Linked <: Object
 //│ Type: 1
 
@@ -255,7 +257,7 @@ link.cell.x as Int
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+1: 	link.cell.x as Int
 //│ ║        	^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ⊥
 //│ ╟── because: cannot constrain  1  <:  ⊥
 //│ ╟── because: cannot constrain  'tmp  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
@@ -269,8 +271,7 @@ link.change() as Int
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+1: 	link.change() as Int
 //│ ║        	^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'xxxx | 1  <:  Int
-//│ ╟── because: cannot constrain  'xxxx  <:  Int
+//│ ╟── because: cannot constrain  'app  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -341,7 +342,7 @@ new Maker().make().get() as Int
 //│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'app  <:  ⊥
 //│ ╟── because: cannot constrain  Made  <:  ⊥
-//│ ╟── because: cannot constrain  'xxx  <:  Int
+//│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -419,9 +420,8 @@ m.borrow().x as 1
 //│ = 1
 //│ b = {x: "bad"}
 //│ m = M()
-//│ Signature of borrow: ['xxx] -> () ->{'eff} Object & {mut x: 'xxx}
+//│ Signature of borrow: ['x, 'x1] -> () ->{'eff} Object & {mut x: in 'x out 'x1}
 //│ Where:
-//│   1 <: 'xxx
 //│   'M <: Object
 //│ Type: 1
 
@@ -534,18 +534,10 @@ Central.slot.value as Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
-// A nominal annotation forgets the captured locations of the instance,
-// which makes the methods that use them unavailable.
-:e // TODO: allow?
+// The method remains available through a nominal annotation. Its result
+// includes every possible write to the hidden location.
 fun drain(hidden: Hidden) = hidden.get()
-//│ ╔══[COMPILATION ERROR] Type error in selection
-//│ ║  l.+1: 	fun drain(hidden: Hidden) = hidden.get()
-//│ ║        	                            ^^^^^^^^^^
-//│ ╟── because: cannot constrain  Hidden  <:  Hidden
-//│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
-//│ ╟── because: cannot constrain  []  <:  ⊥
-//│ ╙── because: cannot constrain  ⊤  <:  Object
-//│ Signature of drain: (Hidden) -> 1
+//│ Signature of drain: (Hidden) -> ⊤
 
 // The parent allocates the cell once, and the child reads that same cell.
 :js
@@ -562,12 +554,11 @@ set child.cell.x = 'bad
 child.peek() as Int
 //│ = "bad"
 //│ child = ChildCell()
-//│ Signature of peek: ['app, 'xxx] -> () -> 'app
+//│ Signature of peek: ['app, 'x] -> () -> 'app
 //│ Where:
+//│   'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
+//│   'xxx <: ⊥ ∨ ChildCell & {cell: Object & {mut x: 'xxx}} <: ParentCell
 //│   1 <: 'xxx
-//│   'xxx1 <: ⊥ ∨ 'xxx <: ⊥ ∨ 'xxx <: 'app
-//│   'xxx1 <: ⊥ ∨ ChildCell & {cell: Object & {mut x: 'xxx1}} <: ParentCell
-//│   1 <: 'xxx1
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+9: 	child.peek() as Int
 //│ ║        	^^^^^^^^^^^^
@@ -884,38 +875,37 @@ set writable.box.value = 'bad
 readBox(writable).value as Int
 //│ = "bad"
 //│ writable = WriteCrate()
-//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type WriteBox[out Int]
 //│ ║  l.+5: 	fun readBox(crate: WriteCrate): WriteBox[Int] = crate.box
 //│ ║        	                                                ^^^^^^^^^
-//│ ╟── because: cannot constrain  WriteCrate  <:  WriteCrate
-//│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
-//│ ╟── because: cannot constrain  []  <:  ⊥
-//│ ╙── because: cannot constrain  ⊤  <:  Object
+//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A1]  <:  WriteBox[out Int]
+//│ ╟── because: cannot constrain  'A1  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Signature of readBox: (WriteCrate) -> WriteBox[out Int]
 //│ Type: Int
 
-// A box that exposes only the immutable field has no such write.
+// A nominal annotation forgets the chosen argument. Every construction
+// includes 1 in that argument, but the class promises no upper bound.
 :js
 :expect 1
-:fixme
 class Box[out A](val content: A)
 class Crate() {
   val box = new Box(1)
 }
 fun unpack(crate: Crate) = crate.box
-(unpack(new Crate()) as Box[Int]).content as Int
+(unpack(new Crate()) as Box[in 1]).content
 //│ = 1
-//│ ╔══[COMPILATION ERROR] Type error in selection
-//│ ║  l.+5: 	fun unpack(crate: Crate) = crate.box
-//│ ║        	                           ^^^^^^^^^
-//│ ╟── because: cannot constrain  Crate  <:  Crate
-//│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
-//│ ╟── because: cannot constrain  []  <:  ⊥
-//│ ╙── because: cannot constrain  ⊤  <:  Object
-//│ Signature of unpack: ['A] -> (Crate) -> Box[in 'A out 'A]
-//│ Where:
-//│   1 <: 'A
-//│ Type: Int
+//│ Signature of unpack: (Crate) -> Box[in 1]
+//│ Type: ⊤
+
+:e
+unpack(new Crate()) as Box[Int]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Box[out Int]
+//│ ║  l.+1: 	unpack(new Crate()) as Box[Int]
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Box[in 1]  <:  Box[out Int]
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Box[out Int]
 
 // A plain inferred box has one type argument shared by every alias.
 :js
@@ -1015,3 +1005,142 @@ fun writeProjected(c: Labeled) = set c.projected.value = 2
 //│ ╟── because: cannot constrain  WriteBox[out Int]  <:  Object & {mut value: in 2 out ⊤}
 //│ ╙── because: cannot constrain  2  <:  ⊥
 //│ Signature of writeProjected: (Labeled) -> ()
+
+// An arbitrary application can return the same kind of shared variable.
+// The result preserves both endpoint constraints through a nominal view.
+:js
+:expect 1
+fun allocate() = new Slot(1)
+class ViaCall() {
+  val stored = allocate()
+}
+fun throughCall(c: ViaCall) = c.stored
+let via = new ViaCall()
+let viewOfCall = throughCall(via) as Slot[in 1]
+set viewOfCall.value = 1
+viewOfCall.value
+//│ = 1
+//│ via = ViaCall()
+//│ viewOfCall = Slot(1)
+//│ Signature of allocate: ['A] -> () -> Slot['A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of throughCall: (ViaCall) -> Slot[in 1]
+//│ Type: ⊤
+
+:js
+:expect "later"
+:e
+let called = new ViaCall()
+set called.stored.value = 'later
+throughCall(called) as Slot[out Int]
+called.stored.value
+//│ = "later"
+//│ called = ViaCall()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Slot[out Int]
+//│ ║  l.+3: 	throughCall(called) as Slot[out Int]
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Slot[in 1]  <:  Slot[out Int]
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: "later" | 1
+
+:e
+fun invalidWrite(c: ViaCall) = {
+  let s = throughCall(c) as Slot[in 2]
+  set s.value = 2
+}
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Slot[in 2]
+//│ ║  l.+2: 	  let s = throughCall(c) as Slot[in 2]
+//│ ║        	          ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Slot[in 1]  <:  Slot[in 2]
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Signature of invalidWrite: (ViaCall) -> ()
+
+// The constructor checks the upper bound through an ordinary application.
+:js
+:expect 1
+fun checkInt(s: Slot[out Int]) = s.value
+class CheckedStore() {
+  val stored = allocate()
+  val first = checkInt(stored)
+}
+fun checkedStore(c: CheckedStore): Slot[in 1 out Int] = c.stored
+checkedStore(new CheckedStore()).value as Int
+//│ = 1
+//│ Signature of checkInt: (Slot[out Int]) -> Int
+//│ Signature of checkedStore: (CheckedStore) -> Slot[in 1 out Int]
+//│ Type: Int
+
+// Inferred record fields and private state use the same projections.
+:js
+:expect "later"
+:e
+class RecordStore() {
+  val record = identity({ mut item: 1 })
+}
+fun recordOf(c: RecordStore) = c.record
+let store = new RecordStore()
+set store.record.item = 'later
+(recordOf(store) as { item: Int }).item
+//│ = "later"
+//│ store = RecordStore()
+//│ Signature of recordOf: (RecordStore) -> Object & {mut item: in 1 out ⊤}
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Object & {item: Int}
+//│ ║  l.+7: 	(recordOf(store) as { item: Int }).item
+//│ ║        	 ^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {mut item: 'itemitemitem}  <:  ⊥
+//│ ╟── because: cannot constrain  'itemitemitem  <:  ⊥
+//│ ╟── because: cannot constrain  "later"  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {mut item: in 1 out ⊤}  <:  Object & {item: Int}
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+:js
+:expect "later"
+:e
+let concealed = new Hidden()
+concealed.put('later)
+drain(concealed) as Int
+//│ = "later"
+//│ concealed = Hidden()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+3: 	drain(concealed) as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  "later"  <:  ⊥
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  "later"  <:  ⊥
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Int
+
+// The lower bound of a location can mention a written parameter.
+// Project it at input polarity, so a read-only view cannot supply it.
+:js
+:expect 2
+class ParamStore[T](seed: T) {
+  val slot = new Slot(seed)
+}
+fun update(c: ParamStore[Int]) = {
+  let s = c.slot as Slot[in Int]
+  set s.value = 2
+}
+let param = new ParamStore[Int](1)
+update(param)
+param.slot.value as Int
+//│ = 2
+//│ param = ParamStore(_)
+//│ Signature of update: (ParamStore[Int]) -> ()
+//│ Type: Int
+
+:e
+fun unsafeUpdate(c: ParamStore[out Int]) = c.slot as Slot[in Int]
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Slot[in Int]
+//│ ║  l.+1: 	fun unsafeUpdate(c: ParamStore[out Int]) = c.slot as Slot[in Int]
+//│ ║        	                                           ^^^^^^
+//│ ╟── because: cannot constrain  Slot[in 'A out 'A1]  <:  Slot[in Int]
+//│ ╟── because: cannot constrain  Int  <:  'A
+//│ ╙── because: cannot constrain  Int  <:  ⊥
+//│ Signature of unsafeUpdate: (ParamStore[out Int]) -> Slot[in Int]

@@ -591,12 +591,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             case N => ns.upperBounds.prepend(bound)
         ns.lowerBounds = st.lowerBounds.map(rename(true))
 
-  private def openScheme(x: PolyType, projection: Opt[(Receiver, Ls[TypeArg])])(using ctx: InfCtx, cctx: CCtx) =
-    val captures = projection match
-      case S((info, args)) =>
-        require(info.parameters.lengthCompare(args) === 0)
-        info.parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
-      case N => Map.empty[InfVarSymbol, TypeArg]
+  private def openScheme(x: PolyType, projection: Opt[(Receiver, Map[InfVarSymbol, TypeArg])])
+      (using ctx: InfCtx, cctx: CCtx) =
+    val captures = projection.fold(Map.empty[InfVarSymbol, TypeArg])(_._2)
     val PolyType(tvs, outer, xbds, body) = x
     val map = tvs.iterator.map(v =>
       val nv = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
@@ -1238,14 +1235,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                     case WhenInhabited(_, value) => value
                     case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
             case S(member) =>
-              val (value, names) = openScheme(member.scheme, S(info -> args))
+              // Each selection gets its own endpoints for the variables
+              // stored on this instance. The receiver supplies their bounds.
+              // Only the remaining variables are local to the member use.
+              val (shared, fresh) = member.scheme.tvs.partition(v => info.captures.exists(_.slots(v)))
+              val slots = shared.iterator.map(v => v.sym -> freshWildcard(v.sym)).toMap
+              val scheme = if shared.isEmpty then member.scheme else member.scheme.copy(tvs = fresh)
+              val (value, names) = openScheme(scheme, S(info -> (info.bindings(args) ++ slots)))
               val inputs = info.inputs.map((label, v) => label -> names(v.sym))
               def read(): InfType =
                 if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
                 else value
               val storage = info.storage(inputs)
               val required = info.captures.flatMap: c =>
-                c.row(v => names.get(v.sym)).map(c.field)
+                c.row(v => slots.get(v.sym)).map(c.field)
               val view = required.toList ::: storage
               base.copy(refinement = view) -> (() => read())
     val instance = tryMkMono(ty, prefix, Top)
@@ -2450,7 +2453,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         requests.foreach: request =>
           // This is before publication. No constructor guarantees have
           // been discharged yet, so opening checks every input bound.
-          val (_, names) = openScheme(domain, S(receiver -> request.args))
+          val (_, names) = openScheme(domain, S(receiver -> receiver.bindings(request.args)))
           recursiveSlots.lazyZip(request.inputs).foreach: (input, supplied) =>
             val slot = names(input._2.sym)
             val captured = input._1.isInstanceOf[InfVarSymbol]
