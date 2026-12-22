@@ -80,6 +80,25 @@ type Both[A, B] = { fst: A, snd: B }
 fun partial(x: Both[Int]) = x.fst
 //│ Signature of partial: (Both[Int, ?]) -> Int
 
+// An alias accepts fewer arguments than it declares. Each missing one stands for an unknown type:
+// a read gives a value of any type, and no value can be supplied where the alias expects one.
+fun missing(x: Both[Int]) = x.snd
+//│ Signature of missing: (Both[Int, ?]) -> ⊤
+
+fun unapplied(x: Both) = [x.fst, x.snd]
+//│ Signature of unapplied: (Both[?, ?]) -> [⊤, ⊤]
+
+type Sink[A, B] = (A, B) -> ()
+
+:e
+fun feed(sink: Sink[Int]) = sink(1, 2)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun feed(sink: Sink[Int]) = sink(1, 2)
+//│ ║        	                            ^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int, ⊥) -> ()  <:  (1, 2) ->{'eff} 'app
+//│ ╙── because: cannot constrain  [1, 2]  <:  ⊥
+//│ Signature of feed: (Sink[Int, ?]) -> ⊥
+
 type First[X, Y] = { a: X, b: Y }
 type Swapped[X, Y] = First[Y, X]
 fun swap(x: Swapped[Int, Str]) = [x.a, x.b]
