@@ -364,7 +364,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│             set bindings = unapplyResult.bindings⁰;
 //│             set output = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
 //│             set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1) as!! Str⁰);
-//│             set tmp = [output, remaining];
+//│             set tmp = mut [output, remaining];
 //│             return new mut runtime⁰.MatchSuccess⁰(tmp, null)
 //│           else
 //│             return false
@@ -588,7 +588,7 @@ pattern Doubled(pattern R) = R ~ R
 //│                               return +⁰(tmp7, tmp8)
 //│                             };
 //│                             set combinedOutput = lambda⁸;
-//│                             set tmp6 = [combinedOutput, remaining1];
+//│                             set tmp6 = mut [combinedOutput, remaining1];
 //│                             return new mut runtime⁰.MatchSuccess⁰(tmp6, null)
 //│                           else
 //│                             return false

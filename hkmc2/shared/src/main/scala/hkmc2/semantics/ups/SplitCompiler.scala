@@ -2129,12 +2129,13 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
             case N => direct
         case _ if stringRegion => strings
         case _ => direct
-    // Only the internal worker returns the suspended value. Its callers
-    // unpack the success immediately and the public adapter constructs its
-    // own frozen result.
-    def success(value: Term): Term =
-      val result = makeMatchSuccess(value)
-      if deferred then Term.Mut(result) else result
+    // Only the internal worker returns a suspended value. Named and parameter
+    // matches unpack its success and prefix pair, and the public adapter
+    // constructs fresh frozen containers in adaptResult. Skip freezing both
+    // worker containers, leaving the user's output untouched.
+    def resultContainer(allocation: Term.New | Term.Tup): Term =
+      if deferred then Term.Mut(allocation) else allocation
+    def success(value: Term): Term = resultContainer(makeMatchSuccess(value))
     val whole = scoped("ucs:translation"):
       methods(prefix = false, input => wholeMatcher(input)(
         (output, bindings) => Split.Else(success(extractedOutput(output, bindings))),
@@ -2145,7 +2146,8 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         else makeStringPrefixMatchSplit(input, pattern)(using prefixMethodRaise)
       methods(prefix = true, input => makePrefix(input)(
         (output, remaining, bindings) => Split.Else:
-          success(tup(fld(extractedOutput(output, bindings)), fld(remaining()))),
+          val pair = tup(fld(extractedOutput(output, bindings)), fld(remaining()))
+          success(resultContainer(pair)),
         failure))
     whole ::: prefix
 
