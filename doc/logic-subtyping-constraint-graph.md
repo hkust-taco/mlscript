@@ -561,9 +561,15 @@ keeps the effects of evaluating the receiver, key and arguments in each case.
 ### Matching and stored values
 
 A test of `x.value` refines later reads along the same branch if the path
-denotes stable storage. A mutable field can change between reads. A getter
-can return a different value on each call. In either case a local binding
-can capture the value before testing it.
+denotes stable storage: an immutable field of a class that the program
+defines, or a field of a record literal that does not make it mutable.
+A mutable field can change between reads. A getter can return a different
+value on each call. A record type such as `{ value: Int | Str }` also
+describes the records and the instances whose `value` is mutable, which
+another reference can assign between the test and the read. A foreign
+declaration does not tell which members other code changes: `length` is a
+`val` of `Array`, and `push` changes it. In each of these cases a local
+binding can capture the value before testing it.
 
 The checker uses the pattern compiler's decision trees to infer a named
 pattern's matcher. A successful match supplies the transformed output in

@@ -626,6 +626,17 @@ final class RecordFieldSymbol(id: Tree.Ident, val mutable: Bool, val origin: Rec
   def root: RecordFieldSymbol = origin match
     case Origin.Copied(field) => field.root
     case Origin.Declared | _: Origin.Merged => this
+  /** Whether a record that has this field holds the same value in it for as long as the record exists.
+    * This is the case of the fields of a record literal that does not make them mutable, including its copies of
+    * the fields of the records that it spreads. A field of a record type gives no such guarantee, even when the
+    * type does not allow assigning it: `{ x: T }` also describes the records that have `x` mutable and the
+    * instances of the classes that declare a `mut val x`, which other references can assign. */
+  def isImmutableStorage: Bool = !mutable && origin.match
+    // Only a record literal gives a field that it declares an initializer (see RcdField.source).
+    case Origin.Declared => defn.exists(_.body.isDefined)
+    // A spread copies the field into the record literal that contains it.
+    case _: Origin.Copied => true
+    case _: Origin.Merged => false
   override protected def ownsErasureSlot: Bool = origin == Origin.Declared
   override def isErasureReady: Bool = origin match
     case Origin.Declared => super.isErasureReady

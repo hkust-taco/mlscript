@@ -1,11 +1,14 @@
 :.
 
+:js
 class Item(val value: Int | Str)
 fun read(x: Item) = if x.value is Int then x.value as Int else x.value as Str
 read(Item('ok))
+//│ = "ok"
 //│ Signature of read: (Item) -> Str | Int
 //│ Type: Str | Int
 
+:js
 class Cell(mut val value: Int | Str)
 
 :e
@@ -34,3 +37,167 @@ fun unsafe() = if getter is Int then getter as Int else 0
 //│ ╟── because: cannot constrain  Int | Str  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  Int
 //│ Signature of unsafe: () -> Int
+
+
+// A record literal that does not make a field mutable creates stable storage.
+:js
+let fixed = { value: 1 as (Int | Str) }
+fun fromLiteral() = if fixed.value is Int then fixed.value as Int else 0
+fromLiteral()
+//│ = 1
+//│ fixed = {value: 1}
+//│ Signature of fromLiteral: () -> Int
+//│ Type: Int
+
+// An immutable copy has its own storage: writing the record that it copies does not change it.
+:js
+let source = { mut value: 1 as (Int | Str) }
+let copy = { ...source }
+fun fromCopy(change: () -> ()) = if copy.value is Int then {
+  change()
+  copy.value as Int
+} else 0
+fromCopy(() => set source.value = 'later)
+//│ = 1
+//│ copy = {value: 1}
+//│ source = {value: "later"}
+//│ Signature of fromCopy: ['res] -> (() -> ()) -> 'res
+//│ Where:
+//│   'valuevalue <: Int ∨ 0 <: 'res
+//│   Str <: 'valuevalue
+//│   Int <: 'valuevalue
+//│   'valuevalue >:< Int => Int <: 'res
+//│ Type: Int
+
+// A record type that does not make a field mutable also describes the records that have it mutable
+// and the instances of a class that declares it with `mut val`. A call between the test and the read
+// can assign the field through another reference.
+:js
+:e
+fun throughView(r: { value: Int | Str }, change: () -> ()) = if r.value is Int then {
+  change()
+  r.value as Int
+} else 0
+let record = { mut value: 1 as (Int | Str) }
+let cell = Cell(1)
+[throughView(record, () => set record.value = 'later), throughView(cell, () => set cell.value = 'later)]
+//│ = ["later", "later"]
+//│ cell = Cell("later")
+//│ record = {value: "later"}
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+3: 	  r.value as Int
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Str  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp1  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of throughView: (Object & {value: Int | Str}, () -> ()) -> Int
+//│ Type: [Int, Int]
+
+// A failed test gives no lasting information about the field either.
+:js
+:e
+fun afterFailedTest(r: { value: Int | Str }, change: () -> ()) = if r.value is Int then 'int else {
+  change()
+  r.value as Str
+}
+let other = { mut value: 'first as (Int | Str) }
+afterFailedTest(other, () => set other.value = 1)
+//│ = 1
+//│ other = {value: 1}
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+3: 	  r.value as Str
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╟── because: cannot constrain  Str  <:  Int
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Str  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp1  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of afterFailedTest: (Object & {value: Int | Str}, () -> ()) -> Str
+//│ Type: Str
+
+type View = { value: Int | Str }
+
+:e
+fun throughAlias(r: View, change: () -> ()) = if r.value is Int then {
+  change()
+  r.value as Int
+} else 0
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+3: 	  r.value as Int
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Str  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp1  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of throughAlias: (View, () -> ()) -> Int
+
+:e
+fun throughIntersection(r: { value: Int | Str } & { other: Int }, change: () -> ()) = if r.value is Int then {
+  change()
+  r.value as Int
+} else 0
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+3: 	  r.value as Int
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Str  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp1  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of throughIntersection: (Object & {value: Int | Str, other: Int}, () -> ()) -> Int
+
+// A local binding keeps the value that the test inspects.
+:js
+fun captured(r: { value: Int | Str }, change: () -> ()) = {
+  let value = r.value
+  if value is Int then {
+    change()
+    value
+  } else 0
+}
+let fresh = Cell(1)
+captured(fresh, () => set fresh.value = 'later)
+//│ = 1
+//│ fresh = Cell("later")
+//│ Signature of captured: (Object & {value: Int | Str}, () -> ()) -> Int
+//│ Type: Int
+
+// The declaration of a foreign class does not tell which of its members change.
+// `size` is a `val` of `Set`, and `add` changes it.
+:js
+:e
+fun grown(elements: Set[Int]) = if elements.size is 0 then {
+  elements.add(1)
+  elements.size as 0
+} else 0
+grown(new Set())
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 0
+//│ ║  l.+3: 	  elements.size as 0
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Int  <:  ¬0
+//│ ╙── because: cannot constrain  Int  <:  0
+//│ Signature of grown: (Set[Int]) -> 0
+//│ Type: 0
+
+// A foreign value names a binding that other code can assign.
+declare val foreignCounter: Int | Str
+
+:e
+fun fromForeign(change: () -> ()) = if foreignCounter is Int then {
+  change()
+  foreignCounter as Int
+} else 0
+//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type Int
+//│ ║  l.+3: 	  foreignCounter as Int
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of fromForeign: (() -> ()) -> Int

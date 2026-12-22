@@ -84,20 +84,30 @@ private[logicsub] object MatchCtx:
     private type Read = Symbol | (Symbol, TermSymbol)
     private val reads = mutable.HashMap.empty[Symbol, Read]
 
+    /** Whether the program defines `member`. A foreign declaration only describes a binding or a
+      * property that other code provides, and which that code can change: an array's `length` is
+      * declared as a `val`, and `push` changes it. */
+    private def defined(member: TermSymbol): Bool = member.defn.exists(d => !Inheritance.isExternal(d))
+
+    /** Whether each object keeps the value of `field` for as long as it exists. The type through
+      * which a selection reads the field does not tell: a record type without `mut` also
+      * describes records and class instances that other references can assign. */
+    private def immutableStorage(field: TermSymbol): Bool = field match
+      case record: RecordFieldSymbol => record.isImmutableStorage
+      case _ => field.k == syntax.ImmutVal && defined(field)
+
     /** Repeated selections can share a test only when neither the receiver
       * nor its field can change. A getter may compute a different result on
       * every read, even if the receiver itself is immutable. */
     private def stable(term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Opt[Read] =
       term.withoutCaptures match
         case ref: Term.MemberRef if !ctx.evaluation.reassigned(ref.sym) &&
-            ref.resolvedSym.flatMap(_.asTrm).exists(t => t.k == syntax.ImmutVal || t.k == syntax.Fun) =>
+            ref.resolvedSym.flatMap(_.asTrm).exists(t => (t.k == syntax.ImmutVal || t.k == syntax.Fun) && defined(t)) =>
           ctx.completed(ref.sym).collect { case (_, _: WhenInhabited[?]) => ref.sym }
         case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty =>
           (sel.prefix.withoutCaptures, sel.resolvedTargets) match
             case (SimpleRef(root), (field: TermSymbol) :: Nil) if !ctx.evaluation.reassigned(root) &&
-                (field.k == syntax.ImmutVal || field.match
-                  case record: RecordFieldSymbol => !record.mutable
-                  case _ => false) => S(root -> field)
+                immutableStorage(field) => S(root -> field)
             case _ => N
         case _ => N
 
