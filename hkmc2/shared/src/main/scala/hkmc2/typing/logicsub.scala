@@ -354,6 +354,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     /** Read a declaration through the type arguments of its receiver.
       * Each argument position reverses the direction of projection. */
     def projected(bindings: TypeBindings)(using ctx: InfCtx, cc: CCtx): InfType =
+      val ty = payload(bindings)
+      val definition = header.tsym.defn.getOrElse(header)
+      wrapResult(definition, ty, definition.params.length)
+
+    def payload(bindings: TypeBindings)(using ctx: InfCtx, cc: CCtx): InfType =
       def declared(using InfCtx): InfType =
         // A missing annotation promises only Any. Retain its slot on the
         // public header across instantiation and calls through a value.
@@ -473,11 +478,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     /** Delay tying recursion until later bodies have had a chance to read
       * this binding. An unused recursive result needs no monomorphic view. */
-    def infer(): PolyFunType = lambda match
-      case S(fn) => inferLambda(fn, args, params)
-      case N =>
-        val (value, effect) = inferFunction(body, CallDomain.always, N)
-        PolyFunType(Nil, value, effect, params)
+    def infer(): PolyFunType =
+      val payload = lambda match
+        case S(fn) => inferLambda(fn, args, params)
+        case N =>
+          val (value, effect) = inferFunction(body, CallDomain.always, N)
+          PolyFunType(Nil, value, effect, params)
+      wrapResult(td, payload, td.params.length.max(1)) match
+        case fn: PolyFunType => fn
+        case _ => die
 
     def link(inferred: PolyFunType): InfType = provisional match
       case f: PolyFunType =>
@@ -1736,7 +1745,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       node.statement match
         // The signature of an async or generator function types the payload
         // of its body. No use of the function may read it as the call's type.
-        case td: TermDefinition if resultWrapper(td).nonEmpty =>
+        case td: TermDefinition if resultWrapper(td).exists(_.isInstanceOf[Annot.Generator]) =>
           ctx += td.sym -> ctx.prim.recovery
         case td: TermDefinition if generated(td) => ()
         case td: TermDefinition if openMethod(td) =>
@@ -1810,7 +1819,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case DefineVar(sym, rhs) => assign(sym, rhs)
           // Only the definition of an async or generator function carries the
           // annotation: a separate signature is another statement of the block.
-          case td: TermDefinition if resultWrapper(td).nonEmpty =>
+          case td: TermDefinition if resultWrapper(td).exists(_.isInstanceOf[Annot.Generator]) =>
             td.resultWrapperAnnotation.foreach(unsupportedResultWrapper(td, _))
           case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) =>
             ctx.evaluation.fresh:
@@ -1818,11 +1827,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 case S(fn) => functions += fn -> fn.infer()
                 case N =>
                   val impl = implementation(td, body)
+                  def payload(ty: InfType): InfType =
+                    if resultWrapper(td).isEmpty then ty else
+                      memberSignature(td).fold(ty)(_.payload(new TypeBindings(Map.empty)))
                   ctx.get(td.sym) match
                     case S(g: Getter) => g.arrow match
-                      case PolyFunType(Nil, declared, effect, _) => checkMember(td, impl, declared, effect)
+                      case PolyFunType(Nil, declared, effect, _) => checkMember(td, impl, payload(declared), effect)
                       case _ => die
-                    case S(WhenInhabited(_, declared)) => checkMember(td, impl, declared, Bot)
+                    case S(WhenInhabited(_, declared)) => checkMember(td, impl, payload(declared), Bot)
                     case _ => unsupportedStatement(td)
           case td @ TermDefinition(k = Fun, body = None) if ctx.env.contains(td.sym) => ()
           case field: TermDefinition if field.k.isInstanceOf[syntax.Val] =>
@@ -1962,6 +1974,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         binding match
           case S(sym) => reference(sym)
           case N => WhenInhabited.always(typeTerm(sel))
+      case Term.App(lhs, Term.Tup((arg: Fld) :: Nil)) if !failedResolution(t) &&
+          lhs.resolvedSym.contains(ctx.prim.builtins.handlers.await) =>
+        val value = evaluateChecked(arg.term, promise(Top))
+        WhenInhabited.always(awaited(tryMkMono(value.value, arg.term, Top)))
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
         checkBlock(stats, N)
@@ -1975,6 +1991,30 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * its signature describe the payload of that object. */
   private def resultWrapper(td: TermDefinition): Opt[Annot.Async | Annot.Generator] =
     td.resultWrapperAnnotation.orElse(td.tsym.defn.flatMap(_.resultWrapperAnnotation))
+
+  private def promise(payload: Type)(using ctx: InfCtx): Type =
+    ClassLikeType(ctx.prim.classTag(ctx.prim.builtins.Promise), Wildcard.out(payload) :: Nil, Nil, false :: Nil, N)
+
+  /** Promise resolution recursively adopts the fulfillment of nested
+    * promises. An abstract input can itself turn out to be a promise,
+    * so it gives no more precise guarantee without a known interface. */
+  private def awaited(t: Type)(using ctx: InfCtx): Type = t.toBasic match
+    case ClassLikeType(sym = sym, args = arg :: Nil) if sym === ctx.prim.classTag(ctx.prim.builtins.Promise) =>
+      awaited(arg.posPart)
+    case Union(l, r) => awaited(l) | awaited(r)
+    case Bot => Bot
+    case value: ClassLikeType if value.sym.isDisjointFrom(ctx.prim.classTag(ctx.prim.builtins.Promise)) ||
+        value.sym.isInstanceOf[LiteralTag] || value === ctx.prim.dynamic => value
+    case _ => Top
+
+  /** The source signature types the payload. Only the last physical
+    * parameter list produces the externally visible wrapper. */
+  private def wrapResult(td: TermDefinition, ty: InfType, lists: Int)(using ctx: InfCtx): InfType =
+    if resultWrapper(td).isEmpty then ty else ty match
+      case p: PolyType => p.copy(body = wrapResult(td, p.body, lists))
+      case fn: PolyFunType if lists > 0 => fn.copy(ret = wrapResult(td, fn.ret, lists - 1))
+      case _ if lists == 0 => promise(awaited(monoOrErr(ty, td)))
+      case _ => ty
 
   /** Reports an async or generator function, which the checker rejects: it
     * does not model the promise or the generator object that a call of the

@@ -1,8 +1,7 @@
 :.
 
 // A call of a generator or async function returns a generator object or a promise.
-// The checker models neither, so it rejects the function. Uses of the function
-// raise no further diagnostics.
+// A direct arithmetic operation on either wrapper must fail.
 
 :e
 @annotations.generator
@@ -20,9 +19,20 @@ counted() + 1
 fun later() = 1
 let pending = later()
 pending + 1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support async functions.
-//│ ║  l.+2: 	fun later() = 1
-//│ ╙──      	^^^^^^^^^^^
+//│ Signature of later: () -> Promise[out 1]
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	pending + 1
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Promise[out 1], 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Promise[out 1], 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╙── because: cannot constrain  Promise[out 1]  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	pending + 1
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Promise[out 1], 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Promise[out 1], 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  Promise[out 1]  <:  ⊥
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ Type: ⊥
 
 // A separate signature types the payload of the body, not the result of a call.
@@ -45,3 +55,33 @@ class Holder with
 //│ ║  l.+3: 	  fun steps() = 1
 //│ ╙──      	  ^^^^^^^^^^^
 //│ Signature of firstStep: () -> ‹error›
+
+@annotations.async
+fun delayed(x: Int): Int = x
+delayed(1) as Promise[Int]
+//│ Signature of delayed: (Int) -> Promise[out Int]
+//│ Type: Promise[out Int]
+
+@annotations.async
+fun flattened() = delayed(42)
+flattened() as Promise[Int]
+//│ Signature of flattened: () -> Promise[out Int]
+//│ Type: Promise[out Int]
+
+@annotations.async
+fun consume() = handlers.await(delayed(42)) as Int
+consume()
+//│ Signature of consume: () -> Promise[out Int]
+//│ Type: Promise[out Int]
+
+:e
+@annotations.async
+fun bad(): Int = 'bad
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+2: 	fun bad(): Int = 'bad
+//│ ╙──      	                 ^^^^
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+2: 	fun bad(): Int = 'bad
+//│ ║        	                 ^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of bad: () -> Promise[out Int]
