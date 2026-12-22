@@ -1939,12 +1939,31 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           error(msg"Cannot determine the fields of this record spread." -> term.toLoc :: Nil, N)
     def result: Type = InfCtx.refinedObj(fields.toList)
 
+  /** The public operations of a named pattern share a matcher. Its unapply
+    * returns the complete match result. The partial function apply returns
+    * only the transformed output, since a failed match raises an exception. */
+  private def patternValue(pattern: PatternSymbol, site: Term)(using ctx: InfCtx, cc: CCtx): Type =
+    val matcher = ctx.get(pattern.unapply.term) match
+      case S(WhenInhabited(_, scheme: PolyType)) => instantiate(scheme)
+      case S(WhenInhabited(_, arrow: PolyFunType)) => arrow
+      case _ => return untypedReference(pattern, site)
+    matcher match
+      case arrow: PolyFunType =>
+        val output = freshVar(TempSymbol(N, N, "output"), "")
+        val success = ctx.prim.classPattern(Elaborator.State.matchSuccessClsSymbol)
+        constrain(monoOrErr(arrow.ret, site) & success, InfCtx.refinedObj((new Ident("output") -> output) :: Nil))
+        InfCtx.refinedObj(
+          (new Ident("apply") -> monoOrErr(arrow.copy(ret = output), site)) ::
+          (new Ident("unapply") -> monoOrErr(arrow, site)) :: Nil)
+      case _ => die
+
   private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
       case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
       case S(result: WhenInhabited[InfType]) =>
         ctx.arm.flatMap(a => a.split.previous(t, a)).fold(result)(WhenInhabited.always)
+      case N if sym.asPat.isDefined => WhenInhabited.always(patternValue(sym.asPat.get, t))
       case N => sym.asMod match
         case S(module) => WhenInhabited.always(InfCtx.mkTag(ctx.prim.classTag(module)))
         case N =>
@@ -1979,7 +1998,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             t.toLoc :: Nil, N)
         WhenInhabited.result(function.domain, result)
       case sel: NewSel if sel.resolvedTargets match
-          case (method: TermSymbol) :: Nil => method.owner.exists(_.isInstanceOf[PatternSymbol])
+          case (method: TermSymbol) :: Nil => method.owner.exists(_.isInstanceOf[PatternSymbol]) && ctx.completed(method).isDefined
           case _ => false
         => reference(sel.resolvedTargets.head)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
@@ -1990,6 +2009,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val binding = sel.resolvedSym.flatMap:
           case member: TermSymbol => member.defn.map(_.sym)
           case obj: ModuleOrObjectSymbol => obj.defn.map(_.bsym)
+          case pat: PatternSymbol => S(pat)
           case _ => N
         binding match
           case S(sym) => reference(sym)

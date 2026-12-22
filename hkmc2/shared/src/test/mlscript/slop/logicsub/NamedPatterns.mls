@@ -35,3 +35,27 @@ fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
 //│ ╟── because: cannot constrain  'app  <:  Int
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Signature of incorrect: (Object & {value: Str}) -> Int
+
+One.apply(1)
+//│ Type: 1
+
+Entry.apply({value: 42})
+//│ Type: 42
+
+One.unapply(0)
+//│ Type: MatchFailure
+//│ Where:
+//│   MatchFailure <: ¬MatchSuccess | Object & {output: ⊤}
+
+:e
+One.apply(1) as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	One.apply(1) as Str
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'output  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+pattern Name = 1 => 'one
+Name.apply(1)
+//│ Type: "one"
