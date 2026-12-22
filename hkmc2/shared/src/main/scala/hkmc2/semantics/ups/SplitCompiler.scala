@@ -1256,6 +1256,9 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
                   alternative),
               alternative
             )
+        case RegionSupport.UnsafeRecursion(site) =>
+          reportNonProgress(site)
+          RejectSplit
         case RegionSupport.Supported =>
           makeStringRegionSplit(scrutinee, pattern, outputNeeded)
       case tuple @ Tuple(leading, rest) => (makeConsequent, alternative) =>
@@ -1997,6 +2000,10 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         tempLet("matchResult", resultTerm): result =>
           onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)
   
+  private def reportNonProgress(site: SP): Unit =
+    error(msg"This recursive prefix call can repeat without consuming any input." -> site.toLoc,
+      msg"Match a nonempty prefix before returning to the same pattern." -> N)
+
   /** Compile whole-value and prefix matches once each. Public methods
     * expose concrete results. Nested matches use the same implementations
     * with the output suspended, keeping a prefix's suffix available for
@@ -2027,6 +2034,14 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         case ps =>
           def result = if ps.tail.isEmpty then getBinding(ps.head) else tup(ps.map(getBinding))
           if deferred then thunk(result) else result
+    val sequence = Option.when(confined && containsStringSeq(pattern))(regionSupport(pattern, Set.empty))
+    // A prefix worker can call itself without ever running the whole matcher.
+    // Reject both entry points before generating either recursive body.
+    val valid = sequence match
+      case S(RegionSupport.UnsafeRecursion(site)) =>
+        reportNonProgress(site)
+        false
+      case _ => confined
     def methods(prefix: Bool, body: Scrut => Split): Ls[A] =
       def input() = VarSymbol(Ident("input"), erasedType = Option.when(prefix)(ErasedType.Str), mut = false)
       def params(scrut: VarSymbol) =
@@ -2034,7 +2049,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val arguments = parameters.map(p => p.copy(flags = FldFlags.empty)(p.toLoc))
         PlainParamList(arguments :+ Param.simple(scrut))(N)
       val scrut = input()
-      val split = if confined then body(scrut.toScrut) else failure
+      val split = if valid then body(scrut.toScrut) else failure
       log(dbg"Translated `${if prefix then "unapplyStringPrefix" else "unapply"}`: ${split.prettyPrint}")
       if !deferred then emit(prefix, N, params(scrut), split) :: Nil
       else
@@ -2048,7 +2063,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val strict = adaptResult(call, prefix)(force, _ => makeMatchFailure())
         emit(prefix, S(State.patternHelpers.key(prefix)), params(scrut), split) ::
           emit(prefix, N, params(argument), strict) :: Nil
-    val stringRegion = confined && parameters.isEmpty && containsStringSeq(pattern) && regionSupported(pattern, Set.empty)
+    val stringRegion = parameters.isEmpty && sequence.contains(RegionSupport.Supported)
     def wholeMatcher(input: Scrut): MakeSplit =
       val needed = extractions.isEmpty
       def direct = makeMatchSplit(input, pattern, needed)

@@ -175,3 +175,44 @@ pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
 //│ ╟── The recursion involves this pattern.
 //│ ║  l.+1: 	pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
 //│ ╙──      	                       ^^^^^
+
+// A guard requires ordinary splitting even without the recursive call.
+// Refuse it here because it could call itself on the original input.
+:e
+pattern GuardedLoop = (GuardedLoop ~ ("!" where true)) | ""
+//│ ╔══[COMPILATION ERROR] This recursive prefix call can repeat without consuming any input.
+//│ ║  l.+1: 	pattern GuardedLoop = (GuardedLoop ~ ("!" where true)) | ""
+//│ ║        	                       ^^^^^^^^^^^
+//│ ╙── Match a nonempty prefix before returning to the same pattern.
+
+:expect [false, MatchFailure(null)]
+["" is GuardedLoop, GuardedLoop.unapplyStringPrefix("!")]
+//│ = [false, MatchFailure(null)]
+
+// A guard on a different part of the sequence cannot invalidate an
+// independent finite matcher that handles an empty loop internally.
+pattern EmptyLoop = ("" ~ EmptyLoop) | "a"
+
+:w
+:expect true
+"a!" is EmptyLoop ~ ("!" where true)
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	"a!" is EmptyLoop ~ ("!" where true)
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	"a!" is EmptyLoop ~ ("!" where true)
+//│ ╙──      	                     ^^^^^^^^^^^^^^
+//│ = true
+
+:w
+pattern GuardedNest = ("(" ~ GuardedNest ~ (")" where true)) | ""
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern GuardedNest = ("(" ~ GuardedNest ~ (")" where true)) | ""
+//│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern GuardedNest = ("(" ~ GuardedNest ~ (")" where true)) | ""
+//│ ╙──      	                                            ^^^^^^^^^^^^^^
+
+:expect [true, false]
+["(())" is GuardedNest, "(()" is GuardedNest]
+//│ = [true, false]
