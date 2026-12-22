@@ -43,6 +43,17 @@ private[logicsub] object DefinitionGroups:
         previous = S(node)
       node
 
+    // Elaboration reports the definitions that give one member several bodies of the same kind, and
+    // resolves the uses of the member to the last of them. Only that definition takes part in checking:
+    // an earlier one would be checked against a type that the block gives the member for another body.
+    def redefined(td: TermDefinition, rest: Ls[Statement]): Bool =
+      td.body.isDefined &&
+        // Most members have one definition tree, and need no search of the statements that follow.
+        td.sym.trees.count { case tree: syntax.Tree.TermDef => tree.rhs.isDefined && tree.k == td.k; case _ => false } > 1 &&
+        rest.exists:
+          case later: TermDefinition => (later.sym is td.sym) && later.k == td.k && later.body.isDefined
+          case _ => false
+
     def collect(stats: Ls[Statement]): Unit = stats match
       case Nil => ()
       case LetDecl(sym, _) :: (binding @ DefineVar(target, _)) :: rest if sym is target =>
@@ -66,6 +77,7 @@ private[logicsub] object DefinitionGroups:
             definitions(pd.bsym) = node
           case cls: (ClassDef | ModuleOrObjectDef) =>
             definitions(cls.sym) = add(cls, strict = cls.kind isnt syntax.Cls, initializer = false)
+          case td: TermDefinition if redefined(td, rest) => ()
           case td: TermDefinition =>
             val node = add(td, strict = !delayed(td) && td.body.isDefined, initializer = false)
             if td.body.isDefined || td.tsym.defn.forall(_.body.isEmpty) then
