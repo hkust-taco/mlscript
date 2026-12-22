@@ -124,3 +124,26 @@ fun nonlocalBreak() = do done:
 nonlocalBreak()
 //│ Signature of nonlocalBreak: () -> 10
 //│ Type: 10
+
+abstract class Supply[A] {
+  fun get(): A
+}
+
+fun typedHandler() = {
+  handle h = Supply[Str] with
+    fun get()(resume) = resume('good)
+  h.get()
+}
+typedHandler()
+//│ Signature of typedHandler: () -> Str
+//│ Type: Str
+
+abstract class Derived extends Ask
+fun inheritedHandler() = {
+  handle h = Derived with
+    fun read(key)(resume) = resume(3)
+  h.read('key)
+}
+inheritedHandler()
+//│ Signature of inheritedHandler: () -> Int
+//│ Type: Int

@@ -2485,12 +2485,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val clause = local.nest
         val signature = for
           instance <- parent
-          cls <- instance.sym match
-            case tag: NominalTag => tag.definition
-            case _ => N
-          method <- cls.body.members.get(td.tsym.nme).flatMap(_.asTrm).flatMap(_.defn)
+          (member, _) <- instance.declaration(td.tsym.id)
+          owner <- member.owner.collect { case cls: BaseTypeSymbol => cls }
+          view <- instance.atAncestor(ctx.prim.classTag(owner), checkingHeader = false)
+          method <- member.defn
           header <- memberSignature(method)
-        yield header.projected(classBindings(cls.sym.asClsOrMod.get, instance.args))
+        yield header.projected(classBindings(owner, view.args))
         val ps = td.params.head
         val params = FunctionParams(ps)
         val (args, response) = signature match
