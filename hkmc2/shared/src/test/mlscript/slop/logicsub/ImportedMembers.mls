@@ -1,0 +1,72 @@
+:.
+
+import "../../../mlscript-compile/Option.mls"
+import "../../../mlscript-compile/Example.mls"
+
+new Option.Some[Int](42).value
+//│ Type: Int
+
+Option.Some('ok).value
+//│ Type: "ok"
+
+Option.isDefined(Option.None)
+//│ Type: Bool
+
+new Example.Test(1).field
+//│ Type: Int
+
+Example.Curried(1)(2)(3)
+//│ Type: Curried
+
+:e
+Option.Some[Int]('wrong)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Option.Some[Int]('wrong)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Type: Some[Int]
+
+:e
+Example.inc(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Example.inc(1) as Int
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'inc' has no result type annotation.
+//│ ║  in ../../../mlscript-compile/Example.mls
+//│ ║  l.XX: 	fun inc(x) = x + 1
+//│ ╙──      	^^^^^^^^^^
+//│ Type: Int
+
+declare module External {
+  class Box[A](val x: A) {
+    fun keep[B](v: B): B
+    fun read(): A
+    val label: Str
+  }
+  val count: Int
+}
+External.count
+//│ Type: Int
+
+External.Box[Int](1).read()
+//│ Type: Int
+
+new External.Box(1).keep[Str]('ok)
+//│ Type: Str
+
+new External.Box('value).label
+//│ Type: Str
+
+:e
+new External.Box[Str]('value).read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new External.Box[Str]('value).read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Type: Int
+
+open Option.{ Some }
+Some(42).value
+//│ Type: 42

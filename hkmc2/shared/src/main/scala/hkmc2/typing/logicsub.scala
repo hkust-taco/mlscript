@@ -254,7 +254,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case UnitVal() => ctx.prim.unitTy
         case Lit(x) => InfCtx.litTy(x)
         case _ => ty.completedTypeSymbol match
-          case S(cls: (ClassSymbol | TypeAliasSymbol)) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
+          case S(_) => typeAndSubstType(Term.TyApp(ty, Nil)(N), pol)
           case _ => error(msg"Invalid type" -> ty.toLoc :: Nil, S(ty)) // TODO
 
   private def checkStorage(site: Term, input: Type, output: Type)(using ctx: InfCtx, cc: CCtx): Unit =
@@ -1015,11 +1015,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private final case class Projection(owner: BaseTypeSymbol, member: TermSymbol, sign: Opt[Term])
 
+  private def foreign(d: TermDefinition | ClassLikeDef): Bool =
+    (d.sym.getState isnt Elaborator.State) || Inheritance.isExternal(d)
+
+  /** Imported definitions have no local inference graph. Only the declared
+    * parameter and result types contribute to their public interfaces. */
+  private def importedType(td: TermDefinition, bindings: TypeBindings)(using InfCtx, CCtx): InfType =
+    memberSignature(td).fold[InfType](new MissingType(td, N))(_.projected(bindings))
+
   private def projectableField(declaration: DefinitionSymbol[?])(using ctx: InfCtx): Opt[Projection] =
     declaration match
       case member: TermSymbol => member.owner match
         case S(owner: BaseTypeSymbol) => member.decl match
           case S(Param(sign = sign @ S(_))) => S(Projection(owner, member, sign))
+          case _ if member.defn.exists(foreign) => S(Projection(owner, member, N))
           case _ if owner.asMod.isDefined && member.defn.exists(td => ctx.get(td.sym).isDefined) =>
             S(Projection(owner, member, N))
           case S(_: Param) if ctx.receiver(owner).exists(_.hasInput(FieldLabel.of(member))) => S(Projection(owner, member, N))
@@ -1075,6 +1084,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case S(sign) =>
           val bindings = classBindings(owner, args)
           base -> (() => typeAndSubstType(sign, pol = true)(using bindings))
+        case N if field.member.defn.exists(foreign) =>
+          base -> (() => importedType(field.member.defn.get, classBindings(owner, args)))
         case N if owner.asMod.isDefined =>
           base -> (() => ctx.get(field.member.defn.get.sym).get match
             case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel)
@@ -1193,6 +1204,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         st.lowerBounds.map(t => SubOr(t, v, N)) ::: st.upperBounds.iterator.toList
     copyScheme(scheme.copy(tvs = inferred, xbds = bounds ::: scheme.xbds), names, ctx.lvl + 1, positive = true)._1
 
+  /** Obtain a constructor without entering the body of an imported class.
+    * Its type parameters scope over every curried list and the result.
+    * Unannotated parameters expose only Any at this boundary. */
+  private def constructor(declaration: ClassLikeDef)(using ctx: InfCtx, cc: CCtx): Opt[PolyType] =
+    val symbol = declaration.sym.asClsOrMod.get
+    ctx.constructor(symbol).orElse:
+      Option.when(foreign(declaration)):
+        val local = ctx.nextLevel
+        local.givenIn:
+          val params = declaration.tparams.map(_.quantified)
+          val vars = bindTypes(params, rigid = false)
+          installBounds(vars, params, true)(using new TypeBindings(Map.empty))
+          val result = ClassLikeType(ctx.prim.classTag(symbol), vars, Nil, vars.map(_ => false), N)
+          val lists = declaration.paramsOpt.toList ::: declaration.auxParams
+          val inputs = lists.map: ps =>
+            ps.allParams.map(_.sign.fold[InfType](Top)(typeType)) -> FunctionParams(ps)
+          PolyType(vars, N, Nil, constructorArrows(inputs, result, Bot, Map.empty))
+
   /** Fix the written type parameters of a constructor while leaving its
     * inferred inputs polymorphic. A parent can specify a type argument
     * independently of the value arguments, even one used only in an effect. */
@@ -1226,7 +1255,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val declaration = symbol.flatMap(_.defn) match
       case S(d: (ClassDef | ModuleOrObjectDef)) => d
       case _ => return unchecked(args, error(msg"Not a valid class: ${cls.describe}" -> cls.toLoc :: Nil, N))
-    val constructor = symbol.flatMap(ctx.constructor) match
+    val constructor = this.constructor(declaration) match
       case S(scheme) => constructorType(cls, declaration, scheme)
       case N => return unchecked(args, error(msg"Constructor type unavailable for ${declaration.sym.nme}." -> cls.toLoc :: Nil, N))
 
@@ -1532,22 +1561,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else if flow.reach eq incoming then result
       else WhenInhabited.result(flow.reach ++ result.domain, result.value)
 
-  /** Read a function's public signature from an imported or external module.
-    * As for a declaration without a body, an inline header implies a pure call. */
-  private object ModuleFunction:
-    def unapply(sel: NewSel): Opt[MemberSignature] = sel.prefix.withoutCaptures match
-      case ref: MemberRef if sel.cls.isEmpty && sel.keyAccess.isEmpty && !sel.hasDynamicTarget =>
-        for
-          owner <- ref.resolvedSym.flatMap(_.asMod)
-          member <- sel.resolvedSym.flatMap(_.asTrm)
-          if member.owner.contains(owner)
-          td <- member.defn
-          if (owner.getState isnt Elaborator.State) || Inheritance.isExternal(td)
-          if td.k === Fun && td.publicParams.nonEmpty && td.resultWrapperAnnotation.isEmpty
-          signature <- memberSignature(td)
-        yield signature
-      case _ => N
-
   /** Reading a member through its module path needs no receiver evaluation. */
   private object ModuleMember:
     def unapply(sel: NewSel): Opt[ModuleOrObjectSymbol] = sel.prefix.withoutCaptures match
@@ -1559,11 +1572,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * Only lexical references and module paths can omit receiver evaluation. */
   private object ConstructorFunction:
     def unapply(ref: Term)(using ctx: InfCtx, cc: CCtx): Opt[InfType] = ref.classHead match
-      case _: MemberRef | ModuleMember(_) | NewSel(_: SelfRef, _, N) => ref.classHead.resolvedSym match
+      case _: MemberRef | _: UnresolvedRef | ModuleMember(_) | NewSel(_: SelfRef, _, N) => ref.classHead.resolvedSym match
         case S(ctor: ClassCtorSymbol) =>
           for
             declaration <- ctor.associatedCls.defn
-            scheme <- ctx.constructor(ctor.associatedCls)
+            scheme <- constructor(declaration)
           yield constructorType(ref, declaration, scheme)
         case _ => N
       case _ => N
@@ -1798,7 +1811,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case S(result: WhenInhabited[InfType]) => result
       case N => sym.asMod match
         case S(module) => WhenInhabited.always(InfCtx.mkTag(ctx.prim.classTag(module)))
-        case N => WhenInhabited.always(untypedReference(sym, t))
+        case N =>
+          val external = t.resolvedSym.getOrElse(sym)
+          external.asTrm.flatMap(_.defn).filter(foreign) match
+            case S(td) => WhenInhabited.always(importedType(td, new TypeBindings(Map.empty)))
+            case N => external.asModOrObj match
+              case S(obj) if obj.defn.exists(foreign) => WhenInhabited.always(ctx.prim.classPattern(obj))
+              case _ => WhenInhabited.always(untypedReference(sym, t))
     t.withoutCaptures match
       // Failed calls and instantiations evaluate their arguments in app
       // and newobj. A failed selection or type application has one operand.
@@ -1825,10 +1844,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         WhenInhabited.result(function.domain, result)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
       case SelfRef(sym) => reference(sym)
-      case ModuleFunction(signature) => WhenInhabited.always(signature.toType)
       // A lexical class member is selected through its enclosing instance.
       // Only that instance has the class's rigid parameters in this scope.
-      case sel @ (ModuleMember(_) | NewSel(_: SelfRef, _, N)) =>
+      case sel @ (ModuleMember(_) | _: UnresolvedRef | NewSel(_: SelfRef, _, N)) =>
         val binding = sel.resolvedSym.flatMap:
           case member: TermSymbol => member.defn.map(_.sym)
           case obj: ModuleOrObjectSymbol => obj.defn.map(_.bsym)
@@ -1988,6 +2006,18 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _: (PolyFunType | PolyType) => ctx.prim.recovery
       case _ => die
 
+  /** The final call runs the class body. All earlier calls capture their
+    * arguments and return the function for the next list. */
+  private def constructorArrows(lists: Ls[(Ls[InfType], FunctionParams)], result: InfType,
+      effect: Type, aliases: Map[InfVar, InfVar]): PolyFunType = lists match
+    case Nil => PolyFunType(Nil, result, effect, FunctionParams.fixed(0))
+    case (types, params) :: rest =>
+      val domain = if aliases.isEmpty then types else types.map:
+        case v: InfVar => aliases.getOrElse(v, v)
+        case other => other
+      if rest.isEmpty then PolyFunType(domain, result, effect, params)
+      else PolyFunType(domain, constructorArrows(rest, result, effect, aliases), Bot, params)
+
   /** A constructor and its members share the parameters of the enclosing
     * instance. Each external selection opens a member scheme under the
     * receiver's type arguments and inferred field refinements. */
@@ -2005,18 +2035,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       ps.allParams.lazyZip(types).foreach((p, t) => p.fldSym.foreach(sym => local += sym -> t))
       types -> FunctionParams(ps)
 
-    /** The final call runs the class body. All earlier calls capture their
-      * arguments and return the function for the next list. */
     private def signature(result: InfType, effect: Type, aliases: Map[InfVar, InfVar]): PolyFunType =
-      def arrows(remaining: Ls[(Ls[InfType], FunctionParams)]): PolyFunType = remaining match
-        case Nil => PolyFunType(Nil, result, effect, FunctionParams.fixed(0))
-        case (types, params) :: rest =>
-          val domain = if aliases.isEmpty then types else types.map:
-            case v: InfVar => aliases.getOrElse(v, v)
-            case other => other
-          if rest.isEmpty then PolyFunType(domain, result, effect, params)
-          else PolyFunType(domain, arrows(rest), Bot, params)
-      arrows(parameterLists)
+      constructorArrows(parameterLists, result, effect, aliases)
 
     private val symbol = cls.sym.asClsOrMod.get
     private val tag = local.prim.classTag(symbol)
