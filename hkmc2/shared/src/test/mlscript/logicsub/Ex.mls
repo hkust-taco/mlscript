@@ -199,13 +199,13 @@ fun all2(x) = if x is
 
 let nil = new Nil()
 fun cons(x,y) = new Cons(x,y)
-//│ Signature of cons: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
+//│ Signature of cons: ['A, 'B] -> ('A, 'B) -> Cons[in 'A out 'A, in 'B out 'B]
 
 nil
 //│ Type: Nil
 
 cons
-//│ Type: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
+//│ Type: ['A, 'B] -> ('A, 'B) -> Cons[in 'A out 'A, in 'B out 'B]
 
 all2(nil)
 //│ Type: Tru
@@ -302,7 +302,7 @@ fun headOption(x) = if x is
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A <: ⊥ ∨ Some['A1] <: 'res
+//│       'A <: ⊥ ∨ Some[in 'A1 out 'A1] <: 'res
 //│       'A <: 'A1
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res
@@ -312,7 +312,7 @@ headOption
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A <: ⊥ ∨ Some['A1] <: 'res
+//│       'A <: ⊥ ∨ Some[in 'A1 out 'A1] <: 'res
 //│       'A <: 'A1
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res

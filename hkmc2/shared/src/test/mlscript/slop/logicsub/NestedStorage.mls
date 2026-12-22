@@ -912,7 +912,7 @@ fun unpack(crate: Crate) = crate.box
 //│ ╟── because: cannot constrain  () -> ⊤  <:  () -> Object
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  ⊤  <:  Object
-//│ Signature of unpack: ['A] -> (Crate) -> Box['A]
+//│ Signature of unpack: ['A] -> (Crate) -> Box[in 'A out 'A]
 //│ Where:
 //│   1 <: 'A
 //│ Type: Int
@@ -960,7 +960,7 @@ view.value as Int
 //│ ╔══[COMPILATION ERROR] Type error in assignment
 //│ ║  l.+3: 	set original.value = 'bad
 //│ ║        	    ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  WriteBox['A]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A]  <:  Object & {mut value: in "bad" out ⊤}
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
@@ -972,4 +972,19 @@ set exact.value = 2
 exact.value as Int
 //│ = 2
 //│ exact = WriteBox(2)
+//│ Type: Int
+
+// Default projections affect type expressions. A constructor specialization
+// fixes both endpoints, so the instance supports both of these views.
+:js
+:expect 2
+fun read(b: WriteBox[Int]) = b.value
+fun put(b: WriteBox[in Int out Num]) = set b.value = 2
+let box = new WriteBox[Int](1)
+put(box)
+read(box)
+//│ = 2
+//│ box = WriteBox(2)
+//│ Signature of read: (WriteBox[out Int]) -> Int
+//│ Signature of put: (WriteBox[in Int out Num]) -> ()
 //│ Type: Int

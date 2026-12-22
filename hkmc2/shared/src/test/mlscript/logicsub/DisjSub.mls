@@ -101,7 +101,7 @@ idIIBB([1, 2])
 class Pair[out A, out B](fst: A, snd: B)
 
 new Pair(1, 2)
-//│ Type: Pair['A, 'B]
+//│ Type: Pair[in 'A out 'A, in 'B out 'B]
 //│ Where:
 //│   1 <: 'A
 //│   2 <: 'B

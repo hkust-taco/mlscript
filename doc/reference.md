@@ -881,12 +881,15 @@ external subclasses and direct construction with `new`. A subclass of the enclos
 cannot replace the object itself.
 The compiler rejects `open` on patterns.
 
-### Covariant/Contravariant Type Parameters
+### Default projections for type arguments
 
 ```mlscript
-abstract class List[out T]       // covariant
-abstract class Consumer[in T]    // contravariant
+abstract class List[out T]       // List[A] means List[out A]
+abstract class Consumer[in T]    // Consumer[A] means Consumer[in A]
 ```
+
+These defaults abbreviate [type arguments](#generic-type-parameters) in type
+expressions. Class bodies may use the parameter in both inputs and outputs.
 
 ### Instantiation
 
@@ -2363,11 +2366,12 @@ Annotating the overridden member fixes its representations, which its overrides 
 
 ### Generic Type Parameters
 
-Covariant, contravariant, invariant:
+A class parameter can give a default for a plain argument in a type expression.
+
 ```mlscript
-class Container[out A]     // covariant
-class Consumer[in A]       // contravariant
-class Ref[A]               // invariant
+class Container[out A]     // Container[T] means Container[out T]
+class Consumer[in A]       // Consumer[T] means Consumer[in T]
+class Ref[A]               // Ref[T] means Ref[in T out T]
 ```
 
 Bounded type parameters:
@@ -2390,15 +2394,34 @@ Use-site type arguments have input and output parts:
 | `out U` | `Nothing` | `U` |
 | `in T out U` | `T` | `U` |
 
-For an unqualified argument, the declaration's `in` or `out` annotation selects
-the corresponding form. An explicitly written use-site variance supplies its own
-parts. Substitution selects the output part in positive positions and the input
-part in negative positions. Function inputs and type-argument input parts reverse
-polarity; results and type-argument output parts preserve it. An invariant argument
-must be interpreted in both polarities before substitution selects its bounds.
-For example, a method input `Box[T]` on `Receiver[in Child out Base]` becomes
-`Box[in Base out Child]` when `Box` is invariant. Declaration-site `in` reverses
-polarity just like a written input part; declaration-site `out` preserves it.
+The first row applies to a parameter with no default. A declaration's `in`
+or `out` is shorthand at uses of the class as a type. An explicit argument
+such as `in S out T` always supplies its own endpoints. The compiler applies
+any parameter bounds to the resulting interval. It imposes no variance
+check on the definition. In particular, the following class is valid.
+
+```mlscript
+class Box[out A](mut val value: A)
+fun read(b: Box[Int]) = b.value
+fun put(b: Box[in Int out Num]) = set b.value = 2
+let box = new Box[Int](1)
+put(box)
+read(box)
+```
+
+Inside `read`, the annotation means `Box[out Int]`. Its input is `Nothing`,
+so even writing `2` through `b` would be an error. Inside `put`, the input is
+`Int` and the output is `Num`. The constructor expression `new Box[Int](1)`
+specializes the constructor with `Int`, giving the result the exact type
+`Box[in Int out Int]`. Both functions accept that instance. In `new Box(1)`
+the compiler infers one argument shared by all aliases of that instance.
+
+Substitution selects the output part in positive positions and the input
+part in negative positions. Function inputs and type-argument input parts
+reverse polarity. Results and type-argument output parts preserve it.
+An invariant argument must be interpreted in both polarities. For example,
+a method input `Ref[T]` on `Receiver[in Child out Base]` becomes
+`Ref[in Base out Child]`.
 
 Each explicit generic parameter is instantiated once at the expression that
 specializes or invokes its definition: `f[T]`, a by-name reference/selection, or

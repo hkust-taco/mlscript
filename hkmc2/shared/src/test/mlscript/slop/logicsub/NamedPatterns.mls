@@ -12,7 +12,7 @@ pick(1)
 //│       'app & MatchSuccess <: Object & {output: ⊤, bindings: ⊤}
 //│   'x <: 1 ∨ MatchFailure <: 'matched
 //│   'x >:< 1 =>
-//│       MatchSuccess['A, 'B] <: 'matched
+//│       MatchSuccess[in 'A out 'A, in 'B out 'B] <: 'matched
 //│       null <: 'B
 //│       'x & 1 <: 'A
 //│ Type: "one"
@@ -29,7 +29,7 @@ fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
 //│ ║  l.+1: 	fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
 //│ ║        	                                                       ^
 //│ ╟── because: cannot constrain  'matched  <:  ¬MatchSuccess
-//│ ╟── because: cannot constrain  MatchSuccess['A, 'B]  <:  ¬MatchSuccess
+//│ ╟── because: cannot constrain  MatchSuccess[in 'A out 'A, in 'B out 'B]  <:  ¬MatchSuccess
 //│ ╟── because: cannot constrain  'reach  <:  ⊥
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'app  <:  Int

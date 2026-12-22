@@ -77,9 +77,9 @@ sealed trait TypeArg:
     case ty: Type => ty
 
 object TypeArg:
-  /** Interprets a plain argument at a parameter of the given variance.
-    * An invariant parameter exposes both endpoints, even when they arise
-    * from different occurrences of a wildcard in the enclosing type. */
+  /** Expands a plain type argument using the parameter's default projection.
+    * Explicit intervals and constructor specializations supply their own
+    * endpoints. The default imposes no restriction on the class body. */
   def forParameter(variance: Opt[Bool], input: => Type, output: => Type): TypeArg = variance match
     case Some(true) => Wildcard.out(output)
     case Some(false) => Wildcard.in(input)
@@ -278,7 +278,20 @@ sealed abstract class Type extends InfType with TypeArg:
               case _ => slots
             val unknown = Wildcard.empty
             val visibleCount = args.lastIndexWhere(_ != unknown) + 1
-            if visibleCount > 0 then args.iterator.take(visibleCount).map(_.show).addString(out, "[", ", ", "]")
+            if visibleCount > 0 then
+              val params = name match
+                case tag: NominalTag =>
+                  val decl = if tag.anonymous.isDefined then tag.parent else S(tag)
+                  decl.iterator.flatMap(_.definition).flatMap(_.tparams)
+                case _ => Iterator.empty
+              args.iterator.take(visibleCount).map: arg =>
+                // T alone would mean out T or in T at a projected parameter.
+                // Constructors can also produce an exact argument there.
+                if params.hasNext && params.next().vce.isDefined && arg.negPart === arg.posPart then
+                  val exact = arg.posPart.show
+                  s"in $exact out $exact"
+                else arg.show
+              .addString(out, "[", ", ", "]")
             if fields.nonEmpty then
               out ++= fields.iterator.map((l, ty) => ty.render(l, _.show)).mkString(" & {", ", ", "}")
         case AliasName(name) => out ++= name.display(_.show)
@@ -579,7 +592,7 @@ private final class Discriminator extends TypeMap:
     case _: InfVar => Top
     case c @ ClassLikeType(sym = _: LiteralTag) => c
     case c @ ClassLikeType(s, args, refine,congr,ov) =>
-      // TODO use the declared variance of nominal type parameters
+      // A declaration's default projection gives no runtime evidence.
       val a = args.iterator.zip(congr).map:
         case (t, true) => Wildcard.out(apply(pol)(t.posPart)) // TODO
         case _ => Wildcard.empty
