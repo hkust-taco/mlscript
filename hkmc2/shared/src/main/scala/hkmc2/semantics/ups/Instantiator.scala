@@ -93,7 +93,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     * bindings of `pattern`, and no other variable of `pattern`.
     */
   def apply(pattern: SP, exported: Iterator[SP.Binding]): (Pat, Context) = scoped("ucs:instantiation"):
-    if PatternAnalysis.hasGrowingRecursion(pattern, nonStringLeaf) then (Never, new Context(Map.empty))
+    if PatternAnalysis.hasGrowingRecursion(pattern, skipSpecialization) then (Never, new Context(Map.empty))
     else
       val entryPoint = inScope(pattern, exported)(using Map.empty)
       (entryPoint, runInstantiationLoop)
@@ -115,6 +115,18 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
   def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
     val key = Instantiation(name, Nil, N)(name.toLoc)
     (Synonym(schedule(key, Nil)), runInstantiationLoop)
+
+  private def callMatcher(ctor: SP.Constructor, symbol: PatternSymbol): Bool =
+    !stringPosition && splitCompiler.newResolution && !expand.exists(_ is ctor) &&
+      PatternAnalysis.ordinaryCall(symbol, ctor.arguments, explicit = expand.isDefined) &&
+      !sequenceCalls.exists(_.contains(symbol))
+
+  // A separate matcher owns its own recursion. The growth check must
+  // follow exactly the definitions that this instantiation expands.
+  private def skipSpecialization(pattern: SP): Bool = pattern match
+    case ctor @ SP.Constructor(target, _) if !stringPosition =>
+      target.resolvedSym.flatMap(_.asPat).exists(callMatcher(ctor, _))
+    case _ => nonStringLeaf(pattern)
 
   /** Whether this leaf cannot match the input of a string region. */
   private def nonStringLeaf(pattern: SP): Bool = stringPosition && (pattern match
@@ -264,9 +276,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
           ClassLike(head, N, rebuild = false)
         // The string automaton needs the whole sequence to choose its
         // boundaries. A call to unapply would commit to a single split.
-        case S(symbol: PatternSymbol) if !stringPosition && splitCompiler.newResolution &&
-            PatternAnalysis.ordinaryCall(symbol, arguments, explicit = expand.isDefined) &&
-            !expand.exists(_ is ctor) && !sequenceCalls.exists(_.contains(symbol)) =>
+        case S(symbol: PatternSymbol) if callMatcher(ctor, symbol) =>
           RuntimeCall(ctor)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
