@@ -9,6 +9,7 @@ import Elaborator.{Ctx, State, ctx}, utils.TL
 import Message.MessageContext, ucs.{error, safeRef, TermSynthesizer}
 import Pattern.*
 
+import collection.immutable.BitSet
 import collection.mutable.{Buffer, Map as MutMap, LinkedHashMap, Set as MutSet}
 
 /** Compiles the string fragment of patterns — sequential compositions (`~`),
@@ -316,11 +317,32 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     if ops.nonEmpty then anyOps = true
     states(from) += Edge.Eps(target, ops)
 
-  /** Binding slots, keyed by the bound symbol. */
-  private val slots = LinkedHashMap.empty[VarSymbol, Int]
+  /** The binding slots allocated to each variable, in allocation order.
+    * Every slot belongs to exactly one variable. */
+  private val slots = LinkedHashMap.empty[VarSymbol, Buffer[Int]]
 
-  private def slotOf(symbol: VarSymbol): Int =
-    slots.getOrElseUpdate(symbol, slots.size)
+  private var slotCount = 0
+
+  /** The slot into which the `Rename` nodes of one reader bind `symbol`: the
+    * first slot of that variable outside `busy`, allocated on demand.
+    * A reader is an `Extract` node or the region root.
+    *
+    * All copies of a definition body bind the variable symbols of that
+    * definition, so two readers of one symbol can be active at the same time.
+    * With `pattern Wrap(pattern X) = ((Letter as h) ~ X ~ "!") => h`, the
+    * pattern `Wrap(Wrap(""))` binds the inner `h` after the outer `h` and
+    * before the outer transform call. `busy` holds the slots whose values the
+    * enclosing readers have yet to read (see `Bindings.liveBefore`). Binding
+    * into one of them would pass the inner value to the outer transform.
+    * Readers that are never active together share a slot.
+    */
+  private def bindingSlot(symbol: VarSymbol, busy: BitSet): Int =
+    val candidates = slots.getOrElseUpdate(symbol, Buffer.empty)
+    candidates.find(!busy.contains(_)).getOrElse:
+      val slot = slotCount
+      slotCount += 1
+      candidates += slot
+      slot
 
   /** Transform closures and generated value plans, in `actionId` order. */
   private val actions = Buffer.empty[Term]
@@ -402,20 +424,43 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
             .flatMap(_.body).foreach(pending += _)
         if !rejected then pending ++= term.subTerms.reverseIterator
 
-  /** The slots that deferred operations read before writing them locally:
-    * their values must be captured when the deferred frame is created, not
-    * when it is executed (later iterations overwrite the global slots). */
-  private def capturedSlots(ops: Ls[Op]): Ls[Int] =
+  /** The slots whose incoming values `ops` read: those passed to a `Call`
+    * that no earlier `Bind` of `ops` has written.
+    *
+    * A deferred frame must capture these values when it is created, since
+    * later iterations overwrite the global slots before the frame runs. For
+    * operations that run in place, these are the slots that the fragment
+    * preceding them must leave intact (see `Bindings.liveBefore`).
+    */
+  private def slotsReadBy(ops: Ls[Op]): Ls[Int] =
     val written = MutSet.empty[Int]
-    val captured = Buffer.empty[Int]
+    val read = Buffer.empty[Int]
     ops.foreach:
       case Op.Bind(slot) => written += slot
       case Op.Call(_, argSlots) =>
         argSlots.foreach: slot =>
-          if !written.contains(slot) && !captured.contains(slot) then captured += slot
+          if !written.contains(slot) && !read.contains(slot) then read += slot
       case Op.Defer(_, _) => lastWords("nested deferred operations")
       case _ => ()
-    captured.toList
+    read.toList
+
+  /** The binding slots in effect for the fragment that `build` constructs.
+    *
+    * @param slots the slot of each variable of the nearest enclosing reader,
+    *   which is an `Extract` node, or the region root for the root-visible
+    *   variables. A `Rename` binds its variable into that slot. A reference
+    *   exports no variables, so a referenced body starts without slots.
+    *   A `Rename` of any other variable has no reader.
+    * @param live the slots whose values are read after the fragment and its
+    *   pending exit operations have run: the root-visible slots, and the
+    *   slots read by the transform call of an enclosing `Extract` whose
+    *   sequence consumes more input after the fragment. A reader nested in
+    *   the fragment must bind into other slots.
+    */
+  private final case class Bindings(slots: Map[VarSymbol, Int], live: BitSet):
+    /** The slots whose values are read once the fragment has completed,
+      * either by its pending `exitOps` or later. */
+    def liveBefore(exitOps: Ls[Op]): BitSet = live ++ slotsReadBy(exitOps)
 
   /** When building the body of a recursive SCC copy, references to members of
     * the same SCC resolve to the copy's entry states. */
@@ -429,7 +474,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     * same-SCC entry with those pending operations packaged in a deferred
     * frame.
     */
-  private def build(pattern: Pat, cont: Int, needValue: Bool, exitOps: Ls[Op], scc: Opt[SccContext]): Int =
+  private def build(pattern: Pat, cont: Int, needValue: Bool, exitOps: Ls[Op], scc: Opt[SccContext], bindings: Bindings): Int =
     budget.spend(1)
     // Only identity-producing, binding/transform-free subtrees can replace
     // their value computation with a slice of the consumed input.
@@ -437,7 +482,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       val sliceOps = if needValue then Op.Slice :: exitOps else exitOps
       val exit = newState()
       addEps(exit, cont, sliceOps)
-      val inner = build(pattern, exit, false, Nil, scc)
+      val inner = build(pattern, exit, false, Nil, scc, bindings)
       if needValue then
         val entry = newState()
         addEps(entry, inner, Op.Mark :: Nil)
@@ -455,7 +500,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         // General matchers retain BMP ranges for head dispatch and disjointness checks.
         val end = hi.head.toInt - (if inclusive then 0 else 1)
         if end < lo.head.toInt then newState()
-        else build(CharClass(lo.head.toInt, end), cont, needValue, exitOps, scc)
+        else build(CharClass(lo.head.toInt, end), cont, needValue, exitOps, scc, bindings)
       case CharClass(lo, hi) =>
         softAssert(!needValue && exitOps.isEmpty, "character class with pending value operations")
         val entry = newState()
@@ -486,7 +531,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       case Or(patterns) =>
         val entry = newState()
         patterns.foreach: p =>
-          addEps(entry, build(p, cont, needValue, exitOps, scc), Nil)
+          addEps(entry, build(p, cont, needValue, exitOps, scc, bindings), Nil)
         entry
       case Concat(patterns) => patterns match
         case Nil =>
@@ -496,6 +541,10 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           addEps(entry, cont, Nil)
           entry
         case _ =>
+          // The pending exit operations run once the last element has
+          // completed. The slots they read hold values that every earlier
+          // element must leave intact while the later elements consume input.
+          val earlier = Bindings(bindings.slots, bindings.liveBefore(exitOps))
           if needValue then
             // Each element contributes its value; concatenate left to right.
             // Elements after the first are followed by an `Add`, and the last
@@ -503,16 +552,16 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
             def go(patterns: Ls[Pat], first: Bool): Int = patterns match
               case last :: Nil =>
                 val ops = if first then exitOps else Op.Add :: exitOps
-                build(last, cont, true, ops, scc)
+                build(last, cont, true, ops, scc, bindings)
               case p :: rest =>
                 val next = go(rest, false)
-                build(p, next, true, if first then Nil else Op.Add :: Nil, scc)
+                build(p, next, true, if first then Nil else Op.Add :: Nil, scc, earlier)
               case Nil => lastWords("unreachable: empty concatenation")
             go(patterns, true)
           else
             def go(patterns: Ls[Pat]): Int = patterns match
-              case last :: Nil => build(last, cont, false, exitOps, scc)
-              case p :: rest => build(p, go(rest), false, Nil, scc)
+              case last :: Nil => build(last, cont, false, exitOps, scc, bindings)
+              case p :: rest => build(p, go(rest), false, Nil, scc, earlier)
               case Nil => lastWords("unreachable: empty concatenation")
             go(patterns)
       case And(patterns) =>
@@ -536,10 +585,10 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           val completion =
             if needValue then Op.Slice :: Op.Apply(conjunctionAction(patterns, driverIndex), 2) :: exitOps
             else exitOps
-          val driverEntry = build(driver, driverAccept, needValue, completion, scc)
+          val driverEntry = build(driver, driverAccept, needValue, completion, scc, bindings)
           val dfas = constraints.map: constraint =>
             val accept = newState()
-            val entry = build(constraint, accept, needValue = false, Nil, scc)
+            val entry = build(constraint, accept, needValue = false, Nil, scc, bindings)
             determinizeFragment(entry, accept)
           val productIds = LinkedHashMap.empty[(Int, Ls[Int]), Int]
           val worklist = Buffer.empty[(Int, Ls[Int])]
@@ -607,7 +656,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           // then not in the negated language. Consuming edges come first:
           // like the wildcard, the complement consumes greedily.
           val subAccept = newState()
-          val subEntry = build(p, subAccept, needValue = false, Nil, scc)
+          val subEntry = build(p, subAccept, needValue = false, Nil, scc, bindings)
           val dfa = determinizeFragment(subEntry, subAccept)
           val embedded = Array.fill(dfa.stateCount)(newState())
           for state <- 0 until dfa.stateCount do
@@ -616,21 +665,31 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
             if !dfa.accepting(state) then addEps(embedded(state), cont, Nil)
           embedded(0)
       case Rename(p, symbol) =>
-        val ops = Op.Bind(slotOf(symbol)) :: (if needValue then exitOps else Op.Drop :: exitOps)
-        build(p, cont, true, ops, scc)
+        // An alias written in a pattern argument has no reader unless a
+        // transform of that argument reads it: the variable is confined to
+        // the argument, whose instantiation sits in the body of the
+        // parametric definition. Its value goes to a slot that no pending
+        // reader uses.
+        val slot = bindings.slots.getOrElse(symbol, bindingSlot(symbol, bindings.liveBefore(exitOps)))
+        val ops = Op.Bind(slot) :: (if needValue then exitOps else Op.Drop :: exitOps)
+        build(p, cont, true, ops, scc, bindings)
       case Extract(p, correspondence, term) =>
         // References can inline a definition several times. Intern the
         // action within this region and clone its parameters together with
         // its body so independently generated regions have distinct binders.
-        val transformSymbols = correspondence.map(_._1)
         val actionId = actionIds.getOrElseUpdate(term, {
           checkTransformEffects(term)
           val params = correspondence.map((_, parameter) => Param.simple(parameter))
           addAction(Term.erasedLambda(PlainParamList(params)(N), term, N).mkClone)
         })
-        val argSlots = transformSymbols.map(slotOf)
+        // This transform reads its variables after `p` has completed. Until
+        // then, `p` runs between the bindings of the enclosing readers and
+        // the operations that read them, so it binds into other slots.
+        val busy = bindings.liveBefore(exitOps)
+        val slots = correspondence.iterator.map((symbol, _) => symbol -> bindingSlot(symbol, busy)).toMap
+        val argSlots = correspondence.map((symbol, _) => slots(symbol))
         val ops = Op.Call(actionId, argSlots) :: (if needValue then exitOps else Op.Drop :: exitOps)
-        build(p, cont, false, ops, scc)
+        build(p, cont, false, ops, scc, Bindings(slots, bindings.live))
       case Synonym(inst) => scc match
         case S(sccContext) if sccOf.get(inst).contains(sccContext.sccId) =>
           // A tail call within the current SCC copy compiles to a goto. Any
@@ -645,9 +704,9 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           val pending = valueAdjust ::: exitOps
           val gotoState = newState()
           if pending.isEmpty then addEps(gotoState, entry, Nil)
-          else addEps(gotoState, entry, Op.Defer(pending, capturedSlots(pending)) :: Nil)
+          else addEps(gotoState, entry, Op.Defer(pending, slotsReadBy(pending)) :: Nil)
           gotoState
-        case _ => buildReference(inst, cont, needValue, exitOps)
+        case _ => buildReference(inst, cont, needValue, exitOps, bindings.live)
       case _: (Guarded | Test | Parameter) =>
         fail(msg"This test is not supported within string patterns." -> pattern.diagnosticLoc)
         newState()
@@ -656,18 +715,20 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
         // mirrors the naive translation, which silently rejected them.
         newState()
 
-  /** Build a reference to an instantiation from outside its SCC. */
-  private def buildReference(inst: Instantiation, cont: Int, needValue: Bool, exitOps: Ls[Op]): Int =
+  /** Build a reference to an instantiation from outside its SCC. `live` holds
+    * the slots that the referenced body must leave intact beyond the pending
+    * `exitOps` (see `Bindings.live`). */
+  private def buildReference(inst: Instantiation, cont: Int, needValue: Bool, exitOps: Ls[Op], live: BitSet): Int =
     val sccId = sccOf.getOrElse(inst, lastWords("missing SCC id"))
     if !recursiveSccs.contains(sccId) then
       // Non-recursive definitions are inlined at the reference.
-      build(bodies(inst), cont, needValue, exitOps, N)
+      build(bodies(inst), cont, needValue, exitOps, N, Bindings(Map.empty, live))
     else if isPureDeep(Synonym(inst)) && !needValue && exitOps.isEmpty then
       // Pure recursive components carry no operations; their bodies are
       // recognition-only and tail calls are plain gotos.
       softAssert(!needValue && exitOps.isEmpty,
         "the pure-subtree shortcut should have handled value operations")
-      buildSccCopy(inst, sccId, cont, pure = true)
+      buildSccCopy(inst, sccId, cont, pure = true, live)
     else
       // Value-producing recursive components: bracket the copy with Enter/Exit so that
       // frames deferred at internal tail calls unwind exactly here. The
@@ -678,25 +739,33 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       // when this occurrence sits outside the recursive component), and the
       // recursion overwrites those slots — so their values are captured now
       // and the operations run after all inner frames have unwound.
+      // The capture covers every slot that the pending operations read, so
+      // the component can bind into those slots. It cannot bind into `live`
+      // ones: their readers run outside the deferred frame, on the global
+      // slot values that the component leaves behind.
       val exitState = newState()
       addEps(exitState, cont, Op.Exit :: Nil)
-      val copyEntry = buildSccCopy(inst, sccId, exitState, pure = false)
+      val copyEntry = buildSccCopy(inst, sccId, exitState, pure = false, live)
       val entry = newState()
       val pending = (if needValue then Nil else Op.Drop :: Nil) ::: exitOps
       val entryOps = Op.Enter ::
-        (if pending.isEmpty then Nil else Op.Defer(pending, capturedSlots(pending)) :: Nil)
+        (if pending.isEmpty then Nil else Op.Defer(pending, slotsReadBy(pending)) :: Nil)
       addEps(entry, copyEntry, entryOps)
       entry
 
   /** Materialize one copy of a recursive SCC, returning the entry state of
     * `inst`. All members share the continuation: since internal references
-    * are tail calls, completing any member's body completes the component. */
-  private def buildSccCopy(inst: Instantiation, sccId: Int, cont: Int, pure: Bool): Int =
+    * are tail calls, completing any member's body completes the component.
+    * `live` holds the slots that the copy must leave intact (see `Bindings.live`).
+    * Successive iterations of the copy bind into the same slots: every
+    * internal reference defers the operations pending around it together
+    * with the slot values that they read. */
+  private def buildSccCopy(inst: Instantiation, sccId: Int, cont: Int, pure: Bool, live: BitSet): Int =
     val members = bodies.keysIterator.filter(sccOf.get(_).contains(sccId)).toList
     val entries = members.map(_ -> newState()).toMap
     val sccContext = SccContext(sccId, entries, pure)
     members.foreach: member =>
-      val bodyEntry = build(bodies(member), cont, needValue = !pure, Nil, S(sccContext))
+      val bodyEntry = build(bodies(member), cont, needValue = !pure, Nil, S(sccContext), Bindings(Map.empty, live))
       addEps(entries(member), bodyEntry, Nil)
     entries(inst)
 
@@ -1349,7 +1418,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     val limit = mode match
       case Mode.Whole => N
       case Mode.Prefix => prefixLimit(start, accept)
-    val header = stateCount :: start :: accept :: slots.size :: classes ::
+    val header = stateCount :: start :: accept :: slotCount :: classes ::
       revSets.size :: seedId :: limit.toList
     val table = Iterator(
       packInts(header),
@@ -1371,7 +1440,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     ).mkString(";")
     val boundaries = bounds.toVector
     val parser = Parser(Scan(boundaries, revTransitions.toVector, seedId), revSets.toVector,
-      states.iterator.map(_.toVector).toVector, start, accept, slots.size, mode, limit, table)
+      states.iterator.map(_.toVector).toVector, start, accept, slotCount, mode, limit, table)
     val matcher = Matcher(Scan(boundaries, minTransitions, minSeedId), minStarts, matchTable)
     (parser, matcher)
 
@@ -1392,7 +1461,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
     log:
       val classes = classCount(bounds)
       val lines = Buffer.empty[Str]
-      lines += s"NFA: start $start, accept $accept, ${slots.size} slots"
+      lines += s"NFA: start $start, accept $accept, $slotCount slots"
       states.iterator.zipWithIndex.foreach: (edges, state) =>
         val shown = edges.iterator.map:
           case Edge.Chr(ranges, target) =>
@@ -1431,11 +1500,14 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       val rootIsPure = canReuseSlice(root)
       // Pre-allocate slots for the root-visible bindings so the caller can
       // rely on their presence even if some binding branches are dead.
-      val visible = root.symbols.map(symbol => symbol -> slotOf(symbol))
+      val visible = root.symbols.map(symbol => symbol -> bindingSlot(symbol, BitSet.empty))
+      // The caller reads these slots when the match is complete, so they stay
+      // live throughout the region.
+      val bindings = Bindings(visible.toMap, BitSet.fromSpecific(visible.iterator.map(_._2)))
       val accept = newState()
       val entry = mode match
         case Mode.Whole =>
-          build(root, accept, needValue = !rootIsPure, Nil, N)
+          build(root, accept, needValue = !rootIsPure, Nil, N, bindings)
         case Mode.Prefix =>
           // The reverse scan treats a prefix as `root ~ lazy-Σ*`. Only
           // the trailing star can reach accept, and its first edge exits.
@@ -1446,15 +1518,15 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           addChr(star, AnyChar, star)
           val boundary = newState()
           addEps(boundary, star, Op.Rem :: Nil)
-          build(root, boundary, needValue = true, Nil, N)
+          build(root, boundary, needValue = true, Nil, N, bindings)
       if failed then N else
         val builtCount = states.size
         val (reducedEntry, reducedAccept) = reduceStates(entry, accept)
         log(s"String region: ${states.size} states (built $builtCount), " +
-          s"${slots.size} slots, ${actions.size} actions")
+          s"$slotCount slots, ${actions.size} actions")
         val (parser, matcher) = encode(reducedEntry, reducedAccept, mode)
         log(s"Encoded table (${parser.table.length} characters): ${parser.table}")
         log(s"Encoded match table (${matcher.table.length} characters): ${matcher.table}")
         S(Compiled(parser, matcher, actions.toList, visible,
-          pure = !anyOps && slots.isEmpty && actions.isEmpty,
+          pure = !anyOps && slotCount == 0 && actions.isEmpty,
           hasTransforms = actionIds.nonEmpty))
