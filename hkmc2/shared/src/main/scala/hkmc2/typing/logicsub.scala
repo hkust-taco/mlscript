@@ -1237,13 +1237,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     else consume(constructor, args)
 
   private def typeSplit
-      (split: Split, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
+      (split: Split, form: IfLikeForm, sign: Opt[InfType])(using ctx: InfCtx, cc: CCtx, scope: Scope)
       : Value =
     import MatchCtx.*
     val flow = ctx.evaluation
     var canReturn = false
     var total = true
-    val res = sign.getOrElse(freshVar(new TempSymbol(N, N, "res"), ""))
+    val res = if form.isImperative then ctx.prim.unitTy else sign.getOrElse(freshVar(new TempSymbol(N, N, "res"), ""))
     val eff = freshVar(new TempSymbol(N, N, "eff"), "")
     val matching = ctx.arm.fold(new SplitTyping)(_.split)
     val incoming = ctx.arm.fold[MatchCtx](Always)(_.path)
@@ -1289,10 +1289,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             flow.stop()
           if !flow.unreachable(e) then
             matching.under(entry, lexical).givenIn:
-              val (arm, effects) = flow.capture(checked(e, res))
+              val (arm, effects) = flow.capture:
+                if form.isImperative then synthesize(e) else checked(e, res).actual
               constrain(observeEffects(effects, CallDomain.always, e), eff)
-              if flow.mayReturn(arm.actual) then canReturn = true
-              if !flow.guaranteed(arm.actual) then total = false
+              if flow.mayReturn(arm) then canReturn = true
+              if !flow.guaranteed(arm) then total = false
         Never
       case Split.Let(_, term, _) if flow.dead || matching.impossible(entry)(using lexical.unguarded) =>
         flow.scoped:
@@ -1313,7 +1314,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case _ => ???
 
     val uncovered = incoming.and(visit(split, incoming))
-    if uncovered != Never && !flow.dead then matching.under(uncovered, ctx).demand(SubOr(Top, Bot, N))
+    if uncovered != Never && !flow.dead then
+      // A failed test terminates an imperative conditional or loop normally.
+      if form.isImperative then
+        if !matching.impossible(uncovered)(using ctx.unguarded) then canReturn = true
+      else matching.under(uncovered, ctx).demand(SubOr(Top, Bot, N))
     // If every possible arm supplies a value, its fresh join variable
     // also has a witness. No arm alone needs an unconditional lower bound.
     res match
@@ -1463,7 +1468,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case N => checkResult(lhs, ft)
     case (term, pt: PolyType) => checkForall(term, pt, Nil)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
-      Checked(ty, typeSplit(split.getExpandedSplit, S(ty)))
+      Checked(ty, typeSplit(split.getExpandedSplit, IfLikeForm.ReturningIf, S(ty)))
     case (Term.Asc(term, ty), rhs) =>
       val written = typeType(ty)
       val operand = checked(term, written)
@@ -1805,7 +1810,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Blk(stats, res) =>
         checkBlock(stats, N)
         synthesize(res)
-      case Term.IfLike(_, IfLikeForm.ReturningIf, split) => typeSplit(split.getExpandedSplit, N)
+      case Term.IfLike(_, form, split) => typeSplit(split.getExpandedSplit, form, N)
       case other => WhenInhabited.always(typeTerm(other))
 
   /** The async or generator annotation of the function that a statement
@@ -2273,6 +2278,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
+      case Drop(value) =>
+        evaluate(value)
+        ctx.prim.unitTy
       case Assgn(lhs, rhs) => lhs.withoutCaptures match
         case sel: NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty && sel.tupleIndex.isEmpty =>
           val receiver = evaluate(sel.prefix)

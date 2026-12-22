@@ -56,12 +56,7 @@ class C[A extends Num](val y: A) {
 //│   'x <: Num | BigInt | Str
 
 
-:todo
 if true do print(1)
 //│ > 1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this `if` statement.
-//│ ║  l.+1: 	if true do print(1)
-//│ ╙──      	   ^^^^^^^^^^^^^^^^
-//│ Type: ‹error›
 
 
