@@ -609,7 +609,15 @@ block contributes its effects even on an exit path.
 
 An async function checks the payload against the written result type.
 Callers see a promise with nested promises flattened. An abstract payload
-whose fulfillment type is unknown gives only `Any` on awaiting it. A
+whose fulfillment type is unknown gives only `Any` on awaiting it. A promise
+also calls the public `then` member of the value that resolves it, and takes
+the result that this member passes on. Awaiting an instance whose type shows
+such a member therefore gives `Any` too: a record with a `then` field, or an
+instance of a class that declares or inherits a `then` member. Awaiting an
+instance of any other class gives the instance. For this to hold for every
+instance, a class that extends another class and an instance body
+`new C(...) { ... }` cannot add a public `then` member that the parent class
+lacks. A class without a parent class can define one. A
 generator defers its body effects until the iterator's `next()` call.
 The step's `value` admits both yielded elements and the final return.
 

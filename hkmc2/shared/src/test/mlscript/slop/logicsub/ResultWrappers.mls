@@ -158,11 +158,10 @@ relay().next().value
 //│ Type: 1 | 0 | 2
 
 
-// A promise adopts the result that the `then` method of its value passes on. Awaiting the promise of
-// an instance that has such a method gives this result, which the type of the instance does not describe.
+// A promise adopts the result that the `then` member of its value passes on. Awaiting the promise of
+// an instance that has such a member gives this result, which the type of the instance does not describe.
 :js
 :await
-:breakme
 :e
 class Thenable {
   fun id"then"(resolve: Str -> (), reject: Any -> ()) = resolve('adopted)
@@ -174,6 +173,128 @@ fun unwrapped() = handlers.await(wrapped()) as Thenable
 unwrapped()
 //│ = "adopted"
 //│ Signature of then: ((Str) -> (), (⊤) -> ()) -> ()
-//│ Signature of wrapped: () -> Promise[out Thenable]
-//│ Signature of unwrapped: () -> Promise[out Thenable]
-//│ Type: Promise[out Thenable]
+//│ Signature of wrapped: () -> Promise
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Thenable
+//│ ║  l.+7: 	fun unwrapped() = handlers.await(wrapped()) as Thenable
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Thenable
+//│ Signature of unwrapped: () -> Promise
+//│ Type: Promise
+
+:js
+:await
+:e
+class Deferred(val id"then": (Int -> (), Any -> ()) -> ())
+@annotations.async
+fun deferred() = new Deferred((resolve, reject) => resolve(42))
+@annotations.async
+fun settled() = handlers.await(deferred()) as Deferred
+settled()
+//│ = 42
+//│ Signature of deferred: () -> Promise
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Deferred
+//│ ║  l.+5: 	fun settled() = handlers.await(deferred()) as Deferred
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Deferred
+//│ Signature of settled: () -> Promise
+//│ Type: Promise
+
+:js
+:await
+:e
+object Single {
+  fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42)
+}
+@annotations.async
+fun single() = Single
+@annotations.async
+fun alone() = handlers.await(single()) as Single
+alone()
+//│ = 42
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of single: () -> Promise
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Single
+//│ ║  l.+7: 	fun alone() = handlers.await(single()) as Single
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Single
+//│ Signature of alone: () -> Promise
+//│ Type: Promise
+
+// A private member is no property that promise resolution can call.
+:js
+:await
+class Discreet {
+  private fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42)
+  fun visible = 1
+}
+@annotations.async
+fun discreet() = new Discreet()
+@annotations.async
+fun shown() = handlers.await(discreet()).visible
+shown()
+//│ = 1
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of visible: 1
+//│ Signature of discreet: () -> Promise[out Discreet]
+//│ Signature of shown: () -> Promise[out 1]
+//│ Type: Promise[out 1]
+
+// Awaiting an instance of a class without a `then` member gives the instance. A subclass and an
+// instance body cannot add the member: their instances also have the type of the parent class.
+open class Plain(val label: Str)
+
+:e
+class Adopting() extends Plain('plain) {
+  fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42)
+}
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ ╔══[COMPILATION ERROR] Member 'then' cannot be added to the instances of 'Plain'.
+//│ ║  l.+2: 	  fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42)
+//│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
+//│ ║  l.XX: 	open class Plain(val label: Str)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+class Storing(val id"then": Int) extends Plain('plain)
+//│ ╔══[COMPILATION ERROR] Member 'then' cannot be added to the instances of 'Plain'.
+//│ ║  l.+1: 	class Storing(val id"then": Int) extends Plain('plain)
+//│ ║        	              ^^^^^^^^^^^^^^^^^
+//│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
+//│ ║  l.XX: 	open class Plain(val label: Str)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+let adopting = new Plain('plain) { fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42) }
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ ╔══[COMPILATION ERROR] Member 'then' cannot be added to the instances of 'Plain'.
+//│ ║  l.+1: 	let adopting = new Plain('plain) { fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42) }
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
+//│ ║  l.XX: 	open class Plain(val label: Str)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A subclass can replace the `then` member that its parent declares.
+:js
+:await
+:e
+open class Root {
+  open fun id"then"(resolve: Int -> (), reject: Any -> ()): () = resolve(1)
+}
+class Leaf() extends Root {
+  override fun id"then"(resolve: Int -> (), reject: Any -> ()): () = resolve(2)
+}
+@annotations.async
+fun rooted(root: Root) = root
+@annotations.async
+fun leaf() = handlers.await(rooted(new Leaf())) as Root
+leaf()
+//│ = 2
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of rooted: (Root) -> Promise
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Root
+//│ ║  l.+10: 	fun leaf() = handlers.await(rooted(new Leaf())) as Root
+//│ ║         	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Root
+//│ Signature of leaf: () -> Promise
+//│ Type: Promise

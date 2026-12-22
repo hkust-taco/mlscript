@@ -2050,6 +2050,30 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def promise(payload: Type)(using ctx: InfCtx): Type =
     ClassLikeType(ctx.prim.classTag(ctx.prim.builtins.Promise), Wildcard.out(payload) :: Nil, Nil, false :: Nil, N)
 
+  private val thenName = "then"
+  private val thenLabel: FieldLabel = new Ident(thenName)
+
+  /** Whether the type of an instance shows a `then` member that promise resolution can call:
+    * a field of its refinement, or a public member of its class or of an ancestor. */
+  private def showsThen(value: ClassLikeType): Bool =
+    value.fieldsByLabel.contains(thenLabel) || value.declaration(thenLabel).nonEmpty
+
+  /** Reports the public `then` member that `body` gives to instances of `parent`, when the type of
+    * `parent` shows no such member. `awaited` keeps the type of an instance whose class shows no `then`
+    * member, which describes every such instance only if no class or instance body below it adds one.
+    * `root` tells the body of a class that extends no other class: the type of the class itself shows
+    * the member, and the type `Object` promises nothing about it. */
+  private def checkThen(body: ObjBody, parent: ClassLikeType, root: Bool)(using ctx: InfCtx): Unit =
+    if !root && !showsThen(parent) then
+      body.members.get(thenName).flatMap(_.asTrm).filterNot(_.isPrivate).foreach: member =>
+        val declared = parent.sym match
+          case tag: NominalTag => tag.definition.toList.map: definition =>
+            msg"Class '${tag.sym.nme}' declares no 'then' member, so awaiting any of its instances gives that instance." ->
+              definition.headerLoc
+          case _ => Nil
+        error(msg"Member 'then' cannot be added to the instances of '${parent.sym.nme}'." ->
+          member.defn.fold(member.id.toLoc)(_.headerLoc) :: declared, N)
+
   /** Promise resolution recursively adopts the fulfillment of nested
     * promises. An abstract input can itself turn out to be a promise,
     * so it gives no more precise guarantee without a known interface. */
@@ -2058,6 +2082,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       awaited(arg.posPart)
     case Union(l, r) => awaited(l) | awaited(r)
     case Bot => Bot
+    // Promise resolution calls the `then` member of a value that has one, and adopts what that member
+    // passes on. The type of the value does not describe this result. `checkThen` rejects the bodies
+    // that would give such a member to an instance whose type does not show it.
+    case value: ClassLikeType if showsThen(value) => Top
     case value: ClassLikeType if value.sym.isDisjointFrom(ctx.prim.classTag(ctx.prim.builtins.Promise)) ||
         value.sym.isInstanceOf[LiteralTag] || value === ctx.prim.dynamic => value
     case _ => Top
@@ -2167,8 +2195,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Check a singleton subclass at the point of its construction. Parent
     * arguments and field initializers run once, in order. Methods form
     * their own recursive groups and can capture the surrounding scope. */
-  private def refine(t: Term, parent: InfType, symbol: ClassSymbol, body: Blk)
+  private def refine(t: Term, parent: InfType, symbol: ClassSymbol, definitions: ObjBody)
       (using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
+    val body = definitions.blk
     val value = flatten(WhenInhabited.always(parent))
     ctx.evaluation.returned(value, t)
     value.value match
@@ -2182,6 +2211,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           val allocated = local.evaluation.reach
           evaluate(body)
           checkOverrides(body, base)
+          checkThen(definitions, base, root = false)
           val captures = List.newBuilder[InfVar]
           object Collect extends FreeVariables:
             // The enclosing scheme will traverse the bounds of a capture.
@@ -2425,6 +2455,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         if inherited.nonEmpty then local += symbol -> instance.copy(refinement = initial)
         evaluate(body)
         parent.foreach(checkOverrides(body, _))
+        parent.foreach(checkThen(cls.body, _, root = cls.ext.isEmpty))
         val storage = environment.toList.flatMap(captureLocations)
         val fields = instanceFields(instanceFields(inherited, receiver.storage(inputs)), inferredFields(body))
         WhenInhabited.result(flow.reach, instance.copy(refinement = storage ::: fields))
@@ -2768,7 +2799,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         inferLambda(lam, bindParams(ps), FunctionParams(ps))
       case Term.New(cls, args, N) => newobj(t, cls, args)
       case Term.New(cls, args, S((symbol, body))) =>
-        refine(t, newobj(t, cls, args), symbol, body.blk)
+        refine(t, newobj(t, cls, args), symbol, body)
       case Term.Asc(term, ty) =>
         val res = typeType(ty)(using ctx)
         checked(term, res).ascribed
