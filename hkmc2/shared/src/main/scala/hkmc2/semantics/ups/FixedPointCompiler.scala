@@ -589,20 +589,31 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
       range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
     // A shared or recursive synonym can revisit the same pair. Treat a
-    // back edge or an exhausted budget as possible overlap. A proof of
-    // disjointness needs a concrete mismatch along every alternative.
+    // back edge as possible overlap. A proof of disjointness needs a
+    // concrete mismatch along every alternative.
     val compared = collection.mutable.HashMap.empty[(Identity[Pat], Identity[Pat]), Bool]
+    // The number of pairs grows with the product of the sizes of the two patterns: comparing
+    // the rules with a descent visits every rule, and the fields of a rule through the same
+    // class next to every alternative of the recursive context. An evaluator with a dozen
+    // rules already compares several hundred pairs, so only the work budget bounds that number.
+    // The nesting of the comparisons has its own bound, which keeps the recursion within the
+    // stack: along one path, two recursive patterns can reach as many distinct pairs as the
+    // product of their cycle lengths before a back edge. Patterns written by hand nest far
+    // less deeply. Reaching the bound counts as possible overlap.
+    var depth = 0
     def loop(a: Pat, b: Pat): Bool =
       budget.spend(1)
-      if compared.size >= 256 then true
-      else
-        val key = Identity(a) -> Identity(b)
-        compared.getOrElse(key, {
+      val key = Identity(a) -> Identity(b)
+      compared.get(key) match
+        case S(answer) => answer
+        case N if depth >= 256 => true
+        case N =>
           compared(key) = true
+          depth += 1
           val answer = compare(a, b)
+          depth -= 1
           compared(key) = answer
           answer
-        })
     def compare(a: Pat, b: Pat): Bool = (a, b) match
       case (Synonym(i), _) => loop(i.body, b)
       case (_, Synonym(i)) => loop(a, i.body)
