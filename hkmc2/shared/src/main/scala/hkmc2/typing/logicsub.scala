@@ -2670,7 +2670,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           val value = evaluate(rhs)
           if !sel.isErroneous && !ctx.evaluation.dead then
             val input = tryMkMono(value.value, rhs, Top)
-            val row = InfCtx.refinedObj((sel.id -> Writable(input, Top)) :: Nil)
+            // An instance stores a private field under the label of its declaration,
+            // which the name of the selection does not reach.
+            val label = sel.resolvedTargets match
+              case (member: TermSymbol) :: Nil => FieldLabel.of(member)
+              case _ => sel.id
+            val row = InfCtx.refinedObj((label -> Writable(input, Top)) :: Nil)
             constrain(tryMkMono(receiver.value, sel.prefix, Top), row)
           ctx.prim.unitTy
         case _ => unsupported()
