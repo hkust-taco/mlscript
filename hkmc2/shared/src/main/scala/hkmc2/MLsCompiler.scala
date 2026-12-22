@@ -84,6 +84,7 @@ class MLsCompiler
     
     val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, mkRaise(preludeFile)).ctx
     val artifact = cctx.requestArtifact(file, preludeCtx, mkRaise)(using compilerTL)
+    artifact.typeDiagnostics.foreach(summon[Raise])
     val exportedSymbol = artifact.compilationUnit.defaultExport
     
     given Elaborator.State = artifact.state

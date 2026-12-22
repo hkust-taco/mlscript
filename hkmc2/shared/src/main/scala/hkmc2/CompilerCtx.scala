@@ -335,10 +335,11 @@ class CompilerCtx(
       // Every compilation unit is lowered, so that its symbols carry the IR definitions an
       // importer's inliner may splice in — and so that the importer never has to lower it itself,
       // which it could only do by elaborating it afresh, under symbols nobody else would share.
+      val erasure = codegen.Erasure(blk, summon[Raise])(using artifactConfig, prelude, state)
       val ir =
         artifactConfig.givenIn:
           given Elaborator.State = state
-          given codegen.Erasure = codegen.Erasure(blk, summon[Raise])(using artifactConfig, prelude, state)
+          given codegen.Erasure = erasure
           val low = ltl.givenIn:
             new codegen.Lowering()(using artifactConfig, ltl, summon[Raise], state, prelude, summon[SymbolPrinter])
           optimize(low.program(blk, Set.empty))
@@ -346,8 +347,11 @@ class CompilerCtx(
       state.publishCompilationUnitAbi:
         CompilationUnitAbi:
           CompilerCtx.allocateModulePrivateExportNames(ir)(using state, summon[Raise])
+      // Checking is a property of a root request. An import can build this
+      // artifact first, so retain the completed erasure for a later check.
+      val checking = Option.when(artifactConfig.language.typeCheck.isDefined)(erasure)
       Artifact(parsed, blk0, ir, artifactConfig, prelude, state, compilationUnit, rootConfig,
-        dependencies.result, source.sourceImports, dependencies.buildLog, reporter.hasErrors, lastMod)
+        dependencies.result, source.sourceImports, dependencies.buildLog, reporter.hasErrors, lastMod, checking)
     
     val lookup = cache.upsert(file)(
       isCurrent = (cachedFile, art) =>
@@ -608,7 +612,31 @@ object CompilerCache:
       * compiles too: the IR of an artifact with errors may be incomplete. */
     val hasErrors: Bool,
     val lastChangedTimestamp: Long,
+    checking: Opt[codegen.Erasure],
   ):
+    /** Diagnostics for compiling this source directly. Keep these separate
+      * from the build log that an importer replays, regardless of which
+      * request built the shared artifact. */
+    private[hkmc2] lazy val typeDiagnostics: Ls[Diagnostic] = checking match
+      case None => Nil
+      case Some(erasure) =>
+        import Message.MessageContext
+        if !config.language.useNewResolution then
+          ErrorReport(msg"Logic subtyping requires the new resolver. Set 'useNewResolution' to true." -> term.toLoc :: Nil) :: Nil
+        else
+          val reports = List.newBuilder[Diagnostic]
+          given Raise = d => reports += d
+          given Config = config
+          given Elaborator.State = state
+          given Elaborator.Ctx = ctx
+          given codegen.Erasure = erasure
+          given DebugPrinter = new DebugPrinter(N)
+          given TL = TraceLogger.silent
+          given utils.Scope = utils.Scope.empty(utils.Scope.Cfg.default)
+          given typing.logicsub.InfCtx = typing.logicsub.InfCtx.init
+          new typing.logicsub.Typer().typePurely(term)
+          reports.result()
+
     // Wasm importers need the backend interface, including symbols allocated during code generation.
     // Retain the module and its interface on the artifact so repeated requests share those identities
     // and avoid rebuilding shared dependencies. JS import names already live in the cached frontend
