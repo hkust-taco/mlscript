@@ -916,3 +916,60 @@ fun unpack(crate: Crate) = crate.box
 //│ Where:
 //│   1 <: 'A
 //│ Type: Int
+
+// A plain inferred box has one type argument shared by every alias.
+:js
+:expect "bad"
+:e
+let direct = new WriteBox(1)
+let alias = direct
+set alias.value = 'bad
+direct.value as Int
+//│ = "bad"
+//│ alias = WriteBox("bad")
+//│ direct = WriteBox("bad")
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+4: 	direct.value as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The written type WriteBox[Int] projects the parameter to out Int.
+// Even another integer is not a permitted write through this view.
+:e
+fun overwrite(box: WriteBox[Int]) = set box.value = 2
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun overwrite(box: WriteBox[Int]) = set box.value = 2
+//│ ║        	                                        ^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  WriteBox[out Int]  <:  Object & {mut value: in 2 out ⊤}
+//│ ╙── because: cannot constrain  2  <:  ⊥
+//│ Signature of overwrite: (WriteBox[out Int]) -> ()
+
+// A read-only alias constrains the original argument too.
+:js
+:expect "bad"
+:e
+let original = new WriteBox(1)
+let view = original as WriteBox[Int]
+set original.value = 'bad
+view.value as Int
+//│ = "bad"
+//│ original = WriteBox("bad")
+//│ view = WriteBox("bad")
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+3: 	set original.value = 'bad
+//│ ║        	    ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  WriteBox['A]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect 2
+let exact = new WriteBox[Int](1)
+set exact.value = 2
+exact.value as Int
+//│ = 2
+//│ exact = WriteBox(2)
+//│ Type: Int
