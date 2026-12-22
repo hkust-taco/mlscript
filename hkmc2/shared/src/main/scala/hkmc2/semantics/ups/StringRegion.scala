@@ -11,10 +11,9 @@ import semantics.Pattern as SP // "SP" is short for "semantic patterns"
   *
   * `StringCompiler` compiles a whole sequence, together with the definitions
   * it references, to one automaton that chooses how to split the input among
-  * the elements. It handles neither guards, chained patterns, nor extraction
-  * arguments. A sequence that uses one of those is matched element by
-  * element: `SplitCompiler.makeStringPrefixMatchSplit` lets each element
-  * consume the longest prefix that it accepts, and a later failure does not
+  * the elements. Guards, chains, extraction arguments and recursive calls
+  * with a pending suffix can require element-by-element matching. Each
+  * prefix matcher commits to its first success. A later failure does not
   * revisit that choice.
   *
   * These analyses inspect semantic patterns and the definitions that they
@@ -53,8 +52,8 @@ private[ups] object StringRegion:
     /** `StringCompiler` handles every construct of the sequence and of the
       * definitions that it references. */
     case Supported
-    /** The sequence is matched element by element, each element consuming
-      * its longest prefix. `construct` is a plural noun phrase that names the
+    /** The sequence is matched element by element, each one committing
+      * to the first prefix it accepts. `construct` is a plural noun phrase that names the
       * construct responsible and `loc` locates it. `SplitCompiler` puts both
       * in the warning that it reports for the sequence. `quiet` marks the
       * cases without such a warning: a reference to a pattern parameter
@@ -88,10 +87,86 @@ private[ups] object StringRegion:
       case _ => false
     loop(pattern)
 
+  /** Locate a recursive call followed by more input when ordinary prefix
+    * calls can implement the recursion safely. A finite matcher handles
+    * tail calls. For other calls, the caller must retain its suffix test
+    * until the callee returns. Never select that strategy for a cycle
+    * which could re-enter a definition at the same input position.
+    */
+  private def consumingRecursion(names: collection.Set[PatternSymbol])(using codegen.Erasure): Opt[SP] =
+    // Inspect each body once. A call in an argument, a conjunction or a
+    // complement does not have the ordinary sequence continuation. Leave
+    // these cases to the instantiated automaton's checks.
+    case class Call(name: PatternSymbol, site: SP, tail: Bool, constrained: Bool)
+    def calls(name: PatternSymbol): Ls[Call] =
+      val result = List.newBuilder[Call]
+      def visit(p: SP, tail: Bool, constrained: Bool): Unit = p match
+        case Constructor(target, args) =>
+          target.resolvedSym.flatMap(_.asPat).foreach: callee =>
+            if names.contains(callee) then result += Call(callee, p, tail, constrained)
+          args.foreach(_.foreach(visit(_, false, true)))
+        case Concatenation(left, right) =>
+          visit(left, false, constrained)
+          visit(right, tail, constrained)
+        case Composition(union, left, right) =>
+          visit(left, tail && union, constrained || !union)
+          visit(right, tail && union, constrained || !union)
+        case Negation(inner) => visit(inner, false, true)
+        case Alias(inner, _) => visit(inner, tail, constrained)
+        case Transform(inner, _, _) => visit(inner, tail, constrained)
+        case Annotated(inner, _) => visit(inner, tail, constrained)
+        case _ => ()
+      name.defn.foreach(d => visit(d.pattern, true, false))
+      result.result()
+    val edges = names.iterator.map(n => n -> calls(n)).toMap
+    val groups = SccAnalysis.sccsFrom[PatternSymbol](n => edges(n).iterator.map(_.name), names)
+    var candidate: Opt[SP] = N
+    var constrained = false
+    groups.foreach: members =>
+      val group = members.toSet
+      members.foreach: name =>
+        edges(name).foreach: call =>
+          if group.contains(call.name) && !call.tail then
+            if call.constrained then constrained = true
+            else if candidate.isEmpty then candidate = S(call.site)
+    if constrained || candidate.isEmpty then N
+    else
+      // Follow precisely those calls reachable before the first required
+      // unit. A choice must inspect both arms even if the first is nullable.
+      // A parameter, wildcard or Str may accept the empty prefix.
+      val visiting = collection.mutable.Set.empty[PatternSymbol]
+      val nullable = collection.mutable.Map.empty[PatternSymbol, Bool]
+      var cycle = false
+      def empty(p: SP): Bool = p match
+        case Literal(StrLit(s)) => s.isEmpty
+        case Range(_: StrLit, _: StrLit, _) => false
+        case Concatenation(left, right) => empty(left) && empty(right)
+        case Composition(union, left, right) =>
+          val l = empty(left)
+          val r = empty(right)
+          if union then l || r else l && r
+        case Alias(inner, _) => empty(inner)
+        case Transform(inner, _, _) => empty(inner)
+        case Annotated(inner, _) => empty(inner)
+        case Constructor(target, _) => target.resolvedSym.flatMap(_.asPat).forall(visit)
+        case _ => true
+      def visit(name: PatternSymbol): Bool = nullable.getOrElse(name,
+        if !visiting.add(name) then
+          cycle = true
+          true
+        else
+          val result = name.defn.forall(d => empty(d.pattern))
+          visiting -= name
+          nullable(name) = result
+          result)
+      names.foreach(visit)
+      if cycle then N else candidate
+
   /** Check that the pattern and every pattern definition that it references
     * use only constructs that `StringCompiler` handles, and identify the first
     * construct that it does not handle otherwise. These constructs are:
     *
+    *  - recursive calls followed by a suffix, when each cycle consumes input;
     *  - guards and chained patterns, which can reject a match after its
     *    input was consumed, based on values that the automaton does not track;
     *  - references to pattern definitions with extraction arguments, including
@@ -104,7 +179,10 @@ private[ups] object StringRegion:
     */
   def regionSupport(pattern: SP, boundParams: Set[VarSymbol])(using codegen.Erasure): RegionSupport =
     import RegionSupport.*
-    val visited = collection.mutable.Set.empty[PatternSymbol]
+    // Distinguish back edges from shared acyclic definitions. Only the
+    // former need a check for recursive calls followed by a suffix.
+    val active = collection.mutable.LinkedHashMap.empty[PatternSymbol, Bool]
+    var recursive = false
     // Point to the first unsupported construct that warrants a warning.
     // A reference to a parameter must not hide a guard in the same sequence.
     def all(results: Ls[RegionSupport]): RegionSupport =
@@ -127,10 +205,15 @@ private[ups] object StringRegion:
                 if arguments.fold(0)(_.length) == defn.patternParams.length
                 then Supported
                 else Unsupported("Extraction arguments", pattern.toLoc, false)
-              val body =
-                if visited.add(patternSymbol)
-                then loop(defn.pattern, defn.patternParams.iterator.map(_.sym).toSet)
-                else Supported
+              val body = active.get(patternSymbol) match
+                case S(inProgress) =>
+                  if inProgress then recursive = true
+                  Supported
+                case N =>
+                  active(patternSymbol) = true
+                  val result = loop(defn.pattern, defn.patternParams.iterator.map(_.sym).toSet)
+                  active(patternSymbol) = false
+                  result
               all(arity :: arguments.getOrElse(Nil).map(loop(_, bound)) ::: body :: Nil)
           // An unresolved target (elaboration has already reported the error
           // and left a `Term.Error` behind) carries no symbol for
@@ -158,7 +241,12 @@ private[ups] object StringRegion:
       case Alias(pattern, _) => loop(pattern, bound)
       case Transform(pattern, _, _) => loop(pattern, bound)
       case Annotated(pattern, _) => loop(pattern, bound)
-    loop(pattern, boundParams)
+    loop(pattern, boundParams) match
+      case reason @ Unsupported(_, _, false) => reason
+      case result if !recursive => result
+      case result => consumingRecursion(active.keySet) match
+        case S(site) => Unsupported("Non-tail recursive calls", site.toLoc, false)
+        case N => result
 
   /** Whether `regionSupport` finds no unsupported construct. */
   def regionSupported(pattern: SP, boundParams: Set[VarSymbol])(using codegen.Erasure): Bool =

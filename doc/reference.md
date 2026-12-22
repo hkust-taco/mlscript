@@ -1945,8 +1945,9 @@ uses another choice.
 "abb" is ("a" | "ab") ~ "b"     // true, with "ab" then "b"
 ```
 
-When several cuts work, the match prefers earlier alternatives, so an earlier
-part takes as much of the string as the later parts allow.
+When several cuts work, the match prefers earlier alternatives. A pattern
+that tries to continue before it tries to stop, such as `Name` below, takes
+as much of the string as the later parts allow.
 
 ```mlscript
 pattern Name = Char.Letter ~ (Name | "")
@@ -1973,19 +1974,28 @@ such as `😀` occupies two code units.
 "a!" is Char.AnyChar ~ "!"      // true
 ```
 
-A definition can refer to itself only at the end of a sequence, as `Digits`
-and `Name` do. The same holds for definitions that refer to each other. A
-sequence that continues after such a reference is a compilation error:
+Recursive calls at the end of a sequence, as in `Digits` and `Name`, can
+use a finite matcher. A recursive call between delimiters needs to return
+to its caller to check the closing delimiter. For ordinary matching, the
+compiler warns and uses recursive prefix calls when it can establish that
+each cycle consumes input before returning to the same definition. This also
+applies to mutually recursive definitions. Deep nesting can exhaust the
+call stack. An explicit `@compile` requires a finite matcher.
 
 ```mlscript
-pattern Parens = ("(" ~ Parens ~ ")") | ""      // error, `Parens` is followed by ")"
+pattern Parens = ("(" ~ Parens ~ ")") | ""
+"(())" is Parens              // true
+"" is Parens                  // true
+"()()" is Parens              // false, these are two adjacent groups
+Parens.unapplyStringPrefix("(())()!").output  // ["(())", "()!"]
+"(())" is @compile Parens     // compilation error
 ```
 
-A sequence is matched one part after the other when it contains a `where`
-guard, a chained pattern (`>>`), or a named pattern with extraction
-arguments. Each part then takes the longest beginning that it accepts. The
-match fails when the rest does not fit, even where a shorter beginning would
-have worked. The compiler warns about such a sequence.
+The ordinary matcher also handles sequences containing a `where` guard,
+a chained pattern (`>>`), or a named pattern with extraction arguments.
+Each part commits to the first prefix it accepts. The match fails when
+the rest does not fit, even where another prefix would have worked.
+The compiler warns about such a sequence.
 
 ```mlscript
 "ab" is Name ~ "b"                      // true

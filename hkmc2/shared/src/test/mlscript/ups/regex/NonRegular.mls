@@ -2,33 +2,27 @@
 
 open annotations
 
-// Recursive string patterns compile to finite automata, which is possible
-// exactly when every recursive reference sits in tail position of a sequence
-// (the grammar is right-linear, hence regular). Self-embedding patterns are
-// rejected with an error pinning the culprit reference, and nothing is
-// compiled: the pattern never matches.
-
-:e
+// Recursion between two delimiters consumes input on every call. The
+// caller checks its closing delimiter when the inner prefix returns.
+:w
 pattern Parens = ("(" ~ Parens ~ ")") | ""
-//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Parens` is not in tail position.
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
 //│ ║  l.+1: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
-//│ ║        	                        ^^^^^^
-//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
-//│ ╟── The recursion involves this pattern.
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
 //│ ║  l.+1: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
 //│ ╙──      	                        ^^^^^^
 
+:expect true
 "(())" is Parens
-//│ = false
+//│ = true
 
-// The whole definition is poisoned, not just the offending alternative: the
-// surviving `""` alternative must not match either, through any route.
-
-:expect false
+:expect true
 "" is Parens
-//│ = false
+//│ = true
 
-:e // The definition-site error is re-reported per `@compile` use site.
+// An explicit request for a finite matcher must reject the whole pattern.
+:e
 :expect false
 "" is @compile Parens
 //│ ╔══[COMPILATION ERROR] This recursive use of pattern `Parens` is not in tail position.
@@ -40,8 +34,7 @@ pattern Parens = ("(" ~ Parens ~ ")") | ""
 //│ ╙──      	                        ^^^^^^
 //│ = false
 
-// Left recursion is not right-linear either. (The backtracking translation
-// used to loop forever on it.)
+// A recursive call before the first required character can loop forever.
 
 :e
 pattern Lefty = (Lefty ~ "a") | "b"
@@ -78,28 +71,26 @@ pattern Odd = "a" ~ Even
 "ab" is Even
 //│ = false
 
-// ... and rejected when one of them is not.
-
-:e
+// Each full cycle consumes input before it returns to the same pattern.
+:w
 pattern Outer = ("a" ~ Inner ~ "c") | ""
 pattern Inner = "b" ~ Outer
-//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Inner` is not in tail position.
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
 //│ ║  l.+1: 	pattern Outer = ("a" ~ Inner ~ "c") | ""
-//│ ║        	                       ^^^^^
-//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
-//│ ╟── The recursion involves this pattern.
-//│ ║  l.+2: 	pattern Inner = "b" ~ Outer
-//│ ╙──      	                      ^^^^^
-//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Inner` is not in tail position.
+//│ ║        	                 ^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
 //│ ║  l.+1: 	pattern Outer = ("a" ~ Inner ~ "c") | ""
-//│ ║        	                       ^^^^^
-//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
-//│ ╟── The recursion involves this pattern.
+//│ ╙──      	                       ^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
 //│ ║  l.+2: 	pattern Inner = "b" ~ Outer
-//│ ╙──      	                      ^^^^^
+//│ ║        	                ^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Outer = ("a" ~ Inner ~ "c") | ""
+//│ ╙──      	                       ^^^^^
 
+:expect true
 "abc" is Outer
-//│ = false
+//│ = true
 
 
 // A conjunction of pure branches compiles: the conjuncts run in lockstep as
