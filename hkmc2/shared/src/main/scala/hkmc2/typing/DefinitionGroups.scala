@@ -28,6 +28,14 @@ private[logicsub] object DefinitionGroups:
   def delayed(td: TermDefinition): Bool = td.k === Fun || (td.k === ImmutVal && td.sign.isEmpty &&
     td.body.exists(closure))
 
+  /** A declaration followed immediately by its defining statement initializes
+    * one fresh binding. Every other definition can run after a previous read
+    * or repeatedly in a loop or closure. */
+  object Initializer:
+    def unapply(stats: Ls[Statement]): Opt[(DefineVar, Ls[Statement])] = stats match
+      case LetDecl(sym, _) :: (binding @ DefineVar(target, _)) :: rest if sym is target => S(binding -> rest)
+      case _ => N
+
   /** A statement of the block, at position `index` among its vertices. `initializer` tells whether the
     * statement is the definition that directly follows the declaration of its variable, as in
     * `let x = e`, so that no code runs between the two. A definition `x = e` at any other place
@@ -63,9 +71,9 @@ private[logicsub] object DefinitionGroups:
 
     def collect(stats: Ls[Statement]): Unit = stats match
       case Nil => ()
-      case LetDecl(sym, _) :: (binding @ DefineVar(target, _)) :: rest if sym is target =>
+      case Initializer(binding, rest) =>
         val node = add(binding, strict = true, initializer = true)
-        definitions(sym) = node
+        definitions(binding.sym) = node
         collect(rest)
       case (decl @ LetDecl(sym, _)) :: rest =>
         definitions(sym) = add(decl, strict = true, initializer = false)

@@ -23,18 +23,31 @@ private[logicsub] final class Evaluation:
     * A single initializing definition does not make a binding mutable. */
   def indexWrites(root: Term): Unit =
     val seen = scala.collection.mutable.HashSet.empty[Identity[Statement]]
-    val initialized = scala.collection.mutable.HashSet.empty[Symbol]
+    @scala.annotation.tailrec
+    def statements(stats: Ls[Statement]): Unit = stats match
+      case DefinitionGroups.Initializer(binding, rest) =>
+        visit(binding.rhs)
+        statements(rest)
+      case first :: rest =>
+        visit(first)
+        statements(rest)
+      case Nil => ()
     def visit(s: Statement): Unit = if seen.add(Identity(s)) then
       s match
         case Term.Assgn(lhs, _) => lhs.withoutCaptures match
           case r: (Term.SimpleRef | Term.MemberRef) => writes += r.sym
           case _ => ()
-        case DefineVar(sym, _) if !initialized.add(sym) => writes += sym
+        case DefineVar(sym, _) => writes += sym
         case _ => ()
       s match
         case td: TermDefinition => td.body.foreach(visit)
-        case cls: ClassLikeDef => cls.ext.foreach(visit); visit(cls.body.blk)
-        case Term.Rcd(_, stats) => stats.foreach(visit)
+        case cls: ClassLikeDef =>
+          cls.ext.foreach(visit)
+          visit(cls.body.blk)
+        case Term.Blk(stats, result) =>
+          statements(stats)
+          visit(result)
+        case Term.Rcd(_, stats) => statements(stats)
         case _ => s.subStatements.foreach(visit)
     visit(root)
 

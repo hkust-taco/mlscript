@@ -281,3 +281,29 @@ tally.bump()
 //│   'count <: ¬Num | Int ∨ Num <: 'app1
 //│   'count >:< Int => Int <: 'app1
 //│ Type: Int
+
+// One definition site can run twice inside a closure.
+:js
+:expect "later"
+:e
+fun repeatWrite() = {
+  let value
+  fun put(x) = { value = x }
+  put(1)
+  if value is Int then {
+    put('later)
+    value as Int
+  } else 0
+}
+repeatWrite()
+//│ = "later"
+//│ Signature of put: ('value) -> ()
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+7: 	    value as Int
+//│ ║        	    ^^^^^
+//│ ╟── because: cannot constrain  'value  <:  ¬Int
+//│ ╟── because: cannot constrain  1  <:  ¬Int
+//│ ╟── because: cannot constrain  'value  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Signature of repeatWrite: () -> Int
+//│ Type: Int
