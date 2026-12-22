@@ -1400,6 +1400,9 @@ Both bounds must be literals of the same kind. Integer bounds match only
 integers. Decimal bounds match numbers, including integers and fractions.
 Character bounds match a single character. Both operators include the lower
 bound. `..<` excludes the upper bound and `..=` includes it.
+A character is one UTF-16 code unit, as in JavaScript string indexing, unless
+a bound lies outside the Basic Multilingual Plane, as an emoji does. Such a
+range matches one whole Unicode character.
 
 ```mlscript
 1.5 is (0 ..< 3)        // false
@@ -1409,6 +1412,7 @@ bound. `..<` excludes the upper bound and `..=` includes it.
 1.5 is (0 ..< 3.0)      // error, mixed integer and decimal bounds
 "z" is ("a"..="z")      // true
 "ab" is ("a"..="z")     // false
+"😀" is ("z"..="😀")    // true
 ```
 
 The same rules apply to `@compile`. For example, `1.5 is @compile (0.0 ..< 3.0)`
@@ -1917,6 +1921,82 @@ Limitations:
   its function: converted code cannot call that function, while unconverted code, such as
   `map`, can.
 
+### String Sequence Patterns
+
+`P ~ Q` matches a string whose beginning matches `P` and whose remainder
+matches `Q`. Sequences are built from string literals, character ranges, the
+patterns of the `Char` module, and other patterns that match strings.
+
+```mlscript
+pattern Digits = Char.Digit ~ (Digits | "")
+pattern Version = Digits ~ "." ~ Digits
+
+"1.20" is Version       // true
+"1." is Version         // false
+1.2 is Version          // false, since 1.2 is not a string
+```
+
+A sequence matches when there is some way to cut the string into its parts.
+If one choice for an earlier part leaves the later parts stuck, the match
+uses another choice.
+
+```mlscript
+"ab" is ("a" | "ab") ~ "b"      // true, with "a" then "b"
+"abb" is ("a" | "ab") ~ "b"     // true, with "ab" then "b"
+```
+
+When several cuts work, the match prefers earlier alternatives, so an earlier
+part takes as much of the string as the later parts allow.
+
+```mlscript
+pattern Name = Char.Letter ~ (Name | "")
+pattern Words = ((Name as first) ~ (Name as second)) => [first, second]
+if "abc" is Words as words then words     // ["ab", "c"]
+```
+
+The output of a sequence joins the outputs of its parts with `+`. A part can
+be bound with `as`, and a transformation can use the bindings.
+
+```mlscript
+pattern Setting = ((Name as key) ~ "=" ~ (Digits as value)) => [key, value]
+if "width=120" is Setting as pair then pair                             // ["width", "120"]
+if "width=120" is (Name ~ ("=" => "") ~ Digits) as joined then joined   // "width120"
+```
+
+In a sequence, `Str` and `_` match any string, including the empty one.
+`Char.AnyChar` matches exactly one character.
+
+```mlscript
+"ab!" is Str ~ "!"              // true
+"ab!" is Char.AnyChar ~ "!"     // false
+"a!" is Char.AnyChar ~ "!"      // true
+```
+
+A definition can refer to itself only at the end of a sequence, as `Digits`
+and `Name` do. The same holds for definitions that refer to each other. A
+sequence that continues after such a reference is a compilation error:
+
+```mlscript
+pattern Parens = ("(" ~ Parens ~ ")") | ""      // error, `Parens` is followed by ")"
+```
+
+A sequence is matched one part after the other when it contains a `where`
+guard, a chained pattern (`>>`), or a named pattern with extraction
+arguments. Each part then takes the longest beginning that it accepts. The
+match fails when the rest does not fit, even where a shorter beginning would
+have worked. The compiler warns about such a sequence.
+
+```mlscript
+"ab" is Name ~ "b"                      // true
+"ab" is Name ~ ("b" where true)         // false, with a warning: `Name` takes both letters
+```
+
+A transformation inside a sequence cannot install an effect handler or
+perform an effect (see [Algebraic Effects and Handlers](#12-algebraic-effects-and-handlers)).
+The compiler reports the uses that it can see, including those in the
+functions that the transformation calls directly. An effect that reaches the
+match in another way is a runtime error.
+
 ### Coverage Checking
 
 MLscript checks for exhaustiveness of abstract class hierarchies:
@@ -1959,11 +2039,9 @@ With the new resolver, named patterns use compiled matching by default.
 The compiler keeps ordinary matching where compiled matching does not
 apply. Examples are a definition that uses `>>` outside of a fixed-point
 pattern, and one that refers to a pattern defined in a class or in
-another file. A pattern can also be asked to match the beginning of a
-string and leave the rest to another pattern, instead of matching a whole
-value (see `unapplyStringPrefix` under
-[Pattern Objects](#pattern-objects)). That kind of match always uses
-ordinary matching, whatever the annotations below say.
+another file. A [string sequence](#string-sequence-patterns) has a matcher
+of its own, which decides how to cut the string among all the parts of the
+sequence at once.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
@@ -2246,6 +2324,41 @@ Refocusing removes the repeated walks from the root. It does not change
 the number of steps or the cost of each rule.
 
 ---
+
+#### Compilation Limits
+
+Some patterns need a very large matcher. The compiler reports an error when
+building a matcher takes more work than a fixed limit. It never produces a
+partial matcher, and it never switches to another way of matching on its own.
+Reaching a limit means that the matcher is too costly to build. The pattern
+itself can be fine.
+
+`#config` changes the limits. These are the defaults:
+
+```mlscript
+#config(patternSpecializationLimit: 1024, stringPatternStateLimit: 8192)
+#config(patternCompilationWorkLimit: 2000000, patternMatcherWorkLimit: 2000000)
+```
+
+* `patternSpecializationLimit` bounds the number of different uses of
+  parametric patterns that one match expands. A use is a definition together
+  with its pattern arguments.
+* `stringPatternStateLimit` bounds the size of the matcher of one
+  [string sequence](#string-sequence-patterns).
+* `patternCompilationWorkLimit` bounds the work of expanding the patterns
+  that one match uses, and the work of building the matcher of one string
+  sequence.
+* `patternMatcherWorkLimit` bounds the work of generating the matcher of one
+  compiled match.
+
+A parametric pattern that calls itself with a larger pattern argument each
+time would never finish expanding. The compiler reports it on its own,
+whatever the limits are:
+
+```mlscript
+pattern Duplicate(pattern P) = (P ~ Duplicate(P | P)) | ""
+"" is Duplicate("a")        // error, recursive specialization grows the arguments of `Duplicate`
+```
 
 ## 12. Algebraic Effects and Handlers
 

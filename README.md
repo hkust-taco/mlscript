@@ -216,63 +216,6 @@ or specify a string to filter the tests to run.
 - `sdtest` for running only the diff-tests in `hkmc2/shared/src/test/mlscript/slop`
 - You can find other similar command aliases in `build.sbt`.
 
-### Pattern compilation limits
-
-Compiled patterns report a compilation error if specialization, general matcher
-generation, or string automaton construction exceeds its resource budget.
-The compiler does not emit a partial matcher or silently switch matching semantics.
-A limit can reject a regular
-language whose automaton is too expensive for this compilation strategy.
-
-The limits can be adjusted with a source directive:
-
-```mlscript
-#config(patternSpecializationLimit: 1024, stringPatternStateLimit: 8192, patternCompilationWorkLimit: 2000000)
-#config(patternMatcherWorkLimit: 2000000)
-```
-
-These are the defaults. All limits must be positive integers.
-`patternSpecializationLimit` bounds distinct instantiated definitions for both
-general and string patterns;
-`stringPatternStateLimit` bounds each NFA or DFA during construction, before
-minimization. `patternCompilationWorkLimit` bounds deterministic work per
-instantiation or automaton build, including argument hashing, graph visits,
-copied operations, transition rows, and viability/table encoding.
-`patternMatcherWorkLimit` separately bounds general `@compile` matcher generation:
-pattern analysis and expansion, structural hashing, head and field specialization,
-and emitted result branches. Fixed-point step, side, and post matchers share the
-enclosing match site's budget. Each match site starts with a fresh budget.
-Work units count compiler operations, not milliseconds, and may change with the
-algorithm.
-Recursively growing pattern arguments are diagnosed separately, before
-specialization, regardless of these limits.
-
-That diagnostic analyzes parameter flow across reachable definitions, including
-mutual recursion. Passing a parameter unchanged creates a copy edge; wrapping it
-creates a growth edge. A cycle containing growth is rejected, while permutations,
-constant resets, and growth outside a cycle are allowed. The check is conservative
-with respect to argument normalization: even `P | emptyRange`, which stabilizes
-after disjunction flattening, is currently rejected on a recursive cycle.
-`ups/regex/Specialization.mls` records this precision limitation as a `:fixme`.
-
-In a string sequence, `Str` matches any string, including the empty string.
-Use `Char.AnyChar` to match one UTF-16 code unit. Compiled sequences choose
-a split that lets the whole sequence succeed. Guards, chained patterns and
-extraction arguments require a separate prefix check. The compiler warns
-when that check can commit to a greedy split before testing the suffix.
-
-Character ranges with both bounds in the Basic Multilingual Plane match
-one UTF-16 code unit. A range with a supplementary bound, such as
-`"z" ..= "😀"`, matches one Unicode scalar value. It consumes both halves
-of a matching surrogate pair and rejects isolated surrogates. This also
-applies when the supplementary upper bound is exclusive.
-
-Compiled string transforms currently cannot suspend for an algebraic effect.
-Handler constructs and known effect operations are compilation errors, including
-through statically resolved helper calls. Ordinary unannotated helpers remain
-allowed. An effect escaping an indirect call raises a runtime error before any
-later transform runs. This restriction is specific to compiled string transforms.
-
 The command aliases below are shorthand for running aggregated tests; they take no arguments.
 
 - `qtest` aka "quick tests" for `ctest` and `dtest` together.
@@ -293,6 +236,41 @@ Note that when saved, the special file `ChangedTests.cmd` will trigger the test 
 all tests that currently have unstaged changes in git.
 This is useful when you have a working subset of tests that you want to run periodically.
 
+### Pattern compilation limits
+
+Pattern compilation stops with a compilation error when instantiation,
+general matcher generation, or string automaton construction exceeds its
+resource budget (see `PatternCompilationBudget.scala`). The reference manual
+describes the limits and the `#config` fields that set them under
+[Compilation Limits](doc/reference.md#compilation-limits), and the matching
+rules of string sequences under
+[String Sequence Patterns](doc/reference.md#string-sequence-patterns).
+
+The budgets count compiler operations, not milliseconds, and the counts may
+change with the algorithms:
+
+- `patternSpecializationLimit` bounds the distinct instantiated definitions,
+  for both general and string patterns.
+- `stringPatternStateLimit` bounds each NFA or DFA during construction, before
+  minimization.
+- `patternCompilationWorkLimit` bounds the work of one instantiation or of one
+  automaton build, including argument hashing, graph visits, copied operations,
+  transition rows, and viability and table encoding.
+- `patternMatcherWorkLimit` bounds general `@compile` matcher generation:
+  pattern analysis and expansion, structural hashing, head and field
+  specialization, and emitted result branches. Fixed-point step, side, and
+  post matchers share the budget of the enclosing match site. Each match site
+  starts with a fresh budget.
+
+Recursively growing pattern arguments are diagnosed before specialization,
+regardless of these limits. That diagnostic analyzes parameter flow across
+reachable definitions, including mutual recursion. Passing a parameter
+unchanged creates a copy edge, and wrapping it creates a growth edge. A cycle
+containing growth is rejected, while permutations, constant resets, and growth
+outside a cycle are allowed. The check is conservative with respect to
+argument normalization: `P | emptyRange`, which stabilizes after disjunction
+flattening, is rejected on a recursive cycle.
+`ups/regex/Specialization.mls` records this precision limitation as a `:fixme`.
 
 
 
