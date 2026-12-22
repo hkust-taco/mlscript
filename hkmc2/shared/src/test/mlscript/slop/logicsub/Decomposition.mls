@@ -715,3 +715,29 @@ again(false)(x => 0)
 //│ ║        	                  ^
 //│ ╙── because: cannot constrain  0  <:  A
 //│ Type: 42
+
+// Binding the returned function to a local name hides its parameter
+// from the initial pass over the recursive function's header.
+:fixme
+fun throughLocal(done: Bool) = {
+  let step = (f: [A] -> A -> A) =>
+    if done then f(42) else throughLocal(true)(f)
+  step
+}
+//│ ╔══[COMPILATION ERROR] Provide a function signature for this recursive definition. Its result contains a polymorphic function type.
+//│ ║  l.+2: 	  let step = (f: [A] -> A -> A) =>
+//│ ║        	             ^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	    if done then f(42) else throughLocal(true)(f)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  step
+//│ ╙──      	^^^^^^
+//│ Signature of throughLocal: (Bool) -> ([outer, 'A] -> ('A) -> 'A) -> ‹error› | 42
+
+fun signedLocal: Bool -> (([A] -> A -> A) -> 42)
+fun signedLocal(done) = {
+  let step = (f: [A] -> A -> A) =>
+    if done then f(42) else signedLocal(true)(f)
+  step
+}
+signedLocal(false)(x => x) as 42
+//│ Type: 42
