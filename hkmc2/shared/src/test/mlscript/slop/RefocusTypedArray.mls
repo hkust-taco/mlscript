@@ -1,0 +1,59 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+
+data class Box(value)
+
+let bytes = new Uint8Array(0)
+//│ bytes = Uint8Array {}
+
+:expect [true, true]
+[bytes is Uint8Array, bytes is TypedArray]
+//│ = [true, true]
+
+// Dispatch on the more specific head must keep both tests.
+:expect [true, true]
+[bytes is @compile (TypedArray & Uint8Array), bytes is @compile (Uint8Array & TypedArray)]
+//│ = [true, true]
+
+// The first step produces a value accepted by both the parent and the
+// child. Restarting at the root must let the parent win.
+pattern Step = 0 => bytes | Uint8Array => 2 | Box(TypedArray) => 'won | Box(Step)
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+
+:w
+pattern Run = Step >> Run | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Run = Step >> Run | _
+//│ ║        	              ^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Run` with `@unfocused` to accept restarting at the root.
+
+:e
+@refocus pattern Forced = Step >> Forced | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Forced = Step >> Forced | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+:w
+:expect ["won", "won", "won"]
+let input = Box(0)
+[Ordinary.apply(input), Run.apply(input), if input is @compile Run as y then y]
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+2: 	[Ordinary.apply(input), Run.apply(input), if input is @compile Run as y then y]
+//│ ║        	                                                               ^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Run` with `@unfocused` to accept restarting at the root.
+//│ = ["won", "won", "won"]
+//│ input = Box(0)
+
+// If the final step fails, the original input can satisfy the last arm.
+pattern Replace = Uint8Array => 2
+@naiveMatching pattern Saved = Replace >> Saved | TypedArray
+pattern Save = Replace >> Save | TypedArray
+
+:expect [true, true]
+[bytes is Saved, bytes is Save]
+//│ = [true, true]

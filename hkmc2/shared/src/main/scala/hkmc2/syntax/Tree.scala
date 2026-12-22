@@ -614,7 +614,11 @@ object OuterKind:
 // Please don't put any of these on the same line...
 case object BlockKind extends OuterKind("block")
 sealed abstract class DeclKind(val str: Str, desc: Str)(using Line) extends OuterKind(desc)
-sealed abstract class TermDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc)
+sealed abstract class TermDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc):
+  /** Whether this kind guarantees that a member stores a value that cannot be reassigned.
+    * Record fields can be mutable, and getters can compute a fresh value on each read.
+    */
+  def isImmutable: Bool = (this is ImmutVal) || (this is Ins)
 sealed abstract class ValLike(str: Str, desc: Str)(using Line) extends TermDefKind(str, desc)
 sealed abstract class Val(str: Str, desc: Str)(using Line) extends ValLike(str, desc)
 case object ImmutVal extends Val("val", "value")

@@ -178,7 +178,7 @@ object Split:
   
   /** Desugar a `SimpleSplit` into a `Split`. */
   def from(rootSplit: SS)(using codegen.Erasure)(using tl: TL)(using Ctx, Raise, State, Config): Split =
-    val compiler = new SplitCompiler()
+    val compiler = new SplitCompiler(inlinePredicates = false, fold = N)
     // Separate references to the same local binding must reuse its sub-scrutinees,
     // so normalization can merge repeated tests and field extractions.
     val scrutCache = MutMap.empty[LocalVarSymbol, Scrut]
@@ -193,7 +193,7 @@ object Split:
             case _ => lastWords("A simple split scrutinee must refer to a local binding")
           lazy val alternative = go(tail)
           val makeConsequent: MakeConsequent = (output, bindings) =>
-            SplitCompiler.bindReferenced(bindings, referenced, SymbolSubst.Id, go(consequent))
+            compiler.bindReferenced(bindings, referenced, SymbolSubst.Id, go(consequent))
           // Elaboration places the variables of `pattern` in the scope of `consequent`. A branch that uses
           // a variable of a pattern argument there is dropped, like a branch whose pattern is erroneous:
           // its split would refer to a variable that has no binding.

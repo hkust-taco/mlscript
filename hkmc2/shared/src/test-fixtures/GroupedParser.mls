@@ -1,0 +1,13 @@
+#lang(0.3.x)
+
+module GroupedParser {
+  pattern Sum =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", ..Bracket as rest] => [a, "+", ..rest]
+    | Group
+  pattern Bracket = ["[", ..Group as rest] => ["[", ..rest]
+  pattern Group =
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Sum as rest] => ["(", ..rest]
+  pattern Parse = Sum >> Parse | _
+}

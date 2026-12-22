@@ -287,7 +287,7 @@ fun f(a)(...z) = if z is
 //│         return a
 //│       Array(1+) =>
 //│         let inlinedVal, tmp1;
-//│         do runtime⁰.Tuple⁰.get⁰(z, 0);
+//│         do @internalCall runtime⁰.Tuple⁰.get⁰(z, 0);
 //│         set tmp1 = -¹(z.length¹, 0);
 //│         set inlinedVal = z.slice¹(1, tmp1);
 //│         set xs = (inlinedVal as! Array⁰);
@@ -509,7 +509,7 @@ fun f(n)(a)(...z) =
 //│             return a
 //│           Array(1+) =>
 //│             let tmp2, inlinedVal, tmp3;
-//│             do runtime⁰.Tuple⁰.get⁰(z, 0);
+//│             do @internalCall runtime⁰.Tuple⁰.get⁰(z, 0);
 //│             set tmp3 = -¹(z.length¹, 0);
 //│             set inlinedVal = z.slice¹(1, tmp3);
 //│             set xs = (inlinedVal as! Array⁰);

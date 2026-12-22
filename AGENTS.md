@@ -70,6 +70,11 @@ Do not change repository-local or global Git identity configuration.
 
 ## Design Philosophy
 
+Resolution is a heuristic for finding the targets of selections and calls.
+Prioritize speed and predictable behavior. Keep strict resolution opt-in.
+When inference loses precision, make sure an explicit type annotation can
+provide the missing interface before adding more inference machinery.
+
 **Confirm language-design decisions before implementing them.** Propose changes
 to source syntax, language semantics, or public library contracts and obtain the
 user's confirmation unless that specific design is already explicitly approved.

@@ -146,6 +146,10 @@ abstract class MLsDiffMaker extends DiffMaker:
       output(s"$errMarker Option ':noInline' conflicts with option ':inlineThreshold'")
     Config(
       language = Config.Language.default,
+      patternSpecializationLimit = Config.default.patternSpecializationLimit,
+      stringPatternStateLimit = Config.default.stringPatternStateLimit,
+      patternCompilationWorkLimit = Config.default.patternCompilationWorkLimit,
+      patternMatcherWorkLimit = Config.default.patternMatcherWorkLimit,
       baseDir = wd,
       sanityChecks = Opt.when(noSanityCheck.isUnset)(SanityChecks(light = true, checkUnreachable = true)),
       checkCasts = Config.default.checkCasts && !noCheckCasts.isSet,
@@ -225,6 +229,7 @@ abstract class MLsDiffMaker extends DiffMaker:
               debugDce = flags.contains("debugDce"),
             ))),
         dataFlowAnalysis = noOptimizations.isUnset,
+        compactStringAutomata = Optimizer.FastOpt.compactStringAutomata,
       ),
       checkInvariants = true,
     )

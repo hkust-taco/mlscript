@@ -1,0 +1,189 @@
+:.
+
+open annotations.{ compile, naiveMatching, refocus, unfocused }
+
+data class Box(value)
+
+pattern Count = 0 => 1 | 1 => 2 | Box(1) => 'won | Box(Count)
+pattern Unbox = Box(x) => x
+
+
+// The rule on Box(1) matches around a number that can still change, so the
+// matcher restarts at the root after each step. The warning names the
+// annotation that accepts this.
+:w
+pattern Counting = Count >> Counting | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Counting = Count >> Counting | _
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Counting` with `@unfocused` to accept restarting at the root.
+
+:expect "won"
+Counting.apply(Box(0))
+//│ = "won"
+
+@unfocused pattern Accepted = Count >> Accepted | _
+@unfocused pattern AcceptedBody = @compile (Count >> AcceptedBody | _)
+
+:expect ["won", "won"]
+[Accepted.apply(Box(0)), AcceptedBody.apply(Box(0))]
+//│ = ["won", "won"]
+
+// An explicit use of the definition does not warn either, before or after it.
+fun early(x) = if x is @compile Late as result then result
+@unfocused pattern Late = Count >> Late | _
+
+:expect ["won", "won"]
+[early(Box(0)), if Box(0) is @compile Accepted as result then result]
+//│ = ["won", "won"]
+
+
+// Explicit uses warn at their own locations on either side of the definition.
+:w
+fun earlyCounting(x) = if x is @compile LateCounting as result then result
+pattern LateCounting = Count >> LateCounting | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun earlyCounting(x) = if x is @compile LateCounting as result then result
+//│ ║        	                                        ^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `LateCounting` with `@unfocused` to accept restarting at the root.
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+2: 	pattern LateCounting = Count >> LateCounting | _
+//│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `LateCounting` with `@unfocused` to accept restarting at the root.
+
+:w
+fun lateCounting(x) = if x is @compile LateCounting as result then result
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun lateCounting(x) = if x is @compile LateCounting as result then result
+//│ ║        	                                       ^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `LateCounting` with `@unfocused` to accept restarting at the root.
+
+:expect ["won", "won"]
+[earlyCounting(Box(0)), lateCounting(Box(0))]
+//│ = ["won", "won"]
+
+// The warning does not suggest `@unfocused` for a definition that cannot take
+// it. The definition marked `@refocus` is an error by itself.
+@naiveMatching pattern Slowly = Count >> Slowly | _
+
+:w
+fun compiledSlowly(x) = if x is @compile Slowly as result then result
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun compiledSlowly(x) = if x is @compile Slowly as result then result
+//│ ║        	                                         ^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+:expect "won"
+compiledSlowly(Box(0))
+//│ = "won"
+
+:w
+:e
+fun earlyChecked(x) = if x is @compile Checked as result then result
+@refocus pattern Checked = Count >> Checked | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun earlyChecked(x) = if x is @compile Checked as result then result
+//│ ║        	                                       ^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern Checked = Count >> Checked | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+
+// The matcher is a loop, which takes many steps without deep recursion.
+pattern Down = ((Int as n) where n > 0) => n - 1 | Box(0) => 'done | Box(Down)
+@unfocused pattern Countdown = Down >> Countdown | _
+
+:expect "done"
+Countdown.apply(Box(100000))
+//│ = "done"
+
+
+// Several steps and definitions that continue with each other also restart
+// at the root.
+:w
+pattern Several = Count >> Several | Unbox >> Several | _
+//│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
+//│ ║  l.+1: 	pattern Several = Count >> Several | Unbox >> Several | _
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Several` with `@unfocused` to accept restarting at the root.
+
+@unfocused pattern AcceptedSeveral = Count >> AcceptedSeveral | Unbox >> AcceptedSeveral | _
+
+:expect ["won", "won"]
+[Several.apply(Box(Box(0))), AcceptedSeveral.apply(Box(Box(0)))]
+//│ = ["won", "won"]
+
+@unfocused pattern First = Count >> Second | _
+@unfocused pattern Second = Unbox >> First | _
+
+:expect ["won", 1]
+[First.apply(Box(Box(0))), Second.apply(Box(0))]
+//│ = ["won", 1]
+
+
+// A definition that can refocus still does.
+pattern Plain = 0 => 1 | 1 => 2 | Box(Plain)
+@unfocused pattern Relaxed = Plain >> Relaxed | _
+
+:expect Box(Box(2))
+Relaxed.apply(Box(Box(0)))
+//│ = Box(Box(2))
+
+
+// The annotation only waives refocusing. Where no loop can be generated, the
+// definition keeps ordinary matching, and only an explicit request reports it.
+@naiveMatching pattern Slow = Count
+@unfocused pattern Ordinary = Slow >> Ordinary | _
+
+:w
+:expect "won"
+if Box(0) is @compile Ordinary as result then result
+//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
+//│ ║  l.+1: 	if Box(0) is @compile Ordinary as result then result
+//│ ║        	                      ^^^^^^^^
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Falling back to the naive translation.
+//│ = "won"
+
+:w
+@unfocused pattern Requested = @compile (Slow >> Requested | _)
+//│ ╔══[WARNING] This fixed-point pattern is not supported by pattern compilation.
+//│ ║  l.+1: 	@unfocused pattern Requested = @compile (Slow >> Requested | _)
+//│ ║        	                                         ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Falling back to the naive translation.
+
+:expect ["won", "won"]
+[Ordinary.apply(Box(0)), Requested.apply(Box(0))]
+//│ = ["won", "won"]
+
+
+:e
+@refocus @unfocused pattern Both = Count >> Both | _
+//│ ╔══[COMPILATION ERROR] `@refocus` and `@unfocused` cannot be used together.
+//│ ║  l.+1: 	@refocus @unfocused pattern Both = Count >> Both | _
+//│ ╙──      	^^^^^^^^
+
+:e
+@unfocused @naiveMatching pattern Neither = Count >> Neither | _
+//│ ╔══[COMPILATION ERROR] `@unfocused` and `@naiveMatching` cannot be used together.
+//│ ║  l.+1: 	@unfocused @naiveMatching pattern Neither = Count >> Neither | _
+//│ ╙──      	^^^^^^^^^^
+
+:e
+fun misplaced(x) = x is @unfocused Counting
+//│ ╔══[COMPILATION ERROR] Place `@unfocused` on the pattern definition.
+//│ ║  l.+1: 	fun misplaced(x) = x is @unfocused Counting
+//│ ╙──      	                        ^^^^^^^^^^
+
+:w
+@unfocused fun other(x) = x
+//│ ╔══[WARNING] This annotation has no effect.
+//│ ║  l.+1: 	@unfocused fun other(x) = x
+//│ ╙──      	^^^^^^^^^^

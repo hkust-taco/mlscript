@@ -77,7 +77,7 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
       // erasure publishes its header in the current compilation.
       definition match
         case Some(d) if d.ext.isEmpty => ClassHeader.Parent.Root
-        case Some(d) => d.ext.flatMap(_.cls.classHead.symbol.flatMap(_.asClsOrMod))
+        case Some(d) => d.ext.flatMap(_.cls.completedTypeSymbol.flatMap(_.asClsOrMod))
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
         case None => ClassHeader.Parent.Unknown
     case _: TypeAliasSymbol => ClassHeader.Parent.Unknown
@@ -151,16 +151,13 @@ private[logicsub] final class InheritanceCheck(prim: PrimCtx):
           case _ => endpoint(arg)
     def visit(t: Term, path: Path): Unit = t.withoutCaptures match
       case app @ TyApp(_, args) =>
-        app.classHead.completedTypeSymbol match
+        app.completedTypeSymbol match
           case S(s) => arguments(prim.classTag(s), args, path)
           // An unavailable declaration has no known slots, but an
           // enclosing application can still grow around this argument.
           case N => args.foreach(visit(_, path))
-      case ref: (Ref | SimpleRef) =>
-        ref.sym match
-          case v: VarSymbol if formals(v) =>
-            path.foreach((slot, arg) => result += v -> Edge(slot, arg, arg ne ref))
-          case _ => ()
+      case ref @ SimpleRef(v: VarSymbol) if formals(v) =>
+        path.foreach((slot, arg) => result += v -> Edge(slot, arg, arg ne ref))
       case other => other.subTerms.foreach(visit(_, path))
     for
       parent <- owner.parent
@@ -211,13 +208,12 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
   private def value(term: Term): TypeArg = cache.getOrElseUpdate(term, term match
     case Capture(t, _) => value(t)
     case SimpleRef(v: VarSymbol) => bindings.getOrElse(v, Wildcard.empty)
-    case Ref(v: VarSymbol) => bindings.getOrElse(v, Wildcard.empty)
     case Lit(lit) => InfCtx.mkTag(prim.litTag(lit))
     case UnitVal() => prim.unitTy
     case Term.Neg(t) =>
       // The constructor check reports invalid patterns. An ancestor lookup
       // must never reinterpret them using the descendant's actual arguments.
-      prim.negatedPattern(t, _.completedTypeSymbol).getOrElse(prim.recovery)
+      prim.negatedPattern(t).getOrElse(prim.recovery)
     case CompType(l, r, union) =>
       // A forward reference can inspect this header before its constructor
       // reports the error. Never reintroduce an invalid combination here.
@@ -238,7 +234,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       def arrow(positive: Bool) = prim.functionType(ps.map(bound(_, !positive)), bound(res, positive), bound(effect, positive))
       interval(arrow(false), arrow(true))
     case _ =>
-      term.classHead.completedTypeSymbol match
+      term.completedTypeSymbol match
         case Some(s) if s === prim.builtins.Any => Top
         case Some(s) if s === prim.builtins.Nothing => Bot
         case Some(s) =>

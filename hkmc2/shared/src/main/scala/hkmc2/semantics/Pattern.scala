@@ -145,6 +145,16 @@ object Pattern:
     def variables: Variables = patterns.iterator.foldLeft(Variables.empty):
       case (vars, pattern) => vars ++ pattern.variables
   
+  trait TupleImpl:
+    self: Pattern.Tuple =>
+    // Every candidate matches the same positions. Index the patterns once,
+    // in the order of the slots of a rebuilt tuple.
+    private[semantics] lazy val elements: Vector[Pattern] = leading.toVector ++ spread.fold(Vector.empty):
+      case (_, middle, trailing) => middle +: trailing.toVector
+    private[semantics] lazy val arity: TupleLayout.Arity =
+      val count = leading.length
+      TupleLayout.Arity(count, count, spread.nonEmpty, spread.fold(0)(_._3.length))
+
   trait CompositionImpl:
     self: Pattern.Composition =>
     /** Each common name has one join at this disjunction. A conjunction
@@ -160,6 +170,11 @@ object Pattern:
     self: Pattern.Constructor =>
     
     var resolvedTargets: Ls[DefinitionSymbol[?] | VarSymbol] = Nil
+    // A local binding holds either a constructor function or the class
+    // itself. Resolution records the same projection as for a written
+    // `.class` so both the instance test and a rebuild use the class.
+    private[semantics] var classProjection: Opt[Term.NewSel] = N
+    def classOperand: Term = classProjection.getOrElse(target)
   
 import Pattern.*, InvalidReason.*
 
@@ -210,7 +225,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
   case Tuple(
       leading: Ls[Pattern],
       spread: Opt[(SpreadKind, Pattern, Ls[Pattern])],
-  )
+  ) extends Pattern with TupleImpl
   
   /** A pattern that matches a record consisting of a list of fields. Note that
    *  the fields are not ordered semantically. */
@@ -315,8 +330,7 @@ enum Pattern extends AutoLocated, Describable, PatternShapePublisher:
     case Literal(literal) => Vector.single(literal)
     case Range(lower, upper, rightInclusive) => Vector.double(lower, upper)
     case Concatenation(left, right) => Vector.double(left, right)
-    case Tuple(leading, spread) => leading.toVector ++ spread.fold(Vector.empty):
-      case (_, middle, trailing) => middle +: trailing.toVector
+    case tuple: Tuple => tuple.elements
     case Record(fields) =>
       fields.iterator.flatMap:
         case (name, pattern) => name +: pattern.children

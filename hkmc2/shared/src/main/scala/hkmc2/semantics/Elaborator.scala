@@ -465,6 +465,9 @@ object Elaborator:
         val generator = assumeObject("generator")
         val async = assumeObject("async")
         val compile = assumeObject("compile")
+        lazy val naiveMatching = assumeObject("naiveMatching")
+        lazy val refocus = assumeObject("refocus")
+        lazy val unfocused = assumeObject("unfocused")
         val buffered = assumeObject("buffered")
         val bufferable = assumeObject("bufferable")
         val pure = assumeObject("pure")
@@ -668,6 +671,7 @@ object Elaborator:
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
       str: ModuleOrObjectSymbol,
+      strPat: ModuleOrObjectSymbol,
       unreachable: TermSymbol,
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
@@ -682,6 +686,9 @@ object Elaborator:
       strGet: TermSymbol,
       strTake: TermSymbol,
       strLeaveOut: TermSymbol,
+      strPatMatchWhole: TermSymbol,
+      strPatParseWhole: TermSymbol,
+      strPatParsePrefix: TermSymbol,
       matchSuccessCls: ClassSymbol,
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
@@ -727,6 +734,7 @@ object Elaborator:
 
       val tuple = modOrObj("Tuple")
       val str = modOrObj("StrOps")
+      val strPat = modOrObj("StrPat")
       val pattern = cls("Pattern")
       RuntimeSymbols(
         artifact = artifact,
@@ -734,6 +742,7 @@ object Elaborator:
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
         str = str,
+        strPat = strPat,
         unreachable = term("unreachable"),
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
@@ -748,6 +757,9 @@ object Elaborator:
         strGet = moduleMember(str, "get"),
         strTake = moduleMember(str, "take"),
         strLeaveOut = moduleMember(str, "leaveOut"),
+        strPatMatchWhole = moduleMember(strPat, "matchWhole"),
+        strPatParseWhole = moduleMember(strPat, "parseWhole"),
+        strPatParsePrefix = moduleMember(strPat, "parsePrefix"),
         matchSuccessCls = cls("MatchSuccess"),
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
@@ -844,6 +856,7 @@ object Elaborator:
     val runtimeSymbol = VarSymbol(Ident("runtime"), erasedType = N, mut = false)
     val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, "definitionMetadata")
     val prettyPrintSymbol = TempSymbol(N, initErasedType = N, "prettyPrint")
+    lazy val patternHelpers = new ups.PatternHelpers(using this)
     val termSymbol = VarSymbol(Ident("Term"), erasedType = N, mut = false)
     val blockSymbol = VarSymbol(Ident("Block"), erasedType = N, mut = false)
     val optionSymbol = VarSymbol(Ident("option"), erasedType = N, mut = false)
@@ -872,6 +885,10 @@ object Elaborator:
     def strGetSymbol: TermSymbol = runtimeSymbols.strGet
     def strTakeSymbol: TermSymbol = runtimeSymbols.strTake
     def strLeaveOutSymbol: TermSymbol = runtimeSymbols.strLeaveOut
+    def strPatSymbol: ModuleOrObjectSymbol = runtimeSymbols.strPat
+    def strPatMatchWholeSymbol: TermSymbol = runtimeSymbols.strPatMatchWhole
+    def strPatParseWholeSymbol: TermSymbol = runtimeSymbols.strPatParseWhole
+    def strPatParsePrefixSymbol: TermSymbol = runtimeSymbols.strPatParsePrefix
     def matchSuccessClsSymbol: ClassSymbol = runtimeSymbols.matchSuccessCls
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
@@ -1607,7 +1624,7 @@ extends Importer:
     case _: Annot.Async => withTypeBinders(new Term.Annotated(annotation, target))
     case _ => Term.Annotated(annotation, target)
   
-  private def app(lt: Term, rt: Term)(tree: Tree.App, typ: Opt[typing.Type], resSym: FlowSymbol)(using Ctx): Term =
+  private def app(lt: Term, rt: Term)(tree: Tree.App, typ: Opt[legacy.Type], resSym: FlowSymbol)(using Ctx): Term =
     val arity = rt match
       case Term.Tup(_ :: Nil) => S(BuiltinSymbol.Arity.Unary)
       case Term.Tup(_ :: _ :: Nil) => S(BuiltinSymbol.Arity.Binary)
@@ -1794,7 +1811,7 @@ extends Importer:
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
     
-    def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[typing.Type]): Term.New =
+    def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[legacy.Type]): Term.New =
       val res = withTypeBinders(new Term.New(cls, args, rft)(FlowSymbol.neww(), typ).withLocOf(tree))
       // The synthetic parent of an anonymous refinement (below) instantiates the same class at the same site,
       // so only this expression accesses the class's constructor.
@@ -2739,6 +2756,29 @@ extends Importer:
     MutVal -> Mod,
   )
   
+  /** Elaborate the signature that a pattern definition writes after its name and parameters, as in
+    * `pattern P: Input -> Output = …` (see `PatternDef.Signature`). `tree` is the written type.
+    * The result is `N`, with an error reported, unless `tree` is a function type that takes
+    * exactly one required input.
+    *
+    * A pattern matches one value. A tuple input occupies one parameter, as in
+    * `([Int, Str]) -> Str`, whereas `(Int, Str) -> Str` declares two inputs. */
+  private def patternSignature(tree: Tree)(using Ctx): Opt[PatternDef.Signature] =
+    term(tree, Tpe) match
+      case arrow @ Term.FunTy(domain, result, _) =>
+        registerSignature(arrow)
+        domain match
+          case Term.Tup((field: Fld) :: Nil) if !field.flags.opt && !field.flags.droppable =>
+            S(PatternDef.Signature(field.term, result))
+          case _: Term.Tup =>
+            raise(ErrorReport(msg"A pattern signature must have exactly one required input." -> domain.toLoc :: Nil))
+            N
+          case input => S(PatternDef.Signature(input, result))
+      case _: Term.Error => N
+      case _ =>
+        raise(ErrorReport(msg"Expected a pattern signature of the form 'Input -> Output'." -> tree.toLoc :: Nil))
+        N
+
   /** The method `apply` of the object of pattern `patSym`, a definition with pattern parameters,
     * which uses the pattern as a partial function (see `PatternDef.applyMethod`). Its parameters
     * are a pattern object for each parameter in `patternParams`, followed by the value to match.
@@ -3551,6 +3591,7 @@ extends Importer:
             val (patternParams, extractionParams) = allParams.partition(_.flags.pat)
             log(dbg"`${patSym.nme}`'s pattern parameters: ${patternParams.map(_.showDbg).mkString("[", ", ", "]")}")
             log(dbg"`${patSym.nme}`'s extraction parameters: ${extractionParams.map(_.showDbg).mkString("[", ", ", "]")}")
+            val signature = if newResolution then td.annotatedResultType.flatMap(patternSignature) else N
             // Empty pattern body is considered as wildcard patterns.
             val rhs = td.rhs.getOrElse:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
@@ -3579,7 +3620,11 @@ extends Importer:
             // The methods of any other definition also take pattern objects, so it has its own `apply`.
             val (ext, applyMethod) =
               if patternParams.isEmpty then
-                (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
+                val parent = Tree.Trm(runtimeMemberRef(State.patternClsSymbol))
+                val base = signature match
+                  case S(sig) => Tree.TyApp(parent, Tree.Trm(sig.input) :: Tree.Trm(sig.output) :: Nil)
+                  case N => parent
+                (parentOf(S(base)), N)
               else (N, S:
                 patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
             // The name of the pattern is also the type of the values that it matches (see
@@ -3597,7 +3642,7 @@ extends Importer:
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, signature, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd
@@ -4152,9 +4197,13 @@ extends Importer:
     /** String range bounds must be single characters. */
     def isInvalidStringBounds(lo: StrLit, hi: StrLit)(using Raise): Bool =
       val ds = collection.mutable.Buffer.empty[(Message, Option[Loc])]
-      if lo.value.length =/= 1 then
+      // A bound is a single character when it is one code point; astral
+      // characters (two UTF-16 code units) are accepted.
+      def isSingleCharacter(s: Str): Bool =
+        s.nonEmpty && s.codePointCount(0, s.length) == 1
+      if !isSingleCharacter(lo.value) then
         ds += msg"The lower bound of character ranges must be a single character." -> lo.toLoc
-      if hi.value.length =/= 1 then
+      if !isSingleCharacter(hi.value) then
         ds += msg"The upper bound of character ranges must be a single character." -> hi.toLoc
       if ds.nonEmpty then error(ds.toSeq*)
       ds.nonEmpty

@@ -3,28 +3,16 @@
 
 open annotations.{ * }
 
-// * Note: these syntaxes work but, the compilation doesn't support this yet
+// Each spelling compiles the sequence together with the binding of its suffix.
 
-:fixme
 fun trimStart(str) =
   if str is @compile { (" " | "\t") ~ rest } then trimStart(rest) else str
-//│ ╔══[COMPILATION ERROR] String concatenation is not supported in pattern compilation.
-//│ ║  l.+2: 	  if str is @compile { (" " | "\t") ~ rest } then trimStart(rest) else str
-//│ ╙──      	                        ^^^^^^^^^^^^^^^^^^
 
-:fixme
 fun trimStart(str) =
   if str is (@compile ((" " | "\t") ~ rest)) then trimStart(rest) else str
-//│ ╔══[COMPILATION ERROR] String concatenation is not supported in pattern compilation.
-//│ ║  l.+2: 	  if str is (@compile ((" " | "\t") ~ rest)) then trimStart(rest) else str
-//│ ╙──      	                        ^^^^^^^^^^^^^^^^^^
 
-:fixme
 fun trimStart(str) =
   if str is @compile ((" " | "\t") ~ rest) then trimStart(rest) else str
-//│ ╔══[COMPILATION ERROR] String concatenation is not supported in pattern compilation.
-//│ ║  l.+2: 	  if str is @compile ((" " | "\t") ~ rest) then trimStart(rest) else str
-//│ ╙──      	                       ^^^^^^^^^^^^^^^^^^
 
 
 // * Note: `@compile(...)` is parsed as a whole annotation

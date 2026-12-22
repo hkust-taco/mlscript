@@ -1,0 +1,37 @@
+:.
+:js
+
+// The same guard forces both enclosing splits. Report it once for this
+// sequence, even when more than one prefix can reach the suffix.
+:w
+pattern Nested = ("a" | "b") ~ ("c" ~ ("!" where true))
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Nested = ("a" | "b") ~ ("c" ~ ("!" where true))
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Nested = ("a" | "b") ~ ("c" ~ ("!" where true))
+//│ ╙──      	                                       ^^^^^^^^^^^^^^
+
+:expect [true, true, false]
+["ac!" is Nested, "bc!" is Nested, "ac" is Nested]
+//│ = [true, true, false]
+
+// Two distinct sequences refer to the same guard. Both need a warning.
+pattern End = "!" where true
+
+:w
+:expect [true, false]
+["a!" is "a" ~ End, "b!" is "a" ~ End]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["a!" is "a" ~ End, "b!" is "a" ~ End]
+//│ ║        	         ^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern End = "!" where true
+//│ ╙──      	              ^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["a!" is "a" ~ End, "b!" is "a" ~ End]
+//│ ║        	                            ^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern End = "!" where true
+//│ ╙──      	              ^^^^^^^^^^^^^^
+//│ = [true, false]

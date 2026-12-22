@@ -31,24 +31,16 @@ fun inCompiledRange(x) = x is @compile (1 ..< 4)
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let inCompiledRange;
 //│ inCompiledRange = function inCompiledRange(x) {
-//│   let matchSuccess, inlinedVal, isGreaterThanLower, isLessThanUpper;
+//│   let isGreaterThanLower, isLessThanUpper;
 //│   if (globalThis.Number.isInteger(x)) {
 //│     isGreaterThanLower = 1 <= x;
 //│     if (isGreaterThanLower === true) {
 //│       isLessThanUpper = x < 4;
-//│       if (isLessThanUpper === true) {
-//│         inlinedVal = true;
-//│       } else {
-//│         inlinedVal = false;
-//│       }
-//│     } else {
-//│       inlinedVal = false;
+//│       if (isLessThanUpper === true) { return true }
+//│       return false;
 //│     }
-//│   } else {
-//│     inlinedVal = false;
+//│     return false;
 //│   }
-//│   matchSuccess = inlinedVal /* as!! Bool */;
-//│   if (matchSuccess === true) { return true }
 //│   return false;
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -83,7 +75,7 @@ fun isLower(x) = x is @compile ("a" ..= "z")
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let isLower;
 //│ isLower = function isLower(x) {
-//│   let matchSuccess, inlinedVal, isGreaterThanLower, isLessThanUpper, length;
+//│   let isGreaterThanLower, isLessThanUpper, length;
 //│   if (typeof x === 'string') {
 //│     length = x.length;
 //│     if (length === 1) {
@@ -91,21 +83,14 @@ fun isLower(x) = x is @compile ("a" ..= "z")
 //│       if (isGreaterThanLower === true) {
 //│         isLessThanUpper = x <= "z";
 //│         if (isLessThanUpper === true) {
-//│           inlinedVal = true;
-//│         } else {
-//│           inlinedVal = false;
+//│           return true
 //│         }
-//│       } else {
-//│         inlinedVal = false;
+//│         return false;
 //│       }
-//│     } else {
-//│       inlinedVal = false;
+//│       return false;
 //│     }
-//│   } else {
-//│     inlinedVal = false;
+//│     return false;
 //│   }
-//│   matchSuccess = inlinedVal /* as!! Bool */;
-//│   if (matchSuccess === true) { return true }
 //│   return false;
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -127,24 +112,21 @@ pattern Level = (1 ..< 4) => 'low | 2 => 'two | 7 => 'seven | (5 ..= 9) => 'high
 :sjs
 fun classify(x) = if x is @compile Level as level then level else 'other
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let classify;
+//│ let classify, noStep;
+//│ noStep = {};
 //│ classify = function classify(x) {
-//│   let patternOutput, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27;
+//│   let matched, inlinedVal, isGreaterThanLower, isLessThanUpper, isGreaterThanLower1, isLessThanUpper1, tmp27, tmp28;
 //│   if (x === 2) {
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class("low", null));
-//│     patternOutput = inlinedVal.output;
-//│     return patternOutput /* as! Str */
+//│     inlinedVal = "low";
 //│   } else if (x === 7) {
-//│     inlinedVal = globalThis.Object.freeze(new runtime.MatchSuccess.class("seven", null));
-//│     patternOutput = inlinedVal.output;
-//│     return patternOutput /* as! Str */
+//│     inlinedVal = "seven";
 //│   } else if (globalThis.Number.isInteger(x)) {
 //│     isGreaterThanLower1 = 1 <= x;
 //│     σ$x: {
 //│       if (isGreaterThanLower1 === true) {
 //│         isLessThanUpper1 = x < 4;
 //│         if (isLessThanUpper1 === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class("low", null));
+//│           tmp27 = "low";
 //│           break σ$x
 //│         }
 //│       }
@@ -152,21 +134,21 @@ fun classify(x) = if x is @compile Level as level then level else 'other
 //│       if (isGreaterThanLower === true) {
 //│         isLessThanUpper = x <= 9;
 //│         if (isLessThanUpper === true) {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchSuccess.class("high", null));
+//│           tmp27 = "high";
 //│         } else {
-//│           tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│           tmp27 = noStep;
 //│         }
 //│       } else {
-//│         tmp27 = globalThis.Object.freeze(new runtime.MatchFailure.class("topmost"));
+//│         tmp27 = noStep;
 //│       }
 //│     }
-//│     if (tmp27 instanceof runtime.MatchSuccess.class) {
-//│       patternOutput = tmp27.output;
-//│       return patternOutput /* as! Str */
-//│     }
-//│     return "other";
+//│     inlinedVal = tmp27;
+//│   } else {
+//│     tmp28 = noStep;
+//│     inlinedVal = tmp28;
 //│   }
-//│   globalThis.Object.freeze(new runtime.MatchFailure.class("never"));
+//│   matched = inlinedVal !== noStep;
+//│   if (matched === true) { return inlinedVal /* as! Str */ }
 //│   return "other";
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -211,28 +193,28 @@ pattern Next = ((0 ..< 9) as digit) => digit + 1
 // A fixed-point pattern keeps no intermediate result, so its trailing alternative must not
 // match a value that its step rewrites. The bounds of the ranges prove it here.
 pattern StepDown = ((10 ..< 1000) as n) => n - 10
-pattern Remainder = StepDown as Remainder | (0 ..< 10)
+pattern Remainder = StepDown >> Remainder | (0 ..< 10)
 
 :expect [7, 0, "none"]
 [if 127 is @compile Remainder as r then r else 'none, if 990 is @compile Remainder as r then r else 'none, if 1005 is @compile Remainder as r then r else 'none]
 //│ = [7, 0, "none"]
 
 pattern Decrement = ((1 ..= 100) as n) => n - 1
-pattern ToZero = Decrement as ToZero | 0
+pattern ToZero = Decrement >> ToZero | 0
 
 :expect [0, "none"]
 [if 100 is @compile ToZero as r then r else 'none, if 101 is @compile ToZero as r then r else 'none]
 //│ = [0, "none"]
 
 pattern ToFirstLetter = ("b" ..= "z") => "a"
-pattern FirstLetter = ToFirstLetter as FirstLetter | ("a" ..< "b")
+pattern FirstLetter = ToFirstLetter >> FirstLetter | ("a" ..< "b")
 
 :expect ["a", "a", "none"]
 [if "q" is @compile FirstLetter as r then r else 'none, if "a" is @compile FirstLetter as r then r else 'none, if "Q" is @compile FirstLetter as r then r else 'none]
 //│ = ["a", "a", "none"]
 
 // The step also rewrites 5, which the trailing alternative matches.
-pattern ToFive = Decrement as ToFive | 5
+pattern ToFive = Decrement >> ToFive | 5
 
 :w
 :expect 5
@@ -241,16 +223,16 @@ if 8 is @compile ToFive as r then r else 'none
 //│ ║  l.+1: 	if 8 is @compile ToFive as r then r else 'none
 //│ ║        	                 ^^^^^^
 //│ ╟── A term this pattern can still rewrite
-//│ ║  l.XX: 	pattern ToFive = Decrement as ToFive | 5
+//│ ║  l.XX: 	pattern ToFive = Decrement >> ToFive | 5
 //│ ║        	                 ^^^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
-//│ ║  l.XX: 	pattern ToFive = Decrement as ToFive | 5
+//│ ║  l.XX: 	pattern ToFive = Decrement >> ToFive | 5
 //│ ║        	                                       ^
 //│ ╙── Falling back to the naive translation.
 //│ = 5
 
 // Both ranges contain 10.
-pattern Overlapping = StepDown as Overlapping | (5 ..= 10)
+pattern Overlapping = StepDown >> Overlapping | (5 ..= 10)
 
 :w
 :expect 10
@@ -259,10 +241,10 @@ if 30 is @compile Overlapping as r then r else 'none
 //│ ║  l.+1: 	if 30 is @compile Overlapping as r then r else 'none
 //│ ║        	                  ^^^^^^^^^^^
 //│ ╟── A term this pattern can still rewrite
-//│ ║  l.XX: 	pattern Overlapping = StepDown as Overlapping | (5 ..= 10)
+//│ ║  l.XX: 	pattern Overlapping = StepDown >> Overlapping | (5 ..= 10)
 //│ ║        	                      ^^^^^^^^
 //│ ╟── can also be matched by a trailing alternative.
-//│ ║  l.XX: 	pattern Overlapping = StepDown as Overlapping | (5 ..= 10)
+//│ ║  l.XX: 	pattern Overlapping = StepDown >> Overlapping | (5 ..= 10)
 //│ ║        	                                                 ^^^^^^^^
 //│ ╙── Falling back to the naive translation.
 //│ = 10

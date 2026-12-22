@@ -159,43 +159,43 @@ declare module ArrayBuffer
 declare class TypedArray
 declare module TypedArray
 
-declare class Int8Array
+declare class Int8Array extends TypedArray
 declare module Int8Array
 
-declare class Uint8Array {
+declare class Uint8Array extends TypedArray {
   // The first argument can be a length, an array-like/iterable, or a buffer.
   constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
 }
 declare module Uint8Array
 
-declare class Uint8ClampedArray
+declare class Uint8ClampedArray extends TypedArray
 declare module Uint8ClampedArray
 
-declare class Int16Array
+declare class Int16Array extends TypedArray
 declare module Int16Array
 
-declare class Uint16Array
+declare class Uint16Array extends TypedArray
 declare module Uint16Array
 
-declare class Int32Array
+declare class Int32Array extends TypedArray
 declare module Int32Array
 
-declare class Uint32Array
+declare class Uint32Array extends TypedArray
 declare module Uint32Array
 
-declare class Float16Array
+declare class Float16Array extends TypedArray
 declare module Float16Array
 
-declare class Float32Array
+declare class Float32Array extends TypedArray
 declare module Float32Array
 
-declare class Float64Array
+declare class Float64Array extends TypedArray
 declare module Float64Array
 
-declare class BigInt64Array
+declare class BigInt64Array extends TypedArray
 declare module BigInt64Array
 
-declare class BigUint64Array
+declare class BigUint64Array extends TypedArray
 declare module BigUint64Array
 
 // Awaited recursively unwraps promises, as JavaScript's promise resolution does.
@@ -602,6 +602,9 @@ declare module annotations {
   object inline
   object noInline
   object compile
+  object naiveMatching
+  object refocus
+  object unfocused
   object buffered
   object bufferable
   object generator

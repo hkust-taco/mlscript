@@ -7,13 +7,32 @@ import scala.annotation.tailrec
 import syntax.Tree, Tree.{BoolLit, Ident, IntLit, UnitLit}
 import Elaborator.{Ctx, State, ctx}, utils.TL
 import Message.MessageContext
-import ucs.{FlatPattern, TermSynthesizer, warn, safeRef}
+import ucs.{FlatPattern, TermSynthesizer, error, warn, safeRef}
 import semantics.Pattern as SP
 import Pattern.*, Context.*
 import Compiler.ResultMode
 import codegen.{ErasedType, PrimitiveType}
 
 object FixedPointCompiler:
+  /** An explicit match asks for specialization. A definition marked
+    * `@refocus` requires the context machine in its own whole-value matcher.
+    */
+  enum Request:
+    case Automatic, Explicit
+    case Refocus(annotation: Annot)
+
+  /** The definition that a machine implements, with the location that the diagnostics
+    * about this machine point to: the body of the definition or an explicit use of it.
+    */
+  private final case class Origin(definition: PatternSymbol, loc: Opt[Loc]):
+    /** Whether the definition accepts a matcher that searches from the root of the value
+      * for each step (see `PatternDef.unfocusedAnnotation`). */
+    def unfocused(using Ctx): Bool = definition.defn.exists(_.unfocusedAnnotation.isDefined)
+    /** Whether the definition can take `@unfocused`, which is an error next to
+      * `@naiveMatching` and `@refocus` (see `SplitCompiler.wholeMatcher`). */
+    def canBeUnfocused(using Ctx): Bool =
+      definition.defn.exists(d => !d.naiveMatching && d.refocusAnnotation.isEmpty)
+
   /** One alternative of the context pattern that descends into the hole.
     * @param holeIndex the index of the constructor argument holding the
     *        recursive context occurrence (the "hole")
@@ -31,6 +50,18 @@ object FixedPointCompiler:
     * `Lowering` as: evaluate `prelude`, run `loop` as a `while` form (the loop
     * exits when no branch of the split matches), then return `result`. */
   final case class Machine(params: ParamList, prelude: Ls[Statement], loop: Split, result: Term)
+
+  /** A flat step tests the root alone. A recursive step either searches
+    * from the root each time or resumes at the last rewrite.
+    */
+  enum Search:
+    case Flat, Refocus
+    case Restart(reason: Opt[Message])
+
+  /** Reuse the instantiated patterns and validated context across match sites.
+    * Each site assembles its own machine so local functions have fresh symbols.
+    */
+  final case class Plan(search: Search, build: FixedPointCompiler => Machine)
 
   /** One link of an indirect recursion cycle: the definition it comes from,
     * its steps, its trailing alternatives, and whether they end in a
@@ -54,14 +85,14 @@ object FixedPointCompiler:
 
   /** The outcome of `compile` on a fixed-point-shaped pattern. */
   enum Outcome:
-    /** The compiled machine, paired with the output sub-pattern of the
+    /** The machine plan, paired with the output sub-pattern of the
       * match-site shorthand (`x is @compile S(q)`). A compiled machine is
       * always a *complete* implementation of the pattern: a failed run means
       * the match failed, never that something else should be tried. This is
       * what keeps `@compile` from performing any rewriting step twice. */
-    case Compiled(machine: Machine, outputPattern: Opt[SP])
+    case Compiled(plan: Plan, outputPattern: Opt[SP])
     /** The pattern is fixed-point shaped but not supported by the machine
-      * compilation; a warning has been reported and the caller should use the
+      * compilation; an explicit request gets a warning and the caller should use the
       * naive backtracking translation. */
     case Unsupported
 
@@ -123,12 +154,11 @@ object FixedPointCompiler:
   * makes the total cost proportional to the initial term size plus the sizes
   * of the contracta, rather than steps × depth.
   *
-  * Caveat (the usual refocusing side condition): if the context grammar does
-  * not decompose terms uniquely — e.g. a contractum can simultaneously make
-  * an ancestor a redex *and* contain a reachable redex itself — the machine
-  * may pick a different (still valid) redex than the naive backtracking
-  * order. For non-overlapping grammars such as CBV evaluation contexts the
-  * two agree.
+  * Refocusing must preserve the first rewrite chosen by a root-first search.
+  * While a child can step, each frame on the path to it must keep selecting
+  * that child. A rewrite could otherwise enable a rule at an ancestor or an
+  * earlier descent into a sibling. Check this even for a total definition,
+  * where both orders can succeed with different results.
   *
   * A trailing wildcard is not required: `pattern S = P as S | a` is also a
   * fixed point. Its naive meaning, however, is subtler than "normalize, then
@@ -144,20 +174,87 @@ object FixedPointCompiler:
   * number of contractions. Both are observable as soon as a transformation
   * has side effects.
   *
-  * Like the rest of the efficient pattern compilation, this is opt-in via
-  * the `@compile` pattern annotation — either at a match site
-  * (`x is @compile Steps`) or on the definition's right-hand side
-  * (`pattern Steps = @compile (Step as Steps | _)`), in which case the
-  * generated `unapply` method embeds the machine and every match site
-  * benefits. Patterns that are not fixed-point shaped proceed with the
-  * regular multi-matcher compilation; fixed-point-shaped patterns that the
-  * machine compilation does not support get a warning and fall back to the
-  * naive backtracking translation.
+  * Named whole-value matchers use the machine by default and warn when
+  * they cannot refocus a recursive context. The machine is then a loop
+  * without a context stack, which matches the whole step against the root
+  * of each result. An explicit `@compile` also requests diagnostics for
+  * unsupported flat loops. A definition marked `@refocus` must produce a
+  * plan that retains the context stack, and one marked `@unfocused`
+  * accepts a plan without it, which silences the warning.
   */
-class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise) extends TermSynthesizer:
+class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompiler.Request, budget: PatternCompilationWorkBudget)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
-  /** Try to compile the given `@compile`-annotated pattern into a fixed-point
+  private def explicit: Bool = request == Request.Explicit
+
+  /** Report a fixed-point pattern that keeps its ordinary translation because no machine
+    * implements it. A step that searches for the place to rewrite (`contextual`) loses the
+    * chance to refocus, which is reported unless its definition is marked `@unfocused`.
+    */
+  private def reject(contextual: Bool, origin: Origin, reasons: Rejection): Unit =
+    if contextual && !origin.unfocused then cannotRefocus(origin, reasons)
+    else notCompiled(origin.loc, reasons)
+
+  /** Report a fixed-point pattern that keeps its ordinary translation to the requests that
+    * asked for a machine. The default compilation of a definition stays silent.
+    */
+  private def notCompiled(loc: Opt[Loc], reasons: Rejection): Unit = request match
+    case Request.Refocus(annotation) =>
+      error(msg"Cannot refocus this pattern." -> annotation.toLoc :: reasons*)
+    case Request.Explicit =>
+      warn(msg"This fixed-point pattern is not supported by pattern compilation." -> loc ::
+        reasons ::: (msg"Falling back to the naive translation." -> N) :: Nil*)
+    case Request.Automatic => ()
+
+  /** Report that the matcher of a searching step restarts at the root of the value after
+    * each step. `@refocus` makes this an error and `@unfocused` accepts it silently.
+    */
+  private def cannotRefocus(origin: Origin, reasons: Rejection): Unit = request match
+    case Request.Refocus(annotation) =>
+      error(msg"Cannot refocus this pattern." -> annotation.toLoc :: reasons*)
+    case Request.Automatic | Request.Explicit =>
+      if !origin.unfocused then
+        warn(msg"Cannot refocus this pattern. Matching will restart at the root after each step." -> origin.loc ::
+          reasons ::: unfocusedHint(origin)*)
+
+  /** The note that tells how to silence a warning about a matcher that cannot refocus.
+    * It is empty for an explicit `@compile` of a definition that cannot take `@unfocused`.
+    */
+  private def unfocusedHint(origin: Origin): Rejection =
+    if origin.canBeUnfocused then
+      (msg"Annotate `${origin.definition.nme}` with `@unfocused` to accept restarting at the root." -> N) :: Nil
+    else Nil
+
+  // A cached plan carries the reason for restarting, but its location belongs
+  // to each use. The order of definitions and explicit requests must not matter.
+  private def compiled(plan: Plan, origin: Origin, output: Opt[SP]): Opt[Outcome] =
+    plan.search match
+      case Search.Restart(S(reason)) => cannotRefocus(origin, reason -> N :: Nil)
+      case Search.Restart(N) if !request.isInstanceOf[Request.Refocus] && !origin.unfocused =>
+        warn(msg"This loop cannot refocus. Each iteration searches from the root." -> origin.loc :: unfocusedHint(origin)*)
+      case _ => ()
+    S(Outcome.Compiled(plan, output))
+
+  private def needsDirect(steps: Ls[Ls[SP]], rest: Ls[SP]): Bool =
+    def check(p: SP) = PatternAnalysis.needsDirect(p, summon[codegen.Erasure].requiresDirectMatch, Nil)
+    steps.exists(_.exists(check)) || rest.exists(check)
+
+  /** Find the method that will run an already validated machine, if any.
+    * Limit reuse to a local self-recursive definition with no opt-out.
+    * All plans share the same checks on steps and trailing alternatives.
+    */
+  def reusableMethod(pattern: SP): Opt[(Term, PatternSymbol)] = pattern match
+    case SP.Constructor(target, _) if splitCompiler.newResolution =>
+      // Lowering can visit the call before the definition. The presence
+      // of a cached plan only proves that some specialization succeeded.
+      target.resolvedSym.flatMap(_.asPat).filter: name =>
+        name.defn.exists: d =>
+          !d.naiveMatching && PatternAnalysis.localPattern(name) && recognizeShape(d.pattern).exists:
+            (tail, _, _, _) => tail is name
+      .map(target -> _)
+    case _ => N
+
+  /** Try to compile the given pattern into a fixed-point
     * machine. Two shapes are recognized:
     *
     *   - A reference to a pattern definition whose body is fixed-point
@@ -169,8 +266,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     *
     * Returns `N` when the pattern is not fixed-point shaped — in which case
     * the caller should proceed with the regular efficient compilation. */
-  def compile(pattern: SP): Opt[Outcome] = pattern match
-    case SP.Constructor(target, arguments) =>
+  def compile(pattern: SP): Opt[Outcome] = stripAnnotations(pattern) match
+    case SP.Constructor(target, arguments) if explicit =>
       target.resolvedSym.flatMap(_.asPat).flatMap: patternSymbol =>
         patternSymbol.defn match
           case S(defn) if defn.patternParams.isEmpty && defn.extractionParams.isEmpty =>
@@ -181,27 +278,25 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
               // patterns; let the regular path report the mismatch.
               case S(_) => N
             outputPattern.flatMap: outputPattern =>
-              patternSymbol.fixedPointMachine match
-                case S(machine) => S(Outcome.Compiled(machine, outputPattern))
+              patternSymbol.fixedPointPlan match
+                case S(plan) => compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
                 case N =>
                   // A self-recursive body is the definition's own fixed point;
                   // otherwise the definition may be a link of an indirect
                   // recursion cycle.
-                  val machine: Attempt[Machine] =
+                  val plan: Attempt[Plan] =
                     recognizeShape(stripAnnotations(defn.pattern)).map:
                       (tailSymbol, steps, rest, requireProgress) =>
                         if tailSymbol is patternSymbol then
-                          classifyRest(rest).map: (middles, catchAll) =>
-                            scoped("ucs:fixpoint")(compileMachine(
-                              steps, middles, catchAll, requireProgress, pattern.toLoc))
+                          R(scoped("ucs:fixpoint")(
+                            compileMachine(steps, rest, requireProgress, Origin(patternSymbol, pattern.toLoc))))
                         else recognizeCycle(patternSymbol).map: links =>
-                          scoped("ucs:fixpoint")(compileAlternatingMachine(links, pattern.toLoc))
-                  machine match
-                    case S(R(S(machine))) =>
-                      patternSymbol.fixedPointMachine = S(machine)
-                      S(Outcome.Compiled(machine, outputPattern))
-                    // A machine build that was *attempted* and gave up has
-                    // already reported a specific diagnostic of its own.
+                          scoped("ucs:fixpoint")(compileAlternatingMachine(links, Origin(patternSymbol, pattern.toLoc)))
+                  plan match
+                    case S(R(S(plan))) =>
+                      patternSymbol.fixedPointPlan = S(plan)
+                      compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
+                    // A failed analysis has already reported its own diagnostic.
                     case S(R(N)) => S(Outcome.Unsupported)
                     case S(L(reason)) => unsupported(reason, pattern.toLoc)
                     case N => N
@@ -216,12 +311,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
         patternSymbol.defn.exists(defn =>
           (stripAnnotations(defn.pattern) eq body) &&
             defn.patternParams.isEmpty && defn.extractionParams.isEmpty)
-      val machine: Attempt[(PatternSymbol, Machine)] = recognizeShape(body).map:
+      val plan: Attempt[(PatternSymbol, Plan)] = recognizeShape(body).map:
         case (patternSymbol, steps, rest, requireProgress) if isOwnBody(patternSymbol) =>
-          classifyRest(rest).map: (middles, catchAll) =>
-            scoped("ucs:fixpoint")(compileMachine(
-              steps, middles, catchAll, requireProgress, body.toLoc))
-              .map((patternSymbol, _))
+          R(scoped("ucs:fixpoint")(compileMachine(steps, rest, requireProgress, Origin(patternSymbol, body.toLoc)))
+            .map((patternSymbol, _)))
         case (tailSymbol, _, _, _) =>
           // The body may be a link of an indirect recursion cycle; its tail
           // then refers to the next link rather than the definition itself.
@@ -235,12 +328,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
                   msg"taking part in the recursion through `${tailSymbol.nme}`.")
               case index =>
                 val rotated = links.drop(index) ::: links.take(index)
-                R(scoped("ucs:fixpoint")(compileAlternatingMachine(rotated, body.toLoc))
-                  .map((rotated.head._1, _)))
-      machine match
-        case S(R(S((owner, machine)))) =>
-          owner.fixedPointMachine = S(machine)
-          S(Outcome.Compiled(machine, N))
+                val owner = rotated.head._1
+                R(scoped("ucs:fixpoint")(compileAlternatingMachine(rotated, Origin(owner, body.toLoc)))
+                  .map((owner, _)))
+      plan match
+        case S(R(S((owner, plan)))) =>
+          owner.fixedPointPlan = S(plan)
+          compiled(plan, Origin(owner, body.toLoc), N)
         case S(R(N)) => S(Outcome.Unsupported)
         case S(L(reason)) => unsupported(reason, body.toLoc)
         case N => N
@@ -251,21 +345,32 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * naive translation, which handles all such shapes. Rejections found during
     * the build report themselves, with their own locations. */
   private def unsupported(reason: Message, loc: Opt[Loc]): Opt[Outcome] =
-    warn(msg"This fixed-point pattern is not supported by pattern compilation." -> loc,
-      reason -> N, msg"Falling back to the naive translation." -> N)
+    notCompiled(loc, reason -> N :: Nil)
     S(Outcome.Unsupported)
 
-  /** Remove `Annotated` wrappers (such as the `@compile` marking itself). */
-  @tailrec private def stripAnnotations(pattern: SP): SP = pattern match
-    case SP.Annotated(pattern, _) => stripAnnotations(pattern)
+  // Look through the annotations of a whole body to recognize its shape.
+  // `SplitCompiler` validates them where it translates the body, and only
+  // `@compile` requests a machine there (see `requestsCompilation`). Preserve
+  // nested annotations so a use site and the definition check the same steps.
+  private def stripAnnotations(pattern: SP): SP = pattern match
+    case SP.Annotated(body, _) => body
     case _ => pattern
 
-  /** Flatten nested disjunctions into the list of their alternatives,
-    * stripping `Annotated` wrappers so an annotation on an alternative does
-    * not defeat the shape checks. */
-  private def disjuncts(pattern: SP): Ls[SP] = stripAnnotations(pattern) match
+  /** Flatten nested disjunctions into the list of their alternatives. */
+  private def disjuncts(pattern: SP): Ls[SP] = pattern match
     case SP.Composition(true, left, right) => disjuncts(left) ::: disjuncts(right)
     case stripped => stripped :: Nil
+
+  /** The given disjunction with the annotations of its alternatives removed. `recognizeCycle`
+    * reads the shape of the result to tell a definition that annotates a recursive alternative
+    * from one that never recurses, which lets it explain the rejection. A machine is never built
+    * from the result.
+    */
+  private def withoutAlternativeAnnotations(pattern: SP): SP = pattern match
+    case SP.Composition(true, left, right) =>
+      SP.Composition(true, withoutAlternativeAnnotations(left), withoutAlternativeAnnotations(right))
+    case SP.Annotated(alternative, _) => alternative
+    case _ => pattern
 
   /** Classify the alternatives following the recursive ones into the middle
     * alternatives and the optional trailing wildcard, or say why they cannot
@@ -312,14 +417,16 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * search — a step written as a disjunction commits to the first of its
     * alternatives that applies (see `unmatchedIntermediates`). */
   private def recognizeShape(pattern: SP): Opt[(PatternSymbol, Ls[Ls[SP]], Ls[SP], Bool)] =
+    def tailPattern(target: Term): Opt[PatternSymbol] =
+      target.resolvedSym.flatMap(_.asPat).filter(symbol => explicit || PatternAnalysis.localPattern(symbol))
     pattern match
       case SP.Chain(stepPattern, tail) => disjuncts(tail) match
         case SP.Constructor(target, N) :: rest =>
-          target.resolvedSym.flatMap(_.asPat).map((_, disjuncts(stepPattern) :: Nil, rest, true))
+          tailPattern(target).map((_, disjuncts(stepPattern) :: Nil, rest, true))
         case _ => N
       case composition: SP.Composition => disjuncts(composition) match
         case SP.Chain(_, SP.Constructor(target, N)) :: _ =>
-          target.resolvedSym.flatMap(_.asPat).map: symbol =>
+          tailPattern(target).map: symbol =>
             def isSelf(target: Term): Bool =
               target.resolvedSym.flatMap(_.asPat).exists(_ is symbol)
             val (selfChains, rest) = disjuncts(composition).span:
@@ -354,6 +461,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
                   msg"`${current.nme}` does not match unless its first pattern does, " +
                     msg"which is not supported for mutually recursive definitions.")
                 else R((next, (current, steps, middles, catchAll)))
+            // `recognizeShape` does not read an annotated alternative, so an annotation
+            // on a recursive chain makes the definition look like one that never recurses.
+            case N if recognizeShape(withoutAlternativeAnnotations(stripAnnotations(defn.pattern))).isDefined => L(
+              msg"`${current.nme}` annotates one of its alternatives. " +
+                msg"Place `@compile` on its whole body instead.")
             case N => L(
               msg"`${current.nme}` does not recurse back, so this pattern applies once rather than repeatedly.")
         case _ => L(
@@ -374,7 +486,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
 
   /** Does `pattern` mention the given instantiation anywhere? Used to locate
     * the recursive occurrences of the context pattern (the "holes"). */
-  private def mentions(pattern: Pat, target: Instantiation): Bool = pattern match
+  private def mentions(pattern: Pat, target: Instantiation): Bool =
+    budget.visit(pattern)
+    pattern match
     case Synonym(inst) => (inst == target) || inst.arguments.exists(mentions(_, target))
     case ClassLike(arguments = arguments) => arguments.exists(_.valuesIterator.exists(mentions(_, target)))
     case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(mentions(_, target))
@@ -388,7 +502,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     case Extract(pattern, _, _) => mentions(pattern, target)
     case guarded: Guarded => mentions(guarded.pattern, target)
     case Test(pattern) => mentions(pattern, target)
-    case Literal(_) | _: Range => false
+    case Concat(ps) => ps.exists(mentions(_, target))
+    case Literal(_) | _: Range | _: CharClass | Parameter(_) => false
 
   /** Instantiate the pattern groups with a shared `Instantiator`,
     * monomorphizing higher-order patterns such as `Ctx(Redex)` into
@@ -396,8 +511,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * the instantiator's cumulative progress, so the context of the last one
     * — which is returned — covers them all. */
   private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
-    val instantiator = new Instantiator(splitCompiler)
-    val results = groups.map(_.map(pattern => instantiator(pattern, pattern.variables.varMap.valuesIterator)))
+    val instantiator = new Instantiator(splitCompiler, stringPosition = false)
+    // No alias escapes a machine step or its final alternatives. Guards
+    // and transformations request their own inputs during instantiation.
+    val results = groups.map(_.map(pattern => instantiator(pattern, Iterator.empty)))
     (results.map(_.map(_._1)), results.flatten.last._2)
 
   /** The post pattern processes the final normal form; the definition's
@@ -466,9 +583,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       case (left: Head, right: Head) => disjointHeads(left, right)
     def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
       range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
-    (left.matchableHeads, right.matchableHeads) match
+    (left.matchableHeads(budget), right.matchableHeads(budget)) match
       case (S(leftHeads), S(rightHeads)) => leftHeads.exists: leftHead =>
-        rightHeads.exists(rightHead => !disjoint(leftHead, rightHead))
+        rightHeads.exists: rightHead =>
+          budget.spend(1)
+          !disjoint(leftHead, rightHead)
       case _ => true
 
   /** Whether the single post-pattern test the machine performs — against the
@@ -537,17 +656,53 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
         msg"A term this pattern can still rewrite" -> step.toLoc ::
         msg"can also be matched by a trailing alternative." -> alternative.toLoc :: Nil
 
-  /** Report a rejection. The head bit states the failure at `origin`, the
-    * pattern whose `@compile` asked for the machine — that is where the
-    * warning comes from, and where a definition used at several match sites
-    * produces one warning per site. The rejection's own bits then point at the
-    * individual patterns at fault, which live in the definition. */
-  private def warnUnmatchedIntermediates(rejection: Rejection, origin: Opt[Loc]): Unit =
-    warn(msg"This fixed-point pattern is not supported by pattern compilation." -> origin ::
-      rejection ::: (msg"Falling back to the naive translation." -> N) :: Nil*)
+  // A step can require ordinary matching before instantiation, or be one
+  // of several steps in a flat loop. Follow named forwarding definitions
+  // for the warning only. A checked guarantee always uses the actual plan.
+  private def recursiveStep(steps: Ls[Ls[SP]]): Bool =
+    enum Step:
+      case Flat, Recursive
+      case Forward(index: Int)
+    // Summarize each definition once. Expanding both calls in a chain of
+    // definitions like F(P) = G(G(P)) can otherwise take exponential time.
+    val summaries = collection.mutable.HashMap.empty[PatternSymbol, Step]
+    def summarize(d: PatternDef): Step = summaries.getOrElse(d.sym, {
+      summaries(d.sym) = Step.Flat // A forwarding cycle alone proves no recursion through a child.
+      val step =
+        if d.pattern.subTerms.exists(_.resolvedSym.flatMap(_.asPat).contains(d.sym)) then Step.Recursive
+        else loop(d.pattern, d.patternParams)
+      summaries(d.sym) = step
+      step
+    })
+    @tailrec def loop(p: SP, params: Ls[Param]): Step = p match
+      case SP.Constructor(target, args) => target.resolvedSym match
+        case S(sym: VarSymbol) =>
+          val index = params.indexWhere(_.sym is sym)
+          if index < 0 then Step.Flat else Step.Forward(index)
+        case sym => sym.flatMap(_.asPat).flatMap(_.defn) match
+          case S(d) => summarize(d) match
+            case Step.Forward(index) => d.useArguments(args) match
+              case PatternDef.UseArguments.Accepted(patterns, _) => loop(patterns(index), params)
+              case _ => Step.Flat
+            case step => step
+          case N => Step.Flat
+      case SP.Annotated(inner, _) => loop(inner, params)
+      case _ => Step.Flat
+    steps.exists(_.exists(loop(_, Nil) == Step.Recursive))
   
-  private def compileMachine(steps: Ls[Ls[SP]], middles: Ls[SP], catchAll: Bool,
-      requireProgress: Bool, origin: Opt[Loc]): Opt[Machine] =
+  private def flatPlan(contextual: Bool)(build: FixedPointCompiler => Machine): Plan =
+    Plan(if contextual then Search.Restart(N) else Search.Flat, build)
+
+  private def compileMachine(steps: Ls[Ls[SP]], rest: Ls[SP],
+      requireProgress: Bool, origin: Origin): Opt[Plan] =
+    val (middles, catchAll) = classifyRest(rest) match
+      case R(result) => result
+      case L(reason) =>
+        reject(recursiveStep(steps), origin, reason -> N :: Nil)
+        return N
+    if needsDirect(steps, middles) then
+      reject(recursiveStep(steps), origin, msg"A step or trailing alternative requires ordinary matching." -> N :: Nil)
+      return N
     val (halves, context) = instantiateHalves((steps, middles, catchAll) :: Nil)
     val definition = halves.head
     val entry = definition.entry
@@ -564,10 +719,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     // A total post pattern — which the definition's trailing wildcard, when
     // present, guarantees — always accepts the machine's own normal form, so
     // no intermediate is ever consulted.
-    val missing = if post.forall(_.isTotal) then N else unmatchedIntermediates(definition)
+    val missing = if post.forall(_.isTotal(budget)) then N else unmatchedIntermediates(definition)
     missing match
       case S(rejection) =>
-        warnUnmatchedIntermediates(rejection, origin)
+        reject(recursiveStep(steps), origin, rejection)
         N
       case N => chase(entry, Set.empty) match
         case N =>
@@ -575,26 +730,82 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
           // point degenerates to a flat contraction loop: keep applying the
           // step pattern to its own output until it fails.
           log(dbg"No recursive context; compiling a flat contraction loop.")
-          S(assemble(entry, Nil, post, requireProgress))
+          S(flatPlan(recursiveStep(steps))(_.assemble(entry, Nil, post, requireProgress)(using context)))
         case S((ctxInst, body)) =>
           log(dbg"Recursive context: ${ctxInst.showDbg}")
           val alternatives = body match
             case Or(alternatives) => alternatives
             case pattern => pattern :: Nil
-          classify(ctxInst, alternatives).map: (redexAlternatives, classes) =>
-            val redexPattern = redexAlternatives match
-              case single :: Nil => single
-              case multiple => Or(multiple)
-            assemble(redexPattern, classes, post, requireProgress)
+          classify(ctxInst, alternatives) match
+            case R((redexAlternatives, classes)) =>
+              val redexPattern = redexAlternatives match
+                case single :: Nil => single
+                case multiple => Or(multiple)
+              S(Plan(if classes.nonEmpty then Search.Refocus else Search.Flat, _.assemble(redexPattern, classes, post, requireProgress)(using context)))
+            // Even without a context stack the checks above suffice for a loop. It
+            // matches the whole step against the root of each result, which searches the
+            // value in the same order as ordinary matching does.
+            case L(reason) => request match
+              case _: Request.Refocus =>
+                cannotRefocus(origin, reason -> N :: Nil)
+                N
+              case Request.Automatic | Request.Explicit =>
+                S(Plan(Search.Restart(S(reason)), _.assemble(entry, Nil, post, requireProgress)(using context)))
+
+  /** Can an earlier alternative match while this descent leads to a rewrite?
+    * Compare one level of fields for a shared constructor. In a call-by-value
+    * context, for example, both alternatives can require an application, but
+    * a value and a reducible expression have disjoint heads. Stopping at
+    * field heads bounds the analysis even for recursive contexts.
+    */
+  private def competes(rule: Pat, descent: Pat)(using Context): Bool = rule match
+    case Or(ps) => ps.exists(competes(_, descent))
+    case And(ps) => ps.forall(competes(_, descent))
+    case Extract(pattern = p) => competes(p, descent)
+    case Rename(p, _) => competes(p, descent)
+    case Guarded(pattern = p) => competes(p, descent)
+    case Test(p) => competes(p, descent)
+    case ClassLike(head, S(fields), _) => descent match
+      case ClassLike(`head`, S(other), _) =>
+        fields.forall((id, p) => other.get(id).forall(mayOverlap(p, _)))
+      case _ => mayOverlap(rule, descent)
+    case _ => mayOverlap(rule, descent)
+
+  /** Can rewriting one child enable an earlier descent into another child?
+    * In `Pair(Step, _) | Pair(_, Step)` the left child stays exhausted while
+    * the right one changes. In `Pair(Step, 1) | Pair(_, Step)` reaching 1 on
+    * the right can give the left child priority before the right is done.
+    */
+  private def canSwitchChild(descents: Ls[Pat], hole: Synonym)(using Context): Bool =
+    descents.tails.exists:
+      case ClassLike(head, S(fields), _) :: rest => rest.exists:
+        case ClassLike(`head`, S(other), _) =>
+          fields.exists: (id, side) =>
+            side != Wildcard && side != hole && other.get(id).contains(hole) && mayOverlap(side, hole)
+        case _ => false
+      case _ => false
+
+  /** Find two descents through different classes that one value may match, such as a class and
+    * its subclass. The machine reads the fields of the first of its classes that the focus is an
+    * instance of and tries the descents through that class alone. The ordinary matcher also tries
+    * the descents through the other class, in source order.
+    */
+  private def sharedInstances(descents: Ls[Pat])(using Context): Opt[(ClassLikeHead, ClassLikeHead)] =
+    descents.tails.collectFirst(Function.unlift:
+      case (first @ ClassLike(head = head)) :: rest => rest.collectFirst:
+        case later @ ClassLike(head = other) if other != head && mayOverlap(first, later) => (head, other)
+      case _ => N)
 
   /** Split the context's alternatives into the leading redex alternatives and
-    * the trailing descent alternatives, validating the restrictions of the
-    * machine compilation. Returns `N` (with warnings) if anything is off. */
+    * the trailing descent alternatives, validating what a machine needs to
+    * keep a context stack. Return the reason when the search must restart. */
   private def classify(ctxInst: Instantiation, alternatives: Ls[Pat])(using Context)
-      : Opt[(Ls[Pat], Ls[ClassInfo])] =
+      : Message \/ (Ls[Pat], Ls[ClassInfo]) =
     val (redexAlternatives, descentAlternatives) =
       alternatives.span(pattern => !mentions(pattern, ctxInst))
-    def parse(pattern: Pat): Opt[(ClassLikeHead, ClassSymbol, Int, AltInfo)] = pattern match
+    // Instantiated patterns can combine nodes from several source files.
+    // Anchor diagnostics at the definition or use requesting the machine.
+    def parse(pattern: Pat): Message \/ (ClassLikeHead, ClassSymbol, Int, AltInfo) = pattern match
       case ClassLike(head, S(arguments), _) => head.symbol match
         case cls: ClassSymbol =>
           val entries = arguments.toList
@@ -609,46 +820,46 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
                   (index, argument)
               .toList
               if arity != entries.size then
-                warn(msg"Cannot rebuild `${cls.nme}` because not all of its parameters are accessible." -> pattern.toLoc)
-                N
-              else if !sides.forall((_, side) => side.preservesOriginalScrutinee) then
-                warn(msg"Side patterns of a context alternative must be transform-free." -> pattern.toLoc)
-                N
-              else S((head, cls, entries.size, AltInfo(holeIndex, sides)))
+                L(msg"Cannot rebuild `${cls.nme}` because not all of its parameters are accessible.")
+              else if !sides.forall((_, side) => side.preservesOriginalScrutinee(budget)) then
+                L(msg"Side patterns of a context alternative must be transform-free.")
+              else R((head, cls, entries.size, AltInfo(holeIndex, sides)))
             case _ =>
-              warn(msg"The recursive context must occur as exactly one direct constructor argument." -> pattern.toLoc)
-              N
+              L(msg"The recursive context must occur as exactly one direct constructor argument.")
         case _: ModuleOrObjectSymbol =>
-          warn(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
-          N
+          L(msg"This alternative is not supported by fixed-point pattern compilation.")
       case _ =>
-        warn(msg"This alternative is not supported by fixed-point pattern compilation." -> pattern.toLoc)
-        N
+        L(msg"This alternative is not supported by fixed-point pattern compilation.")
+    lazy val rules = Or(redexAlternatives).expand(Set.empty, budget)
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
       // would degenerate to a catch-all — would search forever.
-      warn(msg"The recursive context has no redex alternative, so no rewriting step can apply." -> ctxInst.toLoc)
-      N
+      L(msg"The recursive context has no redex alternative, so no rewriting step can apply.")
     else if descentAlternatives.exists(pattern => !mentions(pattern, ctxInst)) then
-      warn(msg"Redex alternatives must precede all recursive context alternatives." -> ctxInst.toLoc)
-      N
+      L(msg"Redex alternatives must precede all recursive context alternatives.")
     else
-      val parsed = descentAlternatives.map(parse)
-      if parsed.contains(N) then N
-      else
-        val flat = parsed.flatten
-        // Group the alternatives by their head constructor, preserving both
-        // the first-occurrence order of constructors and the relative order
-        // of alternatives sharing a constructor. The latter is what the
-        // machine's phase scan replays.
-        val order = flat.map(_._1).distinct
-        val classes = order.iterator.zipWithIndex.map: (head, index) =>
-          val altsFor = flat.collect { case (`head`, cls, paramCount, alt) => (cls, paramCount, alt) }
-          val (cls, paramCount, _) = altsFor.head
-          ClassInfo(index, head, cls, paramCount, altsFor.map(_._3))
-        .toList
-        S((redexAlternatives, classes))
+      val (errors, flat) = descentAlternatives.partitionMap(parse)
+      if errors.nonEmpty then L(errors.head)
+      else if descentAlternatives.exists(competes(rules, _)) then
+        L(msg"A parent and its child may both admit a rewrite.")
+      else if canSwitchChild(descentAlternatives, Synonym(ctxInst)) then
+        L(msg"Rewriting one child may give another child priority.")
+      else sharedInstances(descentAlternatives) match
+        case S((head, other)) => L(
+          msg"A value may match the recursive alternatives through both `${head.symbol.nme}` and `${other.symbol.nme}`.")
+        case N =>
+          // Group the alternatives by their head constructor, preserving both
+          // the first-occurrence order of constructors and the relative order
+          // of alternatives sharing a constructor. The latter is what the
+          // machine's phase scan replays.
+          val order = flat.map(_._1).distinct
+          val classes = order.iterator.zipWithIndex.map: (head, index) =>
+            val altsFor = flat.collect { case (`head`, cls, paramCount, alt) => (cls, paramCount, alt) }
+            val (cls, paramCount, _) = altsFor.head
+            ClassInfo(index, head, cls, paramCount, altsFor.map(_._3))
+          .toList
+          R((redexAlternatives, classes))
 
   private def setStmt(symbol: LocalVarSymbol, value: Term): Statement =
     Term.Assgn(symbol.safeRef, value)
@@ -660,8 +871,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
 
   private def intPattern(value: Int): FlatPattern = FlatPattern.Lit(IntLit(BigInt(value)))
 
-  private def callMatcher(matcher: LocalVarSymbol, argument: Term, label: Str): Term =
-    app(matcher.safeRef, tup(fld(argument)), label)
+  private def callMatcher(matcher: Compiler.Matcher, argument: Term, label: Str): Term =
+    internalCall(matcher.ref, tup(fld(argument)), label)
 
   private def refEq(left: Term, right: Term): Term =
     app(State.builtinOpsMap("===").safeRef, tup(fld(left), fld(right)), "reference equality")
@@ -676,10 +887,28 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       Split.LetSplit(symbol, make(() => Split.UseSplit(symbol)))
     else make(() => rest)
 
+  /** Compile a single contraction. Consume the winning result immediately,
+    * forcing it once if the matcher suspended speculative work.
+    */
+  private class Step(pattern: Pat)(using Context):
+    private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager, budget)
+    def implementations: Ls[TermDefinition] = definitions
+    def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
+      tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
+        if mode is ResultMode.Eager then onEagerMatch(result, success(result), failure)
+        else
+          val output = TempSymbol(N, initErasedType = N, "contractum")
+          onMatch(result, output, N, tempLet("rewritten", force(output.safeRef))(success), failure)
+
   /** Compile an indirect recursion cycle. Each link contributes its steps and
     * its trailing alternatives, turned into a post pattern as in
     * `compileMachine`. */
-  private def compileAlternatingMachine(links: Ls[Link], origin: Opt[Loc]): Opt[Machine] =
+  private def compileAlternatingMachine(links: Ls[Link], origin: Origin): Opt[Plan] =
+    lazy val contextual = links.exists(link => recursiveStep(link._2))
+    if links.exists((name, steps, rest, _) =>
+      (!explicit && name.defn.exists(_.naiveMatching)) || needsDirect(steps, rest)) then
+      reject(contextual, origin, msg"A pattern in this cycle requires ordinary matching." -> N :: Nil)
+      return N
     val (halves, context) =
       instantiateHalves(links.map((_, steps, middles, catchAll) => (steps, middles, catchAll)))
     val compiled = halves.map(link => (link.entry, link.post))
@@ -693,12 +922,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     // A mixture of the two is not enough: a partial link can fail on the final
     // term while a total link would have accepted an earlier intermediate,
     // which is why a total link is reported here rather than skipped.
-    def isTotal(post: Opt[Pat]): Bool = post.forall(_.isTotal)
+    def isTotal(post: Opt[Pat]): Bool = post.forall(_.isTotal(budget))
     // A total link is at fault as a whole rather than through one of its
     // patterns — its alternatives are just the wildcard — so the declaration
     // it comes from is what the diagnostic points at.
     def declarationOf(symbol: PatternSymbol): Opt[Loc] = symbol.defn.flatMap(_.pattern.toLoc)
-    if halves.forall(link => isTotal(link.post)) then S(assembleAlternating(compiled))
+    def plan = flatPlan(contextual)(_.assembleAlternating(compiled)(using context))
+    if halves.forall(link => isTotal(link.post)) then S(plan)
     else
       val zipped = halves.zip(links)
       val offending = zipped.iterator.collectFirst:
@@ -713,9 +943,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
           else unmatchedIntermediates(link)
       offending match
         case S(rejection) =>
-          warnUnmatchedIntermediates(rejection, origin)
+          reject(contextual, origin, rejection)
           N
-        case N => S(assembleAlternating(compiled))
+        case N => S(plan)
   
   /** Assemble the flat alternation loop for an indirect recursion cycle: in
     * phase `i`, step `i` is applied to the current term; on success the
@@ -730,12 +960,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     // Like in `assemble`, every matcher gets its own compiler instance
     // because the matcher memoization is instance-bound.
     val matchers = links.map: (step, post) =>
-      val stepCompiler = new Compiler
-      val (stepMatcher, stepImpls) = stepCompiler.buildMatcher(step, ResultMode.Full)
+      val stepMatcher = new Step(step)
       val postMatcherOpt = post.map: postPattern =>
-        val postCompiler = new Compiler
+        val postCompiler = new Compiler(splitCompiler, budget)
         postCompiler.buildMatcher(postPattern, ResultMode.Full)
-      (stepMatcher, stepImpls, postMatcherOpt)
+      (stepMatcher, postMatcherOpt)
 
     val inputSymbol = VarSymbol(Ident("input"), erasedType = N, mut = false)
     val phaseSymbol = TempSymbol(N, initErasedType = N, "phase")
@@ -747,36 +976,31 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     val size = links.size
 
     val loop = matchers.iterator.zipWithIndex.foldRight(Split.End: Split):
-      case (((stepMatcher, _, _), index), rest) =>
-        val resultSym = TempSymbol(N, initErasedType = N, s"step$index$$Result")
-        val outputSym = TempSymbol(N, initErasedType = N, "stepOutput")
+      case (((stepMatcher, _), index), rest) =>
         Branch(phaseSymbol.safeRef, intPattern(index),
-          Split.Let(resultSym, callMatcher(stepMatcher, focusSymbol.safeRef, "step result"),
-            Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
-              perform(
-                setStmt(focusSymbol, outputSym.safeRef),
-                setStmt(phaseSymbol, int((index + 1) % size)))
-            // The step failed: record this phase and exit (no phase matches
-            // `size`, which makes the `while` form exit).
-            ) ~: perform(
-                setStmt(failPhaseSymbol, int(index)),
-                setStmt(phaseSymbol, int(size))))
+          stepMatcher(focusSymbol.safeRef,
+            output => perform(
+              setStmt(focusSymbol, output.safeRef),
+              setStmt(phaseSymbol, int((index + 1) % size))),
+            // Record the failing phase and exit. No phase matches `size`.
+            perform(
+              setStmt(failPhaseSymbol, int(index)),
+              setStmt(phaseSymbol, int(size))))
         ) ~: rest
 
     val result = Term.SynthIf(
-      matchers.iterator.zipWithIndex.foldRight(Split.Else(makeMatchFailure()): Split):
-        case (((_, _, postMatcherOpt), index), rest) =>
+      matchers.iterator.zipWithIndex.foldRight(Split.Else(Term.Lit(BoolLit(false))): Split):
+        case (((_, postMatcherOpt), index), rest) =>
           val success = postMatcherOpt match
             case S((postMatcher, _)) =>
               callMatcher(postMatcher, focusSymbol.safeRef, "post-processed result")
-            case N => makeMatchSuccess(focusSymbol.safeRef)
+            case N => thunk(focusSymbol.safeRef)
           Branch(failPhaseSymbol.safeRef, intPattern(index), Split.Else(success)) ~: rest)
 
     val matcherDefinitions =
-      matchers.iterator.flatMap((_, stepImpls, postMatcherOpt) =>
-        stepImpls.iterator ++ postMatcherOpt.iterator.flatMap(_._2)
-      ).flatMap: (symbol, params, body) =>
-        Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, N))(N))
+      matchers.iterator.flatMap((step, postMatcherOpt) =>
+        step.implementations.iterator ++ postMatcherOpt.iterator.flatMap(_._2)
+      )
     val prelude =
       (matcherDefinitions ++ Iterator(
         LetDecl(phaseSymbol, Nil)(N), DefineVar(phaseSymbol, int(0))(N),
@@ -789,13 +1013,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     * conditions (reusing the non-backtracking `ups.Compiler`), the state
     * variables, and the `find`/`up` transition split executed in a loop. */
   private def assemble(redexPattern: Pat, classes: Ls[ClassInfo], post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
-    // The redex matcher runs in `Full` mode: on success it returns
-    // `MatchSuccess(contractum, bindings)` where the output is the rewritten
-    // subterm. Side conditions only need Booleans (`MatchOnly`), even
-    // when a guard inside one of them needs local bindings.
-    val redexCompiler = new Compiler
-    val (redexMatcher, redexImpls) = redexCompiler.buildMatcher(redexPattern, ResultMode.Full)
-    val sideCompiler = new Compiler
+    val matchRedex = new Step(redexPattern)
+    // Side conditions only need Booleans, even when a guard needs local bindings.
+    val sideCompiler = new Compiler(splitCompiler, budget)
     val compiledSides =
       classes.iterator.flatMap(_.alts.iterator.flatMap(_.sides.iterator.map(_._2)))
         .distinct.map: side =>
@@ -805,11 +1025,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       .map:
         case (side, (matcher, _)) => side -> matcher
       .toMap
-    // The post matcher processes the final normal form. It is total (the
-    // definition's trailing wildcard is among its alternatives), so it always
-    // returns a `MatchSuccess` that the `unapply` can yield directly.
+    // The post matcher processes the final normal form using the same
+    // result convention, including failure for a partial post pattern.
     val postMatcherOpt = post.map: postPattern =>
-      val postCompiler = new Compiler
+      val postCompiler = new Compiler(splitCompiler, budget)
       val (postMatcher, postImpls) = postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (postMatcher, postImpls)
 
@@ -844,7 +1063,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     def childField(index: Int) = s"c$index"
     def inertField(index: Int) = s"i$index"
     def mkFrame(cls: ClassInfo, hole: Int, child: Int => Term, inert: Int => Term, node: Term, tail: Term): Term =
-      Term.Rcd(false,
+      budget.spend(2L * cls.paramCount + 1)
+      Term.Rcd(true,
         RcdField(str("tag"), int(cls.index)) ::
         List.tabulate(cls.paramCount)(index => RcdField(str(childField(index)), child(index))) :::
         List.tabulate(cls.paramCount)(index => RcdField(str(inertField(index)), inert(index))) :::
@@ -859,17 +1079,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       sides match
         case Nil => success
         case (index, side) :: rest =>
+          budget.visit(side)
           val okSymbol = TempSymbol(N, initErasedType = N, "sideOk")
           Split.Let(okSymbol, callMatcher(sideMatchers(side), child(index), "side condition"),
             Branch(okSymbol.safeRef, sideChecks(rest, child, success, failure)) ~: failure())
-
-    /** Call the redex matcher on `scrutinee` and branch on its result. */
-    def matchRedex(scrutinee: Term, onSuccess: TempSymbol => Split, onFailure: Split): Split =
-      val resultSym = TempSymbol(N, initErasedType = N, "redexResult")
-      val outputSym = TempSymbol(N, initErasedType = N, "contractum")
-      Split.Let(resultSym, callMatcher(redexMatcher, scrutinee, "redex match"),
-        Branch(resultSym.safeRef, matchSuccessPattern(S(outputSym :: Nil)),
-          onSuccess(outputSym)) ~: onFailure)
 
     // ---- `find` mode: search the focus downwards for a redex ----
     // The focus is exhausted: switch to `up` mode to re-examine the parent.
@@ -937,6 +1150,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
               setStmt(modeSymbol, int(ModeFind)) :: markProgress)*),
             altChain)))
     def upClass(cls: ClassInfo): Split =
+      budget.spend(2L * cls.paramCount + 1)
       val children = List.tabulate(cls.paramCount)(index => TempSymbol(N, initErasedType = N, s"frameChild$index"))
       val inerts = List.tabulate(cls.paramCount)(index => TempSymbol(N, initErasedType = N, s"frameInert$index"))
       val nodeSym = TempSymbol(N, initErasedType = N, "frameNode")
@@ -979,9 +1193,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
       Split.End
 
     val matcherDefinitions =
-      (redexImpls.iterator ++ compiledSides.iterator.flatMap(_._2._2) ++ postMatcherOpt.iterator.flatMap(_._2))
-        .flatMap: (symbol, params, body) =>
-          Iterator(LetDecl(symbol, Nil)(N), DefineVar(symbol, Term.erasedLambda(params, body, N))(N))
+      matchRedex.implementations.iterator ++ compiledSides.iterator.flatMap(_._2._2) ++ postMatcherOpt.iterator.flatMap(_._2)
     val prelude =
       (matcherDefinitions ++ Iterator(
         LetDecl(modeSymbol, Nil)(N), DefineVar(modeSymbol, int(ModeFind))(N),
@@ -1000,11 +1212,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler)(using codegen.Erasure)(us
     val success = postMatcherOpt match
       case S((postMatcher, _)) =>
         callMatcher(postMatcher, resultSymbol.safeRef, "post-processed result")
-      case N => makeMatchSuccess(resultSymbol.safeRef)
+      case N => thunk(resultSymbol.safeRef)
     val result = Term.SynthIf(
       if requireProgress then
         Branch(progressedSymbol.safeRef, Split.Else(success)) ~:
-        Split.Else(makeMatchFailure())
+        Split.Else(Term.Lit(BoolLit(false)))
       else Split.Else(success))
 
     Machine(paramList(param(inputSymbol)), prelude, loop, result)

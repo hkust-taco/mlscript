@@ -6,17 +6,6 @@ open annotations.{ * }
 
 // ——— ——— ———
 
-import "../../mlscript-compile/Char.mls"
-
-pattern Input =
-  ((Char.Whitespace ~ (Input as inp)) => inp) | ((c ~ (Input as inp)) => [c, ..inp]) | ("" => [])
-
-:fixme
-if "a b c" is Input as chars then chars
-//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
-
-// ——— ——— ———
-
 pattern Parse = 0
 
 let tokens

@@ -223,7 +223,7 @@ final class TypeResolution private (val source: Term, diagnostic: TypeResolution
     if validation == Validation.Inferred && rctx.canResolve(this) then validation = Validation.Written
   def showDbg(using DebugPrinter): Str = s"type of ${source.showDbg}"
   def publish(shape: TypeShape)(using ResolutionContext): Unit =
-    if currentShapes.add(shape) then notifyShapeListeners(shape)
+    inferenceHost.publish(shape)
   def listen(listener: ShapeListener[TypeShape])(using ResolutionContext): Unit =
     subscribeToShapes(listener)
   def fail(messages: Ls[(Message, Opt[Loc])])(using ResolutionContext): Unit = if !hasErrors then
@@ -489,7 +489,15 @@ object TypeResolution:
       (using ResolutionContext): TermShape =
     connected(rctx.state.mutableArrays, source)(make(at(source)))
 
-  private[semantics] def iteration(source: Term)(make: TypeResolution => IterationFlow)
+  /** A deferred element type for one position of a joined tuple spread.
+    * The spread listener owns this slot and supplies all of its alternatives.
+    */
+  private[semantics] def spreadSlot(source: Term, scope: Opt[Set[VarSymbol]])(using ResolutionContext): DeclaredType =
+    val node = at(source)
+    node.recordTemplateBinders(scope)
+    declared(node)
+
+  private[semantics] inline def iteration(source: Term)(inline make: TypeResolution => IterationFlow)
       (using ResolutionContext): IterationFlow =
     rctx.spreadFlow(source)(make(at(source)))
 

@@ -21,7 +21,7 @@ idcs(new C())
 
 :fixme
 idcs(D())
-//│ ╔══[COMPILATION ERROR] Variable not found: D
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for class 'D'.
 //│ ║  l.+1: 	idcs(D())
 //│ ╙──      	     ^
 //│ Type: ‹error›

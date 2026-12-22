@@ -98,6 +98,24 @@ class TypeRelationTest extends AnyFunSuite:
       h.resolver.constrainTypes(ContextualType(input, Nil), ContextualType(tuple, Nil), N)
     assert(view.inferenceHost.listeners.size == 1)
 
+  // A diff test can check the values but cannot detect a subscription per element.
+  test("a growing inferred element union observes a symbolic source once and retains late bounds"):
+    val h = new Harness
+    import h.given
+    val (symbol, input) = h.parameter("T")
+    def element() = TypeShape.Inferred(IntroShape(Term.UnitVal(), N))
+    val elements = h.tpe(element())
+    def grow(): Unit = (1 to 64).foreach(_ => elements.resolution.publish(element()))
+    grow()
+    h.resolver.constrainTypes(ContextualType(input, Nil), ContextualType(elements, Nil), N)
+    val view = h.state.state.typeViews.get((input, TypeView.Provided)).get
+    grow()
+    assert(elements.resolution.currentShapes.size == 129)
+    assert(view.inferenceHost.listeners.size == 1)
+    val late = DynShape()
+    h.resolver.publishParameter(symbol, late)
+    assert(h.state.hasTypeConstraint(elements, late, Nil))
+
   // The worksheets cannot count canonical references, candidates, or subscriptions.
   // Repeated substitutions exercise the same source graph beyond any finite test depth.
   test("probe-bearing parameter cycles share bounded flow with value-only consumers"):
@@ -689,6 +707,24 @@ class TypeRelationTest extends AnyFunSuite:
       host.publish(current)
       assert(host.currentShapes.size == 1)
     assert(h.state.allocatedTypeInstanceCount == substitutions.size)
+
+  // Resolution does not report concrete write mismatches. Observe both sides
+  // of the Array interface as field values arrive, which a worksheet cannot do.
+  test("the Array interface of an immutable tuple exposes late elements only on output"):
+    import io.PlatformPath.given
+    val h = new Harness
+    import h.given
+    val cctx = summon[CompilerCtx]
+    val resolver = NewResolver(cctx.getPrelude(cctx.paths.preludeFile).ctx, summon[Config])
+    val (symbol, field) = h.parameter("T")
+    val tuple = TupleShape(Term.UnitVal(), TupleShape.TypedField(TypeArgument.invariant(field), Nil) :: Nil)(resolver)
+    val element = resolver.arrayElementType(tuple.arrayParent).get
+    val inputs = h.observe(ContextualType(element.input, Nil))
+    val outputs = h.observe(ContextualType(element.output, Nil))
+    val value = IntroShape(Term.UnitVal(), N)
+    resolver.publishParameter(symbol, value)
+    assert(outputs.toList == value :: Nil)
+    assert(inputs.isEmpty)
 
   test("intersection inputs propagate independently and reuse their subscriptions"):
     // Diff tests cover inferred interfaces. This also checks that one intersection

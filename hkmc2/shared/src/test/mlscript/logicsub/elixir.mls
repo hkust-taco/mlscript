@@ -1,6 +1,5 @@
 :.
 
-declare fun (-): (Int, Int) -> Int
 declare fun (+): (Int, Int) -> Int
 
 // The Design Principles of the Elixir Type System
@@ -169,7 +168,7 @@ xs map(negate)
 //│ Where:
 //│   Int <: 'B
 
-fun map(xs, f) = if xs is
+private fun map(xs, f) = if xs is
     Cons then cons(f(car(xs)), map(_out(cdr(xs)), f))
     Nil then nil()
 //│ Signature of map: ['xs, 'eff, 'A, 'res, 'eff1, 'eff2, 'app, 'eff3, 'app1, 'A1, 'p, 'q, 'f, 'app2, 'app3, 'R, 'A2, 'A3, 'A4, 'B, 'B1, 'A5] -> ('xs, 'f) ->{'eff} 'res
@@ -203,17 +202,10 @@ fun map(xs, f) = if xs is
 //│       'p <: 'A1
 //│       'q <: Ls['A1]
 
-:fixme
 fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)
 fun reduce(xs, acc, f) = if xs is
     Cons then reduce(_out(cdr(xs)), f(car(xs), acc), f)
     Nil then acc
-//│ ╔══[COMPILATION ERROR] Expected a type, got reference denoting function 'Ls'
-//│ ║  l.+1: 	fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)
-//│ ╙──      	                                ^^
-//│ ╔══[COMPILATION ERROR] Expected a type constructor, got type application
-//│ ║  l.+1: 	fun reduce: [A, B] -> ((Cons[A, Ls[A]], B, (A, B) -> B) -> B) & ((Nil, B, Any) -> B)
-//│ ╙──      	                                ^^^^^
 
 reduce(new Nil(), 1, "function")
 //│ Type: 1

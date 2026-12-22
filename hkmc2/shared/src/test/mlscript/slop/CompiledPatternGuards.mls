@@ -154,8 +154,21 @@ nested([1])
 // A guard on a string prefix keeps the suffix of the winning arm.
 pattern Prefix = ("a" | "ab") as s where s == "ab"
 
+:w
 :expect [false, true]
 ["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ║        	          ^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern Prefix = ("a" | "ab") as s where s == "ab"
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ = [false, true]
 
 
@@ -190,7 +203,7 @@ pattern Nested = (([x, y] where y == 0) | ([y, x] where y == 0)) where x > 0
 
 // A guard can stop a compiled fixed-point rewrite on a matching class.
 pattern Step = (Int as n where n > 0) => n - 1
-pattern Steps = @compile (Step as Steps | _)
+pattern Steps = @compile (Step >> Steps | _)
 
 :expect [0, -1]
 [Steps.apply(3), Steps.apply(-1)]

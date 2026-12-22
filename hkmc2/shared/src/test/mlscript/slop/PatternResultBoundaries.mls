@@ -204,7 +204,7 @@ private fun trimmed(x) = x.trim()
 :re
 private pattern Matched = text => text.trim()
 [if 'ok is Matched as y then y, if 1 is Matched as z then z]
-//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
+//│ ═══[RUNTIME ERROR] TypeError: text.trim is not a function
 
 :e
 private pattern BadApply = text => text.trim()
@@ -220,7 +220,7 @@ BadApply.apply(1)
 :re
 private pattern Trimmed = text => text.trim()
 [if 'ok is Trimmed as result then result, Trimmed.apply(1)]
-//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
+//│ ═══[RUNTIME ERROR] TypeError: text.trim is not a function
 
 
 // Calls to the same object keep their own result shapes.
@@ -770,7 +770,7 @@ private fun viaUpperLift(p: {lift: Str -> Str}) = p.lift('a)
 :re
 private pattern Dynamic = text => text.trim()
 [Dynamic.apply('ok), Dynamic.("apply")(1)]
-//│ ═══[RUNTIME ERROR] TypeError: input.trim is not a function
+//│ ═══[RUNTIME ERROR] TypeError: text.trim is not a function
 
 :expect "yes"
 private pattern GoodApply = text => text.trim()

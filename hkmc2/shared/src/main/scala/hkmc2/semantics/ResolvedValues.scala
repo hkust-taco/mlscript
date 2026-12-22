@@ -195,8 +195,8 @@ private[hkmc2] final class ResolvedValues:
     * arrive. A view can arrive after the source's block has closed. Neither subscription may retain
     * these observations, and no inference edge needs to subscribe to the collected values themselves.
     */
-  private[semantics] def register(slot: InputSlot)(connect: ResolutionContext.Listener => Unit)
-      (views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
+  private[semantics] inline def register(slot: InputSlot)(connect: ResolutionContext.Listener => Unit)
+      (inline views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)(using ResolutionContext): Unit =
     if !values.contains(slot) then
       // Even an unused/unproductive definition has a completed, empty observation.
       values(slot) = new ResolvedValues.Snapshot(block)
@@ -221,10 +221,11 @@ private[hkmc2] object ResolvedValues:
   private[semantics] final class Snapshot(val block: Object):
     val shapes = new Candidates[TermShape](summon[CandidateKey[TermShape]])
 
-  private def listener(block: Object, slot: InputSlot, views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)
+  private inline def listener(block: Object, slot: InputSlot, inline views: (TermShape, ResolutionContext.Listener) => ResolutionContext ?=> Unit)
       : ResolutionContext.Listener =
     def record(shape: TermShape)(using ResolutionContext): Unit =
       val inputs = rctx.state.workspace.resolvedValues
       if inputs.block eq block then inputs.values(slot).shapes.add(shape)
-    shape => if rctx.state.workspace.resolvedValues.block eq block then views(shape, record)
+    val receiver: ResolutionContext.Listener = record
+    shape => if rctx.state.workspace.resolvedValues.block eq block then views(shape, receiver)
 

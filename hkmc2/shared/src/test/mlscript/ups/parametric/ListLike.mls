@@ -9,7 +9,7 @@ open Stack.{ * }
 
 pattern ListLike(pattern T) = Nil | (T :: ListLike(T))
 
-fun isOddIntList(xs) = xs is ListLike(((Int as x) => x % 2 === 1) as true)
+fun isOddIntList(xs) = xs is ListLike(((Int as x) => x % 2 === 1) >> true)
 
 isOddIntList of Nil
 //│ = true

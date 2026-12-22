@@ -13,12 +13,21 @@
 
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 
 function settle() {
-  if (typeof globalThis.gc !== "function") throw new Error("run worksheet with node --expose-gc");
+  if (typeof globalThis.gc !== "function") throw new Error("run with node --expose-gc");
   for (let i = 0; i < 3; i++) globalThis.gc();
   const { rss, heapUsed, external, arrayBuffers } = process.memoryUsage();
   return { rss, heapUsed, external, arrayBuffers };
+}
+
+async function settledHeap() {
+  // A GC can leave the warm-up context reachable until the end of the current
+  // turn. Collect again on the next turn so the baseline excludes that context.
+  settle();
+  await setImmediate();
+  return settle().heapUsed;
 }
 
 const importFile = (file) => import(pathToFileURL(resolve(file)).href);
@@ -37,12 +46,12 @@ switch (mode) {
   }
   case "retain": {
     const perf = await importFile(target);
-    // A first compilation initializes what every compilation shares, which is not counted.
+    // Warm up shared compiler state. Only the second context must survive sampling.
     perf.compileFiles(rest);
-    const before = settle();
+    const before = await settledHeap();
     const kept = perf.compileFiles(rest);
-    const after = settle();
-    result = { retained_heap_bytes: after.heapUsed - before.heapUsed, kept: kept === undefined ? 0 : 1 };
+    const after = await settledHeap();
+    result = { retained_heap_bytes: after - before, kept: kept === undefined ? 0 : 1 };
     break;
   }
   case "worksheet": {

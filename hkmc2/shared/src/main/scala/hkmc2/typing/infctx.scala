@@ -245,6 +245,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   private[logicsub] val recovery = InfCtx.mkTag(new RecoveryTag)
   val fnSym = classTag(builtins.Function)
   val arrSym = classTag(builtins.Array)
+  val boolTy = InfCtx.mkTag(classTag(builtins.Bool))
   lazy val boolCases = InfCtx.mkTag(litTag(BoolLit(true))) :: InfCtx.mkTag(litTag(BoolLit(false))) :: Nil
   def isBool(t: ClassLikeType): Bool = t.sym === classTag(builtins.Bool) && t.args.isEmpty && t.refinement.isEmpty
 
@@ -258,12 +259,12 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
     * be tested at runtime. Check the syntax before substitution or simplification
     * can hide a parameter, e.g. in `~(Any | A)`. The solver's partial patterns
     * also admit rigid variables, which can become flexible at instantiation. */
-  private[logicsub] def negatedPattern(term: Term, resolve: Term => Opt[TypeSymbol]): Either[Term, Type] =
+  private[logicsub] def negatedPattern(term: Term): Either[Term, Type] =
     // Symbol lookup looks through type applications. Only the outermost
     // application can supply arguments, and every one must be unrestricted.
     def reference(t: Term): Opt[TypeSymbol] = t.withoutCaptures match
       case Term.TyApp(_, _) => N
-      case head => resolve(head)
+      case head => head.completedTypeSymbol
     def names(t: Term, sym: TypeSymbol): Bool = reference(t).contains(sym)
     def unrestricted(t: Term): Bool = t.withoutCaptures match
       case Term.WildcardTy(in, out) => in.forall(names(_, builtins.Nothing)) && out.forall(names(_, builtins.Any))
@@ -347,7 +348,58 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
 object InfCtx:
   def init(using st: Elaborator.State, ctx: Elaborator.Ctx, tl: TL, cfg: Config): InfCtx =
     given PrimCtx = new PrimCtx
-    InfCtx(N, HashMap.empty, Bot, Vector.single(new ConstraintScope))(using HashMap.empty)
+    val root = InfCtx(N, HashMap.empty, Bot, Vector.single(new ConstraintScope))(using HashMap.empty)
+    bindOperators(root)
+    root
+
+  /** Give the primitive operators ordinary function types in the outermost scope.
+    * The elaborator selects the symbol by arity and resolves aliases to that same
+    * symbol. A local declaration with the same spelling has its own binding. */
+  private def bindOperators(root: InfCtx)(using st: Elaborator.State): Unit =
+    import BuiltinSymbol.Arity.*
+    val prim = root.prim
+    val int = mkTag(prim.classTag(prim.builtins.Int))
+    val num = mkTag(prim.classTag(prim.builtins.Num))
+    val big = mkTag(prim.classTag(prim.builtins.BigInt))
+    val str = mkTag(prim.classTag(prim.builtins.Str))
+    val bool = prim.boolTy
+    def unary(arg: Type, result: Type) = prim.functionType(arg :: Nil, result, Bot)
+    def binary(left: Type, right: Type, result: Type) = prim.functionType(left :: right :: Nil, result, Bot)
+    def bind(name: Str, arity: BuiltinSymbol.Arity, signature: InfType): Unit =
+      root += st.builtinOpsByArity((name, arity)) -> signature
+
+    // Overload domains must be disjoint. Since Int extends Num, partition the
+    // remaining numeric pairs according to the first non-integer operand.
+    val nonInt = num & ~int
+    val numeric = binary(int, int, int) & binary(nonInt, num, num) & binary(int, nonInt, num)
+    val bigArithmetic = binary(big, big, big)
+    val signed = unary(int, int) & unary(nonInt, num)
+    bind("+", Unary, signed)
+    bind("-", Unary, signed & unary(big, big))
+    bind("~", Unary, unary(num, int) & unary(big, big))
+    bind("!", Unary, unary(bool, bool))
+    bind("typeof", Unary, unary(Top, str))
+    val arithmetic = numeric & bigArithmetic
+    // Only addition also concatenates strings.
+    bind("+", Binary, arithmetic & binary(str, str, str))
+    bind("-", Binary, arithmetic)
+    bind("*", Binary, arithmetic)
+    // Division can produce a fraction and remainder by zero produces NaN.
+    val division = binary(num, num, num) & bigArithmetic
+    bind("/", Binary, division)
+    bind("%", Binary, division)
+    val ordering = binary(num, num, bool) & binary(str, str, bool) & binary(big, big, bool)
+    val equality = binary(Top, Top, bool)
+    for op <- "<" :: "<=" :: ">" :: ">=" :: Nil do bind(op, Binary, ordering)
+    for op <- "==" :: "!=" :: "===" :: "!==" :: Nil do bind(op, Binary, equality)
+    val logical = binary(bool, bool, bool)
+    root += st.andSymbol -> logical
+    root += st.orSymbol -> logical
+
+    // Sequencing evaluates both operands and preserves the second operand's type.
+    val result = InfVar(root.lvl + 1, InfVarSymbol(TempSymbol(N, N, "A"), ""), false)
+    bind(",", Binary, PolyType(result :: Nil, N, Nil, binary(Top, result, result)))
+
   def mkTag(s: ClsTag): ClassLikeType = ClassLikeType(s, Nil, Nil, Nil, N)
   def litTy(lit: Literal)(using ctx: InfCtx): ClassLikeType = mkTag(ctx.prim.litTag(lit))
   def funTy(args: Ls[Type], ret: Type, eff: Type)(using ctx: InfCtx): ClassLikeType =

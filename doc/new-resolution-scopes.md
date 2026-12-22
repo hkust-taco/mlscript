@@ -84,6 +84,20 @@ record type that declares one, or through a type annotation such as
 `Runtime.Pattern[Any, Any]`. Interface exposure separately accounts for
 callers outside the compilation unit.
 
+A definition with a signature, `pattern P: Input -> Output = …`, admits no
+unknown input, from these operations or from other compilation units. The
+resolver matches its body once against an instance of `Input`, constrains
+the inputs of its uses by `Input`, and gives every use an instance of
+`Output`, whatever value the body returns. If the definition has no pattern
+parameters, its object extends `Runtime.Pattern[Input, Output]` and inherits
+`apply` and `lift` with those types. With pattern parameters, the object
+defines its own `apply`, which takes the pattern arguments before the
+value to match.
+[PatternSignatures.mls](../hkmc2/shared/src/test/mlscript/slop/PatternSignatures.mls),
+[PatternSignatureForms.mls](../hkmc2/shared/src/test/mlscript/slop/PatternSignatureForms.mls) and
+[ImportedPatternSignatures.mls](../hkmc2/shared/src/test/mlscript/slop/ImportedPatternSignatures.mls)
+cover these definitions.
+
 If a pattern parameter escapes, for example in a public tuple `[P]`, an
 external caller can supply its own input. Interface exposure sends an
 unknown value back through the path of the escaping reference to the

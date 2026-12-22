@@ -136,7 +136,7 @@ private pattern Final = [x] => x | [_, Final as final] => final
 :re
 private pattern Final = [x] => x | [_, Final as final] => final
 [if [1, ['a]] is Final as final then final.toUpperCase(), if [1, [2]] is Final as final then final.toUpperCase()]
-//│ ═══[RUNTIME ERROR] TypeError: output26.toUpperCase is not a function
+//│ ═══[RUNTIME ERROR] TypeError: final4.toUpperCase is not a function
 
 :re
 private fun lastOf(xs) = if xs is
