@@ -38,6 +38,14 @@ let bad = Box([7, 7, "abc", "7"])
 if [7, 7] is @compile [low.Shift, high.Shift] as pair then pair
 //│ = [9, 12]
 
+// An explicit request on Code itself asks to compile its chain. Inside
+// a larger pattern, as in Parse, the matcher calls Code.
+:e
+fun code(x) = if x is @compile Code as y then y else false
+//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
+//│ ║  l.XX: 	pattern Code = Word >> ("ab" => 1)
+//│ ╙──      	               ^^^^^^^^^^^^^^^^^^
+
 // Rejecting the first field must skip the call. Rejecting a later
 // field must discard its transformation. Two reads share one result.
 let tests = 0
