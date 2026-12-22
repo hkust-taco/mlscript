@@ -166,7 +166,14 @@ sealed abstract class BasicType extends Type:
     this match
     case ClassLikeType(sym, Nil) if sym is invalctx.getCls("Unit") => "()"
     case ClassLikeType(name, targs) =>
-      if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.show).mkString(", ")}]"
+      if targs.isEmpty then name.nme else
+        val params = name.defn.iterator.flatMap(_.tparams)
+        val args = targs.iterator.map: arg =>
+          // A bare type argument would select the declaration's default.
+          if params.hasNext && params.next().vce.isDefined && arg.negPart === arg.posPart then
+            s"in out ${arg.posPart.show}"
+          else arg.show
+        name.nme ++ args.mkString("[", ", ", "]")
     case v @ InfVar(lvl, uid, _, isSkolem) =>
       val name = scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.hint))
       if isSkolem then name else s"'${name}"

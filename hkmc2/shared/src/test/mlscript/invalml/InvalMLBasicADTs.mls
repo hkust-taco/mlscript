@@ -338,14 +338,14 @@ fun headOpt(xs) = if xs is
   Nil then None
   Cons(x, xs) then Some(x)
 headOpt
-//│ Type: ['Cons] -> (List[out 'Cons] ∧ List[?]) -> (Option[⊥] ∨ Option[out 'Cons])
+//│ Type: ['Cons] -> (List[out 'Cons] ∧ List[?]) -> (Option[in out ⊥] ∨ Option[out 'Cons])
 
 
 headOpt(Nil)
-//│ Type: Option[⊥]
+//│ Type: Option[in out ⊥]
 
 headOpt(Cons(42, Nil))
-//│ Type: Option[⊥] ∨ Option[out Int]
+//│ Type: Option[in out ⊥] ∨ Option[out Int]
 
 
 fun getOrElse(v, d) = if v is

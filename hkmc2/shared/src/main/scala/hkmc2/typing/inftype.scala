@@ -288,8 +288,7 @@ sealed abstract class Type extends InfType with TypeArg:
                 // T alone would mean out T or in T at a projected parameter.
                 // Constructors can also produce an exact argument there.
                 if params.hasNext && params.next().vce.isDefined && arg.negPart === arg.posPart then
-                  val exact = arg.posPart.show
-                  s"in $exact out $exact"
+                  s"in out ${arg.posPart.show}"
                 else arg.show
               .addString(out, "[", ", ", "]")
             if fields.nonEmpty then

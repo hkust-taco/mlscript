@@ -947,7 +947,7 @@ view.value as Int
 //│ ╔══[COMPILATION ERROR] Type error in assignment
 //│ ║  l.+3: 	set original.value = 'bad
 //│ ║        	    ^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  WriteBox[in 'A out 'A]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╟── because: cannot constrain  WriteBox[in out 'A]  <:  Object & {mut value: in "bad" out ⊤}
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
@@ -1157,7 +1157,7 @@ set two.value = 'later
 //│ one = WriteBox("later")
 //│ three = WriteBox(1)
 //│ two = WriteBox("later")
-//│ Signature of wrap: [T] -> (T) -> WriteBox[in T out T]
+//│ Signature of wrap: [T] -> (T) -> WriteBox[in out T]
 //│ Type: [1 | "later", 1 | "later", 1]
 
 :js

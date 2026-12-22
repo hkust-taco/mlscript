@@ -565,7 +565,7 @@ class Crate() {
 
 The inferred constructor quantifies the field's type argument. In
 schematic notation, its type is
-`forall X where 1 <: X. () -> Crate { box: Box[in X out X] }`.
+`forall X where 1 <: X. () -> Crate { box: Box[in out X] }`.
 The input and output share a single variable. Introducing an additional
 output `Y` with `X <: Y` in this result would add no flexibility. Since
 `Y` occurs only positively in the result, choosing `Y = X` satisfies

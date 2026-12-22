@@ -14,7 +14,7 @@ alias
 //│ = Box(1)
 //│ alias = Box(1)
 //│ c = C
-//│ Signature of get: Box[in 'A out 'A]
+//│ Signature of get: Box[in out 'A]
 //│ Where:
 //│   1 <: 'A
 //│ Type: Box[in 'A out 'A | 1]
@@ -27,7 +27,7 @@ set alias.value = 'later
 //│ Type: ["later" | 1, 1 | "later", 1]
 
 alias
-//│ Type: Box[in 'A out 'A]
+//│ Type: Box[in out 'A]
 //│ Where:
 //│   "later" <: 'A
 //│   1 <: 'A
@@ -85,7 +85,7 @@ set first.value = 'later
 //│ = ["later", 1]
 //│ first = Box("later")
 //│ fresh = Fresh
-//│ Signature of get: ['A] -> Box[in 'A out 'A]
+//│ Signature of get: ['A] -> Box[in out 'A]
 //│ Where:
 //│   1 <: 'A
 //│ Type: [1 | "later", 1]

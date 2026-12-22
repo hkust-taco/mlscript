@@ -189,9 +189,7 @@ private[logicsub] final class InheritanceCheck(prim: PrimCtx):
           val part = t.withoutCaptures
           visit(part, (Slot(tag, p.sym) -> part) :: path)
         arg match
-          case WildcardTy(in, out) =>
-            in.foreach(endpoint)
-            out.foreach(endpoint)
+          case w: WildcardTy => w.subTerms.foreach(endpoint)
           case _ => endpoint(arg)
     def visit(t: Term, path: Path): Unit = t.withoutCaptures match
       case app @ TyApp(_, args) =>
@@ -245,6 +243,9 @@ private[logicsub] final class ParentArguments(prim: PrimCtx, bindings: Map[VarSy
     val endpoints = value(term)
     if writable then Writable(endpoints.negPart, endpoints.posPart) else endpoints.posPart
   private def slot(param: TyParam, term: Term, positive: Bool): TypeArg = term match
+    case ExactBounds(t) =>
+      val v = value(t)
+      interval(bound(v, !positive), bound(v, positive))
     case WildcardTy(in, out) => Wildcard(
       in.fold[Type](Bot)(t => bound(value(t), !positive)), out.fold[Type](Top)(t => bound(value(t), positive)))
     case _ =>
@@ -309,6 +310,7 @@ private[logicsub] final class ParentArguments(prim: PrimCtx, bindings: Map[VarSy
                 if positive then arg else interval(arg.posPart, arg.negPart)
               def application(positive: Bool): Type =
                 val actual = args.map:
+                  case ExactBounds(t) => project(value(t), positive)
                   case WildcardTy(in, out) => Wildcard(
                     in.fold[Type](Bot)(t => bound(value(t), !positive)),
                     out.fold[Type](Top)(t => bound(value(t), positive)))

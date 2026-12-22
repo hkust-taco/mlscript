@@ -1,0 +1,125 @@
+:.
+
+// An explicit exact argument overrides either default projection.
+:js
+:expect 2
+class Box[out A](mut val value: A)
+fun put(b: Box[in out Int]) = set b.value = 2
+fun get(b: Box[in Int out Int]) = b.value
+let b = Box(1)
+put(b)
+get(b) as Int
+//│ = 2
+//│ b = Box(2)
+//│ Signature of put: (Box[in out Int]) -> ()
+//│ Signature of get: (Box[in out Int]) -> Int
+//│ Type: Int
+
+:e
+fun bad(b: Box[in out Int]) = set b.value = 'bad
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun bad(b: Box[in out Int]) = set b.value = 'bad
+//│ ║        	                                  ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Box[in out Int]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of bad: (Box[in out Int]) -> ()
+
+:js
+:expect 3
+class Sink[in A](mut val value: A)
+fun read[X](s: Sink[in out X]) = s.value
+read(Sink(3)) as 3
+//│ = 3
+//│ Signature of read: [X] -> (Sink[in out X]) -> X
+//│ Type: 3
+
+// The two polarities of T can differ on a projected receiver.
+class Container[T](val box: Box[in out T])
+fun update(c: Container[in Int out Num]) = set c.box.value = 1
+fun contents(c: Container[in Int out Num]) = c.box.value as Num
+//│ Signature of update: (Container[in Int out Num]) -> ()
+//│ Signature of contents: (Container[in Int out Num]) -> Num
+
+:e
+fun narrow(c: Container[in Int out Num]) = c.box.value as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	fun narrow(c: Container[in Int out Num]) = c.box.value as Int
+//│ ║        	                                           ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of narrow: (Container[in Int out Num]) -> Int
+
+:e
+fun wrong(c: Container[in Int out Num]) = set c.box.value = 1.5
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun wrong(c: Container[in Int out Num]) = set c.box.value = 1.5
+//│ ║        	                                              ^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Box[in 'T out 'T1]  <:  Object & {mut value: in 1.5 out ⊤}
+//│ ╟── because: cannot constrain  1.5  <:  'T
+//│ ╙── because: cannot constrain  1.5  <:  Int
+//│ Signature of wrong: (Container[in Int out Num]) -> ()
+
+// The same convention works inside compound arguments and aliases.
+type Exact[T] = Box[in out T]
+fun nested(b: Box[in out Box[in out Int]]) = b.value.value
+fun putBoth(b: Exact[Int | Str]) = set b.value = 'ok
+//│ Signature of nested: (Box[in out Box[in out Int]]) -> Int
+//│ Signature of putBoth: (Exact[Int | Str]) -> ()
+
+fun union(b: Box[in out Int | Str]) = b.value
+fun widened(b: Box[in Int out Num]) = b
+//│ Signature of union: (Box[in out Int | Str]) -> Str | Int
+//│ Signature of widened: (Box[in Int out Num]) -> Box[in Int out Num]
+
+// A parent argument also overrides the declaration's default.
+:js
+:expect 4
+open class Parent[out T](mut val slot: T)
+class Child[T](x: T) extends Parent[in out T](x)
+fun setParent(p: Parent[in out Int]) = set p.slot = 4
+let child = new Child[Int](1)
+setParent(child)
+child.slot as Int
+//│ = 4
+//│ child = Child(_)
+//│ Signature of setParent: (Parent[in out Int]) -> ()
+//│ Type: Int
+
+// A single source occurrence gives one diagnostic, including when nested.
+:e
+fun missing(b: Box[in out Box[in out Unknown]]) = b
+//│ ╔══[COMPILATION ERROR] Name not found: Unknown
+//│ ║  l.+1: 	fun missing(b: Box[in out Box[in out Unknown]]) = b
+//│ ╙──      	                                     ^^^^^^^
+//│ Signature of missing: (Box[in out Box[in out ‹error›]]) -> Box[in out Box[in out ‹error›]]
+
+// Bounds still apply to an explicit exact argument.
+class Numeric[out T extends Num](mut val slot: T)
+fun replace(n: Numeric[in out Int]) = set n.slot = 5
+//│ Signature of replace: (Numeric[in out Int]) -> ()
+
+:e
+fun invalid(n: Numeric[in out Str]) = n
+//│ ╔══[COMPILATION ERROR] Type error in type application
+//│ ║  l.+1: 	fun invalid(n: Numeric[in out Str]) = n
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Signature of invalid: (Numeric[in out Str]) -> Numeric[in out Str]
+
+// Explicit specialization fixes one type for both uses of the parameter.
+:js
+:expect [1, 2]
+let short = Box[in out Int](1)
+let long = new Box[in Int out Int](2)
+[get(short), get(long)]
+//│ = [1, 2]
+//│ long = Box(2)
+//│ short = Box(1)
+//│ Type: [Int, Int]
+
+:e
+new Box[in Int out Num](1)
+//│ ╔══[COMPILATION ERROR] A type application requires an exact type argument.
+//│ ║  l.+1: 	new Box[in Int out Num](1)
+//│ ╙──      	        ^^^^^^^^^^^^^^
+//│ Type: Box[in out ‹error›]

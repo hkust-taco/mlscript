@@ -184,18 +184,20 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 then return typeArgumentError(ty, defn, targs.length)
                 // Missing trailing alias arguments receive unrestricted bounds.
                 val bounded = defn.tparams.exists(p => p.upper.nonEmpty || p.lower.nonEmpty)
+                // A projected Cell[T] must accept only the receiver's
+                // input bound, even though it can return its output bound.
+                // Interpret a shared argument once per needed polarity.
+                def argument(t: Term, variance: Opt[Bool]): TypeArg =
+                  lazy val output = mono(t, pol)
+                  TypeArg.forParameter(variance, if bindings.polarized then mono(t, !pol) else output, output)
                 val written = defn.tparams.lazyZip(targs).map: (tp, t) =>
                   t match
+                  case Term.ExactBounds(bound) => argument(bound, N)
                   case Term.WildcardTy(in, out) => Wildcard(
                       in.fold(Bot)(t => mono(t, !pol)),
                       out.fold(Top)(t => mono(t, pol))
                     )
-                  case _ =>
-                    // A projected Cell[T] must accept only the receiver's
-                    // input bound, even though it can return its output bound.
-                    lazy val out = mono(t, pol)
-                    TypeArg.forParameter(if transparent.nonEmpty then N else tp.vce,
-                      if bindings.polarized then mono(t, !pol) else out, out)
+                  case _ => argument(t, if transparent.nonEmpty then N else tp.vce)
                 // A declaration supplies shorthand for a plain argument.
                 // Apply bounds to the resulting interval exactly as for an
                 // explicit interval, without discarding either endpoint.
@@ -1342,7 +1344,17 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def specialize(scheme: PolyType, written: Ls[Term])(using ctx: InfCtx, cc: CCtx): PolyType =
     val (explicit, inferred) = scheme.tvs.splitAt(written.length)
     require(explicit.lengthCompare(written) === 0)
-    val names = explicit.lazyZip(written).map((v, t) => v.sym -> typeMonoType(t)).toMap
+    // A term application (including a parent constructor) chooses one
+    // type for a binder. Both spellings of an exact argument specify it.
+    def argument(t: Term): Type = t match
+      case Term.ExactBounds(bound) => typeMonoType(bound)
+      case Term.WildcardTy(S(input), S(output)) =>
+        val in = typeMonoType(input)
+        val out = typeMonoType(output)
+        if in === out then in
+        else error(msg"A type application requires an exact type argument." -> t.toLoc :: Nil, N)
+      case _ => typeMonoType(t)
+    val names = explicit.lazyZip(written).map((v, t) => v.sym -> argument(t)).toMap
     val bounds = explicit.flatMap: v =>
       ctx.varSt.get(v.sym).toList.flatMap: st =>
         st.lowerBounds.map(t => SubOr(t, v, N)) ::: st.upperBounds.iterator.toList

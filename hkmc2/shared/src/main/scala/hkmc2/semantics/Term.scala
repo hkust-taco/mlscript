@@ -617,6 +617,15 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
 end Term
 
 object Term:
+  /** The single written bound in `in out T`. Keep one source occurrence
+    * for resolution, cloning and traversal. Its input and output can
+    * nevertheless differ after substituting projected type parameters. */
+  object ExactBounds:
+    def apply(bound: Term): WildcardTy = WildcardTy(S(bound), S(bound))
+    def unapply(term: Term): Opt[Term] = term match
+      case WildcardTy(S(input), S(output)) if input is output => S(input)
+      case _ => N
+
   /** Builds a lambda after source erasure with the representation of its body's result.
     * Pass `N` when the generated body has no known result representation.
     */

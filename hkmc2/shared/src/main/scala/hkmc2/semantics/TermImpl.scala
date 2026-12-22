@@ -274,6 +274,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Continue(_) => Vector.empty
     case Forall(_, _, body) => Vector.single(body)
     case Constrained(constraints, body) => constraints.flatMap(_.subTerms).toVector :+ body
+    case ExactBounds(t) => Vector.single(t)
     case WildcardTy(in, out) => in.toVector ++ out.toVector
     case CompType(lhs, rhs, _) => Vector.double(lhs, rhs)
     case LetDecl(sym, annotations) => annotations.flatMap(_.subTerms).toVector
@@ -457,6 +458,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Constrained(constraints, body) =>
         val bounds = constraints.map(c => doc"${c.lhs.show} ${c.dir.showDbg} ${c.rhs.show}")
         doc"[${bounds.mkDocument(", ")}] => ${body.show}"
+      case ExactBounds(t) => doc"in out ${t.show}"
       case WildcardTy(in, out) =>
         doc"in ${in.fold(doc"⊥")(_.show)} out ${out.fold(doc"⊤")(_.show)}"
       case Rcd(mut, stats) =>
@@ -558,6 +560,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Forall(tvs, outer, body) =>
       s"forall ${tvs.map(_.showAsPlain).mkString(", ")}${outer.map(v => s", outer ${v.showDbg}").mkString}: ${body.showDbg}"
     case Constrained(constraints, body) => s"[${constraints.map(_.showDbg).mkString(", ")}] => ${body.showDbg}"
+    case ExactBounds(t) => s"in out ${t.showDbg}"
     case WildcardTy(in, out) => s"in ${in.map(_.showDbg).getOrElse("⊥")} out ${out.map(_.showDbg).getOrElse("⊤")}"
     case Sel(pre, nme) => s"${pre.showDbg}.${nme.name}"
     case SynthSel(pre, nme) => s"(${pre.showDbg}.)${nme.name}"

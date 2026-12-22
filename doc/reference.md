@@ -2411,10 +2411,13 @@ Use-site type arguments have input and output parts:
 | `in T` | `T` | `Any` |
 | `out U` | `Nothing` | `U` |
 | `in T out U` | `T` | `U` |
+| `in out T` | `T` | `T` |
 
 The first row applies to a parameter with no default. A declaration's `in`
 or `out` is shorthand at uses of the class as a type. An explicit argument
-such as `in S out T` always supplies its own endpoints. The compiler applies
+such as `in S out T` always supplies its own endpoints. Write `in out T` as
+shorthand for `in T out T`. The type printer uses this form when a bare
+argument would select a default projection. The compiler applies
 any parameter bounds to the resulting interval. It imposes no variance
 check on the definition. In particular, the following class is valid.
 
@@ -2431,10 +2434,10 @@ Inside `read`, the annotation means `Box[out Int]`. Its input is `Nothing`,
 so even writing `2` through `b` would be an error. Inside `put`, the input is
 `Int` and the output is `Num`. The constructor expression `new Box[Int](1)`
 specializes the constructor with `Int`, giving the result the exact type
-`Box[in Int out Int]`. Both functions accept that instance.
+`Box[in out Int]`. Both functions accept that instance.
 
 The logic-subtyping checker gives `Box(1)` and `new Box(1)` the type
-`Box[in X out X]` with one fresh variable `X` and the bound `1 <: X`.
+`Box[in out X]` with one fresh variable `X` and the bound `1 <: X`.
 Writing a string through any alias adds another lower bound on `X`.
 This succeeds unless some use requires an incompatible bound, such as
 a read at type `Int`. Each construction has its own variable. An ordinary

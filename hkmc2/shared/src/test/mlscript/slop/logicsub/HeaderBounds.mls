@@ -103,6 +103,6 @@ class Sink[in A extends Num](mut val value: A)
 fun exactRead(s: Sink[in Int out Int]) = s.value as Int
 fun shorthand(s: Sink[Int]) = s.value as Num
 fun explicit(s: Sink[in Int]) = s.value as Num
-//│ Signature of exactRead: (Sink[in Int out Int]) -> Int
+//│ Signature of exactRead: (Sink[in out Int]) -> Int
 //│ Signature of shorthand: (Sink[in Int out Num]) -> Num
 //│ Signature of explicit: (Sink[in Int out Num]) -> Num

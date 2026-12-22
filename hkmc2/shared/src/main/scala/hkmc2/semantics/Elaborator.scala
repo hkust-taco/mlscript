@@ -1584,6 +1584,7 @@ extends Importer:
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
       field.rhs match
+        case Term.ExactBounds(_) => () // The field signature already registered this occurrence.
         case Term.WildcardTy(input, _) => input.foreach(registerSignature)
         case _ => ()
     val key = field.key.orElse(symbolKey(field.field, required = false))
@@ -1591,6 +1592,8 @@ extends Importer:
 
   /** Elaborate explicit input and output bounds on a type argument or mutable record field. */
   private def wildcardType(tree: Tree)(using Ctx, UnderCtx): Opt[Term.WildcardTy] = tree.deparenthesized match
+    case bounds @ Modified(Keywrd(Keyword.`in`), Modified(Keywrd(Keyword.`out`), bound)) =>
+      S(Term.ExactBounds(subterm(bound, Tpe)).withLocOf(bounds))
     case Modified(kw @ Keywrd(Keyword.`in`), input) =>
       S(new Term.WildcardTy(S(subterm(input, Tpe)), N).mkLocWith(kw))
     case Modified(kw @ Keywrd(Keyword.`out`), output) =>
