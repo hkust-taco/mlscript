@@ -187,7 +187,7 @@ private fun f(a, n) = if
     else a.Prod#snd
   a(n) is Int then a(n) < 42
   else a(n)
-//│ Signature of f: ['a, 'app, 'eff, 'eff1, 'eff2, 'app1, 'res, 'n, 'eff3, 'eff4, 'app2, 'A, 'B] -> ('a, 'n) ->{'eff1} 'res
+//│ Signature of f: ['a, 'app, 'eff, 'eff1, 'eff2, 'app1, 'res, 'n, 'eff3, 'eff4, 'app2, 'A, 'B, 'B1] -> ('a, 'n) ->{'eff1} 'res
 //│ Where:
 //│   'a <: Prod ∨
 //│       'app <: Int ∨
@@ -205,6 +205,9 @@ private fun f(a, n) = if
 //│   'a >:< Prod =>
 //│       'B <: Int ∨ 'A <: ⊥ ∨ 'B <: 'res | Int
 //│       'B >:< Int => 'A <: Int ∨ 'B & Int <: 'res
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B <: Int) ∨ 'A <: ⊥ ∨
+//│           'B1 <: 'B
+//│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
 //│           'B >:< Int => Bool <: 'res
 //│           'a & Prod <: Prod[?, out 'B]
@@ -250,7 +253,7 @@ private fun f(a, n) = if
   let x = a(n)
   x is Int then x < 42
   else x
-//│ Signature of f: ['a, 'app, 'eff, 'res, 'n, 'A, 'B] -> ('a, 'n) ->{'eff} 'res
+//│ Signature of f: ['a, 'app, 'eff, 'res, 'n, 'A, 'B, 'B1] -> ('a, 'n) ->{'eff} 'res
 //│ Where:
 //│   'a <: Prod ∨
 //│       'app <: Int ∨ 'app <: 'res | Int
@@ -259,6 +262,9 @@ private fun f(a, n) = if
 //│   'a >:< Prod =>
 //│       'B <: Int ∨ 'A <: ⊥ ∨ 'B <: 'res | Int
 //│       'B >:< Int => 'A <: Int ∨ 'B & Int <: 'res
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B <: Int) ∨ 'A <: ⊥ ∨
+//│           'B1 <: 'B
+//│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
 //│           'B >:< Int => Bool <: 'res
 //│           'a & Prod <: Prod[?, out 'B]

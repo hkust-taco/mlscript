@@ -266,3 +266,35 @@ fun writeSize(values: Set[Int]) = set values.size = 1
 //│ ║        	                                      ^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Set[Int]  <:  Object & {mut size: in 1 out ⊤}
 //│ Signature of writeSize: (Set[Int]) -> ()
+
+// A failed first test can take the fallback before the second read
+// has ever happened. In that case the fallback needs its own read.
+:js
+:expect "later"
+:e
+class Duo[A, B](val left: A, val right: B)
+private fun choose(x) = if x is Duo and
+  x.Duo#left is Int and x.Duo#right is Int then 0
+  else x.Duo#right
+else 0
+choose(new Duo('no, 'later)) as Int
+//│ = "later"
+//│ Signature of choose: ['x, 'res, 'A, 'B, 'B1] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Duo ∨ 0 <: 'res
+//│   'x >:< Duo =>
+//│       'B <: Int ∨ 'A <: ⊥ ∨ 'B <: 'res | Int
+//│       'B >:< Int => 'A <: Int ∨ 'B & Int <: 'res
+//│       'A <: Int ∧ ('A <: ¬Int ∨ 'B <: Int) ∨ 'A <: ⊥ ∨
+//│           'B1 <: 'B
+//│           'x & Duo <: Duo[?, out 'B1]
+//│       'A >:< Int =>
+//│           'B >:< Int => 0 <: 'res
+//│           'x & Duo <: Duo[?, out 'B]
+//│       'x & Duo <: Duo[out 'A]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+6: 	choose(new Duo('no, 'later)) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Type: Int

@@ -35,6 +35,13 @@ private[logicsub] enum MatchCtx:
     case Either(l, r) => l.tests ++ r.tests
     case Always | Never => Vector.empty
 
+  // An observation on one side of a disjunction may have no value on
+  // the other. Only unconditional tests can identify a stored field.
+  private def conjuncts: Iterator[Test] = this match
+    case t: Test => Iterator.single(t)
+    case Both(l, r) => l.conjuncts ++ r.conjuncts
+    case _ => Iterator.empty
+
   private lazy val subjects = tests.iterator.map(_.subject).toSet
 
   private def decide(s: MatchCtx.Subject, accepts: ClassLikeType => Bool): MatchCtx = this match
@@ -92,7 +99,8 @@ private[logicsub] object MatchCtx:
     * without distributing its fallback over every incoming path. */
   final class SplitTyping(using Elaborator.State, TL, Raise):
     private val subjects = mutable.HashMap.empty[Symbol, Subject]
-    private type Read = Symbol | (Symbol, TermSymbol)
+    private case class FieldRead(root: Symbol, field: TermSymbol, qualifier: Opt[Symbol])
+    private type Read = Symbol | FieldRead
     private val reads = mutable.HashMap.empty[Symbol, Read]
 
     /** Whether each object keeps the value of `field` for as long as it exists. A `val` member
@@ -112,10 +120,10 @@ private[logicsub] object MatchCtx:
         case ref: Term.MemberRef if !ctx.evaluation.reassigned(ref.sym) &&
             ref.resolvedSym.flatMap(_.asTrm).exists(t => t.k == syntax.ImmutVal || t.k == syntax.Fun) =>
           ctx.completed(ref.sym).collect { case (_, _: WhenInhabited[?]) => ref.sym }
-        case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty =>
+        case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty && !sel.isErroneous =>
           (sel.prefix.withoutCaptures, sel.resolvedTargets) match
             case (SimpleRef(root), (field: TermSymbol) :: Nil) if !ctx.evaluation.reassigned(root) &&
-                immutableStorage(field) => S(root -> field)
+                immutableStorage(field) => S(FieldRead(root, field, sel.cls.flatMap(_.resolvedSym)))
             case _ => N
         case _ => N
 
@@ -124,9 +132,27 @@ private[logicsub] object MatchCtx:
 
     /** A split can have several unrelated tests of the same field. Only
       * observations on the path reaching this read justify a refinement. */
-    def previous(term: Term, arm: Arm)(using InfCtx, codegen.Erasure): Opt[InfType] =
+    private def observation(term: Term, arm: Arm)(using InfCtx, codegen.Erasure): Opt[Subject] =
       stable(term).flatMap: key =>
-        arm.path.tests.reverseIterator.map(_.subject.ref.sym).find(sym => reads.get(sym).contains(key)).flatMap(arm.binding)
+        arm.path.tests.reverseIterator.map(_.subject).find(s => reads.get(s.ref.sym).contains(key))
+
+    def previous(term: Term, arm: Arm)(using InfCtx, codegen.Erasure): Opt[InfType] =
+      observation(term, arm).flatMap(s => arm.binding(s.ref.sym))
+
+    /** Return the result of a stable selection under the tests that reached
+      * this arm. A short-circuited test may have skipped the original read,
+      * whose bounds then cover only some of the incoming paths. Check the
+      * selection on this arm too, before using its conditional refinements. */
+    def select(term: Term.NewSel, arm: Arm)(read: => InfType)
+        (using ctx: InfCtx, cc: CCtx, erasure: codegen.Erasure): InfType =
+      observation(term, arm) match
+        case N => read
+        case S(s) if arm.path.conjuncts.exists(_.subject is s) => arm.binding(s.ref.sym).get
+        case S(s) => read match
+          case t: Type =>
+            ctx.demand(SubOr(t, s.tpe, N))
+            arm.binding(s.ref.sym).get
+          case other => other
 
     // A join introduced inside a polymorphic definition belongs to that
     // definition's constraint store and must be instantiated with its scheme.

@@ -2871,26 +2871,27 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
             ctx.prim.recovery
           case _ => error(selectionLimitation(sel), N)
-        val previous = ctx.arm.flatMap(a => a.split.previous(sel, a)).orElse:
-          receiver.value match
+        def read(): InfType =
+          val previous = receiver.value match
             case row: ClassLikeType if row.sym === ctx.prim.objSym && sel.keyAccess.isEmpty && sel.cls.isEmpty &&
                 sel.resolvedTargets.exists(t => !t.isInstanceOf[RecordFieldSymbol]) =>
               // A handler's lexical receiver has method fields carrying the
               // scoped effect. Its parent only declares the response type.
               row.fieldsByLabel.get(sel.id).map(_.read)
             case _ => N
-        if previous.isDefined then previous.get
-        else if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
-        else if sel.keyAccess.nonEmpty then unsupportedSelection()
-        else if sel.hasDynamicTarget then structural(sel.prefix, sel.id, receiver)
-        else if sel.cls.isEmpty && (sel.resolvedTargets.isEmpty ||
-            sel.resolvedTargets.exists(_.isInstanceOf[RecordFieldSymbol])) then
-          // Tuple indices and structural selections have no nominal owner.
-          // An uncalled function may have no receiver candidates at all.
-          structural(sel.prefix, sel.id, receiver)
-        else projectedFields(sel) match
-          case Nil => unsupportedSelection()
-          case fields => projectFields(sel, receiver, fields)
+          if previous.isDefined then previous.get
+          else if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
+          else if sel.keyAccess.nonEmpty then unsupportedSelection()
+          else if sel.hasDynamicTarget then structural(sel.prefix, sel.id, receiver)
+          else if sel.cls.isEmpty && (sel.resolvedTargets.isEmpty ||
+              sel.resolvedTargets.exists(_.isInstanceOf[RecordFieldSymbol])) then
+            // Tuple indices and structural selections have no nominal owner.
+            // An uncalled function may have no receiver candidates at all.
+            structural(sel.prefix, sel.id, receiver)
+          else projectedFields(sel) match
+            case Nil => unsupportedSelection()
+            case fields => projectFields(sel, receiver, fields)
+        ctx.arm.fold(read())(arm => arm.split.select(sel, arm)(read()))
       case r @ Term.Rcd(_, stats) =>
         given InfCtx = ctx.nest
         val record = new RecordBuilder(r)
