@@ -1,0 +1,40 @@
+:.
+:js
+
+
++
+//│ = fun
+//│ Type: ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str)
+
+2 + 2
+//│ = 4
+//│ Type: Int
+
+2 + 2.0
+//│ = 4
+//│ Type: Int
+
+:sjs
+2.0 is Int
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ if (globalThis.Number.isInteger(2.0)) { return true } return false;
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = true
+//│ Type: true
+
+2 + 2.1
+//│ = 4.1
+//│ Type: Num
+
+
+fun foo(x) = x + 1
+//│ Signature of foo: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x <: ¬Num | Int ∨ Num <: 'app
+//│   'x <: Num
+//│   'x <: Num | BigInt
+//│   'x <: Num | Str
+//│   'x <: Num | BigInt | Str
+
+

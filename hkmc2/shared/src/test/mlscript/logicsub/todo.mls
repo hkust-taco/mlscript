@@ -1,0 +1,107 @@
+:.
+:js
+
+
+[1, 2, 3].length as (2 | 3)
+//│ = 3
+//│ Type: 2 | 3
+
+:todo
+[1, 2, 3] as { length: 2 | 3 }
+//│ = [1, 2, 3]
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	[1, 2, 3] as { length: 2 | 3 }
+//│ ╙──      	               ^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+:todo
+[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
+//│ ╔══[COMPILATION ERROR] Resolution error in record literal
+//│ ║  l.+1: 	[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A record type requires statically named fields.
+//│ ║  l.+1: 	[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
+//│ ╙──      	               ^^^^^^^^^^^^^^^^^^^^^^
+//│ = [1, 2, 3]
+//│ ╔══[COMPILATION ERROR] Invalid type
+//│ ║  l.+1: 	[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
+//│ ╙──      	               ^^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+:todo
+[1, 2, 3] as Object { 0: Int, 1: Int, 2: Int }
+//│ ╔══[COMPILATION ERROR] Unsupported refinement in this position.
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int, 1: Int, 2: Int }
+//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ = [1, 2, 3]
+//│ Type: ‹error›
+
+[1, 2, 3].length
+//│ = 3
+//│ Type: 3
+
+
+:todo
+type Ty = [Int, Int]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Ty'.
+//│ ║  l.+1: 	type Ty = [Int, Int]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
+
+:todo
+type Ty = [1, 2] | [Int]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Ty'.
+//│ ║  l.+1: 	type Ty = [1, 2] | [Int]
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+:todo
+class C[A extends Num](val y: A) {
+  fun foo(x) = x + y
+}
+//│ ╔══[COMPILATION ERROR] Unsupported type parameter shape: infix operator 'extends'
+//│ ║  l.+1: 	class C[A extends Num](val y: A) {
+//│ ╙──      	        ^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: A
+//│ ║  l.+1: 	class C[A extends Num](val y: A) {
+//│ ╙──      	                              ^
+//│ Signature of foo: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x >:< Int =>
+//│       Int & ‹error› <: ⊥ ∨ Int <: 'app
+//│       Num & ‹error› <: Int ∨ Num <: 'app
+//│   'x <: ¬Num | Int ∨ Num & ‹error› <: ⊥ ∨ Num <: 'app
+//│   'x >:< BigInt => BigInt & ‹error› <: ⊥ ∨ BigInt <: 'app
+//│   'x >:< Str => Str & ‹error› <: ⊥ ∨ Str <: 'app
+//│   'x <: Int ∨
+//│       (¬Num | Int) & ‹error› <: Num | BigInt | Str
+//│       ‹error› <: Num | BigInt | Str
+//│   'x <: Num ∨
+//│       (¬Num | Int) & ‹error› <: BigInt | Str
+//│       ‹error› <: BigInt | Str
+//│   'x <: Int | BigInt ∨
+//│       (¬Num | Int) & ‹error› <: Num | Str
+//│       ‹error› <: Num | Str
+//│   'x <: Num | BigInt ∨
+//│       (¬Num | Int) & ‹error› <: Str
+//│       ‹error› <: Str
+//│   'x <: Int | Str ∨
+//│       (¬Num | Int) & ‹error› <: Num | BigInt
+//│       ‹error› <: Num | BigInt
+//│   'x <: Num | Str ∨
+//│       (¬Num | Int) & ‹error› <: BigInt
+//│       ‹error› <: BigInt
+//│   'x <: Int | BigInt | Str ∨
+//│       (¬Num | Int) & ‹error› <: Num
+//│       ‹error› <: Num
+//│   'x <: Num | BigInt | Str
+
+
+:todo
+if true do print(1)
+//│ > 1
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this `if` statement.
+//│ ║  l.+1: 	if true do print(1)
+//│ ╙──      	   ^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+

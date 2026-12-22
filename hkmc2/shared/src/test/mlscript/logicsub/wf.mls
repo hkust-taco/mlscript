@@ -1,6 +1,28 @@
 :.
 
 
+:e
+fun f[A, B]: (A, B | A) -> A
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun f[A, B]: (A, B | A) -> A
+//│ ╙──      	                 ^^^^^
+
+:e
+fun f[A, B]: (A, B) -> (B | A)
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun f[A, B]: (A, B) -> (B | A)
+//│ ╙──      	                        ^^^^^
+
+:e
+fun f[A, B]: (A, B) -> (B & A)
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun f[A, B]: (A, B) -> (B & A)
+//│ ╙──      	                        ^^^^^
+
+f
+//│ Type: (⊤, ⊤) -> ‹error›
+
+
 // functions intersection requires disjoint parameters
 
 fun wf: (Int -> Int) & (Str -> Str)
