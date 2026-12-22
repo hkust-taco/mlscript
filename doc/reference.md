@@ -2344,13 +2344,17 @@ itself can be fine.
 * `patternSpecializationLimit` bounds the number of different uses of
   parametric patterns that one match expands. A use is a definition together
   with its pattern arguments.
-* `stringPatternStateLimit` bounds the size of the matcher of one
-  [string sequence](#string-sequence-patterns).
+* `stringPatternStateLimit` bounds the number of states in each automaton
+  for a [string sequence](#string-sequence-patterns) before minimization.
 * `patternCompilationWorkLimit` bounds the work of expanding the patterns
   that one match uses, and the work of building the matcher of one string
   sequence.
 * `patternMatcherWorkLimit` bounds the work of generating the matcher of one
-  compiled match.
+  compiled match. A fixed-point pattern shares this budget across its
+  step, side and post matchers.
+
+The work limits count compiler operations. The counts can change as
+the compiler evolves. Each match site has its own budget.
 
 A parametric pattern that calls itself with a larger pattern argument each
 time would never finish expanding. The compiler reports it on its own,
@@ -2360,6 +2364,11 @@ whatever the limits are:
 pattern Duplicate(pattern P) = (P ~ Duplicate(P | P)) | ""
 "" is Duplicate("a")        // error, recursive specialization grows the arguments of `Duplicate`
 ```
+
+The compiler checks for growth across mutually recursive definitions too.
+It allows passing parameters unchanged, swapping them and replacing them
+with fixed patterns. It rejects wrapping a parameter in a larger pattern
+on a recursive cycle, even if simplification would remove the wrapper.
 
 ## 12. Algebraic Effects and Handlers
 
