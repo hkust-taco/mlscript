@@ -546,3 +546,326 @@ fun drain(hidden: Hidden) = hidden.get()
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  ⊤  <:  Object
 //│ Signature of drain: (Hidden) -> 1
+
+// The parent allocates the cell once, and the child reads that same cell.
+:js
+:expect "bad"
+:e
+open class ParentCell() {
+  val cell = { mut x: 1 }
+}
+class ChildCell() extends ParentCell() {
+  fun peek() = this.cell.x
+}
+let child = new ChildCell()
+set child.cell.x = 'bad
+child.peek() as Int
+//│ = "bad"
+//│ child = ChildCell()
+//│ Signature of peek: ['app, 'xxx] -> () -> 'app
+//│ Where:
+//│   1 <: 'xxx
+//│   'xxx1 <: ⊥ ∨ 'xxx <: ⊥ ∨ 'xxx <: 'app
+//│   'xxx1 <: ⊥ ∨ ChildCell & {cell: Object & {mut x: 'xxx1}} <: ParentCell
+//│   1 <: 'xxx1
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+9: 	child.peek() as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect "bad"
+:e
+open class ParentSlot(mut val x)
+class ChildSlot() extends ParentSlot(1) {
+  fun peek() = this.x
+}
+let kid = new ChildSlot()
+set kid.x = 'bad
+kid.peek() as Int
+//│ = "bad"
+//│ kid = ChildSlot()
+//│ Signature of peek: ['app] -> () -> 'app
+//│ Where:
+//│   'x <: ⊥ ∨ ChildSlot & {mut x: 'x} <: ParentSlot & {x: 'app}
+//│   1 <: 'x
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+7: 	kid.peek() as Int
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The same private slot can sit behind methods or stored functions.
+:js
+:expect "bad"
+:e
+class StoredAccessors() {
+  let slot = new Slot(1)
+  val put = y => set slot.value = y
+  val get = () => slot.value
+}
+let access = new StoredAccessors()
+access.put('bad)
+access.get() as Int
+//│ = "bad"
+//│ access = StoredAccessors()
+//│ Signature of put: ('A) -> ()
+//│ Where:
+//│   1 <: 'A
+//│ Signature of get: () -> 'A
+//│ Where:
+//│   1 <: 'A
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	access.get() as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect "bad"
+:e
+class SlotMethods() {
+  let slot = new Slot(1)
+  fun put(y) = set slot.value = y
+  fun get() = slot.value
+}
+let methods = new SlotMethods()
+methods.put('bad)
+methods.get() as Int
+//│ = "bad"
+//│ methods = SlotMethods()
+//│ Signature of put: ('A) -> ()
+//│ Where:
+//│   1 <: 'A
+//│ Signature of get: () -> 'A
+//│ Where:
+//│   1 <: 'A
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	methods.get() as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// An intervening function can forward the contents of a shared cell.
+fun identity(x) = x
+//│ Signature of identity: ['x] -> ('x) -> 'x
+
+:js
+:expect "bad"
+:e
+class Forward() {
+  let cell = { mut x: 1 }
+  let get = () => identity(cell.x)
+  val put = y => set cell.x = y
+  fun read() = get()
+}
+let forward = new Forward()
+forward.put('bad)
+forward.read() as Int
+//│ = "bad"
+//│ forward = Forward()
+//│ Signature of put: ['y] -> ('y) -> ()
+//│ Where:
+//│   'xx <: ⊥ ∨ 'y <: 'xx
+//│   1 <: 'xx
+//│   'xx <: 'tmp
+//│   1 <: 'tmp
+//│   'tmp <: 'x
+//│   1 <: 'x
+//│ Signature of read: () -> 'x
+//│ Where:
+//│   1 <: 'x
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+9: 	forward.read() as Int
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// Both the field initializer and the method use the same allocator.
+// The field retains one result. Each method call gets a new one.
+:js
+:expect "bad"
+:e
+class Alloc() {
+  let make = () => new Slot(1)
+  val stored = make()
+  fun fresh() = make()
+}
+let alloc = new Alloc()
+set alloc.stored.value = 'bad
+alloc.stored.value as Int
+//│ = "bad"
+//│ alloc = Alloc()
+//│ Signature of fresh: () -> Slot['A]
+//│ Where:
+//│   1 <: 'A
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+8: 	alloc.stored.value as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect 1
+let otherAlloc = new Alloc()
+let made = otherAlloc.fresh()
+set made.value = 'bad
+new Alloc().fresh().value as Int
+//│ = 1
+//│ made = Slot("bad")
+//│ otherAlloc = Alloc()
+//│ Type: Int
+
+// A dependency cycle through the initializer does not turn the stored
+// value into a polymorphic allocator. The first call allocates the slot.
+:js
+:expect "bad"
+:e
+class Cycle() {
+  val stored = make(false)
+  fun make(reuse: Bool) = if reuse then stored else new Slot(1)
+}
+let cycle = new Cycle()
+set cycle.stored.value = 'bad
+cycle.stored.value as Int
+//│ = "bad"
+//│ cycle = Cycle()
+//│ Signature of make: ['res, 'A] -> (Bool) -> 'res
+//│ Where:
+//│   Slot['A] <: 'res
+//│   'A1 <: 'A
+//│   'A1 <: 'A2
+//│   1 <: 'A2
+//│   1 <: 'A
+//│   'A <: 'A2
+//│   'stored <: 'res
+//│   Slot[in 'A1 out 'A2] <: 'stored
+//│   'stored <: 'res1
+//│   Slot[in 'A1 out 'A2] <: 'res1
+//│   'res1 <: 'app
+//│   Slot[in 'A1 out 'A2] <: 'app
+//│   'app <: 'stored
+//│   'res <: 'res1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+7: 	cycle.stored.value as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+:expect 1
+new Cycle().stored.value as 1
+//│ = 1
+//│ Type: 1
+
+// Function members can accept fresh arguments at each use. A computed
+// field without shared storage stays accessible through a nominal type.
+:js
+class Functions() {
+  val inc = x => x + 1
+  val id = x => x
+  let twice = f => x => f(f(x))
+  fun both() = [twice(inc)(1), id('a), id(2)]
+}
+let fns = new Functions()
+[fns.inc(1), fns.id('a), fns.id(2), fns.both()]
+//│ = [2, "a", 2, [3, "a", 2]]
+//│ fns = Functions()
+//│ Signature of inc: ['x, 'app] -> ('x) -> 'app
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'x <: ¬Num | Int ∨ Num <: 'app
+//│   'x <: Num
+//│   'x <: Num | BigInt
+//│   'x <: Num | Str
+//│   'x <: Num | BigInt | Str
+//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of both: ['x, 'x1, 'x2, 'app] -> () ->{'eff | 'eff1} ['app1, 'x, 'x1]
+//│ Where:
+//│   'x2 >:< Int => Int <: 'app
+//│   'x2 <: ¬Num | Int ∨ Num <: 'app
+//│   'x2 <: Num
+//│   'x2 <: Num | BigInt
+//│   'x2 <: Num | Str
+//│   'x2 <: Num | BigInt | Str
+//│   ('x2) -> 'app <: 'f
+//│   'f <: ('app2) ->{'eff1} 'app1
+//│   'f <: ('x3) ->{'eff} 'app2
+//│   1 <: 'x3
+//│   'app1 <: ⊥ ∨
+//│       "a" <: 'x
+//│       2 <: 'x1
+//│ Type: [Int, "a", 2, [Int, "a", 2]]
+
+:js
+class Computed() {
+  val n = identity(1)
+  val s = if n > 0 then 1 else 'a
+}
+fun useComputed(c: Computed) = [c.n, c.s]
+useComputed(new Computed())
+//│ = [1, 1]
+//│ Signature of useComputed: (Computed) -> [1, "a" | 1]
+//│ Where:
+//│   1 <: Num | Str
+//│   1 <: Num | BigInt
+//│   1 <: Num | Str | BigInt
+//│ Type: [1, "a" | 1]
+
+:js
+class Poly() {
+  let id = x => x
+  fun one() = id(1)
+  fun other() = id('a)
+}
+new Poly().one()
+//│ = 1
+//│ Signature of one: () -> 'x
+//│ Where:
+//│   1 <: 'x
+//│ Signature of other: () -> 'x
+//│ Where:
+//│   "a" <: 'x
+//│   1 <: 'x
+//│ Type: "a" | 1
+
+// A strict read takes a snapshot. The flow-insensitive type of the
+// location includes later writes even when the snapshot predates them.
+:js
+:expect 1
+:e
+class Snap() {
+  val cell = { mut x: 1 }
+  val current = identity(cell.x)
+}
+let snap = new Snap()
+set snap.cell.x = 'bad
+snap.current as Int
+//│ = 1
+//│ snap = Snap()
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+7: 	snap.current as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int

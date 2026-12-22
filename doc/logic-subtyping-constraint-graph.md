@@ -496,6 +496,31 @@ Selecting a member relates the variables it uses back to the row on the
 receiver. This also applies to a selection made before a cousin's body
 has been checked.
 
+A strict initializer such as `val slot = make()` runs once per instance,
+including when `make` calls back into the class. If it returns a
+`Slot[A]` with a mutable field of type `A`, two selections of `slot`
+must agree on `A`. Reopening the method's quantifiers on every selection
+would let one call write a string and another read an integer. The same
+problem arises when different methods close over a private value or a
+child reads storage initialized by its parent.
+
+The checker follows the uses of each stored value through its type and
+bounds. A use can supply a lower bound to a function argument, a writable
+field or the input side of an invariant type argument. Variables reached
+in this direction can represent storage even when no record field directly
+identifies a location. The checker connects these variables and the bounds
+that depend on them to the instance. A function literal can quantify the
+variables of an allocation in its body because each call runs that body
+again. A location that the function captures from outside stays shared.
+
+The location has one type across the whole program. For example,
+`val current = identity(cell.x)` saves the value read at construction.
+A later write of a string to `cell.x` cannot change a saved integer.
+It does widen the type of the location and therefore the inferred type of
+that read. Accepting the snapshot at type `Int` would require knowing
+which writes can precede the read, including writes through aliases and
+calls during construction.
+
 The row uses private labels and adds no written type arguments or runtime
 fields. A zero-argument arrow with result `T` represents a covariant type
 witness for `T`. It stays inhabited even for `Nothing`, so a pending witness
