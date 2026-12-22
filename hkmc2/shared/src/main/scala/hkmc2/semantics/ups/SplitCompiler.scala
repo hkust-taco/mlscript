@@ -279,6 +279,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     method.keyAccess = S(key)
     method
 
+  /** Whether to probe pattern arguments for their private worker at runtime.
+    * Analyses of the public interface can use its structural method alone.
+    * Both implementations return the same suspended output. */
+  protected def probeParameterWorkers: Bool = true
+
   /** Call the matcher supplied for a pattern parameter. Custom pattern
     * objects and matchers that preserve their input only have the public
     * methods. Wrap their concrete output in the same calling convention.
@@ -286,6 +291,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
     val method = if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol
     def call(fn: Term): Term = app(fn, tup(fld(input())), "pattern argument match")
+    if !probeParameterWorkers then
+      return Term.SynthIf(adaptResult(call(sel(receiver, method.nme)), prefix)(thunk))
     val direct = adaptResult(call(sel(receiver, method)), prefix)(thunk)
     val key = workerKey(prefix)
     Term.SynthIf(tempLet("worker", Term.DynSel(receiver, key, arrayIdx = false, checked = false)): target =>

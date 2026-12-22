@@ -59,3 +59,13 @@ One.apply(1) as Str
 pattern Name = 1 => 'one
 Name.apply(1)
 //│ Type: "one"
+
+pattern Maybe(pattern P) = null | P
+Maybe.apply(One, 1)
+//│ Type: 1
+
+if 2 is Maybe(One) then 'yes else 'no
+//│ Type: "no"
+
+Maybe.apply(Name, 1)
+//│ Type: "one"

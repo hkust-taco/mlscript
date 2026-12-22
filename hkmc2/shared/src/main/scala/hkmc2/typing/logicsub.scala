@@ -1413,6 +1413,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             val bindings: Ls[(FieldLabel, LocalVarSymbol)] = pat match
               case FlatPattern.Record(entries) => entries
               case FlatPattern.ClassLike(symbol = cls: ClassSymbol, arguments = S(args)) =>
+                // Generated tests can omit trailing fields, e.g. the
+                // bindings of MatchSuccess when only its output is used.
                 cls.destructuredFields.getOrElse(Nil).lazyZip(args).map((field, arg) => FieldLabel.of(field) -> arg._1)
               case _ => Nil
             val accepted = entry.and(hit)
@@ -1738,7 +1740,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     * fields. Recursive matches see the arrow before its body is checked. */
   private final class PendingPattern(pd: PatternDef, group: InfCtx, enclosing: InfCtx)(using Scope, CCtx):
     private given local: InfCtx = group.nest
-    private val methods = new ups.SplitCompiler().compilePattern(pd).collect:
+    // A pattern parameter can be a custom implementation or a generated
+    // object. Both expose unapply, while only the latter may have a worker.
+    private val compiler = new ups.SplitCompiler:
+      override protected def probeParameterWorkers: Bool = false
+    private val methods = compiler.compilePattern(pd).collect:
       case (method, _, params, split) if method == pd.sym.unapply || method == pd.sym.unapply.deferred =>
         val nested = local.nest
         val args = bindParams(params)(using nested)
@@ -2023,6 +2029,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         checkBlock(stats, N)
         synthesize(res)
       case Term.IfLike(_, form, split) => typeSplit(split.getExpandedSplit, form, N)
+      case Term.SynthIf(split) => typeSplit(split, IfLikeForm.ReturningIf, N)
       case other => WhenInhabited.always(typeTerm(other))
 
   /** The async or generator annotation of the function that a statement
