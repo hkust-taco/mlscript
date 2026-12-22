@@ -56,6 +56,10 @@ private[logicsub] object DefinitionGroups:
             mod.body.blk.res match
               case _: OmittedResult => ()
               case term => add(term, strict = true)
+          case pd: PatternDef =>
+            val node = add(pd, strict = false)
+            definitions(pd.sym) = node
+            definitions(pd.bsym) = node
           case cls: (ClassDef | ModuleOrObjectDef) =>
             definitions(cls.sym) = add(cls, strict = cls.kind isnt syntax.Cls)
           case td: TermDefinition =>
@@ -97,6 +101,7 @@ private[logicsub] object DefinitionGroups:
             args.foreach(visit)
             refinement.foreach((_, body) => visit(body.blk))
           case td: TermDefinition => td.body.foreach(visit)
+          case pd: PatternDef => pd.pattern.subTerms.foreach(visit)
           case cls: ClassLikeDef =>
             cls.ext.foreach(visit)
             visit(cls.body.blk)

@@ -1697,6 +1697,29 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case obj: ModuleOrObjectSymbol => obj.tree.k === Obj
         case _ => false
 
+  /** A named pattern's matcher is a delayed computation. Use the same
+    * splits as lowering, including any guards, transformations and extracted
+    * fields. Recursive matches see the arrow before its body is checked. */
+  private final class PendingPattern(pd: PatternDef, group: InfCtx, enclosing: InfCtx)(using Scope, CCtx):
+    private given local: InfCtx = group.nest
+    private val methods = new ups.SplitCompiler().compilePattern(pd).collect:
+      case (method, _, params, split) if method == pd.sym.unapply || method == pd.sym.unapply.deferred =>
+        val nested = local.nest
+        val args = bindParams(params)(using nested)
+        val arrow = PolyFunType(args, freshVar(TempSymbol(N, N, "matched"), ""), freshVar(TempSymbol(N, N, "eff"), ""), FunctionParams(params))
+        enclosing += method.term -> arrow
+        (method.term, nested, arrow, split)
+
+    def infer(): Unit = methods.foreach: (_, nested, arrow, split) =>
+      nested.givenIn:
+        val live = CallDomain.of(arrow.requiredInputs.flatMap(mono))
+        val (_, effects) = nested.evaluation.isolated(live):
+          typeSplit(split, IfLikeForm.ReturningIf, S(arrow.ret))
+        constrain(observeEffects(effects, live, pd.body.blk), arrow.eff)
+
+    def publish(outer: InfVar): Unit = methods.foreach: (sym, _, arrow, _) =>
+      enclosing += sym -> generalize(arrow, S(outer), Nil).scheme
+
   /** Install written signatures before scheduling bodies. A full signature
     * permits polymorphic recursion. A result annotation alone leaves the
     * parameter types and latent effect to inference. */
@@ -1740,10 +1763,12 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case _: (DefineVar | Term | RcdField | RcdSpread) => true
         case _ => false)
       val pending = HashMap.empty[Symbol, PendingFunction]
+      val patterns = HashMap.empty[PatternSymbol, PendingPattern]
       val functions = List.newBuilder[(PendingFunction, PolyFunType)]
       lazy val outer = freshOuter(TempSymbol(N, N, "outer"))
       lazy val group = if members.exists(_.statement match
           case td: TermDefinition => DefinitionGroups.delayed(td)
+          case _: PatternDef => true
           case _ => false) then ctx.nestWithOuter(outer) else ctx.nextLevel
       lazy val shared = if strict then ctx else group
       val classes = HashMap.empty[Symbol, PendingClass]
@@ -1752,6 +1777,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         node.statement match
           case cls: (ClassDef | ModuleOrObjectDef) =>
             classes(cls.sym) = new PendingClass(cls, group, ctx, shared)
+          case pd: PatternDef =>
+            patterns(pd.sym) = new PendingPattern(pd, group, ctx)
           case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && !ctx.env.contains(td.sym) &&
               !td.params.exists(_.flags.ctx) =>
             pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx, shared, recursive)
@@ -1811,6 +1838,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             val plan = classes(cls.sym)
             val fn = ctx.evaluation.fresh(plan.infer())
             constructors += plan -> fn
+          case pd: PatternDef => patterns(pd.sym).infer()
           case _: (Import | SetConfig) => ()
           // A reference to an abstract type, such as the type that a pattern
           // matches, denotes an opaque nominal type. The declaration itself
@@ -1824,7 +1852,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               AliasName.head(applyAlias(alias, params, true)(using new TypeBindings(Map.empty), local, cc))
               ()
           case stat => unsupportedStatement(stat)
-      if pending.nonEmpty || classes.nonEmpty then
+      if pending.nonEmpty || classes.nonEmpty || patterns.nonEmpty then
         val completed = constructors.result()
         ctx.evaluation.fresh:
           val inferred = functions.result().map((fn, ty) => fn -> fn.link(ty))
@@ -1834,6 +1862,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             completed.foreach((cls, _) => cls.linkInputs(calls))
           if strict || classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
           inferred.foreach((fn, ty) => fn.publish(ty, outer))
+          patterns.valuesIterator.foreach(_.publish(outer))
           completed.foreach((cls, fn) => cls.publish(fn))
         completed.foreach((cls, _) => cls.initializeObject())
   end checkBlock
@@ -1913,6 +1942,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _ => error(msg"This expression does not accept ${written.length} type ${"argument".pluralized(written.length)}." ->
             t.toLoc :: Nil, N)
         WhenInhabited.result(function.domain, result)
+      case sel: NewSel if sel.resolvedTargets match
+          case (method: TermSymbol) :: Nil => method.owner.exists(_.isInstanceOf[PatternSymbol])
+          case _ => false
+        => reference(sel.resolvedTargets.head)
       case r: (SimpleRef | MemberRef) => reference(r.sym)
       case SelfRef(sym) => reference(sym)
       // A lexical class member is selected through its enclosing instance.

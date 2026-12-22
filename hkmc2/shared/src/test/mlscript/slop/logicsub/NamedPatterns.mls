@@ -1,0 +1,37 @@
+:.
+
+pattern One = 1
+fun pick(x) = if x is One then 'one else 'other
+pick(1)
+//│ Signature of pick: ['x, 'matched, 'app, 'res, 'A, 'B] -> ('x) -> 'res
+//│ Where:
+//│   'matched <: ⊥ ∨ 'x <: ⊥ ∨ 'matched <: 'app
+//│   'app <: MatchSuccess ∨ 'matched <: ⊥ ∨ "other" <: 'res
+//│   'app >:< MatchSuccess => 'matched <: ⊥ ∨
+//│       "one" <: 'res
+//│       'app & MatchSuccess <: Object & {output: ⊤, bindings: ⊤}
+//│   'x <: 1 ∨ MatchFailure <: 'matched
+//│   'x >:< 1 =>
+//│       MatchSuccess['A, 'B] <: 'matched
+//│       null <: 'B
+//│       'x & 1 <: 'A
+//│ Type: "one"
+
+pattern Entry(v) = {value: v}
+fun get(r: {value: Int}) = if r is Entry(x) then x else 0
+get({value: 1})
+//│ Signature of get: (Object & {value: Int}) -> Int
+//│ Type: Int
+
+:e
+fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+1: 	fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
+//│ ║        	                                                       ^
+//│ ╟── because: cannot constrain  'matched  <:  ¬MatchSuccess
+//│ ╟── because: cannot constrain  MatchSuccess['A, 'B]  <:  ¬MatchSuccess
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of incorrect: (Object & {value: Str}) -> Int
