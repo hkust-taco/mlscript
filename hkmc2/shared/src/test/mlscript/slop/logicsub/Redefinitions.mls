@@ -95,3 +95,30 @@ module Twice {
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^
 //│ Signature of method: "two"
 //│ Type: ["two", "two"]
+
+// The last resolved definition also determines the binding when a
+// parameterless function and a value reuse the same name.
+:e
+fun mixed = 1
+val mixed = 'two
+mixed
+//│ ╔══[COMPILATION ERROR] Illegal overloading of value 'mixed'
+//│ ║  l.+2: 	val mixed = 'two
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── with function of the same name
+//│ ║  l.+1: 	fun mixed = 1
+//│ ╙──      	^^^^^^^^^^^^^
+//│ Type: "two"
+
+:e
+val again = 1
+fun again = 'two
+again
+//│ ╔══[COMPILATION ERROR] Illegal overloading of value 'again'
+//│ ║  l.+1: 	val again = 1
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── with function of the same name
+//│ ║  l.+2: 	fun again = 'two
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of again: "two"
+//│ Type: "two"
