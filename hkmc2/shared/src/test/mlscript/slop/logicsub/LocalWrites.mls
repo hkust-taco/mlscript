@@ -307,3 +307,36 @@ repeatWrite()
 //│ ╙── because: cannot constrain  "later"  <:  Int
 //│ Signature of repeatWrite: () -> Int
 //│ Type: Int
+
+// A declaration alone allocates the location shared by the methods.
+// There is no initializer in the class body.
+:js
+:expect "later"
+:e
+class Deferred() {
+  let value
+  fun put(x) = { value = x }
+  fun read() = value
+}
+let deferred = new Deferred()
+deferred.put('later)
+deferred.read() as Int
+//│ = "later"
+//│ deferred = Deferred()
+//│ Signature of put: ('value) -> ()
+//│ Signature of read: () -> 'value
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	deferred.read() as Int
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'value  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Type: Int
+
+:js
+:expect 42
+let other = new Deferred()
+other.put(42)
+other.read() as Int
+//│ = 42
+//│ other = Deferred()
+//│ Type: Int

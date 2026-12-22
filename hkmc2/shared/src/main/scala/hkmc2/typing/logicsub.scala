@@ -2376,7 +2376,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // Only a value that the body computes or inherits can hold storage:
     // a variable, a field, a nested object, or the instance of the parent.
     private val environment = Option.when(cls.ext.isDefined || body.stats.exists:
-      case _: (DefineVar | ModuleOrObjectDef) => true
+      case _: (LetDecl | DefineVar | ModuleOrObjectDef) => true
       case td: TermDefinition => !generated(td) && td.k.isInstanceOf[syntax.Val]
       case _ => false
     )(new CapturedLocations(freshVar(symbol, ""), freshVar(symbol, "")(using shared)))
@@ -2506,6 +2506,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         if writable then stored.visit(memberValue(binding), false)
       parent.foreach(stored(true))
       body.stats.foreach:
+        // A deferred binding allocates a location even when all its
+        // definitions occur inside methods rather than the class body.
+        case LetDecl(sym, _) if local.evaluation.reassigned(sym) => value(sym, true)
         case DefineVar(sym, rhs) =>
           val assigned = local.evaluation.reassigned(sym)
           if assigned || !DefinitionGroups.closure(rhs) then value(sym, assigned)
