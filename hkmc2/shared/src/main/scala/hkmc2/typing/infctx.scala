@@ -216,7 +216,8 @@ private[logicsub] final class Receiver(
   val roots = inputs.map(_._2)
   private lazy val inputSet = roots.toSet
   val explicit = parameters.toSet
-  private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
+  private val mutableInputs = inputs.iterator.collect { case (label, v) if writable(label) => v }.toSet
+  private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: FieldType)))
   captures.foreach(c => guarantees(c.result.sym) = c.pendingView)
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
 
@@ -224,6 +225,9 @@ private[logicsub] final class Receiver(
   def bindings(args: Ls[TypeArg]): Map[InfVarSymbol, TypeArg] =
     require(parameters.lengthCompare(args) === 0)
     parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
+
+  /** Variables projected in both directions when opening a member on this receiver. */
+  def shared(v: InfVar): Bool = mutableInputs(v) || captures.exists(_.slots(v))
 
   /** Records that the members of one instance share `v`, when `v` is a writable location or
     * `shared` holds. A constructor input needs no record: the instance type holds it as a field. */
@@ -249,16 +253,20 @@ private[logicsub] final class Receiver(
           checked += c
           upper
       uppers.foldLeft[Type](Top)(_ & _)
-    inputs.foreach((label, v) => guarantees(label) = upperBound(v))
+    // A nominal annotation forgets which variable was chosen, but
+    // every construction satisfies its unconditional bounds. The
+    // endpoints may mention the written parameters in either polarity.
+    def interval(v: InfVar): Wildcard =
+      val lowers = ctx.varSt.get(v.sym).iterator.flatMap(_.lowerBounds)
+      val lower = lowers.filter(t => t.lvl === 0 || expressible(t)).foldLeft[Type](Bot)(_ | _)
+      Wildcard(lower, upperBound(v))
+    inputs.foreach: (label, v) =>
+      guarantees(label) = if writable(label) then
+        val bounds = interval(v)
+        Writable(bounds.in, bounds.out)
+      else upperBound(v)
     captures.foreach: c =>
-      // A nominal annotation forgets which variable was chosen, but
-      // every construction satisfies its unconditional bounds. The
-      // endpoints may mention the written parameters in either polarity.
-      def interval(v: InfVar): Opt[TypeArg] =
-        val lowers = ctx.varSt.get(v.sym).iterator.flatMap(_.lowerBounds)
-        val lower = lowers.filter(t => t.lvl === 0 || expressible(t)).foldLeft[Type](Bot)(_ | _)
-        S(Wildcard(lower, upperBound(v)))
-      c.row(interval).foreach(row => guarantees += c.field(row))
+      c.row(v => S(interval(v))).foreach(row => guarantees += c.field(row))
 
   /** Construction has already checked these bounds. Replaying an input
     * requirement such as x <: A on a read through C[out Int] would require
@@ -270,20 +278,22 @@ private[logicsub] final class Receiver(
   /** Both a constructor and each method opening must use the receiver's
     * location in both directions. A one-way link would lose writes made by
     * a method when observing the field through the original instance. */
-  def storage(slots: Ls[(FieldLabel, InfVar)]): Ls[(FieldLabel, FieldType)] =
-    if writable.isEmpty then slots else slots.map: (label, v) =>
-      label -> (if writable(label) then Writable(v, v) else v)
+  def storage(slots: Ls[(FieldLabel, TypeArg)]): Ls[(FieldLabel, FieldType)] =
+    slots.map: (label, v) =>
+      label -> (if writable(label) then Writable(v.negPart, v.posPart) else v.posPart)
 
-  def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[Type] =
+  def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[FieldType] =
     guarantees.get(label).map: bound =>
-      if bound.lvl === 0 then bound else
+      if bound.level === 0 then bound else
         // Tag tests can erase all of a class's arguments.
         val actual = args.padTo(parameters.length, Wildcard.empty)
         val argsByName = bindings(actual)
         object Read extends VariableMap(polarized = true):
           protected def variable(v: InfVar, pol: Bool): Type =
             if pol then argsByName(v.sym).posPart else argsByName(v.sym).negPart
-        Read.apply(true)(bound)
+        bound match
+          case Writable(in, out) => Writable(Read.apply(false)(in), Read.apply(true)(out))
+          case t: Type => Read.apply(true)(t)
 
 /** The provisional type available while inferring a recursive component.
   * Only a binding read by one of the bodies needs to tie its inferred

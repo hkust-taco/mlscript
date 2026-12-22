@@ -159,14 +159,10 @@ o.put('bad)
 o.get() as Int
 //│ = "bad"
 //│ o = WithObject { State: State }
-//│ Signature of get: ['app, 'x] -> () -> 'app
+//│ Signature of get: ['app] -> () -> 'app
 //│ Where:
+//│   'x <: ⊥ ∨ 'x <: 'app
 //│   1 <: 'x
-//│   'x1 <: ⊥ ∨
-//│       'x <: 'x1
-//│       'x1 <: 'x
-//│       'x <: 'app
-//│   1 <: 'x1
 //│ Signature of put: ['y, 'app] -> ('y) -> 'app
 //│ Where:
 //│   'x <: ⊥ ∨

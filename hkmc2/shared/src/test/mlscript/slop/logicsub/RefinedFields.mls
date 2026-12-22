@@ -181,3 +181,58 @@ class Invalid(mut val item: Int) {
 //│ ╟── because: cannot constrain  Invalid  <:  Object & {mut item: in "invalid" out ⊤}
 //│ ╙── because: cannot constrain  "invalid"  <:  Int
 //│ Signature of reset: () -> ()
+
+// An unrelated method remains available through the nominal interface.
+:js
+:expect [42, 1]
+class Unannotated() {
+  mut val current = 1
+  fun answer() = 42
+  fun read() = current
+}
+fun byName(c: Unannotated) = [c.answer(), c.read()]
+byName(new Unannotated())
+//│ = [42, 1]
+//│ Signature of answer: () -> 42
+//│ Signature of read: () -> 'current
+//│ Where:
+//│   1 <: 'current
+//│ Signature of byName: (Unannotated) -> [42, ⊤]
+//│ Type: [42, ⊤]
+
+:js
+:expect "later"
+:e
+fun stale(c: Unannotated) = c.read() as Int
+let updated = new Unannotated()
+set updated.current = 'later
+stale(updated)
+//│ = "later"
+//│ updated = Unannotated()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	fun stale(c: Unannotated) = c.read() as Int
+//│ ║        	                            ^^^^^^^^
+//│ ╟── because: cannot constrain  'current  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Signature of stale: (Unannotated) -> Int
+//│ Type: Int
+
+:js
+:expect 1
+fun reset(c: Unannotated) = set c.current = 1
+let another = new Unannotated()
+reset(another)
+another.current as Int
+//│ = 1
+//│ another = Unannotated()
+//│ Signature of reset: (Unannotated) -> ()
+//│ Type: Int
+
+:e
+fun invalid(c: Unannotated) = set c.current = 'later
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun invalid(c: Unannotated) = set c.current = 'later
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Unannotated  <:  Object & {mut current: in "later" out ⊤}
+//│ ╙── because: cannot constrain  "later"  <:  1
+//│ Signature of invalid: (Unannotated) -> ()

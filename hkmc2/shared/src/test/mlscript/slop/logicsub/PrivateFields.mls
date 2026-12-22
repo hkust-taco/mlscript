@@ -13,17 +13,13 @@ counter.increment()
 counter.current()
 //│ = 1
 //│ counter = Counter
-//│ Signature of increment: ['app, 'eff, 'count, 'app1] -> () ->{'eff} 'app
+//│ Signature of increment: ['app, 'eff, 'app1] -> () ->{'eff} 'app
 //│ Where:
-//│   0 <: 'count
-//│   'count1 <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│   'count <: ⊥ ∨ 'app1 <: ⊥ ∨
 //│       () <: 'app
-//│       Counter & {mut Counter#count: 'count1} <: Object & {mut Counter#count: in 'app1 out ⊤}
-//│   0 <: 'count1
-//│   'count1 <: ⊥ ∨
-//│       'count <: 'count1
-//│       'count1 <: 'count
-//│       ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
+//│       Counter & {mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
+//│   0 <: 'count
+//│   'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
 //│ Signature of current: () -> 'count
 //│ Where:
 //│   0 <: 'count
@@ -77,29 +73,17 @@ set derived.state = 'changed
 [derived.state, derived.baseState()]
 //│ = ["changed", 2]
 //│ derived = Derived
-//│ Signature of advance: ['app, 'eff, 'state, 'app1] -> () ->{'eff} 'app
+//│ Signature of advance: ['app, 'eff, 'app1] -> () ->{'eff} 'app
 //│ Where:
-//│   1 <: 'state
-//│   'state1 <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│   'state <: ⊥ ∨ 'app1 <: ⊥ ∨
 //│       () <: 'app
-//│       Base & {mut Base#state: 'state1} <: Object & {mut Base#state: in 'app1 out ⊤}
-//│   1 <: 'state1
-//│   'state1 <: ⊥ ∨
-//│       'state <: 'state1
-//│       'state1 <: 'state
-//│       ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
+//│       Base & {mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
+//│   1 <: 'state
+//│   'state <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
 //│ Signature of baseState: () -> 'state
 //│ Where:
 //│   1 <: 'state
-//│ Type: ["initial" | "changed", 'state]
-//│ Where:
-//│   1 <: 'state
-//│   Int <: 'state
-//│   'state <: ¬Num | Int ∨ Num <: 'state
-//│   'state <: Num
-//│   'state <: Num | BigInt
-//│   'state <: Num | Str
-//│   'state <: Num | BigInt | Str
+//│ Type: ["initial" | "changed", Int]
 
 :js
 :e

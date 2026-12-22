@@ -1238,11 +1238,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               // Each selection gets its own endpoints for the variables
               // stored on this instance. The receiver supplies their bounds.
               // Only the remaining variables are local to the member use.
-              val (shared, fresh) = member.scheme.tvs.partition(v => info.captures.exists(_.slots(v)))
+              val (shared, fresh) = member.scheme.tvs.partition(info.shared)
               val slots = shared.iterator.map(v => v.sym -> freshWildcard(v.sym)).toMap
               val scheme = if shared.isEmpty then member.scheme else member.scheme.copy(tvs = fresh)
               val (value, names) = openScheme(scheme, S(info -> (info.bindings(args) ++ slots)))
-              val inputs = info.inputs.map((label, v) => label -> names(v.sym))
+              val inputs = info.inputs.map((label, v) => label -> slots.getOrElse[TypeArg](v.sym, names(v.sym)))
               def read(): InfType =
                 if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
                 else value
