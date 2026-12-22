@@ -1648,6 +1648,13 @@ fun foo(p) = p is
     a == 0
 ```
 
+A pattern guard must be **observationally pure**. For the same inputs
+and captured values it must give the same answer without observable
+side effects. For example, after rewriting the right child of a pair,
+a matcher may skip a guard it already tried on the unchanged left child.
+Do not rely on how often a guard runs. Put effects that must happen on
+success in the selected `then` branch.
+
 A guard on a disjunction checks the bindings of its first successful
 alternative. If the guard fails, the whole guarded pattern fails. To let
 the next alternative run when a condition fails, put the guard inside
