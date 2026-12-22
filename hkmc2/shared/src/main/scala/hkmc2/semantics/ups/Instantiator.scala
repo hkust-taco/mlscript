@@ -41,8 +41,34 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
   // across specializations or every call will create another specialization.
   private val selectedBodies = MutMap.empty[(PatternSymbol, Term), SP]
 
+  // A specialization compares its receiver by identity, as terms compare. Each copy of a
+  // body has its own terms for the receivers that it names. A pattern that reaches itself
+  // through such a name, as in `object Tree { pattern Node = Leaf | Box(Tree.Node) }`,
+  // would get another specialization and another copy of its body at every round, until
+  // the specialization limit. One term therefore represents all the receivers that are
+  // the same path: the first one that this instantiator meets.
+  private val receivers = MutMap.empty[Ls[Symbol | Str], Term]
+
+  /** The references and selections that make up a receiver, from its last selection back
+    * to the reference that the path starts with. A selection contributes its name and the
+    * members that resolution found for it. A receiver of another form has no path.
+    */
+  private def receiverPath(receiver: Term): Opt[Ls[Symbol | Str]] = receiver.withoutCaptures match
+    case Term.SimpleRef(sym) => S(sym :: Nil)
+    case Term.MemberRef(sym) => S(sym :: Nil)
+    case Term.SelfRef(sym) => S(sym :: Nil)
+    case sel @ Term.NewSel(prefix, id, N) if sel.tupleIndex.isEmpty =>
+      receiverPath(prefix).map(id.name :: sel.resolvedMembers ::: _)
+    case _ => N
+
+  /** The class instance, object or module that a use selects a member pattern from, with
+    * the owner of the pattern. The definition can read the members of its owner, and the
+    * specialization reads them from this receiver. An object or a module needs it as much
+    * as a class instance: outside the body of its owner, the definition has no other way
+    * to name that owner. A use inside the owner that names no receiver has none.
+    */
   private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(InnerSymbol, Term)] =
-    symbol.defn.flatMap(_.owner).filter(owner => owner.asCls.isDefined || owner.asObj.isDefined).flatMap: owner =>
+    symbol.defn.flatMap(_.owner).filter(_.asClsOrMod.isDefined).flatMap: owner =>
       val prefix = target.classHead match
         case sel: Term.NewSel => S(sel.prefix)
         case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1)
@@ -50,7 +76,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
       prefix.map(_.withoutCaptures).flatMap:
         // An implicit self call shares the entry of the enclosing definition.
         case Term.SelfRef(self) if self is owner => N
-        case other => S(owner -> other)
+        case other => S(owner -> receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
 
   /** Close a term over the pattern parameters it reads, including references
     * inside local functions. The matcher compiler clones the block together

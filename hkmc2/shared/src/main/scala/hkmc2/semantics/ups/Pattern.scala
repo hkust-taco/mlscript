@@ -690,8 +690,8 @@ object Pattern:
   
   type Head = syntax.Literal | ClassLikeHead
   
-  /** A specialization includes the selected class or object receiver. Two selections
-    * of the same declaration can close over different fields.
+  /** A specialization includes the selected class instance, object or module. Two
+    * selections of the same declaration can close over different fields.
     */
   final case class Instantiation(
       symbol: PatternSymbol,
