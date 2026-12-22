@@ -779,9 +779,13 @@ object RcdField:
     */
   private def make(field: Term, rhs: Term, signature: Opt[Term], signatureParams: Ls[ParamList], initializer: Opt[Term],
       source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey])(using State): RcdField =
-    val name = field match
-      case Term.Lit(Tree.StrLit(name)) => name
-      case _ => "computed field"
+    // JavaScript converts integer property names to strings. Outside the
+    // safe range rounding may change the key before conversion.
+    val staticName = field match
+      case Term.Lit(Tree.StrLit(name)) => S(name)
+      case Term.Lit(Tree.IntLit(n)) if Literal.isSafeInteger(n) => S(n.toString)
+      case _ => N
+    val name = staticName.getOrElse("computed field")
     val id = new Tree.Ident(name)
     id.withLocOf(field)
     val sym = new BlockMemberSymbol(name, Nil)
@@ -795,9 +799,7 @@ object RcdField:
     tsym.defn = S(TermDefinition(RecordField, sym, tsym, Nil, signatureParams, N, signature, body, TermDefFlags.empty,
       Modulefulness.none, symbol.toList.map(Annot.JsSymbol(_)(field.toLoc)), N)(field.toLoc, field.toLoc, N))
     sym.complete()
-    RcdField(field, rhs, sym)(mut, symbol.orElse(field match
-      case Term.Lit(Tree.StrLit(name)) => S(name)
-      case _ => N))
+    RcdField(field, rhs, sym)(mut, symbol.orElse(staticName))
 final case class RcdSpread(rcd: Term) extends Statement, AutoLocated
 
 final case class DefineVar(sym: LocalSymbol | TermSymbol, rhs: Term)(val toLoc: Opt[Loc]) extends Statement
