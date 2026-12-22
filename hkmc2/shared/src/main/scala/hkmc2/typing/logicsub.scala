@@ -423,7 +423,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** The type available to recursive calls until every body in a component
     * has contributed its constraints. Each definition binds its parameters
     * in a private environment at the component's shared level. */
-  private final class PendingFunction(td: TermDefinition, body: Term, group: InfCtx, enclosing: InfCtx, shared: InfCtx)
+  private final class PendingFunction(td: TermDefinition, body: Term, group: InfCtx, enclosing: InfCtx, shared: InfCtx, recursive: Bool)
       (using scope: Scope):
     private given local: InfCtx = group.nest
     private given cc: CCtx = CCtx.init(body, N)
@@ -434,8 +434,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     private val args = lambda.fold(List.empty[InfType])(fn => bindParams(fn.params))
     private val params = lambda.fold(FunctionParams.fixed(0))(fn => FunctionParams(fn.params))
     private val result = lambda.fold(body)(_.body)
+    // A recursive call can consume another lambda before inference reaches
+    // that lambda's body. Expose its binder structure when an argument has
+    // higher rank. Its free inputs and result share the component level.
+    private def recursiveArrow(term: Term): Opt[PolyFunType] = term match
+      case fn: Term.Lam if !fn.params.flags.ctx && local.lvl === shared.lvl =>
+        val next = recursiveArrow(fn.body)
+        if next.isEmpty && fn.params.allParams.forall(_.sign.isEmpty) then N else
+          val inputs = bindParams(fn.params)(using local.nest)
+          Option.when(next.isDefined || inputs.exists(mono(_).isEmpty)):
+            PolyFunType(inputs, next.getOrElse(freshVar(fn.body, "ret")), freshVar(fn.body, "eff"), FunctionParams(fn.params))
+      case _ => N
+
+    private val continuation = if recursive then recursiveArrow(result) else N
     private val provisional: InfVar | PolyFunType =
-      if lambda.isDefined && params.arity.fixed && args.forall(mono(_).isDefined) then freshVar(td.sym, "")(using shared)
+      if lambda.isDefined && continuation.isEmpty && params.arity.fixed && args.forall(mono(_).isDefined) then freshVar(td.sym, "")(using shared)
       else
         // Recursive calls need the complete parameter layout and the binders of
         // higher-rank arguments. A monomorphic bound loses this information.
@@ -448,7 +461,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           args.map:
             case v: InfVar if !v.isSkolem => sharedInput(v, shared)
             case t => rename.body(t, false)
-        PolyFunType(domain, freshVar(result, "ret")(using shared), freshVar(result, "eff")(using shared), params)
+        PolyFunType(domain, continuation.getOrElse(freshVar(result, "ret")(using shared)), freshVar(result, "eff")(using shared), params)
     private def binding(ty: PolyFunType | PolyType | InfVar): Binding =
       if lambda.isDefined then WhenInhabited.always(ty) else ty match
         case g: (PolyType | PolyFunType) => new Getter(g)
@@ -469,7 +482,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     def link(inferred: PolyFunType): InfType = provisional match
       case f: PolyFunType =>
         if recursion.wasRead then
-          constrain(recursiveResult(inferred.ret, result), monoOrErr(f.ret, result))
+          f.ret match
+            case nested: PolyFunType => subsume(inferred.ret, nested, CallDomain.always)
+            case other => constrain(recursiveResult(inferred.ret, result), monoOrErr(other, result))
           constrain(inferred.eff, f.eff)
         inferred
       case v: InfVar =>
@@ -1720,7 +1735,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             classes(cls.sym) = new PendingClass(cls, group, ctx, shared)
           case td @ TermDefinition(body = S(body)) if DefinitionGroups.delayed(td) && !ctx.env.contains(td.sym) &&
               !td.params.exists(_.flags.ctx) =>
-            pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx, shared)
+            pending(td.sym) = new PendingFunction(td, implementation(td, body), group, ctx, shared, recursive)
           case td: TermDefinition if recursive && td.k.isInstanceOf[syntax.Val] &&
               !generated(td) && !ctx.env.contains(td.sym) =>
             ctx += td.sym -> freshVar(td.sym, "")
