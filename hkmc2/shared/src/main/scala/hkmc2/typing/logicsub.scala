@@ -1487,7 +1487,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                   val v = freshVar(sym, "")
                   nested += sym -> v
                   key -> v
-                constrain(s.tpe & p, InfCtx.refinedObj(fields))
+                // A chained pattern can extract fields from the class
+                // matched by an earlier test of this same scrutinee.
+                val source = summon[InfCtx].arm.flatMap(_.binding(ref.sym)).flatMap(mono).getOrElse(s.tpe & p)
+                constrain(source, InfCtx.refinedObj(fields))
               nested
             val residual = visit(cons, accepted)(using inside)
             // miss ∨ (hit ∧ residual) is equivalent to miss ∨ residual.

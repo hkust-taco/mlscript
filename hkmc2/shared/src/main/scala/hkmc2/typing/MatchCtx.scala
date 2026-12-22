@@ -56,12 +56,23 @@ private[logicsub] enum MatchCtx:
     // consistent with the other scrutinees must remain possible.
     if patterns.indices.exists(i => patterns.iterator.take(i).exists(q =>
         !sub(patterns(i), q) && !sub(q, patterns(i)) && !patterns(i).sym.isDisjointFrom(q.sym))) then
-      def forget(path: MatchCtx): MatchCtx = path match
-        case Test(`s`, _, _) => Always
-        case Both(l, r) => forget(l).and(forget(r))
-        case Either(l, r) => forget(l).or(forget(r))
-        case other => other
-      return (Top -> forget(this)) :: Nil
+      // Keep the facts about this scrutinee and the facts about the
+      // others separately. Dropping their correlation avoids enumerating
+      // every subset of overlapping rows. In particular, a record test
+      // after a class test must keep the class in the successful arm.
+      def project(path: MatchCtx): (Type, MatchCtx) = path match
+        case Test(`s`, p, pos) => (if pos then p else ~p) -> Always
+        case Both(l, r) =>
+          val (a, x) = project(l)
+          val (b, y) = project(r)
+          (a & b) -> x.and(y)
+        case Either(l, r) =>
+          val (a, x) = project(l)
+          val (b, y) = project(r)
+          (a | b) -> x.or(y)
+        case Never => Bot -> Never
+        case other => Top -> other
+      return project(this) :: Nil
     val parts = mutable.LinkedHashMap.empty[MatchCtx, Type]
     def add(r: Type, rest: MatchCtx): Unit = if rest != Never then
       parts.update(rest, parts.getOrElse(rest, Bot) | r)

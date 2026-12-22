@@ -42,20 +42,13 @@ fun measured(x: Shape) = if x is Sized as { size: Int as n } then n + 1 else 0
 //│ Signature of measured: (Shape) -> Int
 //│ Type: [Int, Int, Int]
 
-// Such a chain gives the instance that it matched. The checker types this value as the scrutinee.
+// The alias of the whole chain keeps the class established by the first test.
 :js
-:fixme
 open class Shape(val name: Str)
 class Sized(val size: Int | Str) extends Shape('sized)
 fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size else 0
 [whole(new Sized(1)), whole(new Sized('large)), whole(new Shape('plain))]
 //│ = [1, 0, 0]
-//│ ╔══[COMPILATION ERROR] Type error in selection
-//│ ║  l.+3: 	fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size else 0
-//│ ║        	                                                                     ^^^^^^^^^^
-//│ ╟── because: cannot constrain  'field_size$  <:  ¬Int
-//│ ╟── because: cannot constrain  ⊤  <:  ¬Int
-//│ ╙── because: cannot constrain  Shape  <:  Sized
 //│ Signature of whole: (Shape) -> 0 | Str | Int
 //│ Type: [0 | Str | Int, 0 | Str | Int, 0 | Str | Int]
 
@@ -92,14 +85,38 @@ let item = new Item(2)
   check(new Item('two), 9), check({count: 2}, 9), pun(new Item('two))]
 //│ = [9, 2, 2, 2, 0, 0, "two"]
 //│ item = Item(2)
-//│ Signature of check: ['res, 'field_count$, 'count] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}, 'count) -> 'res
+//│ Signature of check: ['x, 'res, 'field_count$, 'count] -> ('x, 'count) -> 'res
 //│ Where:
-//│   0 <: 'res
-//│   'field_count$ >:< Int => 'count <: 'res
-//│ Signature of alias: ['eff, 'res, 'field_count$] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}) ->{'eff} 'res
+//│   'x <: ⊥ ∨ 0 <: 'res
+//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨
+//│       'field_count$ >:< Int => 'count <: 'res
+//│       'x & Item & Object & {count: ⊤} <: Object & {count: 'field_count$}
+//│ Signature of alias: ['x, 'eff, 'res, 'field_count$, 'eff1, 'app] -> ('x) ->{'eff} 'res
 //│ Where:
-//│   0 <: 'res
-//│   'field_count$ >:< Int => ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff} 'res
-//│ Signature of variable: ['field_count$] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}) -> 0 | 'field_count$
-//│ Signature of pun: ['field_count$] -> (¬(Object & {count: ⊤}) | Object & {count: 'field_count$}) -> 0 | 'field_count$
+//│   'x <: ⊥ ∨ 0 <: 'res
+//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨
+//│       'field_count$ >:< Int =>
+//│           'eff1 <: 'eff
+//│           'app <: 'res
+//│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff1} 'app
+//│       'x & Item & Object & {count: ⊤} <: Object & {count: 'field_count$}
+//│ Signature of variable: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x <: ¬Item | Object & {count: ⊤} ∨ 0 <: 'res
+//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨ 'x & Item & Object & {count: ⊤} <: Object & {count: 'res}
+//│ Signature of pun: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x <: ¬Item | Object & {count: ⊤} ∨ 0 <: 'res
+//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨ 'x & Item & Object & {count: ⊤} <: Object & {count: 'res}
 //│ Type: [9 | 0, Int, ⊤, ⊤, 9 | 0, 9 | 0, ⊤]
+
+:js
+:expect [1, 0]
+class Small(val size: Int | Str) extends Shape('small)
+fun refined(x: Shape) = if x is Small { size: n } then n else 0
+[refined(new Small(1)), refined(new Shape('plain))]
+//│ = [1, 0]
+//│ Signature of refined: (Shape) -> ⊤
+//│ Type: [⊤, ⊤]
