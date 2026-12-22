@@ -21,6 +21,10 @@ private[logicsub] object DefinitionGroups:
   def delayed(td: TermDefinition): Bool = td.k === Fun || (td.k === ImmutVal && td.sign.isEmpty &&
     td.body.exists { case Lam(ps, _) => !ps.flags.ctx; case _ => false })
 
+  /** A statement of the block, at position `index` among its vertices. `initializer` tells whether the
+    * statement is the definition that directly follows the declaration of its variable, as in
+    * `let x = e`, so that no code runs between the two. A definition `x = e` at any other place
+    * writes a variable that closures and branches may already use. */
   final class Node(val statement: Statement, val index: Int, val initializer: Bool):
     private[DefinitionGroups] val edges = mutable.LinkedHashSet.empty[Node]
     def recursive: Bool = edges.contains(this)
@@ -30,8 +34,8 @@ private[logicsub] object DefinitionGroups:
     val definitions = mutable.HashMap.empty[Symbol, Node]
     var previous = Option.empty[Node]
 
-    def add(stat: Statement, strict: Bool): Node =
-      val node = new Node(stat, nodes.length, stat.isInstanceOf[DefineVar] && strict)
+    def add(stat: Statement, strict: Bool, initializer: Bool): Node =
+      val node = new Node(stat, nodes.length, initializer)
       nodes += node
       if strict then
         // One edge suffices to order the whole chain of initializers.
@@ -42,11 +46,11 @@ private[logicsub] object DefinitionGroups:
     def collect(stats: Ls[Statement]): Unit = stats match
       case Nil => ()
       case LetDecl(sym, _) :: (binding @ DefineVar(target, _)) :: rest if sym is target =>
-        val node = add(binding, strict = true)
+        val node = add(binding, strict = true, initializer = true)
         definitions(sym) = node
         collect(rest)
       case (decl @ LetDecl(sym, _)) :: rest =>
-        definitions(sym) = add(decl, strict = true)
+        definitions(sym) = add(decl, strict = true, initializer = false)
         collect(rest)
       case stat :: rest =>
         stat match
@@ -55,19 +59,19 @@ private[logicsub] object DefinitionGroups:
             collect(mod.body.blk.stats)
             mod.body.blk.res match
               case _: OmittedResult => ()
-              case term => add(term, strict = true)
+              case term => add(term, strict = true, initializer = false)
           case pd: PatternDef =>
-            val node = add(pd, strict = false)
+            val node = add(pd, strict = false, initializer = false)
             definitions(pd.sym) = node
             definitions(pd.bsym) = node
           case cls: (ClassDef | ModuleOrObjectDef) =>
-            definitions(cls.sym) = add(cls, strict = cls.kind isnt syntax.Cls)
+            definitions(cls.sym) = add(cls, strict = cls.kind isnt syntax.Cls, initializer = false)
           case td: TermDefinition =>
-            val node = add(td, strict = !delayed(td) && td.body.isDefined)
+            val node = add(td, strict = !delayed(td) && td.body.isDefined, initializer = false)
             if td.body.isDefined || td.tsym.defn.forall(_.body.isEmpty) then
               definitions(td.sym) = node
               definitions(td.tsym) = node
-          case _ => add(stat, strict = stat.isInstanceOf[Term | DefineVar | RcdField | RcdSpread])
+          case _ => add(stat, strict = stat.isInstanceOf[Term | DefineVar | RcdField | RcdSpread], initializer = false)
         collect(rest)
     collect(stats)
 

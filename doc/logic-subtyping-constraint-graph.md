@@ -119,7 +119,9 @@ no writes may contain an ordinary readable value.
 
 An unannotated writable location has one type variable for both bounds.
 The initializer and subsequent writes add lower bounds. Reads can impose
-upper bounds. The constructor scheme quantifies that variable, and each
+upper bounds. A definition `x = e` that is written apart from the `let` of
+its variable is such a write: a branch, a closure or a method can run
+between the two. The constructor scheme quantifies that variable, and each
 method opening connects both ends to the selected receiver. A spread
 copies the source's read type and allocates fresh storage for each writable
 destination field.

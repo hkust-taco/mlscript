@@ -56,3 +56,228 @@ fun changed(x: Int | Str) = {
 //│ ╟── because: cannot constrain  'v  <:  Int
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Signature of changed: (Int | Str) -> Int
+
+
+// A variable declared without a value receives the value of each branch that defines it.
+:js
+fun pick(first) = {
+  let chosen
+  if first then {
+    chosen = 1
+  } else {
+    chosen = 'other
+  }
+  chosen
+}
+[pick(true), pick(false)]
+//│ = [1, "other"]
+//│ Signature of pick: ['first, 'chosen] -> ('first) -> 'chosen
+//│ Where:
+//│   'first <: true ∨ "other" <: 'chosen
+//│   'first >:< true => 1 <: 'chosen
+//│ Type: [1, "other"]
+
+:js
+:e
+pick(false) + 1
+//│ = "other1"
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	pick(false) + 1
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('chosen, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['chosen, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
+//│ ╟── because: cannot constrain  'chosen  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "other"  <:  Int | Num | BigInt
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	pick(false) + 1
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('chosen, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['chosen, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
+//│ ╟── because: cannot constrain  'chosen  <:  Int | Num | BigInt
+//│ ╟── because: cannot constrain  "other"  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	pick(false) + 1
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('chosen, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['chosen, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
+//│ ╟── because: cannot constrain  'chosen  <:  Int | Num
+//│ ╙── because: cannot constrain  "other"  <:  Int | Num
+//│ Type: ⊥
+
+// A definition that follows other statements writes the location that earlier closures read.
+:js
+:e
+fun overwritten() = {
+  let value = 0
+  let read = () => value
+  value = 'text
+  read() + 1
+}
+overwritten()
+//│ = "text1"
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	  read() + 1
+//│ ║        	  ^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('value, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['value, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'value | Int & ¬Int & 'value  <:  ⊥
+//│ ╟── because: cannot constrain  'value  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "text"  <:  Int | Num | BigInt
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	  read() + 1
+//│ ║        	  ^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('value, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['value, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'value | Int & ¬Int & 'value  <:  ⊥
+//│ ╟── because: cannot constrain  'value  <:  Int | Num | BigInt
+//│ ╟── because: cannot constrain  "text"  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	  read() + 1
+//│ ║        	  ^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('value, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['value, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'value | Int & ¬Int & 'value  <:  ⊥
+//│ ╟── because: cannot constrain  'value  <:  Int | Num
+//│ ╙── because: cannot constrain  "text"  <:  Int | Num
+//│ Signature of overwritten: () -> Int
+//│ Type: Int
+
+// A function can define a variable of an enclosing function, a module or a class.
+:js
+fun summed() = {
+  let total = 0
+  fun add(amount) = { total = total + amount }
+  add(1)
+  add(2)
+  total
+}
+summed()
+//│ = 3
+//│ Signature of add: ['amount, 'app, 'app1] -> ('amount) -> 'app
+//│ Where:
+//│   'amount <: Num | BigInt | Str
+//│   0 <: 'total
+//│   'amount <: Int | BigInt | Str ∨ 'total <: Num | Int
+//│   'amount <: Num | Str ∨
+//│       'total <: BigInt
+//│       (¬Num | Int) & 'total <: BigInt
+//│       'total <: Int | BigInt
+//│   'amount <: Int | Str ∨ 'total <: Num | Int | BigInt
+//│   'amount <: Num | BigInt ∨
+//│       'total <: Str
+//│       (¬Num | Int) & 'total <: Str
+//│       'total <: Int | Str
+//│   'amount <: Int | BigInt ∨ 'total <: Num | Int | Str
+//│   'amount <: Num ∨
+//│       'total <: BigInt | Str
+//│       (¬Num | Int) & 'total <: BigInt | Str
+//│       'total <: Int | BigInt | Str
+//│   'amount <: Int ∨ 'total <: Num | Int | BigInt | Str
+//│   'app1 <: ⊥ ∨ () <: 'app
+//│   'app1 <: 'total
+//│   'total <: Num | BigInt | Str ∨
+//│       'amount <: ⊥
+//│       (¬Num | Int) & 'amount <: ⊥
+//│   'total <: Int | BigInt | Str ∨
+//│       'amount <: Num
+//│       (¬Num | Int) & 'amount <: Num
+//│   'total <: Num | Str ∨
+//│       'amount <: BigInt
+//│       (¬Num | Int) & 'amount <: BigInt
+//│   'total <: Int | Str ∨
+//│       'amount <: Num | BigInt
+//│       (¬Num | Int) & 'amount <: Num | BigInt
+//│   'total <: Num | BigInt ∨
+//│       'amount <: Str
+//│       (¬Num | Int) & 'amount <: Str
+//│   'total <: Int | BigInt ∨
+//│       'amount <: Num | Str
+//│       (¬Num | Int) & 'amount <: Num | Str
+//│   'total <: Num ∨
+//│       'amount <: BigInt | Str
+//│       (¬Num | Int) & 'amount <: BigInt | Str
+//│   'total <: Int ∨
+//│       'amount <: Num | BigInt | Str
+//│       (¬Num | Int) & 'amount <: Num | BigInt | Str
+//│   'total >:< Str => Str & 'amount <: ⊥ ∨ Str <: 'app1
+//│   'total >:< BigInt => BigInt & 'amount <: ⊥ ∨ BigInt <: 'app1
+//│   'total >:< Int =>
+//│       Num & 'amount <: Int ∨ Num <: 'app1
+//│       Int & 'amount <: ⊥ ∨ Int <: 'app1
+//│   'total <: ¬Num | Int ∨ Num & 'amount <: ⊥ ∨ Num <: 'app1
+//│ Signature of summed: () -> Int
+//│ Type: Int
+
+:js
+:e
+module Registry {
+  let latest = 0
+  fun record(value) = { latest = value }
+  fun read() = latest
+}
+Registry.record('text)
+Registry.read() + 1
+//│ = "text1"
+//│ Signature of record: ('latest) -> ()
+//│ Where:
+//│   0 <: 'latest
+//│ Signature of read: () -> 'latest
+//│ Where:
+//│   0 <: 'latest
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+7: 	Registry.read() + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('latest, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['latest, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'latest | Int & ¬Int & 'latest  <:  ⊥
+//│ ╟── because: cannot constrain  'latest  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "text"  <:  Int | Num | BigInt
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+7: 	Registry.read() + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('latest, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['latest, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'latest | Int & ¬Int & 'latest  <:  ⊥
+//│ ╟── because: cannot constrain  'latest  <:  Int | Num | BigInt
+//│ ╟── because: cannot constrain  "text"  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+7: 	Registry.read() + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('latest, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['latest, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'latest | Int & ¬Int & 'latest  <:  ⊥
+//│ ╟── because: cannot constrain  'latest  <:  Int | Num
+//│ ╙── because: cannot constrain  "text"  <:  Int | Num
+//│ Type: Int
+
+:js
+class Tally {
+  let count = 0
+  fun bump() = {
+    count = count + 1
+    count
+  }
+}
+let tally = new Tally()
+tally.bump()
+tally.bump()
+//│ = 2
+//│ tally = Tally
+//│ Signature of bump: ['app, 'app1] -> () -> 'app
+//│ Where:
+//│   'app1 <: ⊥ ∨ 'count <: 'app
+//│   0 <: 'count
+//│   'count <: Num
+//│   'count <: Num | BigInt
+//│   'count <: Num | Str
+//│   'count <: Num | BigInt | Str
+//│   'app1 <: 'count
+//│   'count <: ¬Num | Int ∨ Num <: 'app1
+//│   'count >:< Int => Int <: 'app1
+//│ Type: Int
