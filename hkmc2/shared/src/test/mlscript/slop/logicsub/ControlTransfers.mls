@@ -1,0 +1,45 @@
+:.
+
+fun early(flag: Bool) = {
+  if flag do return 1
+  'other
+}
+early(true)
+//│ Signature of early: (Bool) -> "other" | 1
+//│ Type: "other" | 1
+
+fun direct(x) = return x
+direct(42)
+//│ Signature of direct: ['x] -> ('x) -> 'x
+//│ Type: 42
+
+fun throughFinally(f: () ->{Str} Int) = try return 1 finally f()
+//│ Signature of throughFinally: (() ->{Str} Int) ->{Str} 1
+
+:e
+fun invalid(flag: Bool): Int = {
+  if flag do return 'bad
+  1
+}
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+2: 	  if flag do return 'bad
+//│ ╙──      	                    ^^^^
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+2: 	  if flag do return 'bad
+//│ ║        	                    ^^^^
+//│ ╟── because: cannot constrain  Bool  <:  ¬true
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of invalid: (Bool) -> Int
+
+fun declared: Bool -> Int
+fun declared(flag) = if flag then return 1 else 2
+
+fun choose(flag: Bool) = do done:
+  if flag do done.break(42)
+  'next
+//│ Signature of choose: (Bool) -> "next" | 42
+
+fun repeat(f: () ->{Str} Bool) = do loop:
+  if f() do loop.continue
+  loop.break(1)
+//│ Signature of repeat: (() ->{Str} Bool) ->{Str} 1

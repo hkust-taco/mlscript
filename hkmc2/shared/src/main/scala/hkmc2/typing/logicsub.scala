@@ -462,7 +462,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     def infer(): PolyFunType = lambda match
       case S(fn) => inferLambda(fn, args, params)
       case N =>
-        val (value, effect) = typeCheck(body)
+        val (value, effect) = inferFunction(body, CallDomain.always, N)
         PolyFunType(Nil, value, effect, params)
 
     def link(inferred: PolyFunType): InfType = provisional match
@@ -700,6 +700,29 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
   private def observeEffects(es: Effects, live: CallDomain, term: Term)(using InfCtx, CCtx, Scope): Type =
     es.foldLeft[Type](Bot)((sum, e) => sum | nameResult(e.assuming(live).domain, e.value, term, "eff"))
+
+  /** Only a function containing a direct return needs a join with its
+    * fall-through value. Keep a higher-rank fall-through value intact when
+    * there are no other exits. Nonlocal returns use elaborated handlers. */
+  private final class ReturnTarget(result: => InfType):
+    var used = false
+    lazy val expected: InfType = result
+
+  private var currentReturn: Opt[ReturnTarget] = N
+  private def withReturns[A](target: ReturnTarget)(body: => A): A =
+    val saved = currentReturn
+    currentReturn = S(target)
+    try body finally currentReturn = saved
+
+  private def inferFunction(term: Term, live: CallDomain, declared: Opt[Term])
+      (using ctx: InfCtx, cc: CCtx, scope: Scope): (InfType, Type) =
+    val target = new ReturnTarget(declared.fold[InfType](freshVar(term, "return"))(typeType))
+    val (value, effects) = ctx.evaluation.isolated(live):
+      val normal = withReturns(target)(synthesize(term))
+      if !target.used then normal else
+        subsume(normal.value, target.expected, normal.domain)
+        WhenInhabited.always(target.expected)
+    (observe(value.assuming(live), term), observeEffects(effects, live, term))
 
   private def inferBody(term: Term, live: CallDomain)(using ctx: InfCtx, cc: CCtx, scope: Scope): (InfType, Type) =
     val (value, effects) = ctx.evaluation.isolated(live)(synthesize(term))
@@ -1516,7 +1539,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           nestCtx += param.sym -> value
         given InfCtx = nestCtx
         val live = CallDomain.of(ft.requiredInputs.flatMap(mono))
-        val (_, effects) = nestCtx.evaluation.isolated(live)(checked(annotatedBody(lam), ret))
+        val target = new ReturnTarget(lam.declaredResult.fold(ret)(typeType))
+        val (_, effects) = nestCtx.evaluation.isolated(live):
+          withReturns(target)(checked(annotatedBody(lam), ret))
         constrain(observeEffects(effects, live, lam.body), eff)
         checkedValue(ft)
     case (Term.Lam(ps, _), ft: ClassLikeType) if !ps.flags.ctx =>
@@ -2298,7 +2323,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     // Only the returned value and latent effects can assume that a call
     // witnesses the required inputs. An empty rest needs no element.
     val live = CallDomain.of(params.arity.requiredInputs(tvs).flatMap(mono))
-    val (bodyTy, eff) = inferBody(annotatedBody(lam), live)
+    val (bodyTy, eff) = inferFunction(annotatedBody(lam), live, lam.declaredResult)
     val inferred = lam.params.allParams.lazyZip(tvs).collect:
       case (p, v: InfVar) if p.sign.isEmpty && !lam.params.variadic.exists(_.param is p) => p -> v
     .toList
@@ -2328,6 +2353,27 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
+      case Term.Ret(value) => currentReturn match
+        case S(target) =>
+          target.used = true
+          evaluateChecked(value, target.expected)
+          Bot
+        case N => unsupported()
+      case Term.Label(_, result, body, _) =>
+        val local = ctx.nest
+        val join = freshVar(result, "")
+        local += result -> join
+        checked(body, join)(using local)
+        join
+      case Term.Break(_, result, value) =>
+        ctx.get(result) match
+          case S(WhenInhabited(_, join: Type)) =>
+            value match
+              case S(v) => evaluateChecked(v, join)
+              case N => constrain(ctx.prim.unitTy, join)
+            Bot
+          case _ => unsupported()
+      case _: Term.Continue => Bot
       case Term.Throw(value) =>
         evaluate(value)
         Bot
