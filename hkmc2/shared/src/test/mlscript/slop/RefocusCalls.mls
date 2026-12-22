@@ -11,8 +11,9 @@ data class Wrap(value)
 pattern Word = ("a" ~ "b") => "word"
 pattern Chain = Leaf >> (1 => 2)
 
-class Offset(val k: Int) with
+class Offset(val k: Int) {
   pattern Shift = (Int as n) => n + k
+}
 let low = Offset(2)
 let high = Offset(5)
 //│ high = Offset(5)
