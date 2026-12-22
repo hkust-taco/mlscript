@@ -166,6 +166,16 @@ pattern MaybeCode = 0 | (Word >> ("ab" => 1))
 [if [0, "ab"] is @compile [MaybeCode, MaybeCode] as y then y, ["a"] is @compile [MaybeCode]]
 //│ = [[0, 1], false]
 
+// A transformation or a guard reads the result of a chain through an alias.
+pattern Count = (((Box(x) => x) >> Count) as n) => n + 1 | (_ => 0)
+pattern Small = (((Box(x) => x) >> Int) as n where n < 10) | (_ => 'big)
+pattern Measured = [Count, Small]
+fun measured(x) = if x is @compile [Count, Small] as y then y else false
+
+:expect [[2, 7], [2, 7], [0, "big"]]
+[Measured.apply([Box(Box(0)), Box(7)]), measured([Box(Box(0)), Box(7)]), measured([0, Box(11)])]
+//│ = [[2, 7], [2, 7], [0, "big"]]
+
 
 // Only the second use of Pass belongs to the sequence. Its argument is
 // Char.Digit. The first use can call Letter on the whole first field.

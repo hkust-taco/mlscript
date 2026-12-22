@@ -110,6 +110,9 @@ private[hkmc2] object PatternAnalysis:
       case _: SP.Chain => true
       case SP.Composition(true, left, right) => separate(left, true) || separate(right, true)
       case _: (SP.Concatenation | SP.Annotated | SP.Negation) => !alternative
+      // A transformation or a guard reads the result of a chain through an
+      // alias, as in ((Step >> Last) as result) => f(result).
+      case SP.Alias(inner, _) => separate(inner, alternative)
       case SP.Transform(inner, _, _) => separate(inner, alternative)
       case SP.Guarded(inner, _) => separate(inner, alternative)
       case _ => false
