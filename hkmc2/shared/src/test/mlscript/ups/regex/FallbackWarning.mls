@@ -1,0 +1,94 @@
+:js
+
+// A prefix check can commit to a split that leaves no match for the rest
+// of a sequence. The warning identifies the construct requiring that check.
+
+// Guards may fail after consumption based on information the automaton
+// does not track.
+
+:w
+fun guarded(x) = if x is ("a" where true) ~ "b" then "yes" else "no"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun guarded(x) = if x is ("a" where true) ~ "b" then "yes" else "no"
+//│ ║        	                          ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun guarded(x) = if x is ("a" where true) ~ "b" then "yes" else "no"
+//│ ╙──      	                          ^^^^^^^^^^^^^^
+
+guarded("ab")
+//│ = "yes"
+
+guarded("ax")
+//│ = "no"
+
+// The offending construct may sit inside a referenced definition; the
+// diagnostic points into it.
+
+pattern Loud = ("A" ..= "Z") where true
+
+:w
+fun loud(x) = if x is Loud ~ "!" then "yes" else "no"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun loud(x) = if x is Loud ~ "!" then "yes" else "no"
+//│ ║        	                      ^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern Loud = ("A" ..= "Z") where true
+//│ ╙──      	                ^^^^^^^^^^^^^^^^^^^^^^^
+
+loud("A!")
+//│ = "yes"
+
+
+// Extraction arguments bind values across the prefix boundary.
+
+pattern Vowel = ("a" | "e" | "i" | "o" | "u") => "vowel"
+
+:w
+fun vowel(x) = if x is Vowel(v) ~ "!" then v else "none"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun vowel(x) = if x is Vowel(v) ~ "!" then v else "none"
+//│ ║        	                       ^^^^^^^^^^^^^^
+//│ ╟── Extraction arguments are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun vowel(x) = if x is Vowel(v) ~ "!" then v else "none"
+//│ ╙──      	                       ^^^^^^^
+
+vowel("a!")
+//│ = "vowel"
+
+vowel("b!")
+//│ = "none"
+
+
+// Chained patterns pipe one match's output into another pattern, which may
+// reject it after the sequence has already committed a split.
+
+:w
+fun chained(x) = if x is (("a" | "e") as Vowel) ~ "!" then "yes" else "no"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun chained(x) = if x is (("a" | "e") as Vowel) ~ "!" then "yes" else "no"
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Chained patterns are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun chained(x) = if x is (("a" | "e") as Vowel) ~ "!" then "yes" else "no"
+//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^
+
+chained("a!")
+//│ = "yes"
+
+
+// Sequences in parametric definition bodies are not warned about: their
+// pattern parameters are only known at use sites, which compile their own
+// automata.
+
+pattern Rep(pattern P) = (P ~ Rep(P)) | ""
+
+"ababab" is Rep("ab")
+//│ = true
+
+"ababa" is Rep("ab")
+//│ = false
+
+
+// Fully supported regions compile to automata and stay silent.
+
+"ab" is "a" ~ "b"
+//│ = true

@@ -18,28 +18,52 @@ pattern Xss = Xs ~ (Xss | "")
 
 pattern XsX = Xs ~ "x"
 
-// In the following tests, the left-hand side of concatenation should not
-// eagerly consume all letters. We should compile these string patterns even in
-// naive compilation, rather than just transliterate them.
+// In the following tests, the left-hand side of concatenation must not
+// eagerly consume all letters. String patterns are compiled to automata whose
+// splitting decisions are global to the whole sequence, so these all match.
 
 :expect true
-:fixme
 "xxxxxxxxxxxxxx" is XsX
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
+//│ = true
 
 pattern XssX = Xss ~ "x"
 
 :expect true
-:fixme
 "xxxxxxxx" is XssX
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
+//│ = true
 
 pattern XsXs = Xs ~ Xs
 
 :expect true
-:fixme
 "xxxxxx" is XsXs
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
+//│ = true
+
+// The automaton accepts "xxxx" for `Xs ~ "x"` above. A guard or chain
+// checks the chosen prefix before trying the suffix. The compiler warns
+// because the greedy prefix here consumes all four letters.
+
+:w
+fun guarded(s) = if s is (Xs where true) ~ "x" then true else false
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun guarded(s) = if s is (Xs where true) ~ "x" then true else false
+//│ ║        	                          ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun guarded(s) = if s is (Xs where true) ~ "x" then true else false
+//│ ╙──      	                          ^^^^^^^^^^^^^
+
+:expect false
+guarded("xxxx")
+//│ = false
+
+:w
+fun chained(s) = if s is (Xs as X) ~ "x" then true else false
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun chained(s) = if s is (Xs as X) ~ "x" then true else false
+//│ ║        	                          ^^^^^^^^^^^^^^
+//│ ╟── Chained patterns are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun chained(s) = if s is (Xs as X) ~ "x" then true else false
+//│ ╙──      	                          ^^^^^^^
+
+:expect false
+chained("xxxx")
 //│ = false

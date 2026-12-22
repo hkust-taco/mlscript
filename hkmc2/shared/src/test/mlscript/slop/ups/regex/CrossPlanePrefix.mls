@@ -1,0 +1,54 @@
+:.
+:js
+
+import "../../../../mlscript-compile/Char.mls"
+open annotations.{ compile }
+
+// A mixed range must consume the whole scalar even when its high
+// surrogate alone would leave a viable suffix.
+pattern Across = "z" ..= "😀"
+
+:expect true
+"😀" is Across
+//│ = true
+
+fun lengths(head: Str, rest: Str) = [head.length, rest.length]
+
+:expect [2, 1]
+if Across.unapplyStringPrefix("😀!").output is [head, rest] then lengths(head, rest)
+//│ = [2, 1]
+
+:expect true
+if "😀!" is ((Across as unit) ~ Str) then unit == "😀" else false
+//│ = true
+
+// The next scalar shares its high surrogate with the upper bound.
+:expect MatchFailure(null)
+Across.unapplyStringPrefix("😁!")
+//│ = MatchFailure(null)
+
+:expect false
+"😁!" is @compile (Across ~ Str)
+//│ = false
+
+:expect [true, true, true, true]
+["\ud7ff" is Across, "\ue000" is Across, "\uffff" is Across, "𐀀" is Across]
+//│ = [true, true, true, true]
+
+// An exclusive upper bound at U+10000 also makes this a mixed range.
+pattern Before = "z" ..< "𐀀"
+
+:expect [true, false]
+["\uffff" is Before, "𐀀" is Before]
+//│ = [true, false]
+
+// charAt produces isolated code units without writing them to the output.
+fun isolated(s: Str) = [s is Across, s is Before, s is Char.AnyChar]
+
+:expect [[false, false, true], [false, false, true]]
+[isolated("😀".charAt(0)), isolated("😀".charAt(1))]
+//│ = [[false, false, true], [false, false, true]]
+
+:expect [1, 2]
+if "😀!" is (Char.AnyChar as head) ~ (Str as rest) then lengths(head, rest)
+//│ = [1, 2]

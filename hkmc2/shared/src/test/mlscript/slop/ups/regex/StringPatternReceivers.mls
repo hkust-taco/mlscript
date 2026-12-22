@@ -1,0 +1,48 @@
+:.
+:js
+:checkIR
+
+// Each selection closes over the label from its own receiver.
+class Label(val text: Str) {
+  pattern Token = "x" => text
+  pattern Repeated = (("x" ~ (Repeated as rest)) => text + rest) | ("" => "")
+  pattern Reset(pattern P) = ("a" ~ Reset("b" => text)) | P
+  pattern Choice = ("a" => text) | ("ab" => text + "b")
+  pattern Bracket(inner) = "[" ~ (Token as inner) ~ "]"
+  fun pair(other: Label, input: Str) =
+    if input is (Token ~ other.Token) as both then both else "no"
+}
+let left = Label("L")
+let right = Label("R")
+//│ left = Label("L")
+//│ right = Label("R")
+
+:expect ["L", "R"]
+[left.Token.apply("x"), right.Token.apply("x")]
+//│ = ["L", "R"]
+
+:expect "LR"
+left.pair(right, "xx")
+//│ = "LR"
+
+:expect "LR"
+if "xx" is (left.Token ~ right.Token) as both then both else "no"
+//│ = "LR"
+
+// The receiver must survive recursion and a projected binding.
+:expect "RRL"
+if "xx[x]" is (right.Repeated ~ left.Bracket) as parts then parts else "no"
+//│ = "RRL"
+
+// Repeated calls with a fixed transform reach the same specialization.
+:expect "aaR!"
+#config(patternSpecializationLimit: 5)
+if "aab!" is (right.Reset("x") ~ "!") as parts then parts else "no"
+//│ = "aaR!"
+
+// A separate greedy prefix call for Choice would commit to "a" too early.
+pattern Selected = left.Choice ~ "c" ~ right.Token
+
+:expect MatchSuccess(["LbcR", "!"], null)
+Selected.unapplyStringPrefix("abcx!")
+//│ = MatchSuccess(["LbcR", "!"], null)

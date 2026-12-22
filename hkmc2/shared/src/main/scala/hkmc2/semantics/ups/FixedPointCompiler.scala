@@ -182,7 +182,7 @@ object FixedPointCompiler:
   * plan that retains the context stack, and one marked `@unfocused`
   * accepts a plan without it, which silences the warning.
   */
-class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompiler.Request)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
+class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompiler.Request, budget: PatternCompilationWorkBudget)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
   private def explicit: Bool = request == Request.Explicit
@@ -486,7 +486,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
 
   /** Does `pattern` mention the given instantiation anywhere? Used to locate
     * the recursive occurrences of the context pattern (the "holes"). */
-  private def mentions(pattern: Pat, target: Instantiation): Bool = pattern match
+  private def mentions(pattern: Pat, target: Instantiation): Bool =
+    budget.visit(pattern)
+    pattern match
     case Synonym(inst) => (inst == target) || inst.arguments.exists(mentions(_, target))
     case ClassLike(arguments = arguments) => arguments.exists(_.valuesIterator.exists(mentions(_, target)))
     case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(mentions(_, target))
@@ -500,7 +502,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     case Extract(pattern, _, _) => mentions(pattern, target)
     case guarded: Guarded => mentions(guarded.pattern, target)
     case Test(pattern) => mentions(pattern, target)
-    case Literal(_) | _: Range | Parameter(_) => false
+    case Concat(ps) => ps.exists(mentions(_, target))
+    case Literal(_) | _: Range | _: CharClass | Parameter(_) => false
 
   /** Instantiate the pattern groups with a shared `Instantiator`,
     * monomorphizing higher-order patterns such as `Ctx(Redex)` into
@@ -508,7 +511,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * the instantiator's cumulative progress, so the context of the last one
     * — which is returned — covers them all. */
   private def instantiateGroups(groups: Ls[Ls[SP]]): (Ls[Ls[Pat]], Context) =
-    val instantiator = new Instantiator(splitCompiler)
+    val instantiator = new Instantiator(splitCompiler, stringPosition = false)
     // No alias escapes a machine step or its final alternatives. Guards
     // and transformations request their own inputs during instantiation.
     val results = groups.map(_.map(pattern => instantiator(pattern, Iterator.empty)))
@@ -580,9 +583,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       case (left: Head, right: Head) => disjointHeads(left, right)
     def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
       range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
-    (left.matchableHeads, right.matchableHeads) match
+    (left.matchableHeads(budget), right.matchableHeads(budget)) match
       case (S(leftHeads), S(rightHeads)) => leftHeads.exists: leftHead =>
-        rightHeads.exists(rightHead => !disjoint(leftHead, rightHead))
+        rightHeads.exists: rightHead =>
+          budget.spend(1)
+          !disjoint(leftHead, rightHead)
       case _ => true
 
   /** Whether the single post-pattern test the machine performs — against the
@@ -714,7 +719,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // A total post pattern — which the definition's trailing wildcard, when
     // present, guarantees — always accepts the machine's own normal form, so
     // no intermediate is ever consulted.
-    val missing = if post.forall(_.isTotal) then N else unmatchedIntermediates(definition)
+    val missing = if post.forall(_.isTotal(budget)) then N else unmatchedIntermediates(definition)
     missing match
       case S(rejection) =>
         reject(recursiveStep(steps), origin, rejection)
@@ -816,7 +821,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
               .toList
               if arity != entries.size then
                 L(msg"Cannot rebuild `${cls.nme}` because not all of its parameters are accessible.")
-              else if !sides.forall((_, side) => side.preservesOriginalScrutinee) then
+              else if !sides.forall((_, side) => side.preservesOriginalScrutinee(budget)) then
                 L(msg"Side patterns of a context alternative must be transform-free.")
               else R((head, cls, entries.size, AltInfo(holeIndex, sides)))
             case _ =>
@@ -825,7 +830,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           L(msg"This alternative is not supported by fixed-point pattern compilation.")
       case _ =>
         L(msg"This alternative is not supported by fixed-point pattern compilation.")
-    lazy val rules = Or(redexAlternatives).expand(Set.empty)
+    lazy val rules = Or(redexAlternatives).expand(Set.empty, budget)
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
@@ -886,7 +891,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * forcing it once if the matcher suspended speculative work.
     */
   private class Step(pattern: Pat)(using Context):
-    private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager)
+    private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager, budget)
     def implementations: Ls[TermDefinition] = definitions
     def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
       tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
@@ -917,7 +922,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // A mixture of the two is not enough: a partial link can fail on the final
     // term while a total link would have accepted an earlier intermediate,
     // which is why a total link is reported here rather than skipped.
-    def isTotal(post: Opt[Pat]): Bool = post.forall(_.isTotal)
+    def isTotal(post: Opt[Pat]): Bool = post.forall(_.isTotal(budget))
     // A total link is at fault as a whole rather than through one of its
     // patterns — its alternatives are just the wildcard — so the declaration
     // it comes from is what the diagnostic points at.
@@ -957,7 +962,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     val matchers = links.map: (step, post) =>
       val stepMatcher = new Step(step)
       val postMatcherOpt = post.map: postPattern =>
-        val postCompiler = new Compiler(splitCompiler)
+        val postCompiler = new Compiler(splitCompiler, budget)
         postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (stepMatcher, postMatcherOpt)
 
@@ -1010,7 +1015,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def assemble(redexPattern: Pat, classes: Ls[ClassInfo], post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     val matchRedex = new Step(redexPattern)
     // Side conditions only need Booleans, even when a guard needs local bindings.
-    val sideCompiler = new Compiler(splitCompiler)
+    val sideCompiler = new Compiler(splitCompiler, budget)
     val compiledSides =
       classes.iterator.flatMap(_.alts.iterator.flatMap(_.sides.iterator.map(_._2)))
         .distinct.map: side =>
@@ -1023,7 +1028,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // The post matcher processes the final normal form using the same
     // result convention, including failure for a partial post pattern.
     val postMatcherOpt = post.map: postPattern =>
-      val postCompiler = new Compiler(splitCompiler)
+      val postCompiler = new Compiler(splitCompiler, budget)
       val (postMatcher, postImpls) = postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (postMatcher, postImpls)
 
@@ -1058,6 +1063,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     def childField(index: Int) = s"c$index"
     def inertField(index: Int) = s"i$index"
     def mkFrame(cls: ClassInfo, hole: Int, child: Int => Term, inert: Int => Term, node: Term, tail: Term): Term =
+      budget.spend(2L * cls.paramCount + 1)
       Term.Rcd(true,
         RcdField(str("tag"), int(cls.index)) ::
         List.tabulate(cls.paramCount)(index => RcdField(str(childField(index)), child(index))) :::
@@ -1073,6 +1079,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       sides match
         case Nil => success
         case (index, side) :: rest =>
+          budget.visit(side)
           val okSymbol = TempSymbol(N, initErasedType = N, "sideOk")
           Split.Let(okSymbol, callMatcher(sideMatchers(side), child(index), "side condition"),
             Branch(okSymbol.safeRef, sideChecks(rest, child, success, failure)) ~: failure())
@@ -1143,6 +1150,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
               setStmt(modeSymbol, int(ModeFind)) :: markProgress)*),
             altChain)))
     def upClass(cls: ClassInfo): Split =
+      budget.spend(2L * cls.paramCount + 1)
       val children = List.tabulate(cls.paramCount)(index => TempSymbol(N, initErasedType = N, s"frameChild$index"))
       val inerts = List.tabulate(cls.paramCount)(index => TempSymbol(N, initErasedType = N, s"frameInert$index"))
       val nodeSym = TempSymbol(N, initErasedType = N, "frameNode")
