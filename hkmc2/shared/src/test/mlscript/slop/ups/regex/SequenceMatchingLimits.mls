@@ -1,0 +1,43 @@
+:.
+:js
+
+
+// In a sequence, `Str` matches any string. The guard makes the sequence
+// match one part after the other, and `Str` takes the whole input. Nothing
+// is left for the guarded part, so no input matches this pattern.
+:w
+pattern Shout = Str ~ ("!" where true)
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Shout = Str ~ ("!" where true)
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Shout = Str ~ ("!" where true)
+//│ ╙──      	                       ^^^^^^^^^^^^^^
+
+:expect [false, false, false]
+["a!" is Shout, "ab!" is Shout, "!" is Shout]
+//│ = [false, false, false]
+
+// Without the guard, the sequence finds where to cut the input.
+pattern Exclaim = Str ~ "!"
+
+:expect [true, true, true]
+["a!" is Exclaim, "ab!" is Exclaim, "!" is Exclaim]
+//│ = [true, true, true]
+
+
+// Each use of a parametric pattern compiles its own matcher, so the use
+// reports a reference that more of the sequence follows.
+pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+
+:e
+:expect false
+"[[x]]" is Balanced("x")
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Balanced` is not in tail position.
+//│ ║  l.XX: 	pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ║        	                                     ^^^^^^^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.XX: 	pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ╙──      	                                     ^^^^^^^^^^^
+//│ = false
