@@ -1,0 +1,42 @@
+:.
+:js
+
+// Both branches join before the final colon. The longest path includes
+// both UTF-16 units of the supplementary character.
+pattern Tag = ((("a" | "abc😀") as name) ~ ":") => name
+
+:expect ["abc😀", true]
+if Tag.unapplyStringPrefix("abc😀:" + "z".repeat(8192)).output is [name, rest] then
+  [name, rest == "z".repeat(8192)]
+//│ = ["abc😀", true]
+
+:expect MatchSuccess(["a", ""], null)
+Tag.unapplyStringPrefix("a:")
+//│ = MatchSuccess(["a", ""], null)
+
+:expect MatchFailure(null)
+Tag.unapplyStringPrefix("abc😀")
+//│ = MatchFailure(null)
+
+// The second alternative determines the bound. The first alternative
+// wins the prefix, leaving input on both sides of the scan limit.
+pattern Operator = ("=" ~ "=") | ("=" ~ "=" ~ "=")
+
+:expect MatchSuccess(["==", "=x"], null)
+Operator.unapplyStringPrefix("===x")
+//│ = MatchSuccess(["==", "=x"], null)
+
+:expect MatchSuccess("===", null)
+Operator.unapply("===")
+//│ = MatchSuccess("===", null)
+
+:expect MatchFailure(null)
+Operator.unapply("===x")
+//│ = MatchFailure(null)
+
+// Zero is a real bound. The transform must run on the empty match.
+pattern EmptyTag = ("" ~ "") => "empty"
+
+:expect MatchSuccess(["empty", "abc"], null)
+EmptyTag.unapplyStringPrefix("abc")
+//│ = MatchSuccess(["empty", "abc"], null)

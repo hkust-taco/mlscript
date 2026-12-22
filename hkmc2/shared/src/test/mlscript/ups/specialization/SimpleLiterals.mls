@@ -49,12 +49,7 @@ fun checkSomeZeroOneTwo(x) = if x is
 
 pattern ManyZero = ("0" ~ (ManyZero | "")) | ""
 
-:e
-:todo
 let res = "1" is @compile ManyZero
-//│ ╔══[COMPILATION ERROR] String concatenation is not supported in pattern compilation.
-//│ ║  l.XX: 	pattern ManyZero = ("0" ~ (ManyZero | "")) | ""
-//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^
 //│ res = false
 
 

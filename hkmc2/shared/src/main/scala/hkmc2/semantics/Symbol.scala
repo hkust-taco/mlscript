@@ -334,7 +334,19 @@ object BuiltinSymbol:
     // `super` forwards the selected constructor's arguments, including spreads.
     case Variadic extends Arity(N)
 
-final class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPure: Bool)(using State)
+  /** A compiler-generated string operation. Keep the machine on the callee
+    * so inlining and symbol substitution preserve it without interpreting
+    * ordinary strings as programs. Only the parser takes an actions tuple.
+    */
+  final class StringPattern(val program: ups.StringCompiler.Program)(using State)
+      extends BuiltinSymbol(
+        program match
+          case _: ups.StringCompiler.Matcher => "matchString"
+          case parser: ups.StringCompiler.Parser => s"parse${parser.mode}String",
+        if program.isInstanceOf[ups.StringCompiler.Matcher] then Arity.Unary else Arity.Binary,
+        isPure = program.isInstanceOf[ups.StringCompiler.Matcher])
+
+sealed class BuiltinSymbol(val nme: Str, val arity: BuiltinSymbol.Arity, val isPure: Bool)(using State)
     extends Symbol:
   def toLoc: Option[Loc] = N
   override def prefix: Str = "builtin:"
@@ -924,7 +936,8 @@ class PatternSymbol(val id: Tree.Ident, val params: Opt[Tree.Tup], val body: Tre
     member.tsym = S(term)
 
     /** A symbol-keyed entry point for nested matches. It takes the same arguments
-      * as the public method but returns its output as a suspended computation. */
+      * as the public method. It returns a MatchSuccess with a suspended output
+      * on success and false on failure. */
     lazy val deferred: Method = Method(name + "$match")
   /** The method that matches a whole value against this pattern. */
   val unapply: Method = Method("unapply")

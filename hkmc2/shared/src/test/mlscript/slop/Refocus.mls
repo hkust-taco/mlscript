@@ -62,6 +62,14 @@ fun misplaced(x) = x is @refocus Plus
 //│ ║  l.+1: 	@refocus pattern Once = Change
 //│ ╙──      	^^^^^^^^
 
+// A sequence selects the string compiler, which must also validate the
+// definition's requirement for a recursive evaluation context.
+:e
+@refocus pattern Sequence = "a" ~ "b"
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a fixed-point pattern definition.
+//│ ║  l.+1: 	@refocus pattern Sequence = "a" ~ "b"
+//│ ╙──      	^^^^^^^^
+
 :e
 @refocus pattern Alias = Plus
 //│ ╔══[COMPILATION ERROR] `@refocus` requires a fixed-point pattern definition.

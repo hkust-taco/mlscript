@@ -19,7 +19,7 @@ import collection.mutable.{Queue, Map as MutMap}, collection.immutable.{Set, Map
   * a few matcher functions. Each matcher function matches a set of patterns
   * and returns their results together, sharing the tests on each field.
   */
-class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
+class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudget)(using Context)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import Compiler.*, tl.*
   import Pattern.*
 
@@ -104,6 +104,12 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   private def failureValue(using ResultMode): Term =
     if eager then State.patternHelpers.noStep.safeRef else bool(false)
 
+  // Only generated matcher code reads these records. The source program
+  // receives the values of individual bindings, so the JS backend can
+  // skip freezing the record without changing any user-visible value.
+  private def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
+    if fields.isEmpty then `null` else Rcd(mut = true, fields)
+
   // Only reconstruction consumes a field's whole output. Count requests
   // before deduplicating labels: both sides of Box(P) & Box(P) read P.
   // An exported alias can also share the output with a guard or caller.
@@ -130,12 +136,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   
   extension (pattern: Pat)
     /** Get or create a label for the pattern. */
-    def label: Label = labelMap.getOrElseUpdate(pattern, {
-      val label = labelMap.size
-      if pattern.symbols.nonEmpty then bindingLabels += label
-      if pattern.needsControl(summon[Context].orderedTests) then orderedLabels += label
-      label
-    })
+    def label: Label =
+      budget.visit(pattern)
+      labelMap.getOrElseUpdate(pattern, {
+        val label = labelMap.size
+        if pattern.symbols.nonEmpty then bindingLabels += label
+        if pattern.needsControl(summon[Context].orderedTests) then orderedLabels += label
+        label
+      })
   
   extension (head: Head)
     /** Create a flat pattern that can be used in the UCS expressions. */
@@ -152,7 +160,9 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     def specializePatterns(head: Opt[Head], matchedClasses: Set[ClassLikeHead]): Ls[(Label, SpPat)] =
       log(dbg"Specialized patterns of ${head.fold("the case without tags")(_.showDbg)}:")
       patterns.map: (label, pattern) =>
+        budget.visit(pattern)
         val spec = pattern.specialize(head, matchedClasses)
+        budget.visit(spec)
         val simp = spec.simplify
         log(dbg"• Label $label")
         log(dbg"  ‣ Expanded: ${spec.showDbg}")
@@ -183,6 +193,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val entryPoint = buildMultiMatcher(Iterator.single(pattern))
     val implementations = List.newBuilder[TermDefinition]
     while buildQueue.nonEmpty do
+      budget.spend(1)
       val (matcher, patterns, mode) = buildQueue.dequeue()
       val body = buildMultiMatcherBody(patterns, matcher.input)(using mode)
       implementations += matcher.define(body)
@@ -191,7 +202,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   /** Reuse or schedule a multi-matcher and return its callable symbol.
     * `buildMatcher` drains the queue and returns the generated functions. */
   def buildMultiMatcher(patterns: Iterator[Pat])(using mode: ResultMode): Matcher =
-    val distinctPatterns = patterns.distinct.toList
+    val distinctPatterns = patterns.tapEach(budget.visit).distinct.toList
     val labels = distinctPatterns.iterator.map(_.label).toSet
     val key = mode -> labels
     multiMatchers.getOrElseUpdate(key, {
@@ -206,10 +217,24 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   private def buildMultiMatcherBody(patterns: Ls[Pat], scrutinee: VarSymbol)(using ResultMode): Term = trace(
     pre = s"buildMultiMatcherBody: ${
       patterns.iterator.map: pattern =>
-        s"${pattern.showDbg} => ${pattern.label}"
+        s"${pattern.showDbg} => ${labelMap(pattern)}"
       .mkString("{", ", ", "}")}"
   ):
-    val expandedPatterns = patterns.map(p => (p.label, p.expand(Set.empty)))
+    val expanded = patterns.map(p => (p.label, p.expand(Set.empty, budget)))
+    // A recursive sequence must keep its enclosing transformations inside
+    // the automaton. Otherwise the outer activation reads slots overwritten
+    // by its recursive call. Dispatch strings once before all other heads.
+    val strings = expanded.exists: (_, p) =>
+      p.components.exists:
+        case _: (Concat | CharClass) => true
+        case _ => false
+    val expandedPatterns = if !strings then expanded else expanded.map: (label, p) =>
+      val other: ExPat = p.map:
+        case _: (Concat | CharClass) | Literal(_: StrLit) => Never
+        case r: Range if r.domain.symbol is ctx.builtins.Str => Never
+        case c: ClassLike if c.head.symbol is ctx.builtins.Str => Never
+        case other => other
+      label -> other.simplify
     val heads = expandedPatterns.iterator.flatMap((_, p) => p.heads).distinct.toList
     // A value can satisfy several heads, for example 1, Int and Num.
     // Dispatch on the most specific one and retain every predicate implied
@@ -252,7 +277,27 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       val specialized = expandedPatterns.specializePatterns(N, Set.empty)
       Split.Else(multiMatcherBranch(specialized, scrutinee, Map.empty))
     // Make a split that tries all branches in order.
-    val topmostSplit = branches.foldLeft(default: Split)((tail, branch) => branch ~: tail)
+    val ordinary = branches.foldLeft(default: Split)((tail, branch) => branch ~: tail)
+    val topmostSplit = if !strings then ordinary else
+      val test = FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy)
+      val stringPatterns = expanded.map: (label, p) =>
+        val projected: SpPat = p.map:
+          case region: (Concat | CharClass) => region
+          case lit @ Literal(_: StrLit) => Concat(lit :: Nil)
+          case c: ClassLike if c.head.symbol is ctx.builtins.Str => Wildcard
+          case r: Range if r.domain.symbol is ctx.builtins.Str => r
+          case other: (Guarded | RuntimeCall | Test) => other
+          case _ => Never
+        val fragment = projected.simplify
+        // A singleton concatenation is transparent to values. Keep
+        // ordered tests in the general matcher, outside the automaton.
+        val region = if fragment == Never || fragment.components.exists:
+            case _: (Guarded | RuntimeCall | Test) => true
+            case _ => false
+          then fragment else Concat(fragment :: Nil)
+        label -> region
+      val accepted = Split.Else(multiMatcherBranch(stringPatterns, scrutinee, Map.empty))
+      Branch(scrutinee.safeRef, test, accepted) ~: ordinary
     log(dbg"Multi-matcher body:\n${topmostSplit.prettyPrint}")
     SynthIf(topmostSplit)
   
@@ -276,6 +321,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
     val fields = patterns.iterator.flatMap((_, p) => p.fields).distinct.toList
     log(dbg"fields: ${fields.iterator.map(_.name).mkString("{", ", ", "}")}")
     val subPatternsByField = fields.flatMap: field =>
+      patterns.foreach((_, pattern) => budget.visit(pattern))
       val requests = patterns.iterator.flatMap((_, p) => p.collectSubPatterns(field))
       val tests = if knownFields.contains(field) then requests.filterNot(usesInput) else requests
       val subPatterns = tests.toList
@@ -509,6 +555,30 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
             Branch(resultSymbol.safeRef,
               makeInnerSplit(makeConsequent, Split.End)) ~: alternative)
 
+  // Every successful alternative supplies the exported names. Its record
+  // can also contain bindings local to that arm, such as a guard's inputs.
+  // Keep the exports with the record so a field copy reads only those names.
+  private final case class BindingGroup(record: LocalVarSymbol, exports: Ls[VarSymbol])
+  private type Binding = RcdField | BindingGroup
+
+  /** Combine field bindings in source order followed by the enclosing aliases.
+    * The component list accumulates in reverse as the matcher visits fields.
+    */
+  private def mergeBindings(reversed: Ls[Binding], aliases: Ls[RcdField]): Term = reversed match
+    case BindingGroup(record, _) :: Nil if aliases.isEmpty => record.safeRef
+    case _ =>
+      val fields = reversed.foldLeft(aliases: Ls[RcdField | RcdSpread]):
+        case (tail, field: RcdField) => field :: tail
+        case (tail, BindingGroup(record, exports)) =>
+          // Bound the code per spread. Expanding a growing set of names
+          // at every level of a nested match can generate quadratic code.
+          if exports.lengthCompare(4) > 0 then
+            RcdSpread(record.safeRef) :: tail
+          else exports.foldRight(tail): (symbol, rest) =>
+            // Copy each thunk without forcing an unused transformation.
+            RcdField(str(symbol.name), entry(record.safeRef, symbol.name)) :: rest
+      makeBindings(fields)
+
   /** Combine the results of field submatchers in source order. Keep the
     * original input when all fields preserve it, and rebuild once otherwise.
     */
@@ -520,20 +590,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
   )(rebuild: Iterator[Term] => Term)(using ResultMode): MakeSplit =
     if isMatchOnly then testFields(scrutinee, fields)
     else
-      type Fields = Ls[RcdField | RcdSpread]
       val makeMakeSplit = fields.foldRight(
-        (outputs: Ls[Term], bindings: Fields) =>
+        (outputs: Ls[Term], bindings: Ls[Binding]) =>
           ((makeConsequent, alternative) =>
             log(dbg"current bindings: " + aliases.map(_.name).mkString("{", ", ", "}"))
             def finish(output: Usable): Split =
               val currentBindings = aliases.map:
                 alias => RcdField(str(alias.name), output.use)
-              // Merge the field bindings with the aliases of the enclosing
-              // value. A lone bindings record needs no copy when there are no aliases.
-              val record = bindings match
-                case RcdSpread(value) :: Nil if currentBindings.isEmpty => value
-                case _ => makeBindings(bindings reverse_::: currentBindings)
-              makeConsequent(output, record)
+              makeConsequent(output, mergeBindings(bindings, currentBindings))
             if !rebuildNeeded then finish(preservedInput(scrutinee))
             else
               val output = buildOutput(rebuild(outputs.reverseIterator), aliases)
@@ -556,14 +620,14 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
           val outputSymbol = TempSymbol(N, initErasedType = N, s"output$label$$")
           // A lifted alias and reconstruction both consume the component's
           // whole output. Nested aliases arrive in the submatcher's bindings.
-          (outputFields: Ls[Term], bindings: Fields) =>
+          (outputFields: Ls[Term], bindings: Ls[Binding]) =>
             ((makeConsequent, alternative) =>
               val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
               val accumulatedBindings =
                 if pattern.symbols.isEmpty then bindings
                 else if matched isnt pattern then
                   RcdField(str(pattern.symbols.head.name), outputSymbol.safeRef) :: bindings
-                else RcdSpread(bindingsSymbol.safeRef) :: bindings
+                else BindingGroup(bindingsSymbol, pattern.symbols) :: bindings
               val outputs =
                 if !rebuildNeeded then outputFields
                 else if eager then resultSymbol.safeRef :: outputFields
@@ -578,7 +642,7 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
                 // The tuple shape or constructor test guarantees these fields.
                 // A missing structural field can fail even for a wildcard.
                 // Without a branch here, later fields must reach the fallback directly.
-                case m: MatcherResult if eager && m.present && pattern.isTotal => innerSplit ~~: alternative
+                case m: MatcherResult if eager && m.present && pattern.isTotal(budget) => innerSplit ~~: alternative
                 case _ if eager => onEagerMatch(resultSymbol, innerSplit, alternative)
                 case _ => onMatch(resultSymbol, outputSymbol, Option.when(bindingLabels(label))(bindingsSymbol),
                   innerSplit, alternative)
@@ -703,7 +767,40 @@ class Compiler(splitCompiler: SplitCompiler)(using Context)(using codegen.Erasur
       subScrutinees: FieldResults,
       aliases: Ls[VarSymbol]
   )(using ResultMode): MakeSplit = trace(pre = s"completePattern: ${pattern.showDbg}"):
+    budget.visit(pattern)
+    val makeSplit = completePatternImpl(pattern, scrutinee, subScrutinees, aliases)
+    (makeConsequent, alternative) =>
+      // A conjunction can invoke a continuation once for each alternative.
+      // Charge every invocation, not just construction of the closure: a
+      // small pattern can otherwise emit exponentially many result branches.
+      budget.visit(pattern)
+      budget.spend(aliases.size.toLong)
+      makeSplit(makeConsequent, alternative)
+
+  private def completePatternImpl(
+      pattern: SpPat,
+      scrutinee: LocalVarSymbol,
+      subScrutinees: FieldResults,
+      aliases: Ls[VarSymbol]
+  )(using ResultMode): MakeSplit =
     pattern match
+    case region: (Concat | CharClass) =>
+      // A sequence needs one global splitting decision. Treat it as an
+      // atomic test so ordinary head specialization can keep surrounding
+      // choices, guards and aliases in their source order.
+      val compiled = new StringCompiler(new PatternCompilationBudget)
+        .compile(region, StringCompiler.Mode.Whole, region.diagnosticLoc)
+      (makeConsequent, alternative) => compiled match
+        case N => alternative
+        case S(program) =>
+          softAssert(!eager, "A string automaton produces suspended values")
+          splitCompiler.runStringWhole(scrutinee.safeRef, program, !isMatchOnly, region.diagnosticLoc)(
+            (output, slots) =>
+              val bindings = if isMatchOnly then rcd() else makeBindings(
+                aliases.map(a => RcdField(str(a.name), output.safeRef)) :::
+                  slots.map((sym, value) => RcdField(str(sym.name), value.safeRef)))
+              makeConsequent(output, bindings),
+            alternative)
     case range: Range =>
       val success = completePattern(Wildcard, scrutinee, subScrutinees, aliases)
       (makeConsequent, alternative) =>
@@ -1035,7 +1132,7 @@ object Compiler:
         entries.iterator.mapOption:
           case (_, pat) => pat.shortName(0)
         .map(_.reverse.mkString(head.symbol.nme + FAKE_LEFT_PAREN, FAKE_COMMA, FAKE_RIGHT_PAREN))
-      case Synonym(Instantiation(symbol, patterns)) =>
+      case Synonym(Instantiation(symbol, patterns, _)) =>
         if patterns.isEmpty then S(symbol.nme) else
           patterns.iterator.mapOption(_.shortName(0)).map:
             _.reverse.mkString(symbol.nme + FAKE_LEFT_ANGLE, FAKE_COMMA, FAKE_RIGHT_ANGLE)

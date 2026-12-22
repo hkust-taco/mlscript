@@ -172,6 +172,33 @@ trait TermSynthesizer(using State):
   protected lazy val stringGet = sel(sel(runtimeRef, State.strSymbol), State.strGetSymbol)
   protected lazy val stringTake = sel(sel(runtimeRef, State.strSymbol), State.strTakeSymbol)
   protected lazy val stringLeaveOut = sel(sel(runtimeRef, State.strSymbol), State.strLeaveOutSymbol)
+  private lazy val strPatMatchWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatMatchWholeSymbol)
+  private lazy val strPatParseWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParseWholeSymbol)
+  private lazy val strPatParsePrefix = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParsePrefixSymbol)
+
+  /** Run the minimized scanner on a scrutinee guarded by a string test. */
+  protected final def matchString(program: ups.StringCompiler.Matcher, input: Term)(using Config): Term =
+    config.target match
+      case CompilationTarget.JS(_) =>
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(input)), "whole string match")
+      case CompilationTarget.Wasm =>
+        app(strPatMatchWhole, tup(fld(str(program.table)), fld(input)), "whole string match")
+
+  /** Parse a string, returning suspended output and bindings plus the strict
+    * remainder for prefix matches. Actions stay ordinary MLscript functions.
+    */
+  protected final def parseString(compiled: ups.StringCompiler.Compiled, input: Term, loc: Opt[Loc])
+      (using Config): Term =
+    val program = compiled.parser
+    val actions = actionsTuple(compiled.actions, loc)
+    config.target match
+      case CompilationTarget.JS(_) =>
+        // Only the parser reads this array. Transforms receive their
+        // arguments, never the array itself, so JS can skip Object.freeze.
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(Term.Mut(actions)), fld(input)), "string parse")
+      case CompilationTarget.Wasm =>
+        val parse = if program.mode == ups.StringCompiler.Mode.Whole then strPatParseWhole else strPatParsePrefix
+        app(parse, tup(fld(str(program.table)), fld(actions), fld(input)), "string parse")
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, label: Str): Term =
@@ -203,6 +230,17 @@ trait TermSynthesizer(using State):
   /** Make a term that looks like `runtime.StrOps.leaveOut(t, n)`. */
   protected final def callStringDrop(t: Term.SimpleRef, n: Int, label: Str) =
     internalCall(stringLeaveOut, tup(fld(t), fld(int(n))), label)
+
+  /** Aggregate the transform closures of a compiled string pattern into a
+    * tuple for the matching engine. The closures may originate from different
+    * source blocks, so the tuple's location must be pinned explicitly:
+    * deriving it from the children would mix origins and trip the location
+    * distinctness assertion in `AutoLocated`. */
+  protected final def actionsTuple(actions: Ls[Term], siteLoc: Opt[Loc]): Term.Tup =
+    val tuple = tup(actions)
+    siteLoc.orElse(actions.iterator.flatMap(_.toLoc.iterator).nextOption()) match
+      case loc @ S(_) => tuple.withLoc(loc)
+      case N => tuple // No sub-locations at all: nothing to mix.
 
   protected final def tempLet(dbgName: Str, term: Term)(inner: TempSymbol => Split): Split =
     val s = TempSymbol(N, initErasedType = N, dbgName)
@@ -245,9 +283,6 @@ trait TermSynthesizer(using State):
   protected final def rangeDomain(bound: syntax.Literal)(using ctx: Elaborator.Ctx): Opt[ClassSymbol] =
     semantics.Pattern.rangeDomain(bound, ctx.builtins)
 
-  protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
-    if fields.isEmpty then `null` else Term.Rcd(false, fields)
-  
   /** Branch on a private compiled matcher result. Failure is false, leaving
     * null available for uncomputed spread slots. Success is the output thunk
     * itself unless the caller also needs bindings. Even null, false and
@@ -274,12 +309,6 @@ trait TermSynthesizer(using State):
   protected final def makeMatchSuccess(output: Term) =
     `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
   
-  protected final def makeMatchSuccess(output: Term, bindings: Term) =
-    `new`(matchSuccessClass, tup(fld(output), fld(bindings)) :: Nil, "result of `MatchSuccess`")
-  
-  protected final def makeMatchSuccess(output: Term, fields: Ls[RcdField | RcdSpread]) =
-    `new`(matchSuccessClass, tup(fld(output), fld(makeBindings(fields))) :: Nil, "result of `MatchSuccess`")
-    
   protected final def makeMatchFailure(errors: Term = Term.Lit(UnitLit(true))) =
     `new`(matchFailureClass, tup(fld(errors)) :: Nil, "result of `MatchFailure`")
 

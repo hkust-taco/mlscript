@@ -1,17 +1,66 @@
 :.
 :js
 
+open annotations.{ compile }
+
 pattern Oops = "" ~ (Oops | "")
 
-:re
-:todo
+// The nullable recursion used to diverge (a stack overflow) in the naive
+// backtracking translation; the automaton cuts the ε-cycle and terminates.
 "" is Oops
-//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
+//│ = true
 
+:soir
+"" is @compile Oops
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let stringMatched;
+//│ match ""
+//│   Str⁰ =>
+//│     match ""
+//│       Str⁰ =>
+//│         set stringMatched = (matchString⁰("") as!! Bool⁰);
+//│         match stringMatched
+//│           true =>
+//│             return true
+//│           else
+//│             return false
+//│         end
+//│       else
+//│         return false
+//│     end
+//│   else
+//│     return false
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = true
 
 pattern Funny = "" ~ "" ~ ""
 
 "" is Funny
+//│ = true
+
+:soir
+"" is @compile Funny
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ let stringMatched;
+//│ match ""
+//│   Str⁰ =>
+//│     match ""
+//│       Str⁰ =>
+//│         set stringMatched = (matchString¹("") as!! Bool⁰);
+//│         match stringMatched
+//│           true =>
+//│             return true
+//│           else
+//│             return false
+//│         end
+//│       else
+//│         return false
+//│     end
+//│   else
+//│     return false
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = true
 
 pattern Funny = "" ~ "hello" ~ ""
