@@ -1569,8 +1569,6 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
   private[ups] def runStringWhole(input: SimpleRef, program: StringCompiler.Compiled, needed: Bool, loc: Opt[Loc])
       (success: (TempSymbol, Ls[(VarSymbol, TempSymbol)]) => Split, failure: Split): Split =
     val recognize = program.recognitionSuffices(needed)
-    StringCompiler.TableStats.record(loc, if recognize then "whole-match" else "whole-parse",
-      if recognize then program.matcher.table else program.parser.table)
     val accepted =
       if recognize then
         val call = matchString(program.matcher, input)
@@ -1631,7 +1629,6 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     stringProgram(pattern, StringCompiler.Mode.Prefix) match
       case N => RejectPrefixSplit
       case S(program) => (success, failure) =>
-        StringCompiler.TableStats.record(pattern.toLoc, "prefix-parse", program.parser.table)
         val call = parseString(program, scrutinee(), pattern.toLoc)
         val accepted = tempLet("prefixResult", call): result =>
           val parsed = tempLet("consumed", callTupleGet(result.safeRef, 0, "consumed prefix")): output =>
