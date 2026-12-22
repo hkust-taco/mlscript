@@ -354,14 +354,14 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
           error(msg"Range patterns are not supported in pattern compilation." -> pattern.toLoc)
           Never
     case SP.Concatenation(left, right) =>
-      // Nested concatenations are deliberately NOT flattened into the parent
-      // sequence: the output of a sequence is the left fold of its elements'
-      // outputs under JS `+`, which is not associative across mixed operand
-      // types, so re-associating `a ~ (b ~ c)` would change the value a
-      // grouped sub-pattern produces — and flattening happened *after*
-      // substitution, so the same sub-pattern used to produce one value when
-      // referenced through a synonym and another when passed as a pattern
-      // argument. `StringCompiler.build` recurses through nested `Concat`s.
+      // A nested concatenation keeps its grouping. The output of a sequence
+      // is the left fold of its elements' outputs under JS `+`, which is not
+      // associative across mixed operand types, so re-associating
+      // `a ~ (b ~ c)` would change the value that a grouped sub-pattern
+      // produces. Flattening after substitution would also give one
+      // sub-pattern different values depending on whether a synonym
+      // references it or a pattern argument supplies it.
+      // `StringCompiler.build` recurses through nested `Concat`s.
       Concat(loop(left) :: loop(right) :: Nil).withLocOf(pattern)
     case SP.Tuple(leading, spread) =>
       val instantiatedSpread = spread.map:

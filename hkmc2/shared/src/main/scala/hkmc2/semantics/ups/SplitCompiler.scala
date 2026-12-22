@@ -215,6 +215,7 @@ import SplitCompiler.*
 class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import tl.*, SP.*
   import PatternAnalysis.preservesOriginalScrutinee
+  import StringRegion.*
   
   val newResolution: Bool = config.language.useNewResolution
   
@@ -1449,145 +1450,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         error(msg"String patterns are not yet supported by efficient compilation." -> annotated.pattern.toLoc)
       makeStringPrefixMatchSplit(scrutinee, annotated.pattern)
   
-  /** Whether the current input participates in a string sequence, including
-    * through a referenced definition. Fields and pattern arguments get their
-    * own matchers. A sequence inside one of them says nothing about the type
-    * of the enclosing input.
+  /** Match `input` against the use `ctor` of the pattern definition `symbol`.
+    * A use of a parametric string pattern compiles the instantiated pattern
+    * in place (see `StringRegion.isParametricStringSite`). Any other use calls
+    * the matcher methods of the definition. `needed` tells whether the output
+    * of the match is used.
     */
-  private def containsStringSeq(pattern: SP): Bool =
-    val visited = collection.mutable.Set.empty[PatternSymbol]
-    def loop(pattern: SP): Bool = pattern match
-      case Concatenation(_, _) => true
-      case Constructor(target, _) =>
-        target.resolvedSym.flatMap(_.asPat).exists: patternSymbol =>
-          visited.add(patternSymbol) &&
-            patternSymbol.defn.exists(defn => loop(defn.pattern))
-      case Composition(_, left, right) => loop(left) || loop(right)
-      case Negation(pattern) => loop(pattern)
-      case Wildcard() | Literal(_) | Range(_, _, _) => false
-      case _: (Tuple | Record) => false
-      case Chain(first, second) => loop(first) || loop(second)
-      case Alias(pattern, _) => loop(pattern)
-      case Transform(pattern, _, _) => loop(pattern)
-      case Annotated(pattern, _) => loop(pattern)
-      case Guarded(pattern, _) => loop(pattern)
-    loop(pattern)
-
-  /** How a string sequence is allowed to be compiled (see `regionSupport`). */
-  private enum RegionSupport:
-    /** Every construct is compiled faithfully by the string automaton. */
-    case Supported
-    /** The sequence stays on the legacy prefix composition. `construct` is a
-      * plural noun phrase naming the construct responsible and `loc` pins it,
-      * both for the fallback warning; `quiet` suppresses that warning where it
-      * would be noise — for references to pattern parameters (which only occur
-      * in parametric definition bodies, whose use sites compile their own
-      * automata) and for targets elaboration has already reported on. */
-    case Unsupported(construct: Str, loc: Opt[Loc], quiet: Bool)
-
-  /** Whether a definition needs only its string matcher. Mixed definitions
-    * additionally retain their general matcher for non-string inputs.
-    * Only alternative-position nodes are inspected: below a `~`,
-    * everything is string-position by construction, and parametric
-    * references are conservatively rejected (their arguments would need the
-    * same analysis). */
-  private def stringOnlyAlternatives(pattern: SP): Bool =
-    val visited = collection.mutable.Set.empty[PatternSymbol]
-    def loop(pattern: SP): Bool = pattern match
-      case Concatenation(_, _) => true
-      case Literal(_: StrLit) => true
-      case Range(_: StrLit, _: StrLit, _) => true
-      case Composition(true, left, right) => loop(left) && loop(right)
-      case Constructor(target, N) => target.resolvedSym.flatMap(_.asPat) match
-        case S(patternSymbol) => patternSymbol.defn match
-          case S(defn) if defn.patternParams.isEmpty =>
-            !visited.add(patternSymbol) || loop(defn.pattern)
-          case _ => false
-        case N => false
-      case Alias(pattern, _) => loop(pattern)
-      case Transform(pattern, _, _) => loop(pattern)
-      case Annotated(pattern, _) => loop(pattern)
-      case _ => false
-    loop(pattern)
-
-  /** Whether the pattern (and every pattern definition it references) only
-    * uses constructs that the string automaton compiles faithfully.
-    * The prefix matcher handles the following cases:
-    *
-    *  - Guards and chains can fail after consumption based on information
-    *    the automaton does not track.
-    *  - references to pattern symbols with extraction arguments (including
-    *    the output-matching shorthand) bind values that cannot cross the
-    *    automaton boundary;
-    *  - pattern parameter references are only meaningful once bound: they are
-    *    accepted when `boundParams` says an instantiation will substitute
-    *    them (at use sites of parametric patterns), and rejected inside the
-    *    ahead-of-time compilation of the parametric definition itself.
-    */
-  private def regionSupport(pattern: SP, boundParams: Set[VarSymbol]): RegionSupport =
-    import RegionSupport.*
-    val visited = collection.mutable.Set.empty[PatternSymbol]
-    // Point to the first unsupported construct that warrants a warning.
-    // A reference to a parameter must not hide a guard in the same sequence.
-    def all(results: Ls[RegionSupport]): RegionSupport =
-      results.foldLeft(Supported: RegionSupport):
-        case (acc @ Unsupported(_, _, false), _) => acc
-        case (acc, Supported) => acc
-        case (_, next) => next
-    def loop(pattern: SP, bound: Set[VarSymbol]): RegionSupport = pattern match
-      case Guarded(_, _) => Unsupported("Guards", pattern.toLoc, false)
-      case Chain(_, _) => Unsupported("Chained patterns", pattern.toLoc, false)
-      case Constructor(target, arguments) => target.resolvedSym match
-        case S(symbol: VarSymbol) =>
-          if bound.contains(symbol) && arguments.isEmpty then Supported
-          else Unsupported("References to pattern parameters", pattern.toLoc, true)
-        case symbolOption => symbolOption.flatMap(_.asPat) match
-          case S(patternSymbol) => patternSymbol.defn match
-            case N => Unsupported("References to unresolved patterns", pattern.toLoc, true)
-            case S(defn) =>
-              val arity =
-                if arguments.fold(0)(_.length) == defn.patternParams.length
-                then Supported
-                else Unsupported("Extraction arguments", pattern.toLoc, false)
-              val body =
-                if visited.add(patternSymbol)
-                then loop(defn.pattern, defn.patternParams.iterator.map(_.sym).toSet)
-                else Supported
-              all(arity :: arguments.getOrElse(Nil).map(loop(_, bound)) ::: body :: Nil)
-          // An unresolved target (elaboration has already reported the error
-          // and left a `Term.Error` behind) carries no symbol for
-          // `Instantiator` to instantiate, which would abort with `lastWords`.
-          case N if target.resolvedSym.isEmpty =>
-            Unsupported("Unresolved constructor patterns", pattern.toLoc, true)
-          // Class and object patterns cannot match a string, so they are
-          // harmless dead alternatives within a region; still check their
-          // sub-patterns, whose transforms would otherwise be miscompiled.
-          case N => all(arguments.getOrElse(Nil).map(loop(_, bound)))
-      // Conjunctions and negations are compiled by the automaton — as a
-      // constraint product and as a determinized complement respectively (see
-      // `StringCompiler.build`), which is why they are not diverted to the
-      // legacy composition here. The cases the automaton still cannot express
-      // (more than one impure conjunct, an impure negation) are diagnosed
-      // there, where their purity is known.
-      case Composition(_, left, right) => all(loop(left, bound) :: loop(right, bound) :: Nil)
-      case Negation(pattern) => loop(pattern, bound)
-      case Wildcard() | Literal(_) | Range(_, _, _) => Supported
-      case Concatenation(left, right) => all(loop(left, bound) :: loop(right, bound) :: Nil)
-      case Tuple(leading, spread) =>
-        val spreadResults = spread.fold(Nil: Ls[RegionSupport]):
-          case (_, middle, trailing) => loop(middle, bound) :: trailing.map(loop(_, bound))
-        all(leading.map(loop(_, bound)) ::: spreadResults)
-      case Record(fields) => all(fields.map((_, pattern) => loop(pattern, bound)))
-      case Alias(pattern, _) => loop(pattern, bound)
-      case Transform(pattern, _, _) => loop(pattern, bound)
-      case Annotated(pattern, _) => loop(pattern, bound)
-    loop(pattern, boundParams)
-
-  /** Whether the pattern (and every pattern definition it references) only
-    * uses constructs that the string automaton compiles faithfully. */
-  private def regionSupported(pattern: SP, boundParams: Set[VarSymbol]): Bool =
-    regionSupport(pattern, boundParams) == RegionSupport.Supported
-
   private def matchDefinition(input: Scrut, ctor: Constructor, symbol: PatternSymbol, needed: Bool): MakeSplit =
     if !isParametricStringSite(symbol, ctor.arguments) then
       makeMatchPatternSplit(input, ctor.target, symbol, ctor.arguments)
@@ -1598,32 +1466,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // the input before sending only the string alternatives to the scanner.
       compilePattern(input, ctor, needed, Request.Explicit)
 
-  /** Parametric pattern definitions cannot precompile their matcher methods —
-    * the pattern arguments are only known at the use site — so use sites of
-    * parametric string patterns compile the fully instantiated pattern into an
-    * automaton in place. (Non-parametric definitions keep calling their
-    * automaton-backed `unapply` instead, avoiding per-site code duplication.)
-    * This is the case exactly when every argument is a pattern argument and
-    * the definition matches the input with a string sequence.
+  /** Instantiate `pattern` and compile it to an automaton that matches the
+    * whole input or a prefix of it, as `mode` says. The result is `N` when the
+    * pattern cannot be compiled or exceeds a compilation limit, and the error
+    * has been reported.
     */
-  private def isParametricStringSite(patternSymbol: PatternSymbol, arguments: Opt[Ls[SP]]): Bool =
-    patternSymbol.defn.exists: defn =>
-      defn.patternParams.nonEmpty &&
-      // A definition with extraction parameters must keep the `unapply`
-      // route: providing exactly the pattern arguments means "all extraction
-      // parameters omitted", and `unapply` then returns the extraction
-      // bindings (see `MixedParameters.mls`) — the in-place automaton only
-      // knows the region's own output, so it would return the whole match.
-      defn.extractionParams.isEmpty &&
-      arguments.fold(0)(_.length) == defn.patternParams.length &&
-      containsStringSeq(defn.pattern) &&
-      // The definition body is checked with its own parameters considered
-      // bound (instantiation will substitute them); the arguments themselves
-      // must be closed, which also rules out references like `Rep(S)` inside
-      // the body of another parametric definition.
-      regionSupported(defn.pattern, defn.patternParams.iterator.map(_.sym).toSet) &&
-      arguments.getOrElse(Nil).forall(regionSupported(_, Set.empty))
-
   private def stringProgram(pattern: SP, mode: StringCompiler.Mode)(using Raise): Opt[StringCompiler.Compiled] =
     try
       val instantiator = new Instantiator(this, stringPosition = true)
@@ -1635,6 +1482,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
 
   private def stringTest = FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy)
 
+  /** Read the root-visible bindings of `program` from the tuple `result`
+    * that its parser returned, in which they start at index `offset`, and
+    * pass the temporaries holding them to `success`.
+    */
   private def parseSlots(program: StringCompiler.Compiled, result: TempSymbol, offset: Int)
       (success: Ls[(VarSymbol, TempSymbol)] => Split): Split =
     val slots = program.visibleSlots.map: (symbol, index) =>
@@ -1665,6 +1516,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // The scanner reads the length and UTF-16 units of the input.
     Branch(input, stringTest, accepted) ~: failure
 
+  /** The bindings of a string match, each read from the temporary that
+    * `parseSlots` assigned to its variable. */
   private def stringBindings(slots: Ls[(VarSymbol, TempSymbol)]): BindingMap =
     SeqMap.from(slots.iterator.map((symbol, local) => symbol -> Deferred(local.toScrut)))
 
@@ -1685,6 +1538,10 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       checkedAnnotations += key
       checkPatternAnnotations(annotated)
 
+  /** Match the whole scrutinee against the string sequence `pattern` with
+    * one automaton. A pattern that fails to compile matches nothing, and
+    * `makeStringPrefixAutomatonSplit` does not compile it a second time.
+    */
   private def makeStringRegionSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
     val diagnostics = new Diagnostic.Reporter(summon[Raise])
     val compiled = stringProgram(pattern, StringCompiler.Mode.Whole)(using diagnostics)
@@ -1715,18 +1572,19 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           Branch(result.safeRef, FlatPattern.Tuple(2, true), parsed) ~: failure
         Branch(scrutinee(), stringTest, accepted) ~: failure
 
-  /** Filter diagnostics specific to the legacy prefix translation.
+  /** A reporter for compiling the prefix method (`unapplyStringPrefix`) of a
+    * definition with `makeStringPrefixMatchSplit`. It logs errors and warnings
+    * without reporting them, and reports internal errors.
     *
-    * Every pattern gets a prefix method, including non-string patterns.
-    * The legacy translation can report limitations of that method even
-    * when the pattern never needs it, for example for an annotated body.
-    * Log these messages for debugging. Automaton construction uses the
-    * enclosing reporter directly, including for standalone character ranges.
+    * Every definition gets a prefix method, including a definition that
+    * matches no string. Element-by-element matching can report limitations of
+    * that method even when no match calls it, for example for an annotated
+    * body. Automaton construction uses the enclosing reporter directly,
+    * including for standalone character ranges.
     *
-    * Internal errors are never dropped. `softAssert` and `softTODO` exist
-    * precisely to be seen, and a compiler bug reachable only along this path
-    * would otherwise disappear without a trace — which is what the previous
-    * blanket `Function.const(())` did.
+    * Internal errors always reach the user. `softAssert` and `softTODO` exist
+    * to be seen, and dropping them would hide a compiler bug that only a
+    * prefix method can reach.
     */
   private def prefixMethodRaise: Raise =
     val report = summon[Raise]

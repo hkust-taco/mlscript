@@ -5,8 +5,10 @@ package ups
 import hkmc2.utils.*, shorthands.*
 import Message.MessageContext, ucs.error
 
-/** An internal abort, caught at the entry to a compilation stage. No partial
-  * matcher, automaton or incomplete instantiation context may escape on exhaustion. */
+/** Thrown when pattern compilation exceeds the resource limit `limit` that
+  * the configuration field `field` sets. Each compilation stage catches it at
+  * its entry point and reports it with `report`, so that no partial matcher,
+  * automaton or instantiation context is used after the limit was reached. */
 private[ups] final case class PatternCompilationLimit(field: Str, limit: Int)
     extends RuntimeException with scala.util.control.NoStackTrace:
   def report(loc: Opt[Loc])(using Raise): Unit = error(
@@ -14,13 +16,20 @@ private[ups] final case class PatternCompilationLimit(field: Str, limit: Int)
     msg"Simplify this pattern or increase the limit with `#config(${field}: ...)`." -> N,
     msg"This resource limit does not mean that the pattern's language is non-regular." -> N)
 
-/** Deterministic work accounting, shared by the pattern compilation stages.
-  * Charge graph visits, copied entries and table cells before allocating them.
+/** A bound on the work of one pattern compilation, which keeps the compile
+  * time and the generated code of a pathological pattern in check. Work is
+  * counted in deterministic units (graph visits, copied entries, table cells)
+  * rather than in elapsed time, so a pattern either compiles on every machine
+  * or on none. The compilation stages charge the work before they allocate.
   * Counts use Long so products of state and alphabet sizes cannot overflow.
+  *
+  * @param field the configuration field that sets `limit`, named in the error
   */
 private[ups] class PatternCompilationWorkBudget(field: Str, limit: Int):
   private var remaining = limit.toLong
 
+  /** Charge `amount` units of work. Throws `PatternCompilationLimit` when the
+    * total exceeds the limit. */
   def spend(amount: Long): Unit =
     require(amount >= 0)
     if amount > remaining then
@@ -58,17 +67,23 @@ private[ups] class PatternCompilationWorkBudget(field: Str, limit: Int):
       (size + treeSize(child)) min (limit.toLong + 1)
   })
 
-/** Instantiation and automata also bound the number of distinct graph nodes.
-  * Each instantiation or string automaton build owns one of these budgets.
+/** The work budget of one instantiation or of one string automaton build,
+  * set by `patternCompilationWorkLimit`. It also bounds the number of distinct
+  * graph nodes: automaton states and instantiated pattern definitions.
   */
 private[ups] final class PatternCompilationBudget(using Config)
     extends PatternCompilationWorkBudget("patternCompilationWorkLimit", config.patternCompilationWorkLimit):
 
+  /** Charge a new automaton state, given the number of `existing` states.
+    * Throws `PatternCompilationLimit` beyond `stringPatternStateLimit`. */
   def newState(existing: Int): Unit =
     if existing >= config.stringPatternStateLimit then
       throw PatternCompilationLimit("stringPatternStateLimit", config.stringPatternStateLimit)
     spend(1)
 
+  /** Charge a new instantiation of a pattern definition with particular
+    * pattern arguments, given the number of `existing` ones. Throws
+    * `PatternCompilationLimit` beyond `patternSpecializationLimit`. */
   def newSpecialization(existing: Int): Unit =
     if existing >= config.patternSpecializationLimit then
       throw PatternCompilationLimit("patternSpecializationLimit", config.patternSpecializationLimit)
