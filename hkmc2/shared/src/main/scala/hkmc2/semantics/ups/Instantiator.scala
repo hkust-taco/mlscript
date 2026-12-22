@@ -42,10 +42,8 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
   // across specializations or every call will create another specialization.
   private val selectedBodies = MutMap.empty[(PatternSymbol, Term), SP]
 
-  private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(ClassSymbol, Term)] =
-    symbol.defn.flatMap(_.owner).collect:
-      case owner: ClassSymbol => owner
-    .flatMap: owner =>
+  private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(InnerSymbol, Term)] =
+    symbol.defn.flatMap(_.owner).filter(owner => owner.asCls.isDefined || owner.asObj.isDefined).flatMap: owner =>
       val prefix = target.classHead match
         case sel: Term.NewSel => S(sel.prefix)
         case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1)
