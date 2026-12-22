@@ -1,0 +1,137 @@
+:.
+
+// A recursive result must carry the lower bound from its initializer.
+// Even the empty type is accepted if the location has no lower bound.
+:js
+:expect 1
+:e
+class Cell() {
+  mut val item = 1
+  fun next() = new Cell()
+}
+new Cell().next().item as Nothing
+//│ = 1
+//│ Signature of next: ['item] -> () ->{'eff} Cell & {mut item: 'item}
+//│ Where:
+//│   'item1 <: 'item
+//│   'item <: 'item1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type ⊥
+//│ ║  l.+5: 	new Cell().next().item as Nothing
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'item  <:  ⊥
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Type: ⊥
+
+:e
+new Cell().item as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type ⊥
+//│ ║  l.+1: 	new Cell().item as Nothing
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'item1  <:  ⊥
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Type: ⊥
+
+// A constructor body can also overwrite a parameter before returning.
+:js
+:expect "bad"
+:e
+class Reset(mut val item) {
+  set this.item = 'bad
+  fun next() = new Reset(1)
+}
+new Reset(0).next().item as Int
+//│ = "bad"
+//│ Signature of next: ['item] -> () ->{'eff} Reset & {mut item: 'item}
+//│ Where:
+//│   1 <: 'item
+//│   'item1 <: 'item
+//│   1 <: 'item1
+//│   'item <: 'item1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+5: 	new Reset(0).next().item as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'item  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:e
+new Reset(1).item as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Reset(1).item as Int
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'item1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The returned location is fresh on each invocation.
+:js
+:expect 1
+let root = new Cell()
+let first = root.next()
+let second = root.next()
+set first.item = 'bad
+second.item as 1
+//│ = 1
+//│ first = Cell()
+//│ root = Cell()
+//│ second = Cell()
+//│ Type: 1
+
+:e
+first.item as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	first.item as Int
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The recursive call's own result must satisfy structural reads, too.
+:e
+class Unsound() {
+  mut val item = 1
+  fun next() = new Unsound() as { item: Str }
+}
+//│ Signature of next: () ->{'eff} Object & {item: Str}
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+2: 	  mut val item = 1
+//│ ║        	                 ^
+//│ ║  l.+3: 	  fun next() = new Unsound() as { item: Str }
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  'item1
+//│ ╟── because: cannot constrain  1  <:  'item1
+//│ ╙── because: cannot constrain  1  <:  Str
+
+// Parameters can refer to a written argument of the new instance.
+:js
+:expect 1
+class Filled[A](seed: A) {
+  mut val item = seed
+  fun next() = new Filled[Int](1)
+}
+new Filled[Str]('ok).next().item as Int
+//│ = 1
+//│ Signature of next: ['item] -> () ->{'eff} Filled[Int] & {mut item: 'item}
+//│ Where:
+//│   'item1 <: 'item
+//│   'item <: 'item1
+//│ Type: Int
+
+:e
+new Filled[Str]('ok).next().item as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Filled[Str]('ok).next().item as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'item  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Str

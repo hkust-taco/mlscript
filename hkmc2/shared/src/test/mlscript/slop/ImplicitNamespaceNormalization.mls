@@ -69,15 +69,6 @@ type Ping = Pong
 type Pong = Ping
 fun pingPong(value: Ping | Kept) = value
 //│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+1: 	type Ping = Pong
-//│ ║        	            ^^^^
-//│ ╟── Unguarded recursive type alias 'Ping'.
-//│ ║  l.+2: 	type Pong = Ping
-//│ ║        	            ^^^^
-//│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
-//│ ║  l.+1: 	type Ping = Pong
-//│ ╙──      	     ^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
 //│ ║  l.+2: 	type Pong = Ping
 //│ ║        	            ^^^^
 //│ ╟── Unguarded recursive type alias 'Pong'.
@@ -85,6 +76,15 @@ fun pingPong(value: Ping | Kept) = value
 //│ ║        	            ^^^^
 //│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
 //│ ║  l.+2: 	type Pong = Ping
+//│ ╙──      	     ^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	type Ping = Pong
+//│ ║        	            ^^^^
+//│ ╟── Unguarded recursive type alias 'Ping'.
+//│ ║  l.+2: 	type Pong = Ping
+//│ ║        	            ^^^^
+//│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
+//│ ║  l.+1: 	type Ping = Pong
 //│ ╙──      	     ^^^^
 
 :e

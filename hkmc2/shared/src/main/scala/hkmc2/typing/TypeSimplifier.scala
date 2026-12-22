@@ -111,6 +111,7 @@ private[logicsub] object TypeSimplifier:
         Wildcard(t, t)
       case w: Wildcard => super.applyArg(pol)(w)
     override def apply(pol: Bool)(t: Type): Type = t.toBasic match
+      case AliasName(name) => name.mapped(this, pol)
       case v: InfVar => sub.getOrElse(v, v)
       case Union(l, r) => union(apply(pol)(l), apply(pol)(r))
       case i: Inter => intersectBounds(Iterator.single(i))(apply(pol))
@@ -146,6 +147,7 @@ private[logicsub] object TypeSimplifier:
       override def apply(c: SubOr): Unit = if clauses.add(c) then super.apply(c)
       override protected def invariant(pol: Bool, t: Type): Unit = apply(pol)(t)
       override def apply(pol: Bool)(t: Type): Unit = if seen.add(t) then t.toBasic match
+        case AliasName(_) => super.apply(pol)(t)
         case v: InfVar => vs += v
         case _ => super.apply(pol)(t)
     f(Scan)
@@ -724,7 +726,12 @@ private[logicsub] object TypeSimplifier:
     val view = simplify(raw, tvs.toSet)
     val used = live(view)
     val vars = tvs.filter(used)
-    val fresh = vars.iterator.map(v => v -> InfVar(v.lvl, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)).toMap
+    val fresh = vars.iterator.map: v =>
+      val copy = InfVar(v.lvl, InfVarSymbol(v.sym.origin, v.sym.hint), v.isSkolem)
+      if ctx.varSt.get(v.sym).exists(_.location) then
+        ctx.varSt.getOrElseUpdate(copy.sym, new InfVarState).location = true
+      v -> copy
+    .toMap
     val rename = Rewrite(fresh)
     val extra = List.newBuilder[SubOr]
     // A rewrite can remove the endpoint that originally owned a bound.

@@ -123,18 +123,10 @@ idIIBB(new Pair(1, true))
 
 
 
-:fixme
 fun foo: {"x": Int, "y": Int}
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun foo: {"x": Int, "y": Int}
-//│ ╙──      	          ^^^^^^^^^^^^^^^^^^
 
-:fixme
 foo as {x: Int, y: Int}
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	foo as {x: Int, y: Int}
-//│ ╙──      	        ^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {x: Int, y: Int}
 
 :fixme
 fun foo(x) = if x is
@@ -145,60 +137,46 @@ fun foo(x) = if x is
 //│ ╙──      	  ^^^^^^^^^^^^
 //│ Signature of foo: (⊤) -> ⊥
 
-:fixme
 {x: 1, y:true}
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+1: 	{x: 1, y:true}
-//│ ╙──      	 ^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {x: 1, y: true}
 
-:fixme
 private fun k(f) =
   a: f(0)
   b: f(true)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  a: f(0)
-//│ ║        	  ^^^^^^^
-//│ ║  l.+3: 	  b: f(true)
-//│ ╙──      	^^^^^^^^^^^^
-//│ Signature of k: (⊤) -> ‹error›
+//│ Signature of k: ['f, 'app, 'eff, 'app1, 'app2, 'eff1] -> ('f) ->{'eff1 | 'eff} 'app2
+//│ Where:
+//│   'f <: (0) ->{'eff1} 'app
+//│   'app <: ⊥ ∨ 'f <: (true) ->{'eff} 'app1
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {a: 'app, b: 'app1} <: 'app2
 
-:fixme
 k(idIB) as {a: Int, b: Bool}
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	k(idIB) as {a: Int, b: Bool}
-//│ ╙──      	            ^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {a: Int, b: Bool}
 
-:fixme
 private fun k(f) = (x, y) =>
   a: f(x)
   b: f(y)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+2: 	  a: f(x)
-//│ ║        	  ^^^^^^^
-//│ ║  l.+3: 	  b: f(y)
-//│ ╙──      	^^^^^^^^^
-//│ Signature of k: (⊤) -> (⊤, ⊤) -> ‹error›
+//│ Signature of k: ['f, 'x, 'app, 'eff, 'app1, 'app2, 'y, 'eff1] -> ('f) -> ('x, 'y) ->{'eff1 | 'eff} 'app2
+//│ Where:
+//│   'f <: ('x) ->{'eff1} 'app
+//│   'app <: ⊥ ∨ 'f <: ('y) ->{'eff} 'app1
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {a: 'app, b: 'app1} <: 'app2
 
-:fixme
 k(idIB)(true, 1) as {a: Bool, b: Int}
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	k(idIB)(true, 1) as {a: Bool, b: Int}
-//│ ╙──      	                     ^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {a: Bool, b: Int}
 
-// :fixme The record-building function should reject this argument.
-:breakme
+// The record-building function should reject this argument.
 :e
 k(idIB)("true", 1)
-//│ Type: ‹error›
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	k(idIB)("true", 1)
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Bool) -> Bool) & ((Int) -> Int)  <:  ⊥
+//│ ╟── because: cannot constrain  ["true", 1]  <:  ['x, 'y]
+//│ ╟── because: cannot constrain  "true"  <:  'x
+//│ ╙── because: cannot constrain  "true"  <:  Bool | Int
+//│ Type: ⊥
 
-:fixme
 (x => x.x + idIB(x.y)) of {x: 0, y: 1}
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this record literal.
-//│ ║  l.+1: 	(x => x.x + idIB(x.y)) of {x: 0, y: 1}
-//│ ╙──      	                           ^^^^^^^^^^
 //│ Type: Int
 
 data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)

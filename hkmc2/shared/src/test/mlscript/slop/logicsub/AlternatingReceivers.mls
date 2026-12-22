@@ -1,0 +1,46 @@
+:.
+
+// The same recursive site swaps its arguments in each opening.
+// Only one recursive call runs. Keep the second field precise.
+:js
+:expect false
+class Flip(x, y) {
+  val first = x
+  val second = if x is true then new Flip(y, x).first else y
+}
+new Flip(true, false).second as false
+//│ = false
+//│ Type: false
+
+:e
+new Flip(true, false).second as true
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type true
+//│ ║  l.+1: 	new Flip(true, false).second as true
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  true
+//│ ╙── because: cannot constrain  false  <:  true
+//│ Type: true
+
+// Test a separate flag so the conditional cannot narrow x or y.
+:js
+:expect "s"
+class Swap(x, y, run: Bool) {
+  val first = x
+  val second = if run then new Swap(y, x, false).first else y
+}
+new Swap(1, 's, true).second as Str
+//│ = "s"
+//│ Type: Str
+
+:e
+new Swap(1, 's, true).second as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Swap(1, 's, true).second as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int

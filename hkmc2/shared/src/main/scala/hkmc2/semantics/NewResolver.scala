@@ -131,7 +131,7 @@ class NewResolver:
             result.publish(if union then TypeShape.Union(l, r) else TypeShape.Intersection(l, r))
           case Neg(base) => result.publish(TypeShape.Negation(typeResolution(base)))
           case DynTy() => result.publish(TypeShape.Dynamic)
-          case FunTy(params, ret, _) => result.publish(TypeShape.Function(params, typeResolution(ret)))
+          case FunTy(params, ret, eff) => result.publish(TypeShape.Function(params, typeResolution(ret), eff.map(typeResolution)))
           case UnitVal() => result.publish(TypeShape.Unit)
           case _: WildcardTy => lastWords("Input and output bounds must be resolved separately")
           case SimpleRef(sym: VarSymbol) if sym.decl.exists(_.isInstanceOf[TyParam]) =>
@@ -215,6 +215,16 @@ class NewResolver:
           case single => registerSignature(single)
         registerSignature(rhs)
       case _ => ()
+
+  /** Retain the root of an alias body even if no expression observes its
+    * interface. Later consumers need the completed dependency projection and
+    * regularity result for this root, including for a forward declaration. */
+  def registerAlias(body: Term)(using ResolutionContext): Unit =
+    val resolution = typeResolution(body)
+    body.typeInterpretation = S(resolution)
+    withTypeDependencies(resolution): _ =>
+      regularType(resolution)
+      ()
 
   // Guard and dependency analysis inspect the declaration behind a capture;
   // its value-scope marks do not change whether it supplies a type constructor.
@@ -369,7 +379,12 @@ class NewResolver:
               case TypeShape.Tuple(fields) => fields.foreach: field =>
                 if field.spread then child(field.tpe) else guardedChild(field.tpe)
               case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(guardedChild))
-              case TypeShape.Function(params, result) => guardedChild(typeResolution(params)); guardedChild(result)
+              case TypeShape.Function(params, result, effect) =>
+                guardedChild(typeResolution(params))
+                guardedChild(result)
+                // An alias parameter used only in the effect must survive
+                // projection even though it has no member lookup interface.
+                effect.foreach(guardedChild)
               case TypeShape.Polymorphic(params, _, body) =>
                 val bound = params.map(_.parameter.symbol).toSet
                 params.foreach: param =>
@@ -416,7 +431,10 @@ class NewResolver:
     case TypeShape.Applied(base, args) => visit(base); args.foreach(_.foreachType(visit))
     case TypeShape.Tuple(fields) => fields.foreach(field => visit(field.tpe))
     case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(visit))
-    case TypeShape.Function(params, result) => visit(typeResolution(params)); visit(result)
+    case TypeShape.Function(params, result, effect) =>
+      visit(typeResolution(params))
+      visit(result)
+      effect.foreach(visit)
     case TypeShape.Polymorphic(params, _, body) =>
       params.foreach: param =>
         param.lower.foreach(visit)
@@ -1551,7 +1569,7 @@ class NewResolver:
                 // Applications still bind arguments at the template's endpoint.
                 if args.arguments.isEmpty then listenTypeViews(base, view)(deliver)
                 else follow(base, args.move(inverseMarks(reference.marks)), aliases, source, deliver)
-              case TypeShape.Function(params, ret) =>
+              case TypeShape.Function(params, ret, _) =>
                 val ps = params match
                   case Tup(fields) =>
                     def parameter(fld: Fld) =
@@ -2177,7 +2195,7 @@ class NewResolver:
           formula.orderedAtoms.foreach(atom => follow(atom.instantiate(tpe.instances), noTypeArguments, captures, next))
         case TypeShape.Record(_, fields) => observe((actual, context) => constrainRecord(fields.map((field, sign) =>
           (field, declaredField(sign, tpe, field.tsym.mutable), field.tsym.mutable)), actual, context, site))
-        case TypeShape.Function(_, _) => observe((actual, context) => constrainFunction(tpe, actual, context, site))
+        case _: TypeShape.Function => observe((actual, context) => constrainFunction(tpe, actual, context, site))
         case TypeShape.Polymorphic(_, _, body) =>
           follow(declaredType(body, tpe), args, captures, next)
         case TypeShape.Nominal(cls) if fulfilled && (cls.sym is prelude.builtins.Promise) =>
@@ -2718,7 +2736,7 @@ class NewResolver:
       if seen(tpe.resolution) then false else
         val next = seen + tpe.resolution
         tpe.shapes match
-          case TypeShape.Function(_, _) :: Nil => true
+          case (_: TypeShape.Function) :: Nil => true
           case TypeShape.Polymorphic(params, _, body) :: Nil =>
             singleArrow(declaredType(body, tpe.withoutBinders(params.map(_.parameter.symbol))), args, next)
           case TypeShape.CapturedArgument(arg) :: Nil => singleArrow(arg.input.instantiate(tpe.instances), args, next)

@@ -56,6 +56,7 @@ object SubOr:
   * storage entries by the complete, structurally equal fallback D.
   * See `doc/logic-subtyping-constraint-graph.md` for the propagation rules. */
 final class ConstraintScope:
+  private[logicsub] lazy val aliases = new AliasScope
   /** Obligations involving deeper variables that cannot live on their outer
     * endpoint. Generalization collects the live entries from this level. */
   val extruded = new StoredBounds
@@ -119,6 +120,8 @@ final class StoredBounds:
     e
 
 class InfVarState:
+  // A writable location stays shared across all members of an instance.
+  private[logicsub] var location = false
   var lowerBounds: Ls[Type] = Nil
   val upperBounds = new StoredBounds
 
@@ -147,19 +150,51 @@ type Binding = WhenInhabited[InfType] | Getter
   * A getter's scheme includes the implicit read and its latent effect. */
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
 
+/** A class may capture writable locations in otherwise immutable values.
+  * This private row relates those locations to the instance, including in
+  * early views of this (result) and selections from cousins (pending).
+  * Neither the row nor its entries name fields in the source language. */
+private[logicsub] final class CapturedLocations(val result: InfVar, val pending: InfVar)(using InfCtx):
+  val slots = scala.collection.mutable.LinkedHashSet.empty[InfVar]
+
+  // These are type witnesses, not strict fields. A zero-argument arrow
+  // is covariant in its result and inhabited even if the result is empty.
+  // In particular, an unconstrained slot cannot make a receiver empty
+  // and thereby discharge its other obligations.
+  private def witness(t: Type)(using InfCtx): Type =
+    InfCtx.funTy(Nil, t, Bot, FunctionParams.fixed(0))
+
+  // A nominal annotation has forgotten the instance's captures. Until
+  // the body is checked, a pending selection can still turn out not to
+  // need any of them.
+  val erased: Type = witness(Top)
+  def field(t: Type)(using InfCtx): (FieldLabel, FieldType) = result.sym -> witness(t)
+
+  def row(lookup: InfVar => Opt[InfVar])(using InfCtx): Opt[Type] =
+    val fields = slots.iterator.flatMap: v =>
+      lookup(v).map: slot =>
+        val t = witness(slot)
+        v.sym -> Writable(t, t)
+    if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
+
 /** The receiver parameters left free by the member schemes of a class.
   * Written parameters and anonymous captures have both input and output
   * bounds. An inferred immutable field supplies only a read bound. */
 private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
   val recursiveInputs: Ls[(FieldLabel, InfVar)], val recursiveArgs: Ls[Wildcard],
-  val members: HashMap[TermSymbol, MemberType]
+  val members: HashMap[TermSymbol, MemberType], val writable: Set[FieldLabel],
+  val captures: Opt[CapturedLocations]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
+  private lazy val inputSet = roots.toSet
   val explicit = parameters.toSet
   private val guarantees = HashMap.from(inputs.iterator.map((l, _) => l -> (Top: Type)))
   private val checked = scala.collection.mutable.HashSet.empty[SubOr]
+
+  def capture(v: InfVar)(using ctx: InfCtx): Unit =
+    if ctx.varSt.get(v.sym).exists(_.location) && !inputSet(v) then captures.foreach(_.slots += v)
 
   /** Collect the unconditional requirements a constructor enforces on each
     * input. Only bounds expressible with the written parameters survive
@@ -188,7 +223,16 @@ private[logicsub] final class Receiver(
 
   def hasInput(label: FieldLabel): Bool = guarantees.contains(label)
 
+  /** Both a constructor and each method opening must use the receiver's
+    * location in both directions. A one-way link would lose writes made by
+    * a method when observing the field through the original instance. */
+  def storage(slots: Ls[(FieldLabel, InfVar)]): Ls[(FieldLabel, FieldType)] =
+    if writable.isEmpty then slots else slots.map: (label, v) =>
+      label -> (if writable(label) then Writable(v, v) else v)
+
   def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[Type] =
+    if label.isInstanceOf[InfVarSymbol] then
+      return captures.filter(_.result.sym === label).map(_.erased)
     guarantees.get(label).map: bound =>
       if bound.lvl === 0 then bound else
         // Tag tests can erase all of a class's arguments.
@@ -224,19 +268,22 @@ class InfCtx(
 ) extends KCtx:
   def skolemBounds(v: InfVar, positive: Bool): Iterator[Type] =
     require(v.isSkolem)
-    varSt.get(v.sym).iterator.flatMap: st =>
-      if positive then st.upperBounds.iterator.collect { case SubOr(_, upper, None) => upper }
-      else st.lowerBounds.iterator
+    v.sym match
+      case alias: AliasName => Iterator.single(alias.body)
+      case _ => varSt.get(v.sym).iterator.flatMap: st =>
+        if positive then st.upperBounds.iterator.collect { case SubOr(_, upper, None) => upper }
+        else st.lowerBounds.iterator
 
   // A lexical scope shares its caller's evaluation order. Only a delayed
   // computation or a branch needs to delimit the accumulated effects.
   private[logicsub] val evaluation: Evaluation = parent.fold(new Evaluation)(_.evaluation)
 
   // The whole group sees provisional constructors until its last body
-  // finishes. Each completed scheme belongs to the declaring environment.
-  private[logicsub] lazy val constructors = HashMap.empty[BaseTypeSymbol, PolyType]
+  // finishes. Each lookup can record a distinct recursive use. Once
+  // published, all lookups return the same scheme for instantiation.
+  private[logicsub] lazy val constructors = HashMap.empty[BaseTypeSymbol, () => PolyType]
   private[logicsub] def constructor(sym: BaseTypeSymbol): Opt[PolyType] =
-    constructors.get(sym).orElse(parent.flatMap(_.constructor(sym)))
+    constructors.get(sym).map(_()).orElse(parent.flatMap(_.constructor(sym)))
   private[logicsub] lazy val receivers = HashMap.empty[BaseTypeSymbol, Receiver]
   private[logicsub] def receiver(sym: BaseTypeSymbol): Opt[Receiver] =
     receivers.get(sym).orElse(parent.fold(prim.anonymous.get(sym))(_.receiver(sym)))
@@ -306,6 +353,18 @@ class InfCtx(
 
 class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
   private[logicsub] lazy val inheritance = new InheritanceCheck(this)
+  // An ancestry query has no lexical inference scope. Its only free
+  // binders are the slots of the receiver. Header validation must stay
+  // separate because it can inspect a parent before its checks finish.
+  private lazy val parentAliases = new AliasScope
+  private lazy val headerAliases = new AliasScope
+  private[logicsub] def parentAlias(alias: semantics.TypeDef, checkingHeader: Bool): Opt[AliasTemplate] =
+    val rhs = alias.rhs.get
+    rhs.typeInterpretation.flatMap(_.aliasDependencies).map: used =>
+      val scope = if checkingHeader then headerAliases else parentAliases
+      scope.templates.getOrElseUpdate(alias.sym,
+        new AliasTemplate(scope, alias, used, env =>
+          new ParentArguments(this, env, checkingHeader).property(rhs, writable = false).read))
   private val tags = HashMap.empty[TypeSymbol, NominalTag]
   // An anonymous class has no enclosing declaration at which to publish
   // its members. Its tag and closed member schemes follow the instance
@@ -334,7 +393,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
     * be tested at runtime. Check the syntax before substitution or simplification
     * can hide a parameter, e.g. in `~(Any | A)`. The solver's partial patterns
     * also admit rigid variables, which can become flexible at instantiation. */
-  private[logicsub] def negatedPattern(term: Term): Either[Term, Type] =
+  private[logicsub] def negatedPattern(term: Term)(interpretAlias: Term => Type): Either[Term, Type] =
     // Symbol lookup looks through type applications. Only the outermost
     // application can supply arguments, and every one must be unrestricted.
     def reference(t: Term): Opt[TypeSymbol] = t.withoutCaptures match
@@ -355,6 +414,18 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
           yield if union != negated then a | b else a & b
         case Term.Lit(lit) => atom(InfCtx.mkTag(litTag(lit)))
         case Term.UnitVal() => atom(unitTy)
+        case Term.Rcd(_, stats) =>
+          // Complement the whole record. Complementing every field would
+          // require the field to exist even in the negative branch.
+          val fields = List.newBuilder[(FieldLabel, Type)]
+          val entries = stats.iterator
+          while entries.hasNext do entries.next() match
+            case f: RcdField if f.key.isDefined && !f.tsym.mutable =>
+              loop(f.rhs, false) match
+                case Right(ty) => fields += FieldLabel.from(f.key.get) -> ty
+                case Left(invalid) => return Left(invalid)
+            case _ => return Left(t)
+          atom(ClassLikeType(objSym, Nil, fields.result().reverse.distinctBy(_._1).reverse, Nil, N))
         // The empty domain in ⊥ → ⊤ makes the result and effect constraints vacuous.
         case Term.FunTy(Term.Tup(Fld(flags, p, N) :: Nil), result, N)
             if flags === FldFlags.empty && names(p, builtins.Nothing) && names(result, builtins.Any) =>
@@ -368,6 +439,9 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
             case S(sym) if sym === builtins.Nothing && args.isEmpty => atom(Bot)
             case S(sym: BaseTypeSymbol) if sym.defn.exists(_.tparams.length === args.length) && args.forall(unrestricted) =>
               atom(classPattern(sym))
+            case S(alias: TypeAliasSymbol) if alias.defn.exists(_.rhs.nonEmpty) =>
+              val ty = interpretAlias(other)
+              if ty.closedPattern then atom(ty) else Left(other)
             case _ => Left(other)
     loop(term, true)
 
@@ -435,7 +509,7 @@ private[logicsub] object TupleType:
         case IntLit(n) if n == fields.length && fields.iterator.zipWithIndex.forall((f, i) => f._1 match
             case id: Tree.Ident => id.name === i.toString
             case _ => false) =>
-          S(fields)
+          S(fields.mapValues(_.read))
         case _ => N
     case _ => N
 
@@ -452,7 +526,8 @@ object InfCtx:
       (obj.paramsOpt.toList ::: obj.auxParams) match
         case ps :: Nil if ps.allParams.forall(_.sign.isEmpty) =>
           val fn = PolyFunType(ps.allParams.map(_ => Top), mkTag(prim.objSym), Bot, FunctionParams(ps))
-          root.constructors(prim.builtins.Object) = PolyType(Nil, N, Nil, fn)
+          val scheme = PolyType(Nil, N, Nil, fn)
+          root.constructors(prim.builtins.Object) = () => scheme
         case _ => ()
     root
 
@@ -509,7 +584,7 @@ object InfCtx:
   def funTy(args: Ls[Type], ret: Type, eff: Type, params: FunctionParams)(using ctx: InfCtx): ClassLikeType =
     ctx.prim.functionType(args, ret, eff, Overload.Signature(params))
   def tupTy(e: Ls[Type])(using ctx: InfCtx): ClassLikeType = ctx.prim.tupTy(e)
-  def refinedObj(r: Ls[Tree.Ident -> Type])(using ctx: InfCtx): ClassLikeType =
+  def refinedObj(r: Ls[FieldLabel -> FieldType])(using ctx: InfCtx): ClassLikeType =
     ClassLikeType(ctx.prim.objSym, Nil, r, Nil, N)
 
 /** Supplies the alternative while the solver checks the head of a disjunction.

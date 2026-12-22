@@ -73,28 +73,9 @@ fun subtract(a, b) = if
 // type s = {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}
 // s = t
 // fun apply: (t -> t, s) -> s
-:fixme
 fun apply: (({a: Int | Str, b: Tru | Fls}) -> ({a: Int | Str, b: Tru | Fls}), {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}) ->
   ({a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls})
 fun apply(f, x) = f(x)
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun apply: (({a: Int | Str, b: Tru | Fls}) -> ({a: Int | Str, b: Tru | Fls}), {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}) ->
-//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun apply: (({a: Int | Str, b: Tru | Fls}) -> ({a: Int | Str, b: Tru | Fls}), {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}) ->
-//│ ╙──      	                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun apply: (({a: Int | Str, b: Tru | Fls}) -> ({a: Int | Str, b: Tru | Fls}), {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}) ->
-//│ ╙──      	                                                                               ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	fun apply: (({a: Int | Str, b: Tru | Fls}) -> ({a: Int | Str, b: Tru | Fls}), {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}) ->
-//│ ╙──      	                                                                                                        ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+2: 	  ({a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls})
-//│ ╙──      	    ^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+2: 	  ({a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls})
-//│ ╙──      	                             ^^^^^^^^^^^^^^^^^^^^
 
 
 

@@ -100,6 +100,38 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   // visits the declaration. Both must see the same rejected edge.
   private[logicsub] lazy val expansionError = prim.inheritance.check(this)
 
+  /** Find the nearest public declaration and interpret its storage type
+    * under this receiver's arguments. Moving to a superclass must project
+    * the arguments before the declaration's parameters can be read. */
+  private[logicsub] def property(label: FieldLabel, arguments: Ls[TypeArg]): Opt[(TermSymbol, Opt[FieldType])] =
+    val key = label match
+      case name: syntax.Tree.Ident => name.name
+      case k: SymbolKey => k
+      case _: (TermSymbol | InfVarSymbol) => return N
+    var current = this
+    var args = arguments
+    var seen = Set.empty[NominalTag]
+    while !seen(current) do
+      seen += current
+      val owner = current.definition
+      owner.flatMap(MemberKey.own(_, key)).flatMap(_.asTrm).filterNot(_.isPrivate) match
+        case S(member) =>
+          val sign = member.decl match
+            case S(Param(sign = t)) => t
+            case _ => member.defn.filter(_.k.isInstanceOf[syntax.Val]).flatMap(_.sign)
+          val field = sign.map: t =>
+            val params = owner.get.tparams
+            val slots = args.padTo(params.length, Wildcard.empty)
+            val env = params.lazyZip(slots).map((p, a) => p.sym -> a).toMap
+            new ParentArguments(prim, env, checkingHeader = false).property(t, member.k === syntax.MutVal)
+          return S(member -> field)
+        case N => current.parent match
+          case N => return N
+          case S(base) =>
+            args = current.argumentsAtParent(args, base, checkingHeader = false)
+            current = base
+    N
+
   /** Interprets the arguments written on the direct parent under this instance's
     * parameter bounds. An unavailable argument leaves both endpoints unrestricted.
     * No inference variables are allocated while traversing an inheritance edge. */
@@ -197,11 +229,14 @@ private[logicsub] final class InheritanceCheck(prim: PrimCtx):
 /** Interprets a parent annotation in both polarities at once. A parameter is
   * read at its upper endpoint and consumed at its lower endpoint. Keeping both
   * is necessary for a nested invariant type or a permutation of parameters. */
-private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, TypeArg], checkingHeader: Bool):
+private[logicsub] final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, TypeArg], checkingHeader: Bool):
   private def interval(in: Type, out: Type): TypeArg = if in === out then in else Wildcard(in, out)
   private def bound(arg: TypeArg, positive: Bool): Type = if positive then arg.posPart else arg.negPart
 
   def argument(param: TyParam, term: Term): TypeArg = slot(param, term, true)
+  def property(term: Term, writable: Bool): FieldType =
+    val endpoints = value(term)
+    if writable then Writable(endpoints.negPart, endpoints.posPart) else endpoints.posPart
   private def slot(param: TyParam, term: Term, positive: Bool): TypeArg = term match
     case WildcardTy(in, out) => Wildcard(
       in.fold[Type](Bot)(t => bound(value(t), !positive)), out.fold[Type](Top)(t => bound(value(t), positive)))
@@ -218,7 +253,7 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
     case Term.Neg(t) =>
       // The constructor check reports invalid patterns. An ancestor lookup
       // must never reinterpret them using the descendant's actual arguments.
-      prim.negatedPattern(t).getOrElse(prim.recovery)
+      prim.negatedPattern(t)(alias => value(alias).posPart).getOrElse(prim.recovery)
     case CompType(l, r, union) =>
       // A forward reference can inspect this header before its constructor
       // reports the error. Never reintroduce an invalid combination here.
@@ -229,6 +264,13 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
       // same check would recurse on e.g. C[A] extends P[C[A] & P[Int]].
       if checkingHeader then combine(value(l), value(r), union)
       else WellFormed(prim, new StructuralFacts).compose[TypeArg](term)(value, combine, (_, _) => ())
+    case Rcd(_, stats) =>
+      val fields = stats.collect { case f: RcdField if f.key.isDefined => FieldLabel.from(f.key.get) -> f }
+      val visible = fields.reverse.distinctBy(_._1).reverse
+      def record(positive: Bool) =
+        val row = visible.mapValues(f => FieldType.declared(f, positive)((t, p) => bound(value(t), p)))
+        ClassLikeType(prim.objSym, Nil, row, Nil, N)
+      interval(record(false), record(true))
     case Tup(fields) if fields.forall(_.isInstanceOf[Fld]) =>
       val elems = fields.map(f => value(f.term))
       interval(prim.tupTy(elems.map(_.negPart)), prim.tupTy(elems.map(_.posPart)))
@@ -252,7 +294,21 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
             case TyApp(_, ts) => ts
             case _ => Nil
           val params = s.defn.toList.flatMap(_.tparams)
-          if args.length != params.length then Wildcard.empty else
+          if args.length > params.length then Wildcard.empty
+          else if s.asAls.exists(_.defn.exists(_.rhs.isDefined)) then
+            val alias = s.asAls.get.defn.get
+            prim.parentAlias(alias, checkingHeader).fold[TypeArg](prim.recovery): template =>
+              def project(arg: TypeArg, positive: Bool): TypeArg =
+                if positive then arg else interval(arg.posPart, arg.negPart)
+              def application(positive: Bool): Type =
+                val actual = args.map:
+                  case WildcardTy(in, out) => Wildcard(
+                    in.fold[Type](Bot)(t => bound(value(t), !positive)),
+                    out.fold[Type](Top)(t => bound(value(t), positive)))
+                  case t => project(value(t), positive)
+                template.bind(actual)(sym => project(bindings.getOrElse(sym, Wildcard.empty), positive))
+              interval(application(false), application(true))
+          else if args.length != params.length then Wildcard.empty else
             def nominal(positive: Bool) =
               val xs = params.lazyZip(args).map((p, t) => slot(p, t, positive))
               ClassLikeType(prim.classTag(s), xs, Nil, xs.map(_ => false), None)

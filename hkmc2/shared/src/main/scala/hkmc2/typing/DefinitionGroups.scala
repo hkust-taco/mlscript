@@ -60,7 +60,7 @@ private[logicsub] object DefinitionGroups:
             if td.body.isDefined || td.tsym.defn.forall(_.body.isEmpty) then
               definitions(td.sym) = node
               definitions(td.tsym) = node
-          case _ => add(stat, strict = stat.isInstanceOf[Term])
+          case _ => add(stat, strict = stat.isInstanceOf[Term | RcdField | RcdSpread])
         collect(rest)
     collect(stats)
 

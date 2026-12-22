@@ -2548,6 +2548,14 @@ extends Importer:
     case Constructor(delc) =>
       raise(ErrorReport(msg"Unsupported constructor in this position." -> tree.toLoc :: Nil))
       error
+    case Reft(base, body) if newResolution && interp == Tpe =>
+      // A type refinement contributes the base interface and the fields
+      // together. Resolution needs both before checking any selection.
+      subterm(body, Tpe) match
+        case record: Term.Rcd => Term.CompType(subterm(base, Tpe), record, false)
+        case _ =>
+          raise(ErrorReport(msg"A type refinement requires record fields." -> body.toLoc :: Nil))
+          error
     case Reft(base, body) =>
       raise(ErrorReport(msg"Unsupported refinement in this position." -> tree.toLoc :: Nil))
       error
@@ -3544,6 +3552,7 @@ extends Importer:
               given Ctx = newCtx
               semantics.TypeDef(owner, alsSym, sym, tps, rhs.map(term(_, Tpe)), N, annotations)(statementLoc, headerLoc)
             alsSym.defn = S(d)
+            if newResolution then d.rhs.foreach(registerAlias)
             d
         case Pat =>
           val patSym = td.symbol.asInstanceOf[PatternSymbol] // TODO improve `asInstanceOf`

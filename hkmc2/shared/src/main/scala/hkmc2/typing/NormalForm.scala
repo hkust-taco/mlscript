@@ -57,7 +57,7 @@ private[logicsub] final class StructuralFacts:
       case (Neg(t), _) => below(b, t)
       case (_, Neg(t)) => below(a, t)
       case (x: ClassLikeType, y: ClassLikeType) =>
-        x.sym.isDisjointFrom(y.sym) || x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(apart(t, _)))
+        x.sym.isDisjointFrom(y.sym) || x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(u => apart(t.read, u.read)))
       case _ => false
 
 object NF:
@@ -154,6 +154,7 @@ object NormalForm:
   tl.traceNot[Disj](s"~Disj ${ty.showDbg} ${ty.getClass} ${ty.toBasic.showDbg}", r => s"= ${r.showDbg}"):
     ty match
     case u: NF.Union => Disj(Ls(Conj(NF.Inter(Nil), u, N, N, Nil, Nil)))
+    case AliasName(name) => neg(name.body)
     case v: InfVar => Disj(Ls(Conj.mkVar(v, false)))
     case ct: ClassLikeType => Disj(Ls(Conj.mkUnion(ct)))
     case _ => (~ty.toBasic).toDnf
@@ -167,6 +168,10 @@ object NormalForm:
     case _ => ty.toBasic match
     case Top => Disj.top
     case Bot => Disj.bot
+    // The two bounds of a local alias are exact. Retaining its atom beside
+    // the expansion, as for a universally quantified skolem, can hide a
+    // flexible parameter from the guard rule. Stop at the next constructor.
+    case AliasName(name) => name.body.toDnf
     case v: InfVar => Disj(Ls(Conj.mkVar(v, true)))
     case ct: ClassLikeType => Disj(Conj.mkInter(ct) :: Nil)
     case Inter(lhs, rhs) => inter(lhs.toDnf, rhs.toDnf)

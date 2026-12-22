@@ -110,6 +110,20 @@ an empty field already satisfies its own subtype comparison. With `n` distinct
 emptiness tests and `m` residual comparisons, the grouped constraint takes
 `O(n + m)` clause nodes and edges. The same rule handles tuple indices.
 
+The checker represents a structural row as field refinements on `Object`.
+A class instance uses the same representation with its own tag. Reading a
+field requires the source output to be below the requested output. Writing
+requires a writable source and reverses the comparison of inputs. Only
+outputs participate in the product emptiness test. A field that accepts
+no writes may contain an ordinary readable value.
+
+An unannotated writable location has one type variable for both bounds.
+The initializer and subsequent writes add lower bounds. Reads can impose
+upper bounds. The constructor scheme quantifies that variable, and each
+method opening connects both ends to the selected receiver. A spread
+copies the source's read type and allocates fresh storage for each writable
+destination field.
+
 For a union of record types, alternatives at the same label join their
 field types. For example, checking `{a: X} <: {a: Int} | {a: Str}` reduces
 to `X <: Int | Str`. Alternatives at distinct labels give a disjunction
@@ -166,6 +180,44 @@ defines activity and export, `SolverExec.lean` defines `step?`, and
 `Inference/Algorithm.lean` selects the store for a definition. The paper's
 proofs concern the formal system and its Lean implementation. The
 correspondences below describe the Scala prototype.
+
+## Transparent and recursive aliases
+
+The resolver supplies the regularity result and the free binders of each
+alias body. The checker uses the resolved body as a template. An application
+binds its parameters and lexical captures to pairs of input and output types.
+Omitted arguments have bounds `Nothing` and `Any`. A type declaration without
+a body remains opaque.
+
+Each inference scope interns applications by declaration and projected
+environment. A variable in a key denotes its binder, so adding solver bounds
+does not invalidate a key. Two details of the resolver's regularity check also
+matter here.
+
+* A formal that the body never reads contributes nothing to the key. For
+  `type Loop[A] = { next: Loop[Array[A]] }` this removes the growing argument.
+* Forwarding aliases and Boolean arguments reduce to the same keys as their
+  expansions. The resolver's `TypeFormula` implements absorption and
+  idempotence, so `A | Int` and `(A | Int) | Int` share a key. The size of
+  the normalized formula can itself be exponential in the number of atoms.
+
+Interning allocates a rigid name before interpreting the body. For example,
+`type Chain[A] = { value: A, next: Chain[A] }` gives one equation for
+`Chain[Int]`. Its right side points back to that name. Every equation provides
+both a lower and an upper bound. Normalization replaces a name at the head
+of a comparison with its exact body in either polarity, stopping at the next
+constructor. Guardedness bounds this step. Regularity bounds the number of
+names reached by further comparisons from fixed inputs. The ordinary solver
+cache handles repeated comparisons, including their pending alternatives.
+
+An exported signature can contain a named application. Generalization,
+instantiation and extrusion visit the argument environment, with opposite
+polarities for the two endpoints. Renaming interns the new application and
+leaves the original equation intact. This also preserves sharing for finite
+aliases. For `type Dup[A] = { left: A, right: A }`, a chain of depth *n*
+contains *n* applications. Each pair of fields shares its child. A graph
+test in `GuardedSolvingTest` counts body interpretations across multiple
+traversals of shared inputs.
 
 ## Variables, edges, and propagation
 
@@ -406,6 +458,47 @@ inferred input requirements. Otherwise a method that constructs `new Box(1)`
 would add `1` to the possible values of its own receiver's `x`. Public fields
 use structural labels. Private fields use declaration identity so a parent
 and a child can each store a different value named `x`.
+
+When a provisional constructor has inferred slots, each lookup records a
+request that pairs those slots with the written type arguments for this
+use. For example, in `class Checked[A](val x)` with `val checked: A = x`,
+a method that constructs `new Checked[Int](y)` requires `y <: Int`, even on
+a `Checked[Str]` receiver. After checking the bodies, the checker opens the
+input bounds once per request, substituting that request's arguments. It
+keeps the request variables of the whole component fixed during this step
+so that copying one constructor does not recursively copy all its callees.
+
+The resulting receiver still gets fresh field refinements. For example,
+`class Flip(x, y)` can define `val first = x` and compute its second field by reading
+`new Flip(y, x).first` on one branch. Opening that constructor can exchange
+the two field types. The fixed promise in the Lean symbolic algorithm
+covers both inputs and outputs. Its alternating constructor example shows
+how that restriction can lose precision. Scala's
+[alternating receiver tests](../hkmc2/shared/src/test/mlscript/slop/logicsub/AlternatingReceivers.mls)
+check that `new Flip(true, false).second` admits `false` and rejects `true`.
+
+A writable slot carries information in both directions. An initializer or
+a write in a constructor contributes a lower bound to the location returned
+by a recursive call. Otherwise even a field initialized to `1` could be read
+at type `Nothing`. For a nested location, such as the `x` in
+`val cell = { mut x: 1 }`, an instance also records a private row of
+captured locations. A method that closes over a local record can share a
+location with another method even if no public field exposes the record.
+The checker tracks these variables when copying and simplifying schemes.
+Selecting a member relates the variables it uses back to the row on the
+receiver. This also applies to a selection made before a cousin's body
+has been checked.
+
+The row uses private labels and adds no written type arguments or runtime
+fields. A zero-argument arrow with result `T` represents a covariant type
+witness for `T`. It stays inhabited even for `Nothing`, so a pending witness
+cannot make the entire receiver empty. Each captured location uses the
+same witness for its input and output, enforcing invariance. A plain
+nominal annotation forgets the row. An access that depends on a forgotten
+location can therefore be rejected. Separate constructions and allocations
+inside a method call still get fresh locations.
+
+[Recursive type arguments](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveTypeArguments.mls) · [Recursive writes](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Captured locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 
 [Dependency analysis](../hkmc2/shared/src/main/scala/hkmc2/typing/DefinitionGroups.scala) · [Recursive groups](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveGroups.mls) · [Cross-level calls](../hkmc2/shared/src/test/mlscript/slop/logicsub/LevelExtrusion.mls) · [Inferred members](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Generic fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/GenericFields.mls)
 

@@ -78,10 +78,11 @@ object TypeShape:
           right = right.tail
         left.isEmpty && right.isEmpty
       case _ => false
-  final case class Function(params: Term, result: TypeResolution) extends TypeShape:
-    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(params), System.identityHashCode(result))
+  final case class Function(params: Term, result: TypeResolution, effect: Opt[TypeResolution]) extends TypeShape:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(params),
+      System.identityHashCode(result), effect.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
-      case that: Function => params == that.params && result == that.result
+      case that: Function => params == that.params && result == that.result && effect == that.effect
       case _ => false
   final case class Polymorphic(params: Ls[TypeQuantifier], outer: Opt[VarSymbol], body: TypeResolution) extends TypeShape:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), params.hashCode, outer.hashCode, body.hashCode)
@@ -199,6 +200,14 @@ object TypeShape:
   * never performs lookup or resolves an alias by inspecting an elaborated definition.
   */
 final class TypeResolution private (val source: Term, report: Ls[(Message, Opt[Loc])] => Unit) extends Host[TypeShape]:
+  /** The binders read by a regular alias body. An invalid or incomplete
+    * graph must never be unfolded by a downstream consumer. */
+  private[hkmc2] def aliasDependencies: Opt[Set[VarSymbol]] =
+    val graph = originalData.owner
+    if graph == null || reported then N else
+      given ResolutionContext = graph.context
+      graph.regularTypes.get(this).filter(identity).flatMap(_ => graph.typeDependencies.get(this))
+
   override def toString: Str = s"TypeResolution($source)"
   private var reported = false
   def hasErrors: Bool = reported

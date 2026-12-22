@@ -149,7 +149,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         case Intersection(left, right) :: Nil => ErasedType.Intersection(erase(left, next) :: erase(right, next) :: Nil)
         case Reference(base, _, _, _) :: Nil => erase(base, next)
         case Applied(base, _) :: Nil => erase(base, next)
-        case Function(_, _) :: Nil => ErasedType.Function(S(false))
+        case (_: Function) :: Nil => ErasedType.Function(S(false))
         case Polymorphic(_, _, body) :: Nil => erase(body, next)
         case Unit :: Nil => ErasedType.Unit
         case Bottom :: Nil => ErasedType.Nothing

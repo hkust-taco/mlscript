@@ -6,11 +6,6 @@ object O {
   mut val x = 1
 }
 
-:todo
 set O.x += 1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this assignment.
-//│ ║  l.+1: 	set O.x += 1
-//│ ╙──      	    ^^^^^^^^
-//│ Type: ‹error›
 
 

@@ -6,13 +6,9 @@
 //│ = 3
 //│ Type: 2 | 3
 
-:todo
 [1, 2, 3] as { length: 2 | 3 }
 //│ = [1, 2, 3]
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	[1, 2, 3] as { length: 2 | 3 }
-//│ ╙──      	               ^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Object & {length: 2 | 3}
 
 :todo
 [1, 2, 3] as { 0: Int, 1: Int, 2: Int }
@@ -23,16 +19,16 @@
 //│ ║  l.+1: 	[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
 //│ ╙──      	               ^^^^^^^^^^^^^^^^^^^^^^
 //│ = [1, 2, 3]
-//│ ╔══[COMPILATION ERROR] Invalid type
-//│ ║  l.+1: 	[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
-//│ ╙──      	               ^^^^^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
 :todo
 [1, 2, 3] as Object { 0: Int, 1: Int, 2: Int }
-//│ ╔══[COMPILATION ERROR] Unsupported refinement in this position.
+//│ ╔══[COMPILATION ERROR] Resolution error in record literal
 //│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int, 1: Int, 2: Int }
-//│ ╙──      	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A record type requires statically named fields.
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int, 1: Int, 2: Int }
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^
 //│ = [1, 2, 3]
 //│ Type: ‹error›
 
@@ -41,17 +37,9 @@
 //│ Type: 3
 
 
-:todo
 type Ty = [Int, Int]
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Ty'.
-//│ ║  l.+1: 	type Ty = [Int, Int]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^
 
-:todo
 type Ty = [1, 2] | [Int]
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Ty'.
-//│ ║  l.+1: 	type Ty = [1, 2] | [Int]
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^
 
 
 :todo

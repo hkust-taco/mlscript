@@ -29,14 +29,12 @@ z
 //│ ╙──      	    ^^^^^
 //│ Type: ‹error›
 
-// The checker does not expand an alias. Its uses are opaque.
-:e
+// A transparent alias and its definition accept the same values.
 type Alias = Int
 fun useAlias(a: Alias) = a
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Alias'.
-//│ ║  l.+1: 	type Alias = Int
-//│ ╙──      	^^^^^^^^^^^^^^^^
+useAlias(1) as Int
 //│ Signature of useAlias: (Alias) -> Alias
+//│ Type: Int
 
 type Abstract
 fun useAbstract(a: Abstract) = a
