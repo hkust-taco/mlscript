@@ -1195,6 +1195,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // require a more specific receiver than that declaration does.
         if qual != fields.head.owner then constrain(instance, ctx.prim.classPattern(qual))
       case _ => ()
+    // A handler implements an abstract operation structurally. The
+    // resolver names its parent declaration, which supplies the argument
+    // and response types but cannot name the handler's local effect. An
+    // inferred receiver can accept either the ordinary instance or that
+    // operation with an additional effect inferred at each call site.
+    (instance, fields, views) match
+      case (v: InfVar, field :: Nil, (base, read) :: Nil)
+          if !v.isSkolem && field.member.defn.exists(td => Inheritance.isAbstract(td) && td.publicParams.nonEmpty) =>
+        read() match
+          case fn: PolyFunType if mono(fn).isDefined =>
+            val operation = fn.copy(eff = fn.eff | freshVar(TempSymbol(S(sel), N, "eff"), ""))
+            val row = InfCtx.refinedObj((id -> monoOrErr(operation, sel)) :: Nil)
+            constrain(instance, base | row)
+            return operation
+          case value =>
+            constrain(instance, base)
+            return value
+      case _ => ()
     constrain(instance, views.iterator.map(_._1).reduceLeft[Type](_ | _))
     // Exclude impossible declarations before deciding whether to instantiate
     // any field. A branch can leave a single polymorphic field, whose uses
@@ -2475,7 +2493,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       newobj(h, h.rhs, h.args) match
         case c: ClassLikeType => S(c)
         case _ => N
-    val token = freshOuter(h.lhs)
+    val token = InfVar(ctx.lvl + 1, new ScopedEffect(h.lhs), true)
     val local = ctx.nestWithOuter(token)
     val answer = freshVar(h, "answer")
     val residual = freshVar(h, "eff")

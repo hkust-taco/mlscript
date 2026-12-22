@@ -119,6 +119,11 @@ final class StoredBounds:
     size += 1
     e
 
+/** A rigid effect with a lexical handler. Unlike an arbitrary skolem,
+  * exporting its positive occurrence must report a scope error. */
+private[logicsub] final class ScopedEffect(origin: Symbol)(using Elaborator.State)
+    extends InfVarSymbol(origin, "")
+
 class InfVarState:
   // A writable location stays shared across all members of an instance.
   private[logicsub] var location = false

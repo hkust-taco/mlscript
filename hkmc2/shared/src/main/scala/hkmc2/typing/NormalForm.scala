@@ -108,7 +108,9 @@ final case class Conj(
     * have already contributed the facts available outside their scope. */
   def withinLevel(level: Int): Conj =
     if ps.isEmpty && ns.isEmpty then this
-    else copy(ps = ps.filter(_.lvl <= level), ns = ns.filter(_.lvl <= level))
+    // Keep escaping effects visible to the scope's extrusion check, even
+    // when a flexible intermediate forwards them to a shallower variable.
+    else copy(ps = ps.filter(v => v.lvl <= level || v.sym.isInstanceOf[ScopedEffect]), ns = ns.filter(_.lvl <= level))
 
   def merge(that: Conj)(using TL): Opt[Conj] =
   tl.traceNot[Opt[Conj]](s"merge ${this.showDbg} and ${that.showDbg}", r => s"= ${r.map(_.showDbg)}"):

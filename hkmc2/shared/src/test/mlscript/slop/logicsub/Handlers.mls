@@ -147,3 +147,31 @@ fun inheritedHandler() = {
 inheritedHandler()
 //│ Signature of inheritedHandler: () -> Int
 //│ Type: Int
+
+fun askThroughHelper() = {
+  fun fetch(cap) = cap.read('key)
+  handle h = Ask with
+    fun read(key)(resume) = resume(2)
+  fetch(h)
+}
+askThroughHelper()
+//│ Signature of fetch: ['eff] -> (Ask | Object & {read: (Str) ->{'eff} Int}) ->{'eff} Int
+//│ Signature of askThroughHelper: () -> Int
+//│ Type: Int
+
+:e
+fun deferredHelper() = {
+  fun fetch(cap) = cap.read('key)
+  handle h = Ask with
+    fun read(key)(resume) = resume(2)
+  () => fetch(h)
+}
+//│ Signature of fetch: ['eff] -> (Ask | Object & {read: (Str) ->{'eff} Int}) ->{'eff} Int
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+3: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+4: 	    fun read(key)(resume) = resume(2)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  () => fetch(h)
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of deferredHelper: () -> ‹error›
