@@ -2040,30 +2040,21 @@ a definition tries its alternatives one after the other. Where the
 definition uses another named pattern, it calls the matcher of that
 pattern.
 
-*Compiled matching* first replaces the named patterns that a definition
-uses with their own definitions. It then generates a matcher for the
-result as a whole. This matcher tests each part of the value once for all
-the alternatives that ask about it, and it turns a
-[fixed-point pattern](#fixed-point-patterns) into a loop.
+*Compiled matching* generates one matcher for a definition and the named
+patterns that it uses. Where it can, it replaces a named pattern with the
+definition of that pattern. The matcher then tests each part of the value
+once for all the alternatives that ask about it. Compiled matching also
+turns a [fixed-point pattern](#fixed-point-patterns) into a loop.
 
 With the new resolver, named patterns use compiled matching by default.
 The compiler keeps ordinary matching where compiled matching does not
 apply. An example is a definition that uses `>>` outside of a fixed-point
 pattern.
 
-Compiled matching does not replace every named pattern with its
-definition. For a pattern of one of the three kinds below, used without
-arguments, the compiled matcher calls the matcher of that pattern, as
-ordinary matching does.
-
-* A pattern whose definition is a `>>` chain or a
-  [string sequence](#string-sequence-patterns), possibly with a
-  transformation or a `where` guard around it.
-* A pattern marked `@naiveMatching`.
-* A pattern defined in a class or in another file.
-
-A definition that passes arguments to a pattern of these three kinds
-keeps ordinary matching.
+A compiled matcher calls the matchers of the named patterns that it does
+not replace, as ordinary matching does. These are the patterns defined
+as a `>>` chain or as a string sequence, the patterns marked
+`@naiveMatching`, and the patterns defined in a class or in another file.
 
 ```mlscript
 pattern Word = "a" ~ "b"
@@ -2073,26 +2064,8 @@ Parse.apply(Box(["ab"]))    // Box([1])
 ```
 
 `Code` is a chain, so it uses ordinary matching. `Parse` uses compiled
-matching. Its matcher tests for the box and for the tuple, and it calls
-the matcher of `Code` on the element of the tuple.
-
-A pattern defined in a class belongs to an object. The matcher calls the
-pattern of the object that the use names.
-
-```mlscript
-class Offset(val n: Int) {
-  pattern Shift = (Int as x) => x + n
-}
-let low = Offset(2)
-let high = Offset(5)
-pattern Shifts = [low.Shift, high.Shift]
-Shifts.apply([7, 7])    // [9, 12]
-```
-
-The [rules on when transformations run](#when-transformations-run) apply
-to a pattern that the matcher calls. If it matches and another part of
-the enclosing pattern then fails, the transformation that computes its
-result does not run.
+matching: its matcher handles the box and the tuple, and calls the
+matcher of `Code` on the element of the tuple.
 
 A [string sequence](#string-sequence-patterns) has a matcher of its own,
 which decides how to cut the string among all the parts of the sequence
@@ -2107,14 +2080,9 @@ pattern Unbox = Box(x) => x
 ```
 
 A match such as `x is P` calls the matcher of `P`. An explicit `@compile`
-replaces `P` with its definition at that place instead and compiles it
-together with the pattern around it, even if `P` is marked
-`@naiveMatching`. The compiled match still calls the matchers of the
-patterns of the other two kinds above. This includes `P` itself when it
-is defined in a class or in another file. When the definition of `P` is
-a `>>` chain other than a fixed-point pattern, the match asks to compile
-the chain itself, which is an error. So `x is @compile [Code]` calls the
-matcher of `Code`, while `x is @compile Code` is an error.
+uses compiled matching at that place instead: the compiler compiles `P`
+together with the pattern around it. Under `@compile`, it also replaces
+the patterns marked `@naiveMatching` with their definitions.
 
 Place `@compile` on a pattern in a match or on the right-hand side of a
 definition to ensure that it is compiled.
@@ -2316,14 +2284,11 @@ matching. The compiler warns about this when the step searches, unless
   qualifies, since no step applies to a `Lit`.
 * If the final alternatives can fail and there are several steps, no
   two steps match the same value.
-* The step and the final alternatives contain no `>>` and no
-  annotation, other than in the definitions of
-  [patterns that the matcher calls](#ordinary-and-compiled-matching).
-  In a rule such as `Wrap(Word as w) => w`, `Word` can be a chain, a
-  string sequence, a pattern marked `@naiveMatching`, or a pattern from
-  a class or from another file. The step or a final alternative cannot
-  itself be such a pattern: a step that is the name of a pattern marked
-  `@naiveMatching` does not qualify.
+* The step and the final alternatives contain no `>>` and no annotation.
+  A [pattern that the matcher calls](#ordinary-and-compiled-matching)
+  can appear inside them, as `Word` does in a rule
+  `Wrap(Word as w) => w`. It cannot be the whole step or a whole final
+  alternative.
 * Where a pattern with pattern parameters uses itself, it passes its
   parameters on unchanged, or passes arguments that do not mention them.
   `pattern Growing(pattern P) = P | Box(Growing([P]))` does not qualify,
@@ -2434,9 +2399,8 @@ of these counts as a pattern that could match any value. A rule
 never match the same value, whatever `Word` is.
 
 When the compiler finds no such place, it assumes that both patterns can
-match. It assumes the same when the comparison comes back to two
-patterns that it is already comparing, which can happen with recursive
-patterns, and when the comparison exceeds a fixed amount of work.
+match. It also stops looking after a bounded amount of work, with the
+same assumption, which can happen on recursive or very large patterns.
 
 `@refocus` is an error on every definition that does not refocus. This
 includes a definition whose step does not search, such as `Peel`.
