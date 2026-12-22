@@ -738,7 +738,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       if !target.used then normal else
         subsume(normal.value, target.expected, normal.domain)
         WhenInhabited.always(target.expected)
-    (observe(value.assuming(live), term), observeEffects(effects, live, term))
+    // A nested function can only be created after its enclosing inputs
+    // have values. Requiring those witnesses again can export an internal
+    // handler effect as a guarded constraint on an enclosing parameter.
+    (observe(value.assuming(live), term), observeEffects(effects, ctx.evaluation.inputs ++ live, term))
 
   private def inferBody(term: Term, live: CallDomain)(using ctx: InfCtx, cc: CCtx, scope: Scope): (InfType, Type) =
     val (value, effects) = ctx.evaluation.isolated(live)(synthesize(term))
@@ -2414,6 +2417,73 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         msg"This function body is unreachable." -> lam.body.toLoc :: Nil))
     PolyFunType(tvs, bodyTy, eff, params)
 
+  /** A handler introduces a fresh rigid effect. Operation calls perform it
+    * and return the declared response. The continuation accepts that response
+    * and returns the result of the entire handled computation. */
+  private def handle(h: Term.Handle)(using ctx: InfCtx, cc: CCtx, scope: Scope): InfType =
+    val parent = if h.isAbortive then N else
+      newobj(h, h.rhs, h.args) match
+        case c: ClassLikeType => S(c)
+        case _ => N
+    val token = freshOuter(h.lhs)
+    val local = ctx.nestWithOuter(token)
+    val answer = freshVar(h, "answer")
+    val residual = freshVar(h, "eff")
+    local.givenIn:
+      val operations = h.defs.map: handler =>
+        val td = handler.td
+        val clause = local.nest
+        val signature = for
+          instance <- parent
+          cls <- instance.sym match
+            case tag: NominalTag => tag.definition
+            case _ => N
+          method <- cls.body.members.get(td.tsym.nme).flatMap(_.asTrm).flatMap(_.defn)
+          header <- memberSignature(method)
+        yield header.projected(classBindings(cls.sym.asClsOrMod.get, instance.args))
+        val ps = td.params.head
+        val params = FunctionParams(ps)
+        val (args, response) = signature match
+          case S(fn: PolyFunType) if td.params.tail.isEmpty && params.arity == fn.arity =>
+            ps.allParams.lazyZip(fn.args).foreach: (param, ty) =>
+              param.sign.foreach(t => subsume(ty, typeType(t), CallDomain.always))
+              clause += param.sym -> ty
+            fn.args -> fn.ret
+          case _ if h.isAbortive =>
+            bindParams(ps)(using clause) -> Bot
+          case _ =>
+            error(msg"Handler operation '${td.tsym.nme}' needs a matching method signature." -> td.headerLoc :: Nil, N)
+            bindParams(ps)(using clause) -> local.prim.recovery
+        val operation = PolyFunType(args, response, token, params)
+        // Resuming runs the suspended body under this handler. The
+        // continuation itself is scoped, even if its body is pure.
+        clause += handler.resumeSym -> PolyFunType(response :: Nil, answer, token | residual, FunctionParams.fixed(1))
+        (td, clause, operation)
+      val fields = operations.map: (td, _, operation) =>
+        td.tsym.id -> monoOrErr(operation, td)
+      val capability = InfCtx.refinedObj(fields)
+      local += h.lhs -> capability
+      local += h.derivedClsSym -> capability
+      val allowed = token | residual
+      def computation(term: Term)(using inner: InfCtx): Unit =
+        val (_, effects) = inner.evaluation.capture(checked(term, answer))
+        effects.foreach: e =>
+          if !cc.cache.facts.below(e.value, allowed) then
+            inner.demand(e.assuming(inner.evaluation.inputs).domain.guard(SubOr(e.value, allowed, N)))
+      computation(h.body)
+      operations.foreach: (td, clause, _) =>
+        td.body.foreach(body => computation(body)(using clause))
+
+    var escaped = false
+    ConstraintSolver.extrudeScoped(local, ctx): v =>
+      if v === token && !escaped then
+        escaped = true
+        val reason = if h.isAbortive then msg"A nonlocal control transfer escapes its enclosing scope."
+          else msg"The effect of '${h.lhs.nme}' escapes its handler."
+        error(reason -> h.toLoc :: Nil, N)
+    ctx.evaluation.emit(WhenInhabited.always(residual))
+    if escaped then ctx.prim.recovery else answer
+
   /** Writes constrain the location shared by all readers, including earlier
     * closures. No assignment may replace the binding's inferred scheme. */
   private def assign(sym: Symbol, rhs: Term)(using ctx: InfCtx, cc: CCtx, scope: Scope): Type =
@@ -2443,6 +2513,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case Term.Error() => ctx.prim.recovery
       case UnitVal() | OmittedResult() => ctx.prim.unitTy
       case Lit(lit) => InfCtx.litTy(lit)
+      case h: Term.Handle => handle(h)
       case Term.Ret(value) => currentReturn match
         case S(target) =>
           target.used = true
@@ -2531,7 +2602,14 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               st.lowerBounds.nonEmpty && st.lowerBounds.forall(_.toBasic === ctx.prim.recovery)) =>
             ctx.prim.recovery
           case _ => error(selectionLimitation(sel), N)
-        val previous = ctx.arm.flatMap(a => a.split.previous(sel, a))
+        val previous = ctx.arm.flatMap(a => a.split.previous(sel, a)).orElse:
+          receiver.value match
+            case row: ClassLikeType if row.sym === ctx.prim.objSym && sel.keyAccess.isEmpty && sel.cls.isEmpty &&
+                sel.resolvedTargets.exists(t => !t.isInstanceOf[RecordFieldSymbol]) =>
+              // A handler's lexical receiver has method fields carrying the
+              // scoped effect. Its parent only declares the response type.
+              row.fieldsByLabel.get(sel.id).map(_.read)
+            case _ => N
         if previous.isDefined then previous.get
         else if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
         else if sel.keyAccess.nonEmpty then unsupportedSelection()

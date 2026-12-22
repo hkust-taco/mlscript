@@ -1,0 +1,126 @@
+:.
+:effectHandlers
+:lift
+
+abstract class Ask {
+  fun read(key: Str): Int
+}
+
+fun ask() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  h.read('name)
+}
+ask()
+//│ Signature of ask: () -> Int
+//│ Type: Int
+
+fun invoke(f: () ->{Str} Int) = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(f())
+  h.read('name)
+}
+//│ Signature of invoke: (() ->{Str} Int) ->{Str} Int
+
+:e
+fun wrong() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume('bad)
+  h.read('name)
+}
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+3: 	    fun read(key)(resume) = resume('bad)
+//│ ║        	                            ^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of wrong: () -> Int
+
+:e
+fun argument() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  h.read(2)
+}
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+4: 	  h.read(2)
+//│ ╙──      	         ^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	  h.read(2)
+//│ ║        	  ^^^^^^^^^
+//│ ╙── because: cannot constrain  2  <:  Str
+//│ Signature of argument: () -> Int
+
+:e
+fun escape() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  () => h.read('later)
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+2: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+3: 	    fun read(key)(resume) = resume(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  () => h.read('later)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of escape: () -> ‹error›
+
+:e
+fun leak() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  h
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+2: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+3: 	    fun read(key)(resume) = resume(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  h
+//│ ╙──      	^^^
+//│ Signature of leak: () -> ‹error›
+
+fun jump(x) = (() => return x)()
+jump(1)
+//│ Signature of jump: ['x] -> ('x) -> 'x
+//│ Type: 1
+
+:e
+fun indirectLeak() = {
+  let saved
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  in { set saved = () => h.read('later) }
+  saved
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+3: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+4: 	    fun read(key)(resume) = resume(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  in { set saved = () => h.read('later) }
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of indirectLeak: () -> () ->{⊤} Int
+
+fun twice() = {
+  handle first = Ask with
+    fun read(key)(resume) = resume(1)
+  handle inner = Ask with
+    fun read(key)(resume) = resume(first.read(key))
+  inner.read('first)
+}
+twice()
+//│ Signature of twice: () -> Int
+//│ Type: Int
+
+:e
+fun escapeJump() = () => return 1
+//│ ╔══[COMPILATION ERROR] A nonlocal control transfer escapes its enclosing scope.
+//│ ║  l.+1: 	fun escapeJump() = () => return 1
+//│ ╙──      	                   ^^^^^^^^^^^^^^
+//│ Signature of escapeJump: () -> ‹error›
+
+fun nonlocalBreak() = do done:
+  (() => done.break(10))()
+nonlocalBreak()
+//│ Signature of nonlocalBreak: () -> 10
+//│ Type: 10

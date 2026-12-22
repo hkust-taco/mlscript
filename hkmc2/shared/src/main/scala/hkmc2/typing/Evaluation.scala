@@ -40,6 +40,7 @@ private[logicsub] final class Evaluation:
 
   def reassigned(sym: Symbol): Bool = writes(sym)
 
+  def inputs: CallDomain = live
   def reach: CallDomain = prefix
   def dead: Bool = prefix.contains(Bot)
 

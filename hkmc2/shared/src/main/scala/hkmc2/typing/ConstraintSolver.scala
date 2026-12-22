@@ -70,6 +70,12 @@ object ConstraintSolver:
     * Only types expressible in the enclosing scope can constrain its variables.
     * Each disjunction crosses the boundary as a whole, including its guards. */
   def extrudeChecked(inner: InfCtx, outer: InfCtx)(using Elaborator.State, CCtx, TL, Raise): Unit =
+    extrudeScoped(inner, outer)(_ => ())
+
+  /** Close a scope and report each rigid variable whose positive occurrence
+    * would have to be widened in a value exported to the enclosing level. */
+  def extrudeScoped(inner: InfCtx, outer: InfCtx)(exported: InfVar => Unit)
+      (using Elaborator.State, CCtx, TL, Raise): Unit =
     require(inner.lvl === outer.lvl + 1)
     val pending = inner.constraintScope.extruded
     if pending.iterator.hasNext then
@@ -85,6 +91,7 @@ object ConstraintSolver:
             if v.isSkolem then
               // Strengthen X <: Y by widening X and narrowing Y. A cycle
               // through a declared bound alone gives no further information.
+              if pol then exported(v)
               val limit: Type = if pol then Top else Bot
               variables.update(key, limit)
               val result = inner.skolemBounds(v, pol).foldLeft(limit): (acc, bound) =>
