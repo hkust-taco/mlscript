@@ -2,8 +2,6 @@
 
 
 module Char with
-  // A range compiles to one transition. A length guard would force the
-  // sequence to choose a prefix before checking the suffix.
   /** Matches one UTF-16 code unit, including either half of a surrogate pair.
     * A character outside the Basic Multilingual Plane, such as `😀`, takes
     * two consecutive `AnyChar` matches.

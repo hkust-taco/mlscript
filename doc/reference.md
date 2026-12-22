@@ -1964,7 +1964,8 @@ if "width=120" is (Name ~ ("=" => "") ~ Digits) as joined then joined   // "widt
 ```
 
 In a sequence, `Str` and `_` match any string, including the empty one.
-`Char.AnyChar` matches exactly one character.
+`Char.AnyChar` matches one UTF-16 code unit. A supplementary character
+such as `😀` occupies two code units.
 
 ```mlscript
 "ab!" is Str ~ "!"              // true
