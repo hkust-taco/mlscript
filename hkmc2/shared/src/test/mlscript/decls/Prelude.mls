@@ -261,8 +261,9 @@ declare class Class
 // Expose only the length-taking constructor; use tuple literals for initial elements.
 // Foreign constructor signatures describe the native binding and do not introduce
 // the `.class` storage used by generated MLscript constructor functions.
-// The `val length` parameter also supports matching with `Array(length)`.
-declare class Array[T](val length: Int) {
+// The mutable field supports Array(length) patterns. Both direct
+// assignments and methods such as push and pop can change its value.
+declare class Array[T](mut val length: Int) {
   @annotations.jsSymbol(Symbol.iterator) fun iterator(): IterableIterator[T]
   fun join(...separators): Str
   fun reverse(): Array[T]

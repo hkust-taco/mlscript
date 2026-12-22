@@ -169,10 +169,9 @@ captured(fresh, () => set fresh.value = 'later)
 //│ Signature of captured: (Object & {value: Int | Str}, () -> ()) -> Int
 //│ Type: Int
 
-// A member that a foreign class declares as a `val` counts as immutable. `Array` declares
-// `length` as a `val` although `push` changes it, as `Set` and `Map` do for `size`.
+// A push can change the length between the test and the second read.
 :js
-:breakme // TODO: declare `length` as a `fun`
+:expect 1
 :e
 fun grown(elements: Array[Int]) = if elements.length is 0 then {
   elements.push(1)
@@ -180,6 +179,11 @@ fun grown(elements: Array[Int]) = if elements.length is 0 then {
 } else 0
 grown(mut [])
 //│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 0
+//│ ║  l.+3: 	  elements.length as 0
+//│ ║        	  ^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Int  <:  ¬0
+//│ ╙── because: cannot constrain  Int  <:  0
 //│ Signature of grown: (Array[Int]) -> 0
 //│ Type: 0
 
@@ -191,3 +195,24 @@ fun fromForeign(change: () -> ()) = if foreignCounter is Int then {
   foreignCounter as Int
 } else 0
 //│ Signature of fromForeign: (() -> ()) -> Int
+
+:js
+:expect 1
+let shrink = mut [1, 2]
+set shrink.length = 1
+if shrink is Array(n) then n
+//│ = 1
+//│ shrink = [1]
+//│ Type: Int
+
+:e
+fun wrongLength(xs: Array[Int]) = set xs.length = 'many
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun wrongLength(xs: Array[Int]) = set xs.length = 'many
+//│ ╙──      	                                      ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun wrongLength(xs: Array[Int]) = set xs.length = 'many
+//│ ║        	                                      ^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array[Int]  <:  Object & {mut length: in "many" out ⊤}
+//│ ╙── because: cannot constrain  "many"  <:  Int
+//│ Signature of wrongLength: (Array[Int]) -> ()
