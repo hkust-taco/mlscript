@@ -46,28 +46,20 @@ fun measured(x: Shape) = if x is Sized as { size: Int as n } then n + 1 else 0
 :js
 open class Shape(val name: Str)
 class Sized(val size: Int | Str) extends Shape('sized)
-fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size else 0
+fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size as Int else 0
 [whole(new Sized(1)), whole(new Sized('large)), whole(new Shape('plain))]
 //│ = [1, 0, 0]
-//│ Signature of whole: (Shape) -> 0 | Str | Int
-//│ Type: [0 | Str | Int, 0 | Str | Int, 0 | Str | Int]
+//│ Signature of whole: (Shape) -> Int
+//│ Type: [Int, Int, Int]
 
-// A test of an immutable field refines the later reads of the field, and leaves the type of the instance.
+// Evidence from a stable field test travels with the whole receiver.
 :js
-:e // TODO: allow?
 class Sized(val size: Int | Str)
 fun needs(sized: Sized { size: Int }) = sized.size + 1
 fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
 passes(new Sized(1))
 //│ = 2
 //│ Signature of needs: (Sized & {size: Int}) -> Int
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+3: 	fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
-//│ ║        	                                                     ^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
-//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
-//│ ╟── because: cannot constrain  Sized  <:  Sized & {size: Int}
-//│ ╙── because: cannot constrain  Int | Str  <:  Int
 //│ Signature of passes: (Sized) -> Int
 //│ Type: Int
 
@@ -169,3 +161,21 @@ changed(new Moving(1))
 //│ ╙── because: cannot constrain  Int | Str  <:  Int
 //│ Signature of changed: (Moving) -> Int
 //│ Type: Int
+
+:js
+:expect [2, 0]
+fun readCount(x: Item) = if x is Item { count: Int } then x.count + 1 else 0
+[readCount(new Item(1)), readCount(new Item('one))]
+//│ = [2, 0]
+//│ Signature of readCount: (Item) -> Int
+//│ Type: [Int, Int]
+
+:js
+:expect [2, 0]
+fun needsCount(x: Item { count: Int }) = x.count + 1
+fun passCount(x: Item) = if x is Item { count: Int } then needsCount(x) else 0
+[passCount(new Item(1)), passCount(new Item('one))]
+//│ = [2, 0]
+//│ Signature of needsCount: (Item & {count: Int}) -> Int
+//│ Signature of passCount: (Item) -> Int
+//│ Type: [Int, Int]

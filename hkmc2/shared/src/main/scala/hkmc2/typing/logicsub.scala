@@ -1487,6 +1487,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 val fields = bindings.map: (key, sym) =>
                   val v = freshVar(sym, "")
                   nested += sym -> v
+                  matching.rememberField(sym, s, key, accepted)
                   key -> v
                 // A chained pattern can extract fields from the class
                 // matched by an earlier test of this same scrutinee.

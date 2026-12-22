@@ -1523,6 +1523,24 @@ if r is { "x": x } then x
 if r is { 'x: x } then x
 ```
 
+With new resolution, a record pattern after a class pattern tests both
+the class and its fields. `Item { count: Int }` has the same meaning as
+`Item as { count: Int }`. The field name identifies what to read. Only
+the pattern to its right introduces a binding, and a pun supplies that
+pattern implicitly.
+
+```mlscript
+class Item(val count: Int | Str)
+fun test(x) = x is Item { count: Int }
+fun number(x) = if x is Item { count: Int as count } then count + 1 else 0
+fun field(x) = if x is Item { count: count } then count else 0
+fun pun(x) = if x is Item { :count } then count else 0
+```
+
+The first test introduces no `count` binding. The second binds an integer.
+The last two bind the field's value without testing its type. A binding
+keeps the value observed at match time, even if the field later changes.
+
 ### `as` Pattern Alias
 
 With `newResolution` enabled, capitalization distinguishes binding from matching:

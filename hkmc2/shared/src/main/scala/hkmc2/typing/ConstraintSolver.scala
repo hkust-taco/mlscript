@@ -371,17 +371,7 @@ object ConstraintSolver:
         def requireEmpty() = requireAlternative(emptyAlternatives(xs.iterator.flatMap(_.strictComponents)))
         if !excluded.v.exists(y => xs.exists(cctx.cache.facts.below(_, y))) then excluded.v match
           case y :: Nil =>
-            val views = xs.flatMap: x =>
-              x.atAncestor(y.sym, checkingHeader = false).map: view =>
-                if view.sym == x.sym || y.refinement.isEmpty then view else
-                  // Viewing an instance at Object keeps its refinements but
-                  // loses the fields declared by its class. Retain the fields
-                  // in this comparison before combining the views. Otherwise
-                  // C & {x: Any} forgets the type promised by C.x.
-                  val declared = y.refinement.flatMap: (label, _) =>
-                    if x.fieldsByLabel.contains(label) then N
-                    else x.field(label).map(label -> _)
-                  if declared.isEmpty then view else view.copy(refinement = declared ::: view.refinement)
+            val views = xs.flatMap(_.atAncestor(y.sym, checkingHeader = false))
             if views.exists(_.ov.isDefined) then
               // Each overload promises its result only within its own input
               // domain. Intersecting their result slots would lose that guard.
@@ -389,8 +379,18 @@ object ConstraintSolver:
                 constrainArrows(views.filterNot(bareFunction), y)
               else requireEmpty()
             else views.reduceOption(_.intersectView(_)) match
-              case Some(v) if y.refinement.forall((l, f) => v.field(l).exists(_.provides(f))) =>
-                recordObligations(v, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
+              case Some(v) =>
+                // Only factors below the requested tag contribute arguments.
+                // All factors describe fields on the same value. Collect
+                // those before projection, which loses both the declarations
+                // of subclasses and refinements on a less specific tag.
+                val fields = y.refinement.flatMap: (label, _) =>
+                  xs.iterator.flatMap(_.field(label)).reduceOption(_.meet(_)).map(label -> _)
+                val source = if fields.isEmpty then v else
+                  v.copy(refinement = fields ::: v.refinement.filterNot(f => y.fieldsByLabel.contains(f._1)))
+                if y.refinement.forall((l, f) => source.field(l).exists(_.provides(f))) then
+                  recordObligations(source, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
+                else requireEmpty()
               case _ => requireEmpty()
           case _ => requireEmpty()
       case Conj(NF.Inter(x :: Nil), NF.Union(Nil), N,N,_,_) =>

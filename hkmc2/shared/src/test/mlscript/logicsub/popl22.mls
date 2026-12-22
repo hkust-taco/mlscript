@@ -210,7 +210,7 @@ private fun f(a, n) = if
 //│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
 //│           'B >:< Int => Bool <: 'res
-//│           'a & Prod <: Prod[?, out 'B]
+//│           'a & Prod & Object & {fst: Int} <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
 // while a(n) is Int, in the then branch, a(n) still has type Int | Bool
@@ -267,7 +267,7 @@ private fun f(a, n) = if
 //│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
 //│           'B >:< Int => Bool <: 'res
-//│           'a & Prod <: Prod[?, out 'B]
+//│           'a & Prod & Object & {fst: Int} <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
 f(a, n)
