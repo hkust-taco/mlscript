@@ -2117,7 +2117,7 @@ the chain itself, which is an error. So `x is @compile [Code]` calls the
 matcher of `Code`, while `x is @compile Code` is an error.
 
 Place `@compile` on a pattern in a match or on the right-hand side of a
-definition.
+definition to ensure that it is compiled.
 
 ```mlscript
 open annotations.{ compile }
