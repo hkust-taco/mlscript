@@ -1020,6 +1020,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       case member: TermSymbol => member.owner match
         case S(owner: BaseTypeSymbol) => member.decl match
           case S(Param(sign = sign @ S(_))) => S(Projection(owner, member, sign))
+          case _ if owner.asMod.isDefined && member.defn.exists(td => ctx.get(td.sym).isDefined) =>
+            S(Projection(owner, member, N))
           case S(_: Param) if ctx.receiver(owner).exists(_.hasInput(FieldLabel.of(member))) => S(Projection(owner, member, N))
           case _ if ctx.receiver(owner).exists(r => r.members.contains(member) || r.pending.contains(member)) =>
             S(Projection(owner, member, N))
@@ -1073,6 +1075,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         case S(sign) =>
           val bindings = classBindings(owner, args)
           base -> (() => typeAndSubstType(sign, pol = true)(using bindings))
+        case N if owner.asMod.isDefined =>
+          base -> (() => ctx.get(field.member.defn.get.sym).get match
+            case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel)
+            case WhenInhabited(domain, ty) => observe(WhenInhabited(domain, ty), sel))
         case N if field.member.decl.exists(_.isInstanceOf[Param]) =>
           // Reading a constructor field on a second instance must select
           // that instance's slot, including during recursive construction.
@@ -1542,8 +1548,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         yield signature
       case _ => N
 
-  /** Identifies direct reads of module members. A module has no value
-    * type of its own and reading its namespace has no effects. */
+  /** Reading a member through its module path needs no receiver evaluation. */
   private object ModuleMember:
     def unapply(sel: NewSel): Opt[ModuleOrObjectSymbol] = sel.prefix.withoutCaptures match
       case ref: (MemberRef | NewSel) => ref.resolvedSym.flatMap(_.asMod)
@@ -1569,7 +1574,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     error(msg"The logic-subtyping checker has no type for $kind '${sym.nme}'." -> use.toLoc :: Nil, N)
 
   /** Reports a term reference to a definition that the checker gives no type,
-    * such as a module, an object, a class used as a value, or an operator
+    * such as an object, a class used as a value, or an operator
     * without a signature. */
   private def untypedReference(sym: Symbol, ref: Term)(using InfCtx): Type =
     val kind = sym match
@@ -1791,7 +1796,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     def reference(sym: Symbol): Value = ctx.get(sym) match
       case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
       case S(result: WhenInhabited[InfType]) => result
-      case N => WhenInhabited.always(untypedReference(sym, t))
+      case N => sym.asMod match
+        case S(module) => WhenInhabited.always(InfCtx.mkTag(ctx.prim.classTag(module)))
+        case N => WhenInhabited.always(untypedReference(sym, t))
     t.withoutCaptures match
       // Failed calls and instantiations evaluate their arguments in app
       // and newobj. A failed selection or type application has one operand.
