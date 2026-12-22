@@ -110,13 +110,23 @@ let item = new Item(2)
 //│   'x <: Item ∨ 0 <: 'res
 //│   'x <: ¬Item | Object & {count: ⊤} ∨ 0 <: 'res
 //│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨ 'x & Item & Object & {count: ⊤} <: Object & {count: 'res}
-//│ Type: [9 | 0, Int, ⊤, ⊤, 9 | 0, 9 | 0, ⊤]
+//│ Type: [9 | 0, Int, Str | Int, Str | Int, 9 | 0, 9 | 0, Str | Int]
 
 :js
 :expect [1, 0]
 class Small(val size: Int | Str) extends Shape('small)
-fun refined(x: Shape) = if x is Small { size: n } then n else 0
+fun refined(x: Shape) = if x is Small { size: n } then n as (Int | Str) else 0
 [refined(new Small(1)), refined(new Shape('plain))]
 //│ = [1, 0]
-//│ Signature of refined: (Shape) -> ⊤
-//│ Type: [⊤, ⊤]
+//│ Signature of refined: (Shape) -> 0 | Str | Int
+//│ Type: [0 | Str | Int, 0 | Str | Int]
+
+:e
+fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+1: 	fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
+//│ ║        	                                                        ^
+//│ ╟── because: cannot constrain  Shape  <:  ¬Small | ¬(Object & {size: ⊤})
+//│ ╟── because: cannot constrain  'field_size$  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of badField: (Shape) -> Int

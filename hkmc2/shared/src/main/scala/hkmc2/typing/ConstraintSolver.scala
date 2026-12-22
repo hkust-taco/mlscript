@@ -371,7 +371,17 @@ object ConstraintSolver:
         def requireEmpty() = requireAlternative(emptyAlternatives(xs.iterator.flatMap(_.strictComponents)))
         if !excluded.v.exists(y => xs.exists(cctx.cache.facts.below(_, y))) then excluded.v match
           case y :: Nil =>
-            val views = xs.flatMap(_.atAncestor(y.sym, checkingHeader = false))
+            val views = xs.flatMap: x =>
+              x.atAncestor(y.sym, checkingHeader = false).map: view =>
+                if view.sym == x.sym || y.refinement.isEmpty then view else
+                  // Viewing an instance at Object keeps its refinements but
+                  // loses the fields declared by its class. Retain the fields
+                  // in this comparison before combining the views. Otherwise
+                  // C & {x: Any} forgets the type promised by C.x.
+                  val declared = y.refinement.flatMap: (label, _) =>
+                    if x.fieldsByLabel.contains(label) then N
+                    else x.field(label).map(label -> _)
+                  if declared.isEmpty then view else view.copy(refinement = declared ::: view.refinement)
             if views.exists(_.ov.isDefined) then
               // Each overload promises its result only within its own input
               // domain. Intersecting their result slots would lose that guard.
