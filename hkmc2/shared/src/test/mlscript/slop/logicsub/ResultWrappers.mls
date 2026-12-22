@@ -9,9 +9,26 @@ fun counted() =
   yield 0
   1
 counted() + 1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support generator functions.
-//│ ║  l.+2: 	fun counted() =
-//│ ╙──      	^^^^^^^^^^^^^
+//│ Signature of counted: () -> Object & {next: () -> Object & {value: 0 | 1, done: Bool}}
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	counted() + 1
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {next: () -> Object & {value: 0 | 1, done: Bool}}, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Object & {next: () -> Object & {value: 0 | 1, done: Bool}}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╙── because: cannot constrain  Object & {next: () -> Object & {value: 0 | 1, done: Bool}}  <:  BigInt
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	counted() + 1
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {next: () -> Object & {value: 0 | 1, done: Bool}}, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Object & {next: () -> Object & {value: 0 | 1, done: Bool}}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  Object & {next: () -> Object & {value: 0 | 1, done: Bool}}  <:  BigInt
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	counted() + 1
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {next: () -> Object & {value: 0 | 1, done: Bool}}, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Object & {next: () -> Object & {value: 0 | 1, done: Bool}}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╙── because: cannot constrain  Object & {next: () -> Object & {value: 0 | 1, done: Bool}}  <:  ⊥
 //│ Type: ⊥
 
 :e
@@ -41,20 +58,33 @@ fun declared: () -> Int
 @annotations.generator
 fun declared() = 1
 declared() + 1
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support generator functions.
-//│ ║  l.+3: 	fun declared() = 1
-//│ ╙──      	^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	declared() + 1
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {next: () -> Object & {value: ⊤, done: Bool}}, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Object & {next: () -> Object & {value: ⊤, done: Bool}}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╙── because: cannot constrain  Object & {next: () -> Object & {value: ⊤, done: Bool}}  <:  BigInt
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	declared() + 1
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {next: () -> Object & {value: ⊤, done: Bool}}, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Object & {next: () -> Object & {value: ⊤, done: Bool}}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  Object & {next: () -> Object & {value: ⊤, done: Bool}}  <:  BigInt
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	declared() + 1
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {next: () -> Object & {value: ⊤, done: Bool}}, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  [Object & {next: () -> Object & {value: ⊤, done: Bool}}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╙── because: cannot constrain  Object & {next: () -> Object & {value: ⊤, done: Bool}}  <:  ⊥
 //│ Type: ⊥
 
-:e
 class Holder with
   @annotations.generator
   fun steps() = 1
   fun firstStep() = steps()
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support generator functions.
-//│ ║  l.+3: 	  fun steps() = 1
-//│ ╙──      	  ^^^^^^^^^^^
-//│ Signature of firstStep: () -> ‹error›
+//│ Signature of steps: () -> Object & {next: () -> Object & {value: 1, done: Bool}}
+//│ Signature of firstStep: () -> Object & {next: () -> Object & {value: 1, done: Bool}}
 
 @annotations.async
 fun delayed(x: Int): Int = x
@@ -85,3 +115,44 @@ fun bad(): Int = 'bad
 //│ ║        	                 ^^^^
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of bad: () -> Promise[out Int]
+
+counted().next().value as (0 | 1)
+//│ Type: 0 | 1
+
+:e
+counted().next().value as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	counted().next().value as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {value: 0 | 1, done: Bool}  <:  ⊥
+//│ ╟── because: cannot constrain  0 | 1  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	counted().next().value as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {value: 0 | 1, done: Bool}  <:  ⊥
+//│ ╟── because: cannot constrain  0 | 1  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Str
+//│ ╙── because: cannot constrain  0  <:  Str
+//│ Type: Str
+
+@annotations.generator
+fun deferred(f: () ->{Str} Int) = {
+  yield f()
+  'end
+}
+fun step(f: () ->{Str} Int) = deferred(f).next().value
+//│ Signature of deferred: (() ->{Str} Int) -> Object & {next: () ->{Str} Object & {value: Int | "end", done: Bool}}
+//│ Signature of step: (() ->{Str} Int) ->{Str} Int | "end"
+
+@annotations.generator
+fun relay() = {
+  yield* counted()
+  2
+}
+relay().next().value
+//│ Signature of relay: () -> Object & {next: () -> Object & {value: 1 | 0 | 2, done: Bool}}
+//│ Type: 1 | 0 | 2
