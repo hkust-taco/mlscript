@@ -1124,6 +1124,23 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
   def makeMatchSplit(scrutinee: Scrut, pattern: SP): MakeSplit =
     makeMatchSplit(scrutinee, pattern, true)
 
+  // Each successful prefix can build a fresh copy of the same suffix.
+  // Mark all contiguous parts of a sequence when reporting the outer split.
+  // Separate uses of a guarded definition each have their own source node.
+  private var warnedSequences = Set.empty[Identity[SP.Concatenation]]
+
+  private def firstSequenceWarning(sequence: SP.Concatenation): Bool =
+    def mark(pattern: SP): Unit = pattern match
+      case part @ Concatenation(left, right) =>
+        warnedSequences += Identity(part)
+        mark(left)
+        mark(right)
+      case _ => ()
+    if warnedSequences.contains(Identity(sequence)) then false
+    else
+      mark(sequence)
+      true
+
   /** Make a UCS split that matches the entire scrutinee against the pattern.
    *  Since each pattern has an output, the split is responsible for creating
    *  a binding that holds the output value and pass it to the continuation
@@ -1216,13 +1233,13 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val test = makeRangeMembershipTest(
           scrutinee(), lower, upper, rightInclusive, makeConsequent(scrutinee, SeqMap.empty))
         Branch(scrutinee(), FlatPattern.ClassLike(ref(domain), domain, N, false)(Tree.Dummy), test) ~: alternative
-      case Concatenation(left, right) => regionSupport(pattern, Set.empty) match
+      case sequence @ Concatenation(left, right) => regionSupport(pattern, Set.empty) match
         case unsupported: RegionSupport.Unsupported =>
           // A guard can reject a chosen prefix and a chain can inspect its
           // transformed value. Keep those checks at the prefix boundary.
           // Named subpatterns can use their compiled methods, but the two
           // sides cannot jointly choose a split across that boundary.
-          if !unsupported.quiet then warn(
+          if !unsupported.quiet && firstSequenceWarning(sequence) then warn(
             msg"This sequence matches its prefix greedily. A later failure may miss a shorter match." -> pattern.toLoc,
             msg"${unsupported.construct} are not supported by string pattern compilation." -> unsupported.loc)
           (makeConsequent, alternative) =>
