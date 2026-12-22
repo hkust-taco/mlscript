@@ -2058,10 +2058,12 @@ The compiler keeps ordinary matching where compiled matching does not
 apply. An example is a definition that uses `>>` outside of a fixed-point
 pattern.
 
-A compiled matcher can call another pattern's matcher when the use
-supplies no arguments. This includes a `>>` chain, a choice with a chain
-as one of its alternatives, a string sequence, and patterns marked
-`@naiveMatching` or defined in a class or another file.
+A compiled matcher calls the matchers of the named patterns that it does
+not replace, as ordinary matching does. These are the patterns defined
+as a `>>` chain, as alternatives that include a `>>` chain, or as a
+string sequence, the patterns marked `@naiveMatching`, and the patterns
+defined in a class or in another file. The matcher calls such a pattern
+where it is used without arguments.
 
 ```mlscript
 pattern Word = "a" ~ "b"
@@ -2097,10 +2099,8 @@ one.
 
 A [string sequence](#string-sequence-patterns) has a matcher of its own,
 which decides how to cut the string among all the parts of the sequence
-at once. This applies to the arguments of each use. For example, given
-`pattern Pass(pattern P) = P`, the sequence in
-`[Pass(Code), "x" ~ Pass(Word)]` needs the definition of `Word`.
-The first element can call the matcher of `Code` independently.
+at once. For this reason, the compiler replaces every named pattern that
+is a part of a sequence with its definition.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
@@ -2114,7 +2114,9 @@ A match such as `x is Peel` calls the ordinary matcher of `Peel` above.
 An explicit `x is @compile Peel` asks the compiler to turn that definition
 into a loop at this use. In `x is @compile [Peel]`, the compiler generates
 a matcher for the tuple, which calls the ordinary matcher of `Peel` on
-its element.
+its element, because `Peel` has a chain among its alternatives. An
+explicit `@compile` replaces the other patterns marked `@naiveMatching`
+with their definitions.
 
 Place `@compile` on a pattern in a match or on the right-hand side of a
 definition to ensure that it is compiled.
