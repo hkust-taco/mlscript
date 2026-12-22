@@ -114,7 +114,7 @@ fun parseEmails(input) =
 //│           set parseResult = parseWholeString⁰(tmp, input);
 //│           match parseResult
 //│             Array(1+) =>
-//│               set stringOutput = @internalCall runtime⁰.Tuple⁰.get⁰(parseResult, 0);
+//│               set stringOutput = (@internalCall runtime⁰.Tuple⁰.get⁰(parseResult, 0) as!! Function⁰);
 //│               set inlinedVal = stringOutput;
 //│               end
 //│             else

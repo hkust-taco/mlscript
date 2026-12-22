@@ -259,7 +259,7 @@ pattern Step =
 //│           MatchSuccess⁰ =>
 //│             set outputPair = unapplyResult1.output²;
 //│             set output = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│             set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│             set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1) as!! Str⁰);
 //│             set input1 = @internalCall output();
 //│             set unapplyResult = @internalCall Steps¹.[matchPattern](input1);
 //│             match unapplyResult

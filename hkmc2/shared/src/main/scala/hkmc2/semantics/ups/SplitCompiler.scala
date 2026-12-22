@@ -1325,7 +1325,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectPrefixSplit else (makeConsequent, alternative) =>
-      val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut
+      val remainingSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "remaining").toScrut
       val deferred = summon[codegen.Erasure].deferredOutputs(patternSymbol)
       val (outputSymbol, consequent) = workerOutput(deferred): output =>
         matchExtractions(scrutinee, patternSymbol, extractionMatches, output):
@@ -1366,7 +1366,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings").toScrut
         val pattern = matchSuccessPattern(S(Ls(outputPairSymbol.symbol, bindingsSymbol.symbol)))
         // Destruct the first field of the `MatchSuccess` as a pair.
-        val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut // Denotes the remaining value.
+        val remainingSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "remaining").toScrut // Denotes the remaining value.
         // Assemble the `Split`s in order from inside to outside.
         val (outputSymbol, consequent1) = workerOutput(deferred = true)(makeConsequent(_, remainingSymbol, SeqMap.empty))
         val consequent2 = makeTupleBranch(outputPairSymbol(),
@@ -1568,6 +1568,16 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
 
   private def stringTest = FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy)
 
+  // A parser returns null on failure, so its result needs the top reference
+  // representation until the tuple test succeeds. Output and capture slots
+  // always contain nullary functions, even when the value itself is null.
+  private def stringThunk = ErasedType.Function(rsc = S(false))
+
+  private def letStringResult(name: Str, tpe: codegen.ErasedValueType, term: Term)
+      (inner: TempSymbol => Split): Split =
+    val symbol = TempSymbol(N, initErasedType = S(tpe), name)
+    Split.Let(symbol, term, inner(symbol))
+
   /** Read the root-visible bindings of `program` from the tuple `result`
     * that its parser returned, in which they start at index `offset`, and
     * pass the temporaries holding them to `success`.
@@ -1575,7 +1585,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
   private def parseSlots(program: StringCompiler.Compiled, result: TempSymbol, offset: Int)
       (success: Ls[(VarSymbol, TempSymbol)] => Split): Split =
     val slots = program.visibleSlots.map: (symbol, index) =>
-      (symbol, TempSymbol(N, initErasedType = N, symbol.name), index)
+      (symbol, TempSymbol(N, initErasedType = S(stringThunk), symbol.name), index)
     slots.foldRight(success(slots.map((symbol, value, _) => symbol -> value))):
       case ((_, local, index), tail) =>
         Split.Let(local, callTupleGet(result.safeRef, offset + index, "string binding"), tail)
@@ -1589,12 +1599,12 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     val accepted =
       if recognize then
         val call = matchString(program.matcher, input)
-        tempLet("stringMatched", call): matched =>
-          Branch(matched.safeRef, tempLet("stringOutput", thunk(input))(success(_, Nil))) ~: failure
+        letStringResult("stringMatched", ErasedType.Bool, call): matched =>
+          Branch(matched.safeRef, letStringResult("stringOutput", stringThunk, thunk(input))(success(_, Nil))) ~: failure
       else
         val call = parseString(program, input, loc)
         tempLet("parseResult", call): result =>
-          val parsed = tempLet("stringOutput", callTupleGet(result.safeRef, 0, "string output")): output =>
+          val parsed = letStringResult("stringOutput", stringThunk, callTupleGet(result.safeRef, 0, "string output")): output =>
             parseSlots(program, result, 1)(success(output, _))
           Branch(result.safeRef, FlatPattern.Tuple(1, true), parsed) ~: failure
     // The scanner reads the length and UTF-16 units of the input.
@@ -1648,8 +1658,8 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case S(program) => (success, failure) =>
         val call = parseString(program, scrutinee(), pattern.toLoc)
         val accepted = tempLet("prefixResult", call): result =>
-          val parsed = tempLet("consumed", callTupleGet(result.safeRef, 0, "consumed prefix")): output =>
-            tempLet("remaining", callTupleGet(result.safeRef, 1, "remaining input")): remaining =>
+          val parsed = letStringResult("consumed", stringThunk, callTupleGet(result.safeRef, 0, "consumed prefix")): output =>
+            letStringResult("remaining", ErasedType.Str, callTupleGet(result.safeRef, 1, "remaining input")): remaining =>
               parseSlots(program, result, 2): slots =>
                 success(Deferred(output.toScrut), remaining.toScrut, stringBindings(slots))
           Branch(result.safeRef, FlatPattern.Tuple(2, true), parsed) ~: failure

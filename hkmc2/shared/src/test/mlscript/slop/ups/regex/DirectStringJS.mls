@@ -35,8 +35,8 @@ if "ab" is (("a" as head) ~ "b") then head
 //│     const result=[R.suspendValue(v.length?v.pop():s)];for(let i=0;i<1;++i)result.push(R.suspendValue(b[i]));return result;
 //│   })(tmp, "ab", runtime.StrPat, runtime.Unit);
 //│   if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
-//│     runtime.Tuple.get(parseResult, 0);
-//│     head = runtime.Tuple.get(parseResult, 1);
+//│     runtime.Tuple.get(parseResult, 0) /* as!! Function */;
+//│     head = runtime.Tuple.get(parseResult, 1) /* as!! Function */;
 //│     return head()
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));

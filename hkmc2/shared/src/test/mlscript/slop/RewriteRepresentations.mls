@@ -132,15 +132,15 @@ pattern Lower = "a"..="z"
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
-//│     let prefixResult: ?, consumed: ?, remaining: ?, tmp2: Array⁰, tmp3: ?, tmp4: Array⁰;
+//│     let prefixResult: ?, consumed: Function⁰, remaining: Str⁰, tmp2: Array⁰, tmp3: ?, tmp4: Array⁰;
 //│     match input
 //│       Str⁰ =>
 //│         set tmp2 = mut [];
 //│         set prefixResult = parsePrefixString⁰(tmp2, input);
 //│         match prefixResult
 //│           Array(2+) =>
-//│             set consumed = @internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 0);
-//│             set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 1);
+//│             set consumed = (@internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 0) as!! Function⁰);
+//│             set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 1) as!! Str⁰);
 //│             set tmp3 = @internalCall consumed();
 //│             set tmp4 = [tmp3, remaining];
 //│             return new runtime⁰.MatchSuccess⁰(tmp4, null)

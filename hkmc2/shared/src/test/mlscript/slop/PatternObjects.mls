@@ -363,7 +363,7 @@ pattern Pair'(pattern Q) = Twice(Q)
 //│             set outputPair = unapplyResult.output⁰;
 //│             set bindings = unapplyResult.bindings⁰;
 //│             set output = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│             set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│             set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1) as!! Str⁰);
 //│             set tmp = [output, remaining];
 //│             return new mut runtime⁰.MatchSuccess⁰(tmp, null)
 //│           else
@@ -453,7 +453,7 @@ pattern Doubled(pattern R) = R ~ R
 //│             match outputPair
 //│               Array(2) =>
 //│                 set output1 = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│                 set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│                 set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1) as!! Str⁰);
 //│                 set worker1 = R!matchPattern;
 //│                 match worker1
 //│                   undefined =>
@@ -546,13 +546,13 @@ pattern Doubled(pattern R) = R ~ R
 //│             match outputPair
 //│               Array(2) =>
 //│                 set output1 = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│                 set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│                 set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1) as!! Str⁰);
 //│                 match remaining
 //│                   Str⁰ =>
 //│                     set worker1 = R!matchPrefix;
 //│                     match worker1
 //│                       undefined =>
-//│                         set matched1 = R.unapplyStringPrefix⁸((remaining as! Str⁰));
+//│                         set matched1 = R.unapplyStringPrefix⁸(remaining);
 //│                         match matched1
 //│                           MatchSuccess⁰ =>
 //│                             set output2 = matched1.output⁰;
@@ -568,7 +568,7 @@ pattern Doubled(pattern R) = R ~ R
 //│                             end
 //│                         end
 //│                       else
-//│                         set tmp5 = @internalCall R.[matchPrefix]((remaining as! Str⁰));
+//│                         set tmp5 = @internalCall R.[matchPrefix](remaining);
 //│                         end
 //│                     set matchSuccess_R1 = tmp5;
 //│                     match matchSuccess_R1
@@ -579,7 +579,7 @@ pattern Doubled(pattern R) = R ~ R
 //│                           Array(2) =>
 //│                             let lambda2;
 //│                             set output3 = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair1, 0);
-//│                             set remaining1 = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair1, 1);
+//│                             set remaining1 = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair1, 1) as!! Str⁰);
 //│                             @private
 //│                             define lambda2 as fun lambda⁸() {
 //│                               let tmp7, tmp8;
