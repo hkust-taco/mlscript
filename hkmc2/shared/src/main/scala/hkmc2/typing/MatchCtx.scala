@@ -84,17 +84,14 @@ private[logicsub] object MatchCtx:
     private type Read = Symbol | (Symbol, TermSymbol)
     private val reads = mutable.HashMap.empty[Symbol, Read]
 
-    /** Whether the program defines `member`. A foreign declaration only describes a binding or a
-      * property that other code provides, and which that code can change: an array's `length` is
-      * declared as a `val`, and `push` changes it. */
-    private def defined(member: TermSymbol): Bool = member.defn.exists(d => !Inheritance.isExternal(d))
-
-    /** Whether each object keeps the value of `field` for as long as it exists. The type through
-      * which a selection reads the field does not tell: a record type without `mut` also
-      * describes records and class instances that other references can assign. */
+    /** Whether each object keeps the value of `field` for as long as it exists. A `val` member
+      * does, including one that a foreign declaration gives its class: such a declaration uses
+      * `fun` for a property that other code changes. A field of a record type gives no such
+      * guarantee: a record type without `mut` also describes the records and the class instances
+      * that other references can assign. */
     private def immutableStorage(field: TermSymbol): Bool = field match
       case record: RecordFieldSymbol => record.isImmutableStorage
-      case _ => field.k == syntax.ImmutVal && defined(field)
+      case _ => field.k == syntax.ImmutVal
 
     /** Repeated selections can share a test only when neither the receiver
       * nor its field can change. A getter may compute a different result on
@@ -102,7 +99,7 @@ private[logicsub] object MatchCtx:
     private def stable(term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Opt[Read] =
       term.withoutCaptures match
         case ref: Term.MemberRef if !ctx.evaluation.reassigned(ref.sym) &&
-            ref.resolvedSym.flatMap(_.asTrm).exists(t => (t.k == syntax.ImmutVal || t.k == syntax.Fun) && defined(t)) =>
+            ref.resolvedSym.flatMap(_.asTrm).exists(t => t.k == syntax.ImmutVal || t.k == syntax.Fun) =>
           ctx.completed(ref.sym).collect { case (_, _: WhenInhabited[?]) => ref.sym }
         case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty =>
           (sel.prefix.withoutCaptures, sel.resolvedTargets) match

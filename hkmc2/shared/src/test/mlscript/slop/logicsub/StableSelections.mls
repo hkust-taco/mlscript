@@ -169,35 +169,25 @@ captured(fresh, () => set fresh.value = 'later)
 //│ Signature of captured: (Object & {value: Int | Str}, () -> ()) -> Int
 //│ Type: Int
 
-// The declaration of a foreign class does not tell which of its members change.
-// `size` is a `val` of `Set`, and `add` changes it.
+// A member that a foreign class declares as a `val` counts as immutable. `Array` declares
+// `length` as a `val` although `push` changes it, as `Set` and `Map` do for `size`.
 :js
+:breakme // TODO: declare `length` as a `fun`
 :e
-fun grown(elements: Set[Int]) = if elements.size is 0 then {
-  elements.add(1)
-  elements.size as 0
+fun grown(elements: Array[Int]) = if elements.length is 0 then {
+  elements.push(1)
+  elements.length as 0
 } else 0
-grown(new Set())
+grown(mut [])
 //│ = 1
-//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 0
-//│ ║  l.+3: 	  elements.size as 0
-//│ ║        	  ^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Int  <:  ¬0
-//│ ╙── because: cannot constrain  Int  <:  0
-//│ Signature of grown: (Set[Int]) -> 0
+//│ Signature of grown: (Array[Int]) -> 0
 //│ Type: 0
 
-// A foreign value names a binding that other code can assign.
+// A foreign binding declared as a `val` counts as immutable.
 declare val foreignCounter: Int | Str
 
-:e
 fun fromForeign(change: () -> ()) = if foreignCounter is Int then {
   change()
   foreignCounter as Int
 } else 0
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type Int
-//│ ║  l.+3: 	  foreignCounter as Int
-//│ ║        	  ^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Int | Str  <:  ¬Int
-//│ ╙── because: cannot constrain  Int | Str  <:  Int
 //│ Signature of fromForeign: (() -> ()) -> Int
