@@ -120,6 +120,9 @@ class NewResolver:
           case TyApp(base, args) =>
             rctx.recordAppliedTypeArguments(base.withoutCaptures, args.length)
             result.publish(TypeShape.Applied(typeResolution(base), args.map(typeArgumentResolution)))
+          case Constrained(constraints, body) =>
+            constraints.foreach(_.subTerms.foreach(typeResolution))
+            typeResolution(body).listen(result.publish)
           case Forall(params, outer, body) =>
             result.publish(TypeShape.Polymorphic(params.map: param =>
               TypeQuantifier(rctx.typeParameter(param.sym),
@@ -204,6 +207,7 @@ class NewResolver:
   def registerSignature(sign: Term)(using ResolutionContext): Unit =
     sign.typeInterpretation = S(typeResolution(sign))
     sign match
+      case Constrained(_, body) => registerSignature(body)
       case Forall(params, _, body) =>
         params.foreach: param =>
           param.lb.foreach(registerSignature)

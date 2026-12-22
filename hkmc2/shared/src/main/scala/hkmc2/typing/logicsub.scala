@@ -225,6 +225,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
               case t: Type => t
               case _ => error(msg"Effect cannot be polymorphic." -> ty.toLoc :: Nil, N)
           PolyFunType(args, typeAndSubstType(ret, pol), e, FunctionParams(params))
+        case Constrained(constraints, body) =>
+          // Solve while the enclosing quantifier's variables are flexible.
+          // Instantiation and skolemization both copy the resulting bounds.
+          constraints.foreach: c =>
+            val (sub, sup) = c.dir match
+              case SubDir.Sub => c.lhs -> c.rhs
+              case SubDir.Sup => c.rhs -> c.lhs
+            checkStorage(sub, mono(sub, pol), mono(sup, !pol))
+          typeAndSubstType(body, pol)
         case f @ Forall(tvs, outer, body) =>
           val outsym = outer.getOrElse(TempSymbol(S(f), N, "outer"))
           val outVar = freshOuter(outsym)(using ctx)

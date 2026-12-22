@@ -1,0 +1,40 @@
+:.
+
+fun numeric: [A] -> [A <:< Num] => A -> Num
+fun numeric(x) = x
+numeric(1)
+//│ Type: Num
+
+:e
+numeric('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	numeric('bad)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Num
+//│ Type: Num
+
+fun widen: [A] -> [A >:> Int] => A -> A
+fun widen(x) = 1
+widen[Num](2.5)
+//│ Type: Num
+
+:e
+widen[Str]('no)
+//│ ╔══[COMPILATION ERROR] Type error in type application
+//│ ║  l.+1: 	widen[Str]('no)
+//│ ║        	^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Str
+
+fun smaller: [A, B] -> [A <:< B, B <:< Num] => (A, B) -> Num
+fun smaller(a, b) = a
+smaller(1, 2.5)
+//│ Type: Num
+
+:e
+fun inconsistent: [Int <:< Str] => Int
+//│ ╔══[COMPILATION ERROR] Type error in member reference
+//│ ║  l.+1: 	fun inconsistent: [Int <:< Str] => Int
+//│ ║        	                   ^^^
+//│ ╙── because: cannot constrain  Int  <:  Str
