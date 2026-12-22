@@ -23,6 +23,8 @@ type Cfg[A] = Config ?=> A
 
 case class Config(
   baseDir: io.Path,
+  // Session-wide. A source directive cannot change the host declarations shared by imports.
+  webPrelude: Bool,
   language: Language,
   sanityChecks: Opt[SanityChecks],
   checkCasts: Bool,
@@ -79,6 +81,7 @@ object Config:
   def default(baseDir: io.Path): Config = Config(
     language = Language.default,
     baseDir = baseDir,
+    webPrelude = false,
     sanityChecks = N, // TODO make the default S
     // sanityChecks = S(SanityChecks(light = true)),
     checkCasts = default.checkCasts,

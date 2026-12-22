@@ -91,6 +91,53 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
       _.withModuleKind(ModuleKind.ESModule)
         .withOutputPatterns(OutputPatterns.fromJSFile("MLscript.mjs"))
     },
+    Compile / sourceGenerators += Def.task {
+      val rootDir = (ThisBuild / baseDirectory).value
+      val stdDir = rootDir / "hkmc2" / "shared" / "src" / "test" / "mlscript-compile"
+      val declsDir = rootDir / "hkmc2" / "shared" / "src" / "test" / "mlscript" / "decls"
+      val out = (Compile / sourceManaged).value / "hkmc2" / "WebIDEStd.scala"
+      val preludeFile = declsDir / "Prelude.mls"
+      // A deleted or moved source can leave its ignored output behind. Bundle only
+      // current sources, their compiled companions and the handwritten JS runtime.
+      val stdSources = ((stdDir * "*.mls") +++ (stdDir / "quotes" * "*.mls")).get
+        .filterNot(_.getName == "Prelude.mls")
+      val stdOutputs = stdSources.map(file => file.getParentFile / (file.base + ".mjs")).filter(_.isFile)
+      val stdFiles = (stdSources ++ stdOutputs :+ (stdDir / "RuntimeJS.mjs"))
+        .sortBy(file => stdDir.toPath.relativize(file.toPath).toString)
+
+      def scalaString(value: String): String =
+        "\"" + value.flatMap {
+          case '\\' => "\\\\"
+          case '"' => "\\\""
+          case '\n' => "\\n"
+          case '\r' => "\\r"
+          case '\t' => "\\t"
+          case c if c.isControl => f"\\u${c.toInt}%04x"
+          case c => c.toString
+        } + "\""
+
+      val entries = stdFiles.map { file =>
+        val relativePath = stdDir.toPath.relativize(file.toPath).toString.replace(java.io.File.separatorChar, '/')
+        s"""js.Array(${scalaString("/std/" + relativePath)}, ${scalaString(IO.read(file))})"""
+      }
+      val source =
+        s"""|package hkmc2
+            |
+            |import scala.scalajs.js
+            |import scala.scalajs.js.annotation.JSExportTopLevel
+            |
+            |object WebIDEStd:
+            |  @JSExportTopLevel("std")
+            |  val std: js.Dynamic = js.Dynamic.literal(
+            |    prelude = ${scalaString(IO.read(preludeFile))},
+            |    files = js.Array(
+            |      ${entries.mkString(",\n      ")}
+            |    )
+            |  )
+            |""".stripMargin
+      IO.write(out, source)
+      Seq(out)
+    }.taskValue,
     libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.1",
     
     compilerSmokeTest := {
@@ -174,6 +221,20 @@ lazy val hkmc2SlopTests = hkmc2TestSubproject("hkmc2SlopTests", None, "SlopDiffT
     ).value,
   )
 
+lazy val hkmc2PackagesTest = project.in(file("hkmc2PackagesTest"))
+  .dependsOn(hkmc2JVM % "compile->compile;test->test")
+  .settings(
+    scalaVersion := scala3Version,
+
+    libraryDependencies += "org.scalactic" %%% "scalactic" % scalaTestVersion,
+    libraryDependencies += "org.scalatest" %%% "scalatest" % scalaTestVersion % "test",
+    libraryDependencies += "com.lihaoyi" %% "ujson" % "4.4.3",
+
+    Test / test := (Test / testOnly).toTask(" hkmc2.PackageTestRunner").value,
+
+    Test/run/fork := true, // so that CTRL+C actually terminates the watcher
+  )
+
 lazy val hkmc2MainTests = project.in(file("hkmc2MainTests"))
   .settings(
     Test / test := (
@@ -190,6 +251,7 @@ lazy val hkmc2MostTests = project.in(file("hkmc2MostTests"))
         .dependsOn(hkmc2NofibTests / Test / test)
         .dependsOn(hkmc2HandlerTests / Test / test)
         .dependsOn(hkmc2AppsTests / Test / test)
+        .dependsOn(hkmc2PackagesTest / Test / test)
         .dependsOn(hkmc2WasmTests / Test / test)
         .dependsOn(hkmc2SlopTests / Test / test)
         .dependsOn(hkmc2JVM / Test / test)
@@ -198,14 +260,15 @@ lazy val hkmc2MostTests = project.in(file("hkmc2MostTests"))
 
 lazy val hkmc2AllTests = project.in(file("hkmc2AllTests"))
   .settings(
-    Test / test := (
+    Test / test := Def.sequential(
+      hkmc2JVM / Test / test, // prepares compile-test `.mjs` outputs used by JS tests
       (hkmc2DiffTests / Test / test)
         .dependsOn(hkmc2NofibTests / Test / test)
         .dependsOn(hkmc2HandlerTests / Test / test)
         .dependsOn(hkmc2AppsTests / Test / test)
+        .dependsOn(hkmc2PackagesTest / Test / test)
         .dependsOn(hkmc2WasmTests / Test / test)
         .dependsOn(hkmc2SlopTests / Test / test)
-        .dependsOn(hkmc2JVM / Test / test)
         .dependsOn(hkmc2JS / Test / test)
         .dependsOn(hkmc2Benchmarks / Test / compile)
         // The performance harness is only run by the Performance workflow. Compiling it here

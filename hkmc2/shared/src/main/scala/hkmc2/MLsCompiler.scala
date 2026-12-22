@@ -7,10 +7,10 @@ import utils.*
 import hkmc2.semantics.*
 
 
-class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
-    (using Elaborator.State, Raise, CompilerCtx, Config, DebugPrinter):
+/** Parse one source file before resolving imports. Package discovery uses the same
+  * grammar as compilation to decide which sources to make available to the resolver. */
+private[hkmc2] class ModuleParser(file: io.Path, val block: Str)(using Elaborator.State, Raise):
   
-  val block = CompilerCtx.get.fs.read(file)
   val fph = new FastParseHelpers(block)
   val origin = Origin(file, 0, fph)
   
@@ -24,6 +24,10 @@ class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
     def doPrintDbg(msg: => Str): Unit = ()
   
   val result = parser.parseAll(parser.block(allowNewlines = true))
+
+class ParserSetup(file: io.Path, outputHandler: DebugOutputHandler)
+    (using Elaborator.State, Raise, CompilerCtx, Config, DebugPrinter)
+    extends ModuleParser(file, CompilerCtx.get.fs.read(file)):
   val effectiveConfig = Config.elaborationConfig(result, file.up)
   
   if effectiveConfig.debug.showParsedTree
