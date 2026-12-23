@@ -134,9 +134,13 @@ definitions or diagnose the specific unsupported code locally. Disabling
 the lifter alone is no reason to reject an import.
 
 Linking and [cross-unit inlining](cross-unit-inlining.md) have different
-requirements. A library can return mutable objects to a caller that normally
-freezes new objects. Moving the allocation into the caller would change its
-meaning, so keep the inliner's `noFreeze` check.
+requirements. The [inliner](../hkmc2/shared/src/main/scala/hkmc2/codegen/BlockSimplifier.scala)
+checks both the backend and `noFreeze`. Selecting one profile guarantees
+a common backend, so that check can become an assertion once every source
+import uses the profile. Keep the `noFreeze` check. A library can return
+mutable objects to a caller that normally freezes new objects. Moving the
+allocation into the caller would change its meaning. Likewise, decline to
+inline an exempt body if doing so would instrument it.
 
 
 ## Selecting a build
@@ -362,6 +366,9 @@ affected builds and their importers without creating a new profile directory.
 * Exercise the diamond above with mutable state and nominal class checks.
   Include a private reference exposed by cross-unit inlining. Compare the
   two standalone entry points with a root that imports both.
+* Link two files with different `noFreeze` settings in one profile. Verify
+  that an imported allocation keeps the defining file's freezing policy
+  with cross-unit inlining enabled.
 * Suspend and resume a callback across an unannotated library frame with
   lifting disabled locally. Check that an exempt runtime primitive restores
   the stack limit and that ordinary instrumented bodies retain the diagnostic
