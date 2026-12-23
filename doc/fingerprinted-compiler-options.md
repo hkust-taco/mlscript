@@ -5,6 +5,9 @@ is in fact likely to contain parts that are unintelligible to readers who lack s
 
 # Compilation profiles and fingerprinted options
 
+**Status** — Design proposal. The compiler does not yet support multiple
+profiles for one source in the same session.
+
 This design lets a JavaScript application and a Wasm application import the
 same `Counter.mls` without either build overwriting the other's output. It
 also lets two JavaScript applications use that library with different
@@ -160,29 +163,38 @@ meaning, so keep the inliner's `noFreeze` check.
 
 ### A diamond with different optimization settings
 
-Suppose `Main` uses the fast optimization preset (`Opt1`), `A` explicitly
-disables optimization (`Opt0`), and the other files specify no preset.
+Use the two [optimizer presets](../hkmc2/shared/src/main/scala/hkmc2/Config.scala)
+`Optimizer.FastOpt` and `Optimizer.NoOpt`. Suppose `Main` uses the default
+`FastOpt`, `A` sets `#config(noOpt: true)` and the other files specify no
+preset. Omit `noOpt` to keep the current settings. The proposal rejects
+`noOpt: false` because it would be unclear whether to restore `FastOpt`
+or preserve earlier overrides.
 
 ```text
-         Main (Opt1)
+        Main (FastOpt)
          /         \
-    A (Opt0)        B
+    A (NoOpt)        B
          \         /
            Counter
 ```
 
-Compiling `Main` gives `A` its requested `Opt0` and gives both `B` and
-`Counter` the root's `Opt1`. If `A` passed its local preset down, the two
+Compiling `Main` gives `A` its requested `NoOpt` and gives both `B` and
+`Counter` the root's `FastOpt`. If `A` passed its local preset down, the two
 branches could load separate counters. The existing [Wasm diamond](../hkmc2/shared/src/test/mlscript-compile/wasm/modules/diamond/Main.mls)
 shows why sharing matters. Both branches increment one counter and must
 recognize `Counter.Cell` instances created by the other branch.
 
-Compiling `A` on its own gives both `A` and `Counter` the `Opt0` preset.
-Although `A` uses the same local settings in both builds, it imports a
-different `Counter` and may inline different code from it. This is why the
-cache key includes the inherited profile even for files that override the
-preset. A threshold such as `#config(inlining: 5)` only tunes the file that
-specifies it.
+When `A` is the root, its directive selects `NoOpt` for the whole graph,
+including `Counter`. This extends the current file-local effect of `noOpt`.
+Although `A` uses the same local settings in both builds, its emitted
+import points to a different `Counter`. The cache key must therefore
+include the inherited profile even for files that override the preset.
+A threshold such as `#config(inlining: 5)` only tunes the file that sets it.
+
+A JS host loading the standalone outputs of `A` and `B` would therefore
+load two copies of `Counter`. The sharing guarantee covers one profile.
+To share state and nominal classes across entry points, compile them with
+one common profile, for example through a root that imports both.
 
 
 ## Output paths and loading
@@ -190,7 +202,7 @@ specifies it.
 Reserve the usual output beside each source for its standalone profile.
 Any request with that profile uses the same path, even if the first request
 comes through an import. Put other variants in one tree per profile, shared
-by all roots using it. Suppose `lib/Counter.mls` defaults to JS and `Opt1`.
+by all roots using it. Suppose `lib/Counter.mls` defaults to JS and `FastOpt`.
 The following paths show the two builds of `A` and the variants of
 `Counter` they use, alongside builds for JS with handlers and for Wasm.
 Here `abi1` denotes the initial binary compatibility version.
@@ -201,15 +213,15 @@ A.mjs
 lib/Counter.mls
 lib/Counter.mjs
 .mls-build/
-  abi1_js_opt0/lib/Counter.mjs
-  abi1_js_opt1/A.mjs
-  abi1_js_handlers_opt1/lib/Counter.mjs
-  abi1_wasm_opt1/lib/Counter.mjs
-  abi1_wasm_opt1/lib/Counter.wat
+  abi1_js_noopt/lib/Counter.mjs
+  abi1_js_fastopt/A.mjs
+  abi1_js_handlers_fastopt/lib/Counter.mjs
+  abi1_wasm_fastopt/lib/Counter.mjs
+  abi1_wasm_fastopt/lib/Counter.wat
 ```
 
-The standalone `A.mjs` imports `./.mls-build/abi1_js_opt0/lib/Counter.mjs`.
-In the diamond, `.mls-build/abi1_js_opt1/A.mjs` imports `../../lib/Counter.mjs`.
+The standalone `A.mjs` imports `./.mls-build/abi1_js_noopt/lib/Counter.mjs`.
+In the diamond, `.mls-build/abi1_js_fastopt/A.mjs` imports `../../lib/Counter.mjs`.
 The Wasm loader also uses the `.mjs` extension, so separating only the WAT
 files would let a Wasm build overwrite the JS implementation.
 
@@ -327,7 +339,8 @@ affected builds and their importers without creating a new profile directory.
   uses its own source language and that both share one `Predef`. Omitting
   `#lang` must preserve the usual diagnostics without selecting another ABI.
 * Exercise the diamond above with mutable state and nominal class checks.
-  Include a private reference exposed by cross-unit inlining.
+  Include a private reference exposed by cross-unit inlining. Compare the
+  two standalone entry points with a root that imports both.
 * Suspend and resume a callback across an unannotated library frame with
   lifting disabled locally. Check that an exempt runtime primitive restores
   the stack limit and that ordinary instrumented bodies retain the diagnostic
