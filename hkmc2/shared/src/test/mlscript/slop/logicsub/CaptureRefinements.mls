@@ -12,13 +12,8 @@ class C {
 fun make() = new C
 let c = make()
 [c, c.get]
-//│ Signature of get: Box[in out 'A]
-//│ Where:
-//│   1 <: 'A
-//│ Signature of read: () -> 'A
-//│ Where:
-//│   1 <: 'A
-//│ Signature of put: ('A) -> ()
+//│ Signature of Box: [A] -> (A) -> Box[in out A] {mut value: A}
+//│ Signature of C: ['A] -> () -> C {get: Box[in out 'A], read: () -> 'A, put: ('A) -> ()}
 //│ Where:
 //│   1 <: 'A
 //│ Signature of make: ['A] -> () -> C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}
@@ -44,12 +39,10 @@ class Pair {
   fun right = b
 }
 new Pair
-//│ Signature of left: Box[in out 'A]
+//│ Signature of Pair: ['A, 'A1] -> () -> Pair {left: Box[in out 'A], right: Box[in out 'A1]}
 //│ Where:
 //│   1 <: 'A
-//│ Signature of right: Box[in out 'A]
-//│ Where:
-//│   "yes" <: 'A
+//│   "yes" <: 'A1
 //│ Type: Pair {left: Box[in out 'A], right: Box[in out 'A1]}
 //│ Where:
 //│   1 <: 'A
@@ -60,10 +53,21 @@ class Sub extends C {
   fun second = other
 }
 new Sub
-//│ Signature of second: Box[in out 'A]
+//│ Signature of Sub: ['A, 'A1] -> () -> Sub {
+//│   get: Box[in out 'A1],
+//│   put: ('A1) -> (),
+//│   read: () -> 'A1,
+//│   second: Box[in out 'A]
+//│ }
 //│ Where:
 //│   "yes" <: 'A
-//│ Type: Sub {second: Box[in out 'A], get: Box[in out 'A1], put: ('A1) -> (), read: () -> 'A1}
+//│   1 <: 'A1
+//│ Type: Sub {
+//│   second: Box[in out 'A],
+//│   get: Box[in out 'A1],
+//│   put: ('A1) -> (),
+//│   read: () -> 'A1
+//│ }
 //│ Where:
 //│   "yes" <: 'A
 //│   1 <: 'A1
@@ -74,7 +78,7 @@ class Exposed {
   fun get = item
 }
 new Exposed
-//│ Signature of get: Box[in out 'A]
+//│ Signature of Exposed: ['A] -> () -> Exposed {item: Box[in out 'A], get: Box[in out 'A]}
 //│ Where:
 //│   1 <: 'A
 //│ Type: Exposed {get: Box[in out 'A], item: Box[in out 'A]}
@@ -99,10 +103,14 @@ class Cache(val fallback) {
   fun pick(flag) = if flag is true then b else fallback
 }
 new Cache('none)
-//│ Signature of pick: ['flag, 'res] -> ('flag) -> 'res
+//│ Signature of Cache: ['fallback, 'A] -> ('fallback) -> Cache {
+//│   fallback: 'fallback,
+//│   pick: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ 'fallback <: 'res
+//│     'flag >:< true => Box[in out 'A] <: 'res
+//│   }
+//│ }
 //│ Where:
-//│   'flag <: true ∨ 'fallback <: 'res
-//│   'flag >:< true => Box[in out 'A] <: 'res
 //│   1 <: 'A
 //│ Type: Cache {
 //│   pick: ['flag, 'res] -> ('flag) -> 'res where {
@@ -172,26 +180,32 @@ class Reload() {
   fun get = box
 }
 new Reload().next()
-//│ Signature of next: ['A] -> () -> Reload {get: Box[in out 'A]}
+//│ Signature of Reload: ['A] -> () -> Reload {
+//│   next: ['A1] -> () -> Reload {get: Box[in out 'A1]} where {
+//│     1 <: 'A1
+//│   },
+//│   get: Box[in out 'A]
+//│ }
 //│ Where:
 //│   1 <: 'A
-//│ Raw signature of next: [outer, 'A, 'A1, 'A2, 'A3, 'A4, 'eff] -> () ->{'eff} Reload {get: Box[in 'A out 'A1]}
-//│ Where:
-//│   'A3 <: 'A1
-//│   'A <: 'A2
-//│   'A4 <: 'A3
-//│   'A2 <: 'A4
-//│   1 <: 'A4
-//│ Simplified signature of next: ['A4] -> () -> Reload {get: Box[in out 'A4]}
-//│ Where:
-//│   1 <: 'A4
-//│ Signature of get: Box[in out 'A]
-//│ Where:
-//│   1 <: 'A
-//│ Raw signature of get: [outer] -> Box[in out 'A]
+//│ Raw signature of Reload: ['A] -> () -> Reload {
+//│   next: [outer, 'A1, 'A2, 'A3, 'eff, 'A4, 'A5] -> () ->{'eff} Reload {get: Box[in 'A4 out 'A5]} where {
+//│     'A3 <: 'A2
+//│     'A1 <: 'A3
+//│     1 <: 'A3
+//│     'A2 <: 'A5
+//│     'A4 <: 'A1
+//│   },
+//│   get: [outer] -> Box[in out 'A]
+//│ }
 //│ Where:
 //│   1 <: 'A
-//│ Simplified signature of get: Box[in out 'A]
+//│ Simplified signature of Reload: ['A] -> () -> Reload {
+//│   next: ['A1] -> () -> Reload {get: Box[in out 'A1]} where {
+//│     1 <: 'A1
+//│   },
+//│   get: Box[in out 'A]
+//│ }
 //│ Where:
 //│   1 <: 'A
 //│ Type: Reload {get: Box[in out 'A]}
@@ -215,13 +229,15 @@ class Mirror[T](val key: T) {
 }
 fun mirror(x) = new Mirror(x)
 mirror(true)
-//│ Signature of get: Box[in out 'A]
+//│ Signature of Mirror: [T, 'A] -> (T) -> Mirror[T] {
+//│   key: T,
+//│   get: Box[in out 'A],
+//│   self: 'Mirror where {
+//│     Mirror[T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+//│   }
+//│ }
 //│ Where:
 //│   1 <: 'A
-//│ Signature of self: 'Mirror
-//│ Where:
-//│   1 <: 'A
-//│   Mirror[T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
 //│ Signature of mirror: ['T, 'A, 'Mirror] -> ('T) -> 'Mirror
 //│ Where:
 //│   1 <: 'A
@@ -251,7 +267,7 @@ class HiddenBox() {
   private fun get() = saved
 }
 new HiddenBox()
-//│ Signature of get: () -> Box[in out 'A]
+//│ Signature of HiddenBox: ['A] -> () -> HiddenBox {HiddenBox#get: () -> Box[in out 'A]}
 //│ Where:
 //│   1 <: 'A
 //│ Type: HiddenBox {HiddenBox#get: () -> Box[in out 'A]}
@@ -269,36 +285,39 @@ class TwoBoxes() {
   fun pick() = new TwoBoxes().second
 }
 new TwoBoxes().pick()
-//│ Signature of first: Box[in out 'A]
+//│ Signature of TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {
+//│   first: Box[in out 'A1],
+//│   second: Box[in out 'A],
+//│   pick: ['A2] -> () -> Box[in 'A2 out "right" | 'A2]
+//│ }
 //│ Where:
-//│   1 <: 'A
-//│ Raw signature of first: [outer] -> Box[in out 'A]
-//│ Where:
-//│   1 <: 'A
-//│ Simplified signature of first: Box[in out 'A]
-//│ Where:
-//│   1 <: 'A
-//│ Signature of second: Box[in out 'A]
-//│ Where:
+//│   1 <: 'A1
 //│   "right" <: 'A
-//│ Raw signature of second: [outer] -> Box[in out 'A]
+//│ Raw signature of TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {
+//│   first: [outer] -> Box[in out 'A1],
+//│   second: [outer] -> Box[in out 'A],
+//│   pick: [outer, 'eff, 'A2, 'A3, 'A4, 'A5, 'A6, 'A7, 'A8, 'A9] -> () ->{'eff} Box[in 'A8 out 'A9] where {
+//│     'A6 <: 'A3
+//│     'A2 <: 'A6
+//│     'A7 <: 'A5
+//│     'A4 <: 'A7
+//│     "right" <: 'A6
+//│     1 <: 'A7
+//│     'A3 <: 'A9
+//│     'A8 <: 'A2
+//│   }
+//│ }
 //│ Where:
+//│   1 <: 'A1
 //│   "right" <: 'A
-//│ Simplified signature of second: Box[in out 'A]
+//│ Simplified signature of TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {
+//│   first: Box[in out 'A1],
+//│   second: Box[in out 'A],
+//│   pick: ['A2] -> () -> Box[in 'A2 out "right" | 'A2]
+//│ }
 //│ Where:
+//│   1 <: 'A1
 //│   "right" <: 'A
-//│ Signature of pick: ['A] -> () -> Box[in 'A out 'A | "right"]
-//│ Raw signature of pick: [outer, 'A, 'A1, 'eff, 'A2, 'A3, 'A4, 'A5, 'A6, 'A7] -> () ->{'eff} Box[in 'A out 'A1]
-//│ Where:
-//│   'A3 <: 'A1
-//│   'A <: 'A2
-//│   'A6 <: 'A3
-//│   'A2 <: 'A6
-//│   'A7 <: 'A5
-//│   'A4 <: 'A7
-//│   "right" <: 'A6
-//│   1 <: 'A7
-//│ Simplified signature of pick: ['A] -> () -> Box[in 'A out 'A | "right"]
 //│ Type: Box[in 'A out 'A | "right"]
 //│ Raw type: Box[in 'A out 'A1]
 //│ Where:
@@ -317,44 +336,45 @@ class Step(val previous) {
   fun next() = new Step(box)
 }
 new Step(false)
-//│ Signature of get: Box[in out 'A]
+//│ Signature of Step: ['previous, 'A] -> ('previous) -> Step {
+//│   previous: 'previous,
+//│   get: Box[in out 'A],
+//│   self: () -> 'Step1 where {
+//│     Step {
+//│       get: Box[in out 'A],
+//│       next: ['A1, 'Step] -> () -> 'Step where {
+//│         1 <: 'A1
+//│         Step {
+//│           get: Box[in out 'A1],
+//│           self: () -> 'Step,
+//│           previous: Box[in out 'A]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step
+//│       },
+//│       self: () -> 'Step1,
+//│       previous: 'previous
+//│     } <: 'Step1
+//│   },
+//│   next: ['A1, 'Step1] -> () -> 'Step1 where {
+//│     1 <: 'A1
+//│     Step {
+//│       get: Box[in out 'A1],
+//│       next: ['A2, 'Step] -> () -> 'Step where {
+//│         1 <: 'A2
+//│         Step {
+//│           get: Box[in out 'A2],
+//│           self: () -> 'Step,
+//│           previous: Box[in out 'A1]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step
+//│       },
+//│       self: () -> 'Step1,
+//│       previous: Box[in out 'A]
+//│     } <: 'Step1
+//│   }
+//│ }
 //│ Where:
 //│   1 <: 'A
-//│ Signature of self: () -> 'Step1
-//│ Where:
-//│   1 <: 'A
-//│   Step {
-//│     get: Box[in out 'A],
-//│     next: ['A1, 'Step] -> () -> 'Step where {
-//│       1 <: 'A1
-//│       Step {
-//│         get: Box[in out 'A1],
-//│         self: () -> 'Step,
-//│         previous: Box[in out 'A]
-//│         /* omitted recursive expansion of next */
-//│       } <: 'Step
-//│     },
-//│     self: () -> 'Step1,
-//│     previous: 'previous
-//│   } <: 'Step1
-//│ Signature of next: ['A, 'Step1] -> () -> 'Step1
-//│ Where:
-//│   1 <: 'A1
-//│   1 <: 'A
-//│   Step {
-//│     get: Box[in out 'A],
-//│     next: ['A2, 'Step] -> () -> 'Step where {
-//│       1 <: 'A2
-//│       Step {
-//│         get: Box[in out 'A2],
-//│         self: () -> 'Step,
-//│         previous: Box[in out 'A]
-//│         /* omitted recursive expansion of next */
-//│       } <: 'Step
-//│     },
-//│     self: () -> 'Step1,
-//│     previous: Box[in out 'A1]
-//│   } <: 'Step1
 //│ Type: 'Step1
 //│ Where:
 //│   1 <: 'A

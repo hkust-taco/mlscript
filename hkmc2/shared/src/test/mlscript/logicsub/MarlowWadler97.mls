@@ -10,6 +10,8 @@
 class
   Tru()
   Fls()
+//│ Signature of Tru: () -> Tru
+//│ Signature of Fls: () -> Fls
 
 let
   tru = new Tru()

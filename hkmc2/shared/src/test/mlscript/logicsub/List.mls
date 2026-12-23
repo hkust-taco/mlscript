@@ -3,6 +3,8 @@
 class
   Nil()
   Cons[A, Tl](val hd: A, val tl: Tl)
+//│ Signature of Nil: () -> Nil
+//│ Signature of Cons: [A, Tl] -> (A, Tl) -> Cons[A, Tl] {hd: A, tl: Tl}
 
 let nil = new Nil()
 

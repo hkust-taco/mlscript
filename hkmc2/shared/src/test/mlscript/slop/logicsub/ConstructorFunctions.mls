@@ -10,6 +10,7 @@ let make = Entry
 //│ = [1, "two", 3]
 //│ make = fun Entry { class: class Entry }
 //│ Signature of forward: ['n] -> ('n) -> 'n
+//│ Signature of Entry: ['x] -> ('x) -> Entry {x: 'x}
 //│ Type: [1, "two", 3]
 
 :e
@@ -26,6 +27,7 @@ module Factory {
   fun wrap(x) = Mixed(x, true)
 }
 [Factory.wrap(1).x, Factory.Mixed('s, true).x]
+//│ Signature of Mixed: ['x] -> ('x, Bool) -> Mixed {x: 'x, flag: Bool}
 //│ Signature of wrap: ['x] -> ('x) -> Mixed {x: 'x}
 //│ Type: [1, "s"]
 
@@ -45,4 +47,5 @@ class Strict(val action: () ->{Str} Int) {
   val value = action()
 }
 fun create(f: () ->{Str} Int) = Strict(f).value
+//│ Signature of Strict: (() ->{Str} Int) ->{Str} Strict {action: () ->{Str} Int, value: Int}
 //│ Signature of create: (() ->{Str} Int) ->{Str} Int

@@ -148,12 +148,15 @@ fun k(f)=f.F#f
 //│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
 //│ ║  l.+1: 	class F(val f: (Int -> Int) & (Int -> Any))
 //│ ╙──      	                ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of F: (‹error›) -> F {f: ‹error›}
 //│ Signature of k: (F) -> ‹error›
 
 // Class not disjoint with itself
 
 class Pair[A, B](val a: A, val b: B)
 class Tri[A, B, C](val a: A, val b: B, val c: C)
+//│ Signature of Pair: [A, B] -> (A, B) -> Pair[A, B] {a: A, b: B}
+//│ Signature of Tri: [A, B, C] -> (A, B, C) -> Tri[A, B, C] {a: A, b: B, c: C}
 
 :e
 fun ill: (Pair[Int, Int] -> Int) & (Pair[Str, Str] -> Str)
@@ -178,6 +181,8 @@ wf(new Tri(new Pair(0, ""), 0, ""))
 class
  Z()
  S()
+//│ Signature of Z: () -> Z
+//│ Signature of S: () -> S
 
 fun wf: ((Z, Z) -> Z) & ((Z, S) -> S) & ((S, Z | S) -> S)
 

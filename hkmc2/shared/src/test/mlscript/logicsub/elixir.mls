@@ -10,6 +10,10 @@ class
   Cons[A, B](val car: A, val cdr: B)
   Tru()
   Fls()
+//│ Signature of Nil: () -> Nil
+//│ Signature of Cons: [A, B] -> (A, B) -> Cons[A, B] {car: A, cdr: B}
+//│ Signature of Tru: () -> Tru
+//│ Signature of Fls: () -> Fls
 
 let tru = new Tru()
 let fls = new Fls()
@@ -83,6 +87,7 @@ data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())
 fun cons(p, q) = new Ls((n, r) => r(p, q))
 fun from(x) = x.Ls#prim(() => new Nil(), (x, y) => new Cons(x, from(y)))
+//│ Signature of Ls: [A] -> ([outer, 'R] -> (() -> 'R, (A, Ls[A]) -> 'R) -> 'R) -> Ls[A] {prim: ['R] -> (() -> 'R, (A, Ls[A]) -> 'R) -> 'R}
 //│ Signature of nil: ['A] -> () -> Ls['A]
 //│ Signature of cons: ['p, 'q, 'A] -> ('p, 'q) -> Ls['A]
 //│ Where:

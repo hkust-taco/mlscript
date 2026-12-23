@@ -6,10 +6,22 @@ class Strict(val base) {
   fun choose(x?, done?: Bool) = if done is true then x else value
 }
 new Strict(1).choose()
-//│ Signature of choose: ['res] -> ('res?, Bool?) -> 'res
+//│ Signature of Strict: ['base, 'retret, 'value, 'res] -> ('base) -> 'res
 //│ Where:
-//│   'base <: 'res
-//│   null <: 'res
+//│   'base <: ⊥ ∨ 'retret <: 'value
+//│   null <: 'retret
+//│   'value <: 'retret
+//│   'base <: 'retret
+//│   'retret <: ⊥ ∨ (Strict {
+//│     base: 'base,
+//│     value: 'value,
+//│     choose: ['res] -> ('res?, Bool?) -> 'res where {
+//│       'base <: 'res
+//│       null <: 'res
+//│       'value <: 'res
+//│       'res <: 'retret
+//│     }
+//│   }) <: 'res
 //│ Type: null | 1
 
 :e
@@ -29,17 +41,6 @@ fun choose(x?, done?: Bool) = if done is true then x else value
 choose()
 //│ Signature of choose: ['res] -> ('res?, Bool?) -> 'res
 //│ Where:
-//│   'x <: 'res
-//│   1 <: 'x
-//│   'x <: 'retret
-//│   1 <: 'retret
-//│   null <: 'retret
-//│   'retret <: 'value
-//│   1 <: 'value
-//│   null <: 'value
-//│   'value <: 'retret
+//│   1 <: 'res
 //│   null <: 'res
-//│   'value <: 'res
-//│   'res <: 'retret
-//│   'effeff <: ⊥
 //│ Type: null | 1

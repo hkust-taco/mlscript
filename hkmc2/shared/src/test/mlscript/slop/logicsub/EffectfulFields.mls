@@ -3,7 +3,7 @@
 class Effectful(val action: () ->{Str} Int) {
   fun get = action()
 }
-//│ Signature of get: Int
+//│ Signature of Effectful: (() ->{Str} Int) -> Effectful {action: () ->{Str} Int, get: Int ! Str}
 
 fun read(x: { get: Int ! Str }) = x.get
 fun also(x: Object { fun get: Int ! Str }) = x.get
@@ -51,7 +51,7 @@ fun pure(f: () ->{Str} Int) = new Effectful(f) as {get: Int}
 class Empty(val x) {
   fun y = throw 'missing
 }
-//│ Signature of y: ⊥
+//│ Signature of Empty: ['x] -> ('x) -> Empty {x: 'x, y: ⊥}
 
 fun empty(x: Empty { x: Nothing }) = x as Nothing
 //│ Signature of empty: (Empty {x: ⊥}) -> ⊥
@@ -134,7 +134,7 @@ class Wrapped[A](val action: () ->{A} Int) {
   fun current = action()
 }
 fun fromGeneric[A](x: Wrapped[A]) = x as { current: Int ! A }
-//│ Signature of current: Int
+//│ Signature of Wrapped: [A] -> (() ->{A} Int) -> Wrapped[A] {action: () ->{A} Int, current: Int ! A}
 //│ Signature of fromGeneric: [A] -> (Wrapped[A]) -> Object & {current: Int ! A}
 
 // The read can return a function whose call has a different effect.

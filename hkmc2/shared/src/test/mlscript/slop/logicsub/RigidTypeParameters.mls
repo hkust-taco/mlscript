@@ -49,6 +49,7 @@ fun throughLocal(x) = {
 }
 
 class Container[T](val value: T)
+//│ Signature of Container: [T] -> (T) -> Container[T] {value: T}
 
 // The type of a captured container cannot depend on the caller's choice of element type.
 fun capture(container) = (() => container) as [A] -> (() -> Container[A])
@@ -75,6 +76,7 @@ capture(intContainer)
 // Token has no fields, so Token[Nothing] can have ordinary values. Its read
 // bound suffices for every A the caller may choose for the returned function.
 class Token[T]()
+//│ Signature of Token: [T] -> () -> Token[T]
 
 fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
 //│ Signature of captureReadOnly: (Token[⊥]) -> [outer, 'A] -> () -> Token[out 'A]

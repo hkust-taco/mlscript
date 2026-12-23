@@ -14,12 +14,14 @@ fun polymorphicIdentity(x) = x
 class Packet[A](val contents: A)
 fun read(packet: Packet[Int]) = packet.contents
 fun project(packet: Packet[Int]) = packet.Packet#contents
+//│ Signature of Packet: [A] -> (A) -> Packet[A] {contents: A}
 //│ Signature of read: (Packet[Int]) -> Int
 //│ Signature of project: (Packet[Int]) -> Int
 
 // An inherited field takes its type from the parent arguments of the receiver's class.
 class IntPacket() extends Packet[Int](1)
 fun inherited(packet: IntPacket) = packet.contents
+//│ Signature of IntPacket: () -> IntPacket
 //│ Signature of inherited: (IntPacket) -> Int
 
 // The literal key selects the same field at runtime and in the inferred type.
@@ -56,4 +58,6 @@ fun missing(f: () ->{Str} Int) = [f()].1
 class Any()
 class Nothing()
 fun shadow(a: Any, b: Nothing) = [a, b]
+//│ Signature of Any: () -> Any
+//│ Signature of Nothing: () -> Nothing
 //│ Signature of shadow: (Any, Nothing) -> [Any, Nothing]

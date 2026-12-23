@@ -11,6 +11,7 @@ put(b)
 get(b) as Int
 //│ = 2
 //│ b = Box(2)
+//│ Signature of Box: [A] -> (A) -> Box[in out A] {mut value: A}
 //│ Signature of put: (Box[in out Int]) -> ()
 //│ Signature of get: (Box[in out Int]) -> Int
 //│ Type: Int
@@ -30,6 +31,7 @@ class Sink[in A](mut val value: A)
 fun read[X](s: Sink[in out X]) = s.value
 read(Sink(3)) as 3
 //│ = 3
+//│ Signature of Sink: [A] -> (A) -> Sink[in out A] {mut value: A}
 //│ Signature of read: [X] -> (Sink[in out X]) -> X
 //│ Type: 3
 
@@ -37,6 +39,7 @@ read(Sink(3)) as 3
 class Container[T](val box: Box[in out T])
 fun update(c: Container[in Int out Num]) = set c.box.value = 1
 fun contents(c: Container[in Int out Num]) = c.box.value as Num
+//│ Signature of Container: [T] -> (Box[in out T]) -> Container[T] {box: Box[in out T]}
 //│ Signature of update: (Container[in Int out Num]) -> ()
 //│ Signature of contents: (Container[in Int out Num]) -> Num
 
@@ -82,6 +85,8 @@ setParent(child)
 child.slot as Int
 //│ = 4
 //│ child = Child(_)
+//│ Signature of Parent: [T] -> (T) -> Parent[in out T] {mut slot: T}
+//│ Signature of Child: [T] -> (T) -> Child[T] {Child#x: T}
 //│ Signature of setParent: (Parent[in out Int]) -> ()
 //│ Type: Int
 
@@ -96,6 +101,9 @@ fun missing(b: Box[in out Box[in out Unknown]]) = b
 // Bounds still apply to an explicit exact argument.
 class Numeric[out T extends Num](mut val slot: T)
 fun replace(n: Numeric[in out Int]) = set n.slot = 5
+//│ Signature of Numeric: [T] -> (T) -> Numeric[in out T] {mut slot: T}
+//│ Where:
+//│   T <: Num
 //│ Signature of replace: (Numeric[in out Int]) -> ()
 
 :e

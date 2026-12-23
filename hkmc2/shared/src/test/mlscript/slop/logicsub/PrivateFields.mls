@@ -13,14 +13,16 @@ counter.increment()
 counter.current()
 //│ = 1
 //│ counter = Counter
-//│ Signature of increment: ['app, 'eff, 'app1] -> () ->{'eff} 'app
-//│ Where:
-//│   'count <: ⊥ ∨ 'app1 <: ⊥ ∨
-//│       () <: 'app
-//│       Counter {mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
-//│   0 <: 'count
-//│   'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
-//│ Signature of current: () -> 'count
+//│ Signature of Counter: ['count] -> () -> Counter {
+//│   mut Counter#count: 'count,
+//│   increment: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│     'count <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│         () <: 'app
+//│         Counter {mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
+//│     'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
+//│   },
+//│   current: () -> 'count
+//│ }
 //│ Where:
 //│   0 <: 'count
 //│ Type: Int
@@ -45,13 +47,15 @@ keeper.current() as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'kept  <:  Int
 //│ ╙── because: cannot constrain  "text"  <:  Int
-//│ Signature of keep: ['value, 'app] -> ('value) -> 'app
-//│ Where:
-//│   'kept <: ⊥ ∨
-//│       Keeper {mut Keeper#kept: 'kept} <: Object & {mut Keeper#kept: in 'value out ⊤}
-//│       () <: 'app
-//│   1 <: 'kept
-//│ Signature of current: () -> 'kept
+//│ Signature of Keeper: ['kept] -> () -> Keeper {
+//│   mut Keeper#kept: 'kept,
+//│   keep: ['value, 'app] -> ('value) -> 'app where {
+//│     'kept <: ⊥ ∨
+//│         Keeper {mut Keeper#kept: 'kept} <: Object & {mut Keeper#kept: in 'value out ⊤}
+//│         () <: 'app
+//│   },
+//│   current: () -> 'kept
+//│ }
 //│ Where:
 //│   1 <: 'kept
 //│ Type: Int
@@ -73,15 +77,21 @@ set derived.state = 'changed
 [derived.state, derived.baseState()]
 //│ = ["changed", 2]
 //│ derived = Derived
-//│ Signature of advance: ['app, 'eff, 'app1] -> () ->{'eff} 'app
+//│ Signature of Base: ['state] -> () -> Base {
+//│   mut Base#state: 'state,
+//│   advance: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│     'state <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│         () <: 'app
+//│         Base {mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
+//│     'state <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
+//│   },
+//│   baseState: () -> 'state
+//│ }
 //│ Where:
-//│   'state <: ⊥ ∨ 'app1 <: ⊥ ∨
-//│       () <: 'app
-//│       Base {mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
 //│   1 <: 'state
-//│   'state <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
-//│ Signature of baseState: () -> 'state
+//│ Signature of Derived: ['state, 'state1] -> () -> Derived {mut Base#state: 'state, mut state: 'state1}
 //│ Where:
+//│   "initial" <: 'state1
 //│   1 <: 'state
 //│ Type: ["initial" | "changed", Int]
 

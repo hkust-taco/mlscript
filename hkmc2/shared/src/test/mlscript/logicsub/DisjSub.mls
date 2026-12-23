@@ -99,6 +99,7 @@ idIIBB([1, 2])
 //│ Type: Int
 
 class Pair[out A, out B](fst: A, snd: B)
+//│ Signature of Pair: [A, B] -> (A, B) -> Pair[in out A, in out B] {Pair#fst: A, Pair#snd: B}
 
 new Pair(1, 2)
 //│ Type: Pair[in out 'A, in out 'B]
@@ -182,6 +183,7 @@ k(idIB)("true", 1)
 data class Ls[A](prim: [R] -> (() -> R, (A, Ls[A]) -> R) -> R)
 fun nil() = new Ls((n, _) => n())
 fun cons(x, y) = new Ls((n, r) => r(x, y))
+//│ Signature of Ls: [A] -> ([outer, 'R] -> (() -> 'R, (A, Ls[A]) -> 'R) -> 'R) -> Ls[A] {prim: ['R] -> (() -> 'R, (A, Ls[A]) -> 'R) -> 'R}
 //│ Signature of nil: ['A] -> () -> Ls['A]
 //│ Signature of cons: ['x, 'y, 'A] -> ('x, 'y) -> Ls['A]
 //│ Where:

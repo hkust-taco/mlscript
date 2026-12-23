@@ -6,8 +6,8 @@ class Pure() {
 class Effectful(val action: () ->{Str} Int) {
   fun current = action()
 }
-//│ Signature of current: 1
-//│ Signature of current: Int
+//│ Signature of Pure: () -> Pure {current: 1}
+//│ Signature of Effectful: (() ->{Str} Int) -> Effectful {action: () ->{Str} Int, current: Int ! Str}
 
 // The pure call must exclude the effect of the other possible getter.
 fun both(f: () ->{Str} Int) = {

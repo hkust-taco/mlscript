@@ -419,26 +419,34 @@ conditional when the call occurs inside another arm.
 [Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
 
 After checking the whole block, the diff-test runner visits its
-declarations in source order. It descends into named modules, classes
-and objects. A module shares the enclosing scope. A class or object has
-its own scope, which also contains any nested declarations. Only the
-defining statement prints a signature, even if an alias shares its
-scheme. Local helpers and anonymous implementations can contribute to
-the type of a result without printing separate signatures.
+declarations in source order. A module shares the enclosing scope.
+Each named class or object prints as one signature with its constructor,
+parameter fields, other declared members and nested declarations. This
+includes aliases. A local helper or anonymous implementation can
+contribute to the type of a result without a separate signature.
 
-A later call or write in the block can add bounds to a captured variable.
-The ordinary signature and both `:ns` views read those final bounds. The
-raw view uses the original binders and the simplified view uses the
-scheme prepared for calls.
-
-Following a captured variable can also reach a caller's private
-variables. For example, a call to `choose(1)` can leave a bound
-`cell <: result` on the captured `cell`. The raw view shows this edge.
-The simplifier can eliminate the call result when it has no other
-observable use. It keeps the free variables of the declaration and
-the receiver's inputs and shared locations, including inputs whose
-only edge points into a method's result.
+Generalization simplifies only the flexible variables it quantifies.
+An enclosing variable can acquire more bounds through another definition,
+call or write. Display reads the final graph and uses the same polarity
+rules with a level cutoff of zero. Rigid variables and variables bound
+by an inner quantifier retain their scopes. For example, `choose(1)`
+can leave `cell <: result` on a captured variable. The raw `:ns` view
+shows that edge. The call's result has no other use in the signature of
+`choose`, so the simplifier removes it. If the remaining uses of
+`cell` are positive, its lower bounds can replace it too.
 [Captured variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureLevels.mls)
+
+The class signature uses the constructor's original variables so that
+a method referring to a constructor input sees the same binder. Each
+member first simplifies its own quantified variables. Its body and
+remaining obligations then contribute uses of the enclosing variables
+to the class signature. A method's local obligations cannot justify
+substitutions outside that method. A writable field contributes both
+a read and a write. For example, `Deferred` has a private location
+shared by `put` and `read`. Analyzing the two methods together retains
+one variable in the argument of `put` and the result of `read`.
+Each method keeps its own quantifiers and local `where` clause.
+[Class signatures](../hkmc2/shared/src/main/scala/hkmc2/typing/ClassSignature.scala) · [Shared locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/LocalWrites.mls) · [Nested scopes](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls)
 
 ## Generalizing recursive definitions across levels
 

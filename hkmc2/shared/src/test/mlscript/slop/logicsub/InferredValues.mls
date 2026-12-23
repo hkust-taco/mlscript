@@ -20,9 +20,12 @@ class Scoped(val init) {
   fun both() = [choose(1, true), again('s, true)]
 }
 new Scoped(false).both()
-//│ Signature of choose: ['y] -> ('y, Bool) -> ['init, 'y]
-//│ Signature of again: ['y] -> ('y, Bool) -> ['init, 'y]
-//│ Signature of both: () -> [['init, 1], ['init, "s"]]
+//│ Signature of Scoped: ['init] -> ('init) -> Scoped {
+//│   init: 'init,
+//│   choose: ['y] -> ('y, Bool) -> ['init, 'y],
+//│   again: ['y] -> ('y, Bool) -> ['init, 'y],
+//│   both: () -> [['init, 1], ['init, "s"]]
+//│ }
 //│ Type: [[false, 1], [false, "s"]]
 
 :e
@@ -46,8 +49,7 @@ class Parameterized(val input) {
   val delayed = () => relay(1, true)
 }
 new Parameterized(2).relay()
-//│ Signature of relay: (⊤?, Bool?) -> 'input
-//│ Signature of delayed: () -> 'input
+//│ Signature of Parameterized: ['input] -> ('input) -> Parameterized {input: 'input, relay: (⊤?, Bool?) -> 'input, delayed: () -> 'input}
 //│ Type: 2
 
 // This initializer evaluates a call, so the cycle includes a strict value.
@@ -58,9 +60,20 @@ class StrictCycle(val n) {
 }
 new StrictCycle(1).call()
 //│ Signature of keep: ['f] -> ('f) -> 'f
-//│ Signature of call: ['res, 'eff] -> (⊤?, Bool?) ->{'eff} 'res
+//│ Signature of StrictCycle: ['n, 'retret, 'thunk, 'effeff] -> ('n) -> StrictCycle {
+//│   n: 'n,
+//│   thunk: 'thunk,
+//│   call: ['res] -> (⊤?, Bool?) ->{'effeff} 'res where {
+//│     'retret <: 'res
+//│     'n <: 'res
+//│     'res <: 'retret
+//│     'effeff <: 'effeff
+//│   }
+//│ }
 //│ Where:
-//│   'n <: 'res
+//│   'n <: 'retret
+//│   () ->{'effeff} 'retret <: 'thunk
+//│   'thunk <: () ->{'effeff} 'retret
 //│ Type: 1
 
 :e

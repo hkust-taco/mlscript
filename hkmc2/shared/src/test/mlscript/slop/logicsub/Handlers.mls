@@ -5,6 +5,7 @@
 abstract class Ask {
   fun read(key: Str): Int
 }
+//│ Signature of Ask: () -> Ask {read: (Str) -> Int}
 
 fun ask() = {
   handle h = Ask with
@@ -128,6 +129,7 @@ nonlocalBreak()
 abstract class Supply[A] {
   fun get(): A
 }
+//│ Signature of Supply: [A] -> () -> Supply[A] {get: () -> A}
 
 fun typedHandler() = {
   handle h = Supply[Str] with
@@ -145,6 +147,7 @@ fun inheritedHandler() = {
   h.read('key)
 }
 inheritedHandler()
+//│ Signature of Derived: () -> Derived
 //│ Signature of inheritedHandler: () -> Int
 //│ Type: Int
 
@@ -190,6 +193,7 @@ fun stopped(text) = {
 }
 stopped('text)
 //│ = ["text"]
+//│ Signature of Stop: () -> Stop {stop: () -> Int}
 //│ Signature of stopped: ['text] -> ('text) -> ['text | Int]
 //│ Type: ["text" | Int]
 

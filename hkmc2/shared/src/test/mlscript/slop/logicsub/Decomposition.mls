@@ -584,6 +584,7 @@ fun wordWitness: InvariantWitness['word]
 fun bounded: [A] -> InvariantWitness[A] -> ([B extends A] -> B -> B)
 let forOne = bounded(oneWitness)
 let forWord = bounded(wordWitness)
+//│ Signature of InvariantWitness: [T] -> () -> InvariantWitness[T]
 
 forOne(1)
 //│ Type: 1

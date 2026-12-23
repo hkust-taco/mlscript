@@ -61,6 +61,7 @@ fun tuple(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = [stop(), after()]
 //│ Signature of tuple: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
 class Two(val x: Int, val y: Int)
+//│ Signature of Two: (Int, Int) -> Two {x: Int, y: Int}
 
 :w
 fun construct(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = new Two(stop(), after())
@@ -155,6 +156,7 @@ fun branch(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =
 //│ Signature of branch: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
 class Target(val applyTo: Int -> Int)
+//│ Signature of Target: ((Int) -> Int) -> Target {applyTo: (Int) -> Int}
 
 :w
 fun receiver(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =

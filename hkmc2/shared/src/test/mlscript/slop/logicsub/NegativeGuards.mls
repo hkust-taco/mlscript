@@ -39,6 +39,7 @@ fun opaqueUnion: [A] -> (A | Abstract) -> A
 //│ ╙──      	                         ^^^^^^^^^^^^
 
 class Box[A]()
+//│ Signature of Box: [A] -> () -> Box[A]
 
 :e
 fun erased: ~Box[Int]
@@ -51,9 +52,11 @@ class NotAPattern[A]() extends Box[~A]()
 //│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
 //│ ║  l.+1: 	class NotAPattern[A]() extends Box[~A]()
 //│ ╙──      	                                    ^
+//│ Signature of NotAPattern: [A] -> () -> NotAPattern[A]
 
 class Excluded() extends Box[~Int]()
 fun inherited(v: Excluded) = v as Box[~Int]
+//│ Signature of Excluded: () -> Excluded
 //│ Signature of inherited: (Excluded) -> Box[¬Int]
 
 // The unrestricted class tag and the all-functions arrow are runtime tests.

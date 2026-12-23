@@ -4,7 +4,9 @@ class OnlyNums[A extends Num](val value: A) {
   fun read(): Num = value
 }
 new OnlyNums(1).read()
-//│ Signature of read: () -> Num
+//│ Signature of OnlyNums: [A] -> (A) -> OnlyNums[A] {value: A, read: () -> Num}
+//│ Where:
+//│   A <: Num
 //│ Type: Num
 
 :e
@@ -56,6 +58,10 @@ keep('no)
 
 class Related[A extends B, B extends Num](val left: A, val right: B)
 new Related[Int, Num](1, 1.5)
+//│ Signature of Related: [A, B] -> (A, B) -> Related[A, B] {left: A, right: B}
+//│ Where:
+//│   A <: B
+//│   B <: Num
 //│ Type: Related[Int, Num]
 
 :e
@@ -70,7 +76,7 @@ class Lower[A restricts Int]() {
   fun number(): A = 1
 }
 new Lower[Num]().number()
-//│ Signature of number: () -> A
+//│ Signature of Lower: [A] -> () -> Lower[A] {number: () -> A}
 //│ Where:
 //│   Int <: A
 //│ Type: Num
@@ -87,6 +93,9 @@ new Lower[Str]()
 class Meter[out A extends Num](mut val value: A)
 fun update(m: Meter[in Int out Num]) = set m.value = 2
 fun observe(m: Meter[in Int out Num]) = m.value as Num
+//│ Signature of Meter: [A] -> (A) -> Meter[in out A] {mut value: A}
+//│ Where:
+//│   A <: Num
 //│ Signature of update: (Meter[in Int out Num]) -> ()
 //│ Signature of observe: (Meter[in Int out Num]) -> Num
 
@@ -103,6 +112,9 @@ class Sink[in A extends Num](mut val value: A)
 fun exactRead(s: Sink[in Int out Int]) = s.value as Int
 fun shorthand(s: Sink[Int]) = s.value as Num
 fun explicit(s: Sink[in Int]) = s.value as Num
+//│ Signature of Sink: [A] -> (A) -> Sink[in out A] {mut value: A}
+//│ Where:
+//│   A <: Num
 //│ Signature of exactRead: (Sink[in out Int]) -> Int
 //│ Signature of shorthand: (Sink[in Int out Num]) -> Num
 //│ Signature of explicit: (Sink[in Int out Num]) -> Num

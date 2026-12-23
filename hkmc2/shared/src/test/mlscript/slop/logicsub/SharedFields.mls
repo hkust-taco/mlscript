@@ -12,11 +12,14 @@ class Wide(val shared: Str)
 fun readShared(v: Left | Wide) = v.shared
 [readShared(new Wide("a")), readShared(new Left(1))]
 //│ = ["a", 1]
+//│ Signature of Left: (Int) -> Left {shared: Int}
+//│ Signature of Wide: (Str) -> Wide {shared: Str}
 //│ Signature of readShared: (Left | Wide) -> Str | Int
 //│ Type: [Str | Int, Str | Int]
 
 // The receiver must be an instance of one of the declaring classes.
 class Other(val shared: Bool)
+//│ Signature of Other: (Bool) -> Other {shared: Bool}
 
 :e
 readShared(new Other(true))
@@ -31,12 +34,15 @@ class Box[A](val content: A)
 class Pair[A, B](val content: A, val other: B)
 fun contentOf(v: Box[Int] | Pair[Str, Bool]) = v.content
 fun sameContent[A](v: Box[A] | Pair[A, Int]) = v.content
+//│ Signature of Box: [A] -> (A) -> Box[A] {content: A}
+//│ Signature of Pair: [A, B] -> (A, B) -> Pair[A, B] {content: A, other: B}
 //│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Str | Int
 //│ Signature of sameContent: [A] -> (Box[A] | Pair[A, Int]) -> A
 
 // An inherited field belongs to the class that declares it.
 class Child() extends Left(1)
 fun inheritedShared(v: Child | Wide) = v.shared
+//│ Signature of Child: () -> Child
 //│ Signature of inheritedShared: (Child | Wide) -> Str | Int
 
 // A branch that tests the class of the receiver excludes the fields of the
@@ -66,6 +72,7 @@ fun guarded(v: Left | Wide | Third, b: Bool) = if
   else v.shared
 [guarded(new Left(1), false), guarded(new Left(1), true), guarded(new Wide("a"), true), guarded(new Third(true), true)]
 //│ = [1, 0, 1, true]
+//│ Signature of Third: (Bool) -> Third {shared: Bool}
 //│ Signature of guarded: (Left | Wide | Third, Bool) -> Bool | Int | 1 | 0
 //│ Type: [Bool | Int | 1 | 0, Bool | Int | 1 | 0, Bool | Int | 1 | 0, Bool | Int | 1 | 0]
 
@@ -144,6 +151,8 @@ fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
 }
 [applyIdentity(new Apply(f => f(3))), reuseIdentity(new Identity(x => x))]
 //│ = [3, [1, "ok"]]
+//│ Signature of Apply: (([outer, 'T] -> ('T) -> 'T) -> Int) -> Apply {run: ([outer, 'T] -> ('T) -> 'T) -> Int}
+//│ Signature of Identity: ([outer, 'T] -> ('T) -> 'T) -> Identity {run: ['T] -> ('T) -> 'T}
 //│ Signature of applyIdentity: (Apply | Identity) -> Int
 //│ Signature of reuseIdentity: (Apply | Identity) -> [Int, Str] | [0, "skip"]
 //│ Type: [Int, [Int, Str] | [0, "skip"]]
@@ -153,6 +162,8 @@ fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
 class Ready(val ok: true)
 class Done(val ok: true)
 fun keepTrue(v: Ready | Done, run: () ->{Str} Bool): true = v.ok || run()
+//│ Signature of Ready: (true) -> Ready {ok: true}
+//│ Signature of Done: (true) -> Done {ok: true}
 //│ Signature of keepTrue: (Ready | Done, () ->{Str} Bool) -> true
 
 fun inferredFlag() = {
@@ -171,6 +182,8 @@ fun branch(v: Ready | Done) = if v.ok then 1 else 0
 // Neither read can produce a value for the tuple.
 class First(val value: Nothing)
 class Second(val value: Nothing)
+//│ Signature of First: (⊥) -> First {value: ⊥}
+//│ Signature of Second: (⊥) -> Second {value: ⊥}
 
 :w
 fun stop(v: First | Second) = [v.value, 2 as 1]
@@ -184,6 +197,9 @@ fun stop(v: First | Second) = [v.value, 2 as 1]
 class Even(val n: 2)
 class Odd(val n: 1)
 class One() extends Odd(1)
+//│ Signature of Even: (2) -> Even {n: 2}
+//│ Signature of Odd: (1) -> Odd {n: 1}
+//│ Signature of One: () -> One
 
 :w
 fun number(v: Even | One) = if v.n is Int then 1 else 0
@@ -198,6 +214,8 @@ class Count(val call: () ->{Bool} Int)
 class Text(val call: () ->{Str} Str)
 fun callEither(v: Count | Text) = v.call()
 fun callCount(v: Count | Text) = if v is Count then v.call() else 0
+//│ Signature of Count: (() ->{Bool} Int) -> Count {call: () ->{Bool} Int}
+//│ Signature of Text: (() ->{Str} Str) -> Text {call: () ->{Str} Str}
 //│ Signature of callEither: (Count | Text) ->{Bool | Str} Int | Str
 //│ Signature of callCount: (Count | Text) ->{Bool} Int
 

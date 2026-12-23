@@ -49,29 +49,33 @@ type Ty = [1, 2] | [Int]
 class C[A extends Num](val y: A) {
   fun foo(x) = x + y
 }
-//│ Signature of foo: ['x, 'app] -> ('x) -> 'app
+//│ Signature of C: [A] -> (A) -> C[A] {
+//│   y: A,
+//│   foo: ['x, 'app] -> ('x) -> 'app where {
+//│     'x >:< Int =>
+//│         Int & A <: ⊥ ∨ Int <: 'app
+//│         Num & A <: Int ∨ Num <: 'app
+//│     'x <: ¬Num | Int ∨ Num & A <: ⊥ ∨ Num <: 'app
+//│     'x <: Int ∨
+//│         (¬Num | Int) & A <: Num | BigInt | Str
+//│         A <: Num | BigInt | Str
+//│     'x <: Num
+//│     'x <: Int | BigInt ∨
+//│         (¬Num | Int) & A <: Num | Str
+//│         A <: Num | Str
+//│     'x <: Num | BigInt
+//│     'x <: Int | Str ∨
+//│         (¬Num | Int) & A <: Num | BigInt
+//│         A <: Num | BigInt
+//│     'x <: Num | Str
+//│     'x <: Int | BigInt | Str ∨
+//│         (¬Num | Int) & A <: Num
+//│         A <: Num
+//│     'x <: Num | BigInt | Str
+//│   }
+//│ }
 //│ Where:
-//│   'x >:< Int =>
-//│       Int & A <: ⊥ ∨ Int <: 'app
-//│       Num & A <: Int ∨ Num <: 'app
 //│   A <: Num
-//│   'x <: ¬Num | Int ∨ Num & A <: ⊥ ∨ Num <: 'app
-//│   'x <: Int ∨
-//│       (¬Num | Int) & A <: Num | BigInt | Str
-//│       A <: Num | BigInt | Str
-//│   'x <: Num
-//│   'x <: Int | BigInt ∨
-//│       (¬Num | Int) & A <: Num | Str
-//│       A <: Num | Str
-//│   'x <: Num | BigInt
-//│   'x <: Int | Str ∨
-//│       (¬Num | Int) & A <: Num | BigInt
-//│       A <: Num | BigInt
-//│   'x <: Num | Str
-//│   'x <: Int | BigInt | Str ∨
-//│       (¬Num | Int) & A <: Num
-//│       A <: Num
-//│   'x <: Num | BigInt | Str
 
 
 if true do print(1)

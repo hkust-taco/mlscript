@@ -4,4 +4,7 @@
 // renames the thirty argument bindings and shares each pair of projections.
 type Dup[A] = { left: A, right: A }
 fun beforeLast[A](x: Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) = x.left.right
-//│ Signature of beforeLast: [A] -> (Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> Object & {left: Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]], right: Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]]}
+//│ Signature of beforeLast: [A] -> (Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> Object & {
+//│   left: Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]],
+//│   right: Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[Dup[A]]]]]]]]]]]]]]]]]]]]]]]]]]]
+//│ }

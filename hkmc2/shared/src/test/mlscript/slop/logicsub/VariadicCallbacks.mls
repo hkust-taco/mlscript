@@ -675,4 +675,5 @@ fun lazyNew(xs: Array[Int]) = new Entry(..xs)
 //│ ╔══[COMPILATION ERROR] Lazy spreads are not supported in call arguments.
 //│ ║  l.+2: 	fun lazyNew(xs: Array[Int]) = new Entry(..xs)
 //│ ╙──      	                                        ^^^^
+//│ Signature of Entry: (Int) -> Entry {n: Int}
 //│ Signature of lazyNew: (Array[Int]) -> ‹error›

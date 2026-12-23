@@ -5,11 +5,13 @@ class Item(val value: Int | Str)
 fun read(x: Item) = if x.value is Int then x.value as Int else x.value as Str
 read(Item('ok))
 //│ = "ok"
+//│ Signature of Item: (Int | Str) -> Item {value: Int | Str}
 //│ Signature of read: (Item) -> Str | Int
 //│ Type: Str | Int
 
 :js
 class Cell(mut val value: Int | Str)
+//│ Signature of Cell: (Int | Str) -> Cell {mut value: Int | Str}
 
 :e
 fun changed(x: Cell) = if x.value is Int then {
@@ -285,6 +287,7 @@ choose(new Duo('no, 'later)) as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'res  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Signature of Duo: [A, B] -> (A, B) -> Duo[A, B] {left: A, right: B}
 //│ Signature of choose: ['x, 'res, 'A, 'B, 'B1] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Duo ∨ 0 <: 'res

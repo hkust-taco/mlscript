@@ -1,6 +1,7 @@
 :.
 
 class Box[A]()
+//│ Signature of Box: [A] -> () -> Box[A]
 
 // Both alternatives have the same runtime tag. Even though the first covers
 // the source, the written union cannot discriminate their erased arguments.

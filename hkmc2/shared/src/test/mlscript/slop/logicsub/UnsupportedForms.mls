@@ -76,6 +76,7 @@ fun spreadParameter(f: (...Int) -> Int) = f
 // A failed arity check leaves the operands' effects and evaluation order intact.
 fun two: (Int, Int) -> Int
 class One(val n: Int)
+//│ Signature of One: (Int) -> One {n: Int}
 
 :e
 fun wrongArity(f: () ->{Str} Int) = two(f())
@@ -151,6 +152,7 @@ fun unknownClass() = new MissingClass(1)
 //│ Signature of unknownClass: () -> ‹error›
 
 class Pair[A, B]()
+//│ Signature of Pair: [A, B] -> () -> Pair[A, B]
 
 :e
 fun shortType(x: Pair[Int]) = x

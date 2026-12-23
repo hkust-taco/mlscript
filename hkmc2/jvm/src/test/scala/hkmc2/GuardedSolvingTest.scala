@@ -49,8 +49,8 @@ class GuardedSolvingTest extends AnyFunSuite:
     val seed = SubOr(vars.head, Bot, N)
     val links = vars.init.lazyZip(vars.tail).map((prev, next) =>
       SubOr(next, Bot, Some(SubOr(Top, prev, N) :: Nil)))
-    val input = TypeSimplifier.Result(InfCtx.tupTy(vars), (seed :: links).map(TypeSimplifier.Bound(_, None)))
-    val (_, output) = TypeSimplifier.forDisplay(input, N).view(false)
+    val input = TypeSimplifier.Result(InfCtx.tupTy(vars), (seed :: links).map(TypeSimplifier.Bound(_, None)), Nil)
+    val (_, output) = TypeSimplifier.forDisplay(input).view(false)
     assert(output.clauses.toSet == (vars.take(17).map(SubOr(_, Bot, N)) ::: links.drop(16)).toSet)
 
   test("guard implication lookup finds union members with linearly many probes on one subject"):

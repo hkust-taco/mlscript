@@ -28,6 +28,7 @@ getSpace().twice(3)
 
 object Single with
   val one = 1
+//│ Signature of Single: () -> Single {one: 1}
 
 Single.one
 //│ Type: 1

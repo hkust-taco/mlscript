@@ -11,22 +11,26 @@ class Right() {
 }
 [new Left().run(1, false), new Right().run('s, false)]
 //│ = [1, "s"]
-//│ Signature of run: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app
-//│ Where:
-//│   ('x1, Bool) ->{'eff2} 'x1 | 'app2 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff1} 'app1)
-//│   'x1 <: ⊥ ∨
-//│       'x1 | 'app1 <: 'app2
-//│       'eff1 <: 'eff2
-//│       'x1 | 'app2 <: 'app1
-//│       'eff2 <: 'eff1
-//│ Signature of run: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app
-//│ Where:
-//│   ('x1, Bool) ->{'eff2} 'x1 | 'app2 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff1} 'app1)
-//│   'x1 <: ⊥ ∨
-//│       'x1 | 'app1 <: 'app2
-//│       'eff1 <: 'eff2
-//│       'x1 | 'app2 <: 'app1
-//│       'eff2 <: 'eff1
+//│ Signature of Left: () -> Left {
+//│   run: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} 'x1 | 'app2 where {
+//│     ('x, Bool) ->{'eff1} 'x | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
+//│     'x <: ⊥ ∨
+//│         'x | 'app <: 'app1
+//│         'eff <: 'eff1
+//│         'x | 'app1 <: 'app
+//│         'eff1 <: 'eff
+//│   }
+//│ }
+//│ Signature of Right: () -> Right {
+//│   run: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} 'x1 | 'app2 where {
+//│     ('x, Bool) ->{'eff1} 'x | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
+//│     'x <: ⊥ ∨
+//│         'x | 'app <: 'app1
+//│         'eff <: 'eff1
+//│         'x | 'app1 <: 'app
+//│         'eff1 <: 'eff
+//│   }
+//│ }
 //│ Type: [1, "s"]
 
 :e
@@ -56,25 +60,29 @@ object Pong {
   fun send(x, done: Bool) = if done then x else Ping.send(x, true)
 }
 Pong.send(42, false)
-//│ Signature of send: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} Int | 'app
-//│ Where:
-//│   'x <: Int
-//│   ('x1, Bool) ->{'eff1} 'x1 | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
-//│   'x1 <: ⊥ ∨
-//│       Int | 'app2 <: 'app1
-//│       'eff2 <: 'eff1
-//│       'x1 | 'app1 <: 'app2
-//│       'eff1 <: 'eff2
-//│   'x1 <: Int
-//│ Signature of send: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app
-//│ Where:
-//│   ('x1, Bool) ->{'eff2} Int | 'app2 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff1} 'app1)
-//│   'x1 <: Int
-//│   'x1 <: ⊥ ∨
-//│       'x1 | 'app1 <: 'app2
-//│       'eff1 <: 'eff2
-//│       Int | 'app2 <: 'app1
-//│       'eff2 <: 'eff1
+//│ Signature of Ping: () -> Ping {
+//│   send: ['app, 'eff, 'x, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} Int | 'app2 where {
+//│     ('x, Bool) ->{'eff} 'x | 'app <: (('x, true) ->{'eff1} 'app1) & (('x1, true) ->{'eff2} 'app2)
+//│     'x <: ⊥ ∨
+//│         Int | 'app1 <: 'app
+//│         'eff1 <: 'eff
+//│         'x | 'app <: 'app1
+//│         'eff <: 'eff1
+//│     'x <: Int
+//│     'x1 <: Int
+//│   }
+//│ }
+//│ Signature of Pong: () -> Pong {
+//│   send: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} 'x1 | 'app2 where {
+//│     ('x, Bool) ->{'eff1} Int | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
+//│     'x <: Int
+//│     'x <: ⊥ ∨
+//│         'x | 'app <: 'app1
+//│         'eff <: 'eff1
+//│         Int | 'app1 <: 'app
+//│         'eff1 <: 'eff
+//│   }
+//│ }
 //│ Type: Int
 
 :e
@@ -122,9 +130,12 @@ class Node(val x) {
 }
 [new Node(1).next('s).x, make(2).x]
 //│ Signature of make: ['x] -> ('x) -> Node {x: 'x}
-//│ Signature of next: ['y, 'app, 'eff, 'x] -> ('y) ->{'eff} 'app
-//│ Where:
-//│   ('x) -> Node {x: 'x} <: ('y) ->{'eff} 'app
+//│ Signature of Node: ['x] -> ('x) -> Node {
+//│   x: 'x,
+//│   next: ['x1, 'y, 'app, 'eff] -> ('y) ->{'eff} 'app where {
+//│     ('x1) -> Node {x: 'x1} <: ('y) ->{'eff} 'app
+//│   }
+//│ }
 //│ Type: ["s", 2]
 
 :e
@@ -144,8 +155,7 @@ class Chain(val value) {
   fun get(done: Bool) = if done then value else delayed(true)
 }
 new Chain('a).get(false)
-//│ Signature of delayed: (Bool) -> 'value
-//│ Signature of get: (Bool) -> 'value
+//│ Signature of Chain: ['value] -> ('value) -> Chain {value: 'value, delayed: (Bool) -> 'value, get: (Bool) -> 'value}
 //│ Type: "a"
 
 :e
@@ -169,13 +179,17 @@ class Peer() {
   fun ask(p: Part) = p.run(true)
 }
 new Peer().ask(new Part('s))
-//│ Signature of run: ['app, 'eff, 'eff1] -> (Bool) ->{'eff} 'value | 'app
-//│ Where:
-//│   ⊤ <: 'value
-//│   (Part) ->{'eff1} ⊤ <: ((Part {value: 'value}) ->{'eff} 'app) & ((Part {value: 'value}) ->{'eff1} ⊤)
-//│ Signature of ask: ['app, 'eff, 'eff1] -> (Part) ->{'eff} 'app
-//│ Where:
-//│   (Bool) ->{'eff1} ⊤ <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} ⊤)
+//│ Signature of Part: (⊤) -> Part {
+//│   value: ⊤,
+//│   run: ['eff, 'app, 'eff1] -> (Bool) ->{'eff1} ⊤ where {
+//│     (Part) ->{'eff} ⊤ <: ((Part {value: ⊤}) ->{'eff} ⊤) & ((Part {value: ⊤}) ->{'eff1} 'app)
+//│   }
+//│ }
+//│ Signature of Peer: () -> Peer {
+//│   ask: ['eff, 'app, 'eff1] -> (Part) ->{'eff1} 'app where {
+//│     (Bool) ->{'eff} ⊤ <: ((true) ->{'eff} ⊤) & ((true) ->{'eff1} 'app)
+//│   }
+//│ }
 //│ Type: ⊤
 
 :e
@@ -222,8 +236,7 @@ class Lazy(val a, val done: Bool) {
   fun read = if done then a else later()
 }
 new Lazy(1, true).later()
-//│ Signature of later: () -> 'a
-//│ Signature of read: 'a
+//│ Signature of Lazy: ['a] -> ('a, Bool) -> Lazy {a: 'a, done: Bool, later: () -> 'a, read: 'a}
 //│ Type: 1
 
 // Both owners live under a function that supplies the shared capture.
@@ -262,20 +275,25 @@ class Target() {
   fun read(s: Source[Int]) = s.run(true)
 }
 new Target().read(new Source(1)) as Int
-//│ Signature of run: ['A, 'app, 'eff, 'eff1, 'eff2, 'read, 'app1, 'A1] -> (Bool) ->{'eff | 'eff1} A2 | 'app
-//│ Where:
-//│   'read <: ⊥ ∨ 1 <: 'A
-//│   (Source[Int]) ->{'eff2} 'app1 <: 'read
-//│   Int <: 'app1
-//│   'read <: (Source['A1]) ->{'eff2} 'app1
-//│   1 <: 'A1
-//│   Int <: 'A1
-//│   'A1 <: Int
-//│   'read <: (Source['A]) ->{'eff} 'app
-//│ Signature of read: ['app, 'eff, 'app1, 'eff1] -> (Source[Int]) ->{'eff} 'app
-//│ Where:
-//│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│   Int <: 'app1
+//│ Signature of Source: [A] -> (A) -> Source[A] {
+//│   x: A,
+//│   run: ['eff, 'read, 'app, 'A1, 'A2, 'app1, 'eff1, 'eff2] -> (Bool) ->{'eff1 | 'eff2} A | 'app1 where {
+//│     (Source[Int]) ->{'eff} 'app <: 'read
+//│     Int <: 'app
+//│     'read <: (Source['A1]) ->{'eff} 'app
+//│     1 <: 'A1
+//│     Int <: 'A1
+//│     'A1 <: Int
+//│     'read <: ⊥ ∨ 1 <: 'A2
+//│     'read <: (Source['A2]) ->{'eff1} 'app1
+//│   }
+//│ }
+//│ Signature of Target: () -> Target {
+//│   read: ['app, 'eff, 'app1, 'eff1] -> (Source[Int]) ->{'eff1} 'app1 where {
+//│     (Bool) ->{'eff} Int | 'app <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
+//│     Int <: 'app
+//│   }
+//│ }
 //│ Type: Int
 
 :e
@@ -293,8 +311,7 @@ class Generic[A](val x: A) {
   fun use(f: A -> Int) = f(x)
 }
 new Generic(1).returnSelf().x as Int
-//│ Signature of returnSelf: () -> Generic[A]
-//│ Signature of use: ((A) -> Int) -> Int
+//│ Signature of Generic: [A] -> (A) -> Generic[A] {x: A, returnSelf: () -> Generic[A], use: ((A) -> Int) -> Int}
 //│ Type: Int
 
 :e
@@ -313,10 +330,7 @@ class Holder() {
   fun recall() = instance
 }
 instance.recall()
-//│ Signature of recall: () -> 'instance
-//│ Where:
-//│   Holder <: 'instance
-//│   'instance <: Holder
+//│ Signature of Holder: () -> Holder {recall: () -> Holder}
 //│ Type: Holder
 
 // A getter and a strict function value can depend on each other at top level.
@@ -351,14 +365,19 @@ class Restricted() {
 //│ ╟── because: cannot constrain  [Caller[A]]  <:  [Caller[Int]]
 //│ ╟── because: cannot constrain  Caller[A]  <:  Caller[Int]
 //│ ╙── because: cannot constrain  Int  <:  A
-//│ Signature of run: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} A | 'app
-//│ Where:
-//│   (Caller[Int]) ->{'eff1} 'app1 <: ((Caller[A]) ->{'eff} 'app) & ((Caller[A]) ->{'eff1} 'app1)
-//│   Int <: 'app1
-//│ Signature of read: ['app, 'eff, 'app1, 'eff1] -> (Caller[Int]) ->{'eff} 'app
-//│ Where:
-//│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│   Int <: 'app1
+//│ Signature of Caller: [A] -> (A) -> Caller[A] {
+//│   x: A,
+//│   run: ['eff, 'app, 'app1, 'eff1] -> (Bool) ->{'eff1} A | 'app1 where {
+//│     (Caller[Int]) ->{'eff} 'app <: ((Caller[A]) ->{'eff} 'app) & ((Caller[A]) ->{'eff1} 'app1)
+//│     Int <: 'app
+//│   }
+//│ }
+//│ Signature of Restricted: () -> Restricted {
+//│   read: ['app, 'eff, 'app1, 'eff1] -> (Caller[Int]) ->{'eff1} 'app1 where {
+//│     (Bool) ->{'eff} Int | 'app <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
+//│     Int <: 'app
+//│   }
+//│ }
 
 // A method call across the cycle can occur inside another nested definition.
 class Deep() {
@@ -374,30 +393,34 @@ class Deeper() {
   fun use(x, stop: Bool) = if stop then x as Int else new Deep().call(x, true)
 }
 new Deep().call(1, false) as Int
-//│ Signature of call: ['x, 'eff, 'eff1, 'app, 'res, 'app1, 'eff2, 'x1, 'app2, 'eff3] -> ('x, Bool) ->{'eff1} 'res
-//│ Where:
-//│   'x <: ⊥ ∨
-//│       'eff <: 'eff1
-//│       'app <: 'res
-//│   'x <: 'res
-//│   ('x1, Bool) ->{'eff2} Int | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff3} 'app2)
-//│   'x1 <: Int
-//│   'x1 <: ⊥ ∨
-//│       'app2 | 'x1 <: 'app1
-//│       'eff3 <: 'eff2
-//│       Int | 'app1 <: 'app2
-//│       'eff2 <: 'eff3
-//│ Signature of use: ['x, 'app, 'eff, 'res, 'eff1, 'x1, 'app1, 'eff2] -> ('x, Bool) ->{'eff} Int | 'app
-//│ Where:
-//│   'x <: Int
-//│   ('x1, Bool) ->{'eff1} 'res <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app1)
-//│   'x1 <: ⊥ ∨
-//│       Int | 'app1 <: 'res
-//│       'eff2 <: 'eff1
-//│       'res <: 'app1
-//│       'eff1 <: 'eff2
-//│   'x1 <: 'res
-//│   'x1 <: Int
+//│ Signature of Deep: () -> Deep {
+//│   call: ['app, 'eff, 'x, 'app1, 'eff1, 'x1, 'eff2, 'eff3, 'app2, 'res] -> ('x1, Bool) ->{'eff3} 'res where {
+//│     ('x, Bool) ->{'eff} Int | 'app <: (('x, true) ->{'eff1} 'app1) & (('x1, true) ->{'eff2} 'app2)
+//│     'x <: Int
+//│     'x <: ⊥ ∨
+//│         'app1 | 'x <: 'app
+//│         'eff1 <: 'eff
+//│         Int | 'app <: 'app1
+//│         'eff <: 'eff1
+//│     'x1 <: ⊥ ∨
+//│         'eff2 <: 'eff3
+//│         'app2 <: 'res
+//│     'x1 <: 'res
+//│   }
+//│ }
+//│ Signature of Deeper: () -> Deeper {
+//│   use: ['res, 'eff, 'x, 'app, 'eff1, 'x1, 'app1, 'eff2] -> ('x1, Bool) ->{'eff2} Int | 'app1 where {
+//│     ('x, Bool) ->{'eff} 'res <: (('x, true) ->{'eff1} 'app) & (('x1, true) ->{'eff2} 'app1)
+//│     'x <: ⊥ ∨
+//│         Int | 'app <: 'res
+//│         'eff1 <: 'eff
+//│         'res <: 'app
+//│         'eff <: 'eff1
+//│     'x <: 'res
+//│     'x <: Int
+//│     'x1 <: Int
+//│   }
+//│ }
 //│ Type: Int
 
 :e

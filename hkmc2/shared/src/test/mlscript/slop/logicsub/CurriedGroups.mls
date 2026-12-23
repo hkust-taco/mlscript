@@ -24,8 +24,11 @@ let c = new Choice(true)
 [c.first(1)(false), c.second('s)(false)]
 //│ = [1, "s"]
 //│ c = Choice(true)
-//│ Signature of first: ['x] -> ('x) -> (Bool) -> 'x
-//│ Signature of second: ['x] -> ('x) -> (Bool) -> 'x
+//│ Signature of Choice: (Bool) -> Choice {
+//│   stop: Bool,
+//│   first: ['x] -> ('x) -> (Bool) -> 'x,
+//│   second: ['x] -> ('x) -> (Bool) -> 'x
+//│ }
 //│ Type: [1, "s"]
 
 :e

@@ -401,6 +401,7 @@ exclusions
 // An exact argument can be replaced in both polarities once its upper bound is bottom.
 class Reg[R, E]
 fun freshReg: [E] -> () -> Reg[out Any, E]
+//│ Signature of Reg: [R, E] -> () -> Reg[R, E]
 
 :ns
 fun emptyReg() =

@@ -18,7 +18,12 @@ new Cell().next().item as Nothing
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  ⊥
-//│ Signature of next: ['item] -> () -> Cell {mut item: 'item}
+//│ Signature of Cell: ['item] -> () -> Cell {
+//│   mut item: 'item,
+//│   next: ['item1] -> () -> Cell {mut item: 'item1} where {
+//│     1 <: 'item1
+//│   }
+//│ }
 //│ Where:
 //│   1 <: 'item
 //│ Type: ⊥
@@ -51,10 +56,15 @@ new Reset(0).next().item as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of next: ['item] -> () -> Reset {mut item: 'item}
+//│ Signature of Reset: ['item] -> ('item) -> Reset {
+//│   mut item: 'item,
+//│   next: ['item1] -> () -> Reset {mut item: 'item1} where {
+//│     1 <: 'item1
+//│     "bad" <: 'item1
+//│   }
+//│ }
 //│ Where:
-//│   1 <: 'item
-//│   "bad" <: 'item
+//│   'item <: ⊥ ∨ "bad" <: 'item
 //│ Type: Int
 
 :e
@@ -105,7 +115,9 @@ class Unsound() {
 //│ ╟── because: cannot constrain  'item  <:  'item1
 //│ ╟── because: cannot constrain  1  <:  'item1
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ Signature of next: () -> Object & {item: Str}
+//│ Signature of Unsound: ['item] -> () -> Unsound {mut item: 'item, next: () -> Object & {item: Str}}
+//│ Where:
+//│   1 <: 'item
 
 // Parameters can refer to a written argument of the new instance.
 :js
@@ -116,9 +128,15 @@ class Filled[A](seed: A) {
 }
 new Filled[Str]('ok).next().item as Int
 //│ = 1
-//│ Signature of next: ['item] -> () -> Filled[Int] {mut item: 'item}
+//│ Signature of Filled: [A, 'item] -> (A) -> Filled[A] {
+//│   Filled#seed: A,
+//│   mut item: 'item,
+//│   next: ['item1] -> () -> Filled[Int] {mut item: 'item1} where {
+//│     Int <: 'item1
+//│   }
+//│ }
 //│ Where:
-//│   Int <: 'item
+//│   A <: 'item
 //│ Type: Int
 
 :e
@@ -139,7 +157,12 @@ class Copy(val x) {
   fun next() = new Copy(x)
 }
 new Copy(1) as Steps
-//│ Signature of next: () -> Copy {x: 'x}
+//│ Signature of Copy: ['x] -> ('x) -> Copy {
+//│   x: 'x,
+//│   next: () -> Copy {x: 'x} where {
+//│     'x <: ⊤
+//│   }
+//│ }
 //│ Type: Steps
 
 // Each structural read of Cell.next opens a fresh item variable. The

@@ -11,8 +11,8 @@ class Child(x) extends Parent(1) {
 }
 [new Child('s).get() as Int, new Child('s).own() as Str]
 //│ = [1, "s"]
-//│ Signature of get: () -> 'x
-//│ Signature of own: () -> 'x
+//│ Signature of Parent: ['x] -> ('x) -> Parent {Parent#x: 'x, get: () -> 'x}
+//│ Signature of Child: ['x] -> ('x) -> Child {val Parent#x: 1, Child#x: 'x, own: () -> 'x}
 //│ Type: [Int, Str]
 
 :e

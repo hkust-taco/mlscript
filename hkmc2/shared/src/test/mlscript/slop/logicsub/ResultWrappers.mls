@@ -83,8 +83,10 @@ class Holder with
   @annotations.generator
   fun steps() = 1
   fun firstStep() = steps()
-//│ Signature of steps: () -> Object & {val next: (() -> Object & {val value: 1, val done: Bool})}
-//│ Signature of firstStep: () -> Object & {val next: (() -> Object & {val value: 1, val done: Bool})}
+//│ Signature of Holder: () -> Holder {
+//│   steps: () -> Object & {val next: (() -> Object & {val value: 1, val done: Bool})},
+//│   firstStep: () -> Object & {val next: (() -> Object & {val value: 1, val done: Bool})}
+//│ }
 
 @annotations.async
 fun delayed(x: Int): Int = x
@@ -176,7 +178,7 @@ unwrapped()
 //│ ║  l.+7: 	fun unwrapped() = handlers.await(wrapped()) as Thenable
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Thenable
-//│ Signature of then: ((Str) -> (), (⊤) -> ()) -> ()
+//│ Signature of Thenable: () -> Thenable {then: ((Str) -> (), (⊤) -> ()) -> ()}
 //│ Signature of wrapped: () -> Promise
 //│ Signature of unwrapped: () -> Promise
 //│ Type: Promise
@@ -195,6 +197,7 @@ settled()
 //│ ║  l.+5: 	fun settled() = handlers.await(deferred()) as Deferred
 //│ ║        	                ^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Deferred
+//│ Signature of Deferred: (((Int) -> (), (⊤) -> ()) -> ()) -> Deferred {then: ((Int) -> (), (⊤) -> ()) -> ()}
 //│ Signature of deferred: () -> Promise
 //│ Signature of settled: () -> Promise
 //│ Type: Promise
@@ -215,7 +218,7 @@ alone()
 //│ ║  l.+7: 	fun alone() = handlers.await(single()) as Single
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Single
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of Single: () -> Single {then: ((Int) -> (), (⊤) -> ()) -> ()}
 //│ Signature of single: () -> Promise
 //│ Signature of alone: () -> Promise
 //│ Type: Promise
@@ -233,8 +236,7 @@ fun discreet() = new Discreet()
 fun shown() = handlers.await(discreet()).visible
 shown()
 //│ = 1
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
-//│ Signature of visible: 1
+//│ Signature of Discreet: () -> Discreet {Discreet#then: ((Int) -> (), (⊤) -> ()) -> (), visible: 1}
 //│ Signature of discreet: () -> Promise[out Discreet]
 //│ Signature of shown: () -> Promise[out 1]
 //│ Type: Promise[out 1]
@@ -242,6 +244,7 @@ shown()
 // Awaiting an instance of a class without a `then` member gives the instance. A subclass and an
 // instance body cannot add the member: their instances also have the type of the parent class.
 open class Plain(val label: Str)
+//│ Signature of Plain: (Str) -> Plain {label: Str}
 
 :e
 class Adopting() extends Plain('plain) {
@@ -253,7 +256,7 @@ class Adopting() extends Plain('plain) {
 //│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
 //│ ║  l.XX: 	open class Plain(val label: Str)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of Adopting: () -> Adopting {then: ((Int) -> (), (⊤) -> ()) -> ()}
 
 :e
 class Storing(val id"then": Int) extends Plain('plain)
@@ -263,6 +266,7 @@ class Storing(val id"then": Int) extends Plain('plain)
 //│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
 //│ ║  l.XX: 	open class Plain(val label: Str)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of Storing: (Int) -> Storing {then: Int}
 
 :e
 let adopting = new Plain('plain) { fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42) }
@@ -293,7 +297,8 @@ leaf()
 //│ ║  l.+10: 	fun leaf() = handlers.await(rooted(new Leaf())) as Root
 //│ ║         	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Root
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of Root: () -> Root {then: ((Int) -> (), (⊤) -> ()) -> ()}
+//│ Signature of Leaf: () -> Leaf {then: ((Int) -> (), (⊤) -> ()) -> ()}
 //│ Signature of rooted: (Root) -> Promise
 //│ Signature of leaf: () -> Promise
 //│ Type: Promise

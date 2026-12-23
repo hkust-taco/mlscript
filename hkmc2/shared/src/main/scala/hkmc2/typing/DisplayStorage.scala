@@ -18,7 +18,7 @@ private[logicsub] object DisplayStorage:
     * Only comparisons of the rows themselves require decomposition. */
   def needed(view: Result)(using ctx: InfCtx): Bool =
     def relevant(c: SubOr): Bool = Slots.possible(c.x) || Slots.possible(c.y) || c.cs.exists(_.exists(relevant))
-    view.bounds.exists(b => relevant(b.c))
+    view.bounds.exists(b => relevant(b.c)) || view.members.exists(m => needed(m.signature))
 
   /** A slot contains inhabited zero-argument arrows. Comparing them
     * reduces to ordinary interval containment, even at bottom. A read
@@ -50,7 +50,12 @@ private[logicsub] object DisplayStorage:
           edges(w) = v :: edges.getOrElse(w, Nil)
         case _ => ()
       c.cs.foreach(_.foreach(observe))
-    view.bounds.foreach(b => observe(b.c))
+    // The same row may occur in several scopes. Its shape is shared,
+    // while each comparison must stay under its own binder and guards.
+    def collect(s: Result): Unit =
+      s.bounds.foreach(b => observe(b.c))
+      s.members.foreach(m => collect(m.signature))
+    collect(view)
 
     // Only the set of labels flows both ways. The bounds between their
     // endpoints retain the direction of each original subtype constraint.
@@ -94,4 +99,7 @@ private[logicsub] object DisplayStorage:
           case N => comparison(x, y).getOrElse(SubOr(x, y, N) :: Nil)
           case S(cs) => SubOr(x, y, S(cs.flatMap(split))) :: Nil
       })
-    Result(Expand.signature(view.body), view.bounds.flatMap(b => Expand.split(b.c).map(Bound(_, b.owner))))
+    def expand(s: Result): Result =
+      Result(Expand.signature(s.body), s.bounds.flatMap(b => Expand.split(b.c).map(Bound(_, b.owner))),
+        s.members.map(m => m.copy(signature = expand(m.signature))))
+    expand(view)

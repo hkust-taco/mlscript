@@ -5,7 +5,7 @@ class Bounded[A](val x) {
   fun get() = x
 }
 fun bound(b: Bounded[Int]) = b.get() as Int
-//│ Signature of get: () -> 'x
+//│ Signature of Bounded: [A, 'x] -> ('x) -> Bounded[A] {x: 'x, check: A, get: () -> 'x}
 //│ Where:
 //│   'x <: A
 //│ Signature of bound: (Bounded[Int]) -> Int
@@ -38,4 +38,7 @@ class Pair[A](val x) {
   val check: [A, Bool] = x
 }
 fun pair(p: Pair[Str]) = p.x as [Str, Bool]
+//│ Signature of Pair: [A, 'x] -> ('x) -> Pair[A] {x: 'x, check: [A, Bool]}
+//│ Where:
+//│   'x <: [A, Bool]
 //│ Signature of pair: (Pair[Str]) -> [Str, Bool]

@@ -7,8 +7,7 @@ class Box(val x) {
   fun read() = copy
   fun pair(y) = [x, y]
 }
-//│ Signature of read: () -> 'x
-//│ Signature of pair: ['y] -> ('y) -> ['x, 'y]
+//│ Signature of Box: ['x] -> ('x) -> Box {x: 'x, copy: 'x, read: () -> 'x, pair: ['y] -> ('y) -> ['x, 'y]}
 
 :js
 :expect [1, "ok", 1, "ok"]
@@ -77,8 +76,13 @@ class Mixed[A](val typed: A, val other) {
   fun take(x: A, y) = [x, y, other]
   fun keep[B](x: B): B = x
 }
-//│ Signature of take: ['y] -> (A, 'y) -> [A, 'y, 'other]
-//│ Signature of keep: [B] -> (B) -> B
+//│ Signature of Mixed: [A, 'other] -> (A, 'other) -> Mixed[A] {
+//│   typed: A,
+//│   other: 'other,
+//│   pair: [A, 'other],
+//│   take: ['y] -> (A, 'y) -> [A, 'y, 'other],
+//│   keep: [B] -> (B) -> B
+//│ }
 
 :js
 :expect [[1, "s"], [1, false, "s"], 1, "x"]
@@ -112,7 +116,9 @@ class Check(val x) {
   val value: Int = x
   fun plus(y) = value + (y as Int)
 }
-//│ Signature of plus: (Int) -> Int
+//│ Signature of Check: ['x] -> ('x) -> Check {x: 'x, value: Int, plus: (Int) -> Int}
+//│ Where:
+//│   'x <: Int
 
 :e
 new Check('bad)
@@ -141,8 +147,11 @@ class Siblings(val x) {
   fun left(y, done: Bool) = if done then [x, y] else right(y, true)
   fun right(y, done: Bool) = if done then [x, y] else left(y, true)
 }
-//│ Signature of left: ['y] -> ('y, Bool) -> ['x, 'y]
-//│ Signature of right: ['y] -> ('y, Bool) -> ['x, 'y]
+//│ Signature of Siblings: ['x] -> ('x) -> Siblings {
+//│   x: 'x,
+//│   left: ['y] -> ('y, Bool) -> ['x, 'y],
+//│   right: ['y] -> ('y, Bool) -> ['x, 'y]
+//│ }
 
 :js
 :expect [[1, "yes"], ["ok", 2]]
@@ -172,8 +181,7 @@ class Counter(val read: () ->{Str} Int) {
 }
 fun getter(c: Counter) = c.current
 fun method(c: Counter) = c.next()
-//│ Signature of current: Int
-//│ Signature of next: () ->{Str} Int
+//│ Signature of Counter: (() ->{Str} Int) -> Counter {read: () ->{Str} Int, current: Int ! Str, next: () ->{Str} Int}
 //│ Signature of getter: (Counter) ->{Str} Int
 //│ Signature of method: (Counter) ->{Str} Int
 
@@ -182,7 +190,7 @@ object Values {
   val one = 1
   fun pair(x) = [one, x]
 }
-//│ Signature of pair: ['x] -> ('x) -> [1, 'x]
+//│ Signature of Values: () -> Values {one: 1, pair: ['x] -> ('x) -> [1, 'x]}
 
 :js
 :expect [[1, 2], [1, "s"]]
@@ -198,7 +206,7 @@ class Store(val x) {
 }
 [new Store(1).kept, new Store('s).read()]
 //│ Signature of id: ['x] -> ('x) -> 'x
-//│ Signature of read: () -> 'x
+//│ Signature of Store: ['x] -> ('x) -> Store {x: 'x, kept: 'x, read: () -> 'x}
 //│ Type: [1, "s"]
 
 :e
@@ -217,9 +225,15 @@ class Applied(val f: Int -> Int, val x) {
   fun read() = y
 }
 new Applied((n: Int) => n, 1).read()
-//│ Signature of read: ['app] -> () -> 'app
+//│ Signature of Applied: ['x] -> ((Int) -> Int, 'x) -> Applied {
+//│   f: (Int) -> Int,
+//│   x: 'x,
+//│   y: Int,
+//│   read: ['app] -> () -> 'app where {
+//│     'x <: ⊥ ∨ Int <: 'app
+//│   }
+//│ }
 //│ Where:
-//│   'x <: ⊥ ∨ Int <: 'app
 //│   'x <: Int
 //│ Type: Int
 
@@ -258,7 +272,8 @@ class Parent(val input) {
 }
 class Child(val n) extends Parent(n)
 [new Child(1).input, new Child('s).read()]
-//│ Signature of read: () -> 'input
+//│ Signature of Parent: ['input] -> ('input) -> Parent {input: 'input, read: () -> 'input}
+//│ Signature of Child: ['n] -> ('n) -> Child {input: 'n, n: 'n}
 //│ Type: [1, "s"]
 
 :e
@@ -278,8 +293,7 @@ class Forward(val seed) {
   fun keep(x) = x
 }
 new Forward(1).read()
-//│ Signature of read: () -> 'seed
-//│ Signature of keep: ['x] -> ('x) -> 'x
+//│ Signature of Forward: ['seed] -> ('seed) -> Forward {seed: 'seed, read: () -> 'seed, copy: 'seed, keep: ['x] -> ('x) -> 'x}
 //│ Type: 1
 
 :e
@@ -298,7 +312,7 @@ class Identity() {
 }
 let inst = new Identity()
 [inst.id(1) as Int, inst.id('ok) as Str]
-//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of Identity: () -> Identity {id: ['x] -> ('x) -> 'x}
 //│ Type: [Int, Str]
 
 open object Root {
@@ -307,8 +321,47 @@ open object Root {
 }
 class Derived() extends Root
 [Root.get(), new Root().get(), new Derived().get()]
-//│ Signature of get: () -> 1
+//│ Signature of Root: () -> Root {value: 1, get: () -> 1}
+//│ Signature of Derived: () -> Derived {value: 1}
 //│ Type: [1, 1, 1]
+
+// A method's own parameter may shadow a constructor parameter. Both
+// types occur in its result, and the outer constraint belongs to the class.
+:ns
+class Shadow(val x) {
+  val copy = x
+  fun pair(x) = [copy, x]
+  object Inner {
+    fun read() = copy as Int
+  }
+}
+//│ Signature of Shadow: ['x] -> ('x) -> Shadow {
+//│   x: 'x,
+//│   copy: 'x,
+//│   pair: ['x1] -> ('x1) -> ['x, 'x1],
+//│   Inner: () -> Inner {read: () -> Int}
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ Raw signature of Shadow: ['x] -> ('x) -> Shadow {
+//│   x: 'x,
+//│   copy: 'x,
+//│   pair: [outer, 'x1] -> ('x1) -> ['x, 'x1],
+//│   Inner: () -> Inner {read: [outer] -> () -> Int}
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ Simplified signature of Shadow: ['x] -> ('x) -> Shadow {
+//│   x: 'x,
+//│   copy: 'x,
+//│   pair: ['x1] -> ('x1) -> ['x, 'x1],
+//│   Inner: () -> Inner {read: () -> Int}
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
 
 // Print the named members in source order. The alias shares the scheme
 // of keep, and the local helper belongs to the body of read.
@@ -327,6 +380,10 @@ module Library {
     }
   }
 }
-//│ Signature of read: () -> 'seed
-//│ Signature of keep: ['x] -> ('x) -> 'x
-//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ Signature of Outer: ['seed] -> ('seed) -> Outer {
+//│   seed: 'seed,
+//│   Nested: () -> Nested {read: () -> 'seed},
+//│   keep: ['x] -> ('x) -> 'x,
+//│   alias: ['x] -> ('x) -> 'x,
+//│   Tools.identity: ['x] -> ('x) -> 'x
+//│ }

@@ -2,6 +2,7 @@
 
 declare class Str(length: Int, val concat: Str -> Str)
 declare fun (+): (Int, Int) -> Int
+//│ Signature of Str: (Int, (Str) -> Str) -> Str {Str#length: Int, concat: (Str) -> Str}
 
 fun addImpl(x, y) = if x is
   Int then x + y
@@ -100,6 +101,8 @@ fun cast(f) = f
 class
   A()
   B()
+//│ Signature of A: () -> A
+//│ Signature of B: () -> B
 
 // fun useTagged ( x : ([ kind : A , a : Int ] | [ kind : B , b : Str ])) =
 //   if x.kind is
@@ -118,6 +121,8 @@ test as (A | B, Int, Str) -> Int
 class
   Tru()
   Fls()
+//│ Signature of Tru: () -> Tru
+//│ Signature of Fls: () -> Fls
 
 let
   tru = new Tru()
@@ -163,6 +168,7 @@ fun both(x, y) = bothImpl(x,y)
 
 
 class Ls[A]()
+//│ Signature of Ls: [A] -> () -> Ls[A]
 
 fun foldLeft: [A,B] -> (Ls[A], B, (B, A) -> B) -> B
 
@@ -177,6 +183,8 @@ fun foldLeft: [A,B] -> (Ls[A], B, (B, A) -> B) -> B
 class
   Nil()
   Cons[out A, out B](val hd : A, val tl: B)
+//│ Signature of Nil: () -> Nil
+//│ Signature of Cons: [A, B] -> (A, B) -> Cons[in out A, in out B] {hd: A, tl: B}
 
 fun all2(x) = if x is
   Nil then tru
@@ -288,6 +296,8 @@ fun test(x) = all3(cons(tru, cons(x, nil)))
 class
   None()
   Some[out A](val x: A)
+//│ Signature of None: () -> None
+//│ Signature of Some: [A] -> (A) -> Some[in out A] {x: A}
 
 let none = new None()
 

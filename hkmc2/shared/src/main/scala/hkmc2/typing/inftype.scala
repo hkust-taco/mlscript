@@ -115,7 +115,49 @@ private[logicsub] final case class InferredSignature(raw: PolyType, scheme: Poly
 private[logicsub] final class DefinitionScheme(val origin: TermDefinition, val signature: InferredSignature)
   extends PolyType(signature.scheme.tvs, signature.scheme.outer, signature.scheme.xbds, signature.scheme.body)
 
+/** Constructor variables before freshening are also the variables in the
+  * class body. A complete interface must use that one set of binders. */
+private[logicsub] final class ConstructorScheme(val original: PolyType, staged: PolyType)
+  extends PolyType(staged.tvs, staged.outer, staged.xbds, staged.body)
+
 case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: InfType) extends InfType:
+  /** Quantify each variable at the first list that needs it. Reusing a
+    * partial constructor must preserve earlier arguments while giving
+    * each later call fresh inputs and a fresh result. Follow bounds too,
+    * since an earlier argument can constrain a variable in a later list. */
+  private[logicsub] def stageConstructor(explicitCount: Int)(using InfCtx): PolyType =
+    val scheme = this
+    if scheme.tvs.isEmpty then return scheme
+    val variables = scheme.tvs.toSet
+    val stages = scala.collection.mutable.HashMap.empty[InfVar, Int]
+    object Collect extends BoundTraverser:
+      var index = 0
+      override def visitVariable(v: InfVar): Unit =
+        if variables(v) then
+          stages(v) = index
+          super.visitVariable(v)
+      @scala.annotation.tailrec def scan(t: InfType): Unit = t match
+        case PolyFunType(args, next: PolyFunType, _, _) =>
+          args.foreach(visitType)
+          index += 1
+          scan(next)
+        case _ => ()
+    // Written arguments belong to the class, even when their first
+    // occurrence is in a later parameter or in the latent effect.
+    scheme.tvs.iterator.take(explicitCount).foreach(Collect.visitType)
+    scheme.xbds.foreach(Collect.visitBound)
+    Collect.scan(scheme.body)
+    val groups = scheme.tvs.groupBy(v => stages.getOrElse(v, Collect.index))
+    def nested(t: InfType, index: Int): InfType = t match
+      case fn @ PolyFunType(ret = next: PolyFunType) =>
+        val result = nested(next, index + 1)
+        val body = groups.get(index + 1) match
+          case S(vs) => PolyType(vs, N, Nil, result)
+          case N => result
+        fn.copy(ret = body)
+      case _ => t
+    scheme.copy(tvs = groups.getOrElse(0, Nil), body = nested(scheme.body, 0))
+
   lazy val lvl = (body :: tvs).map(_.lvl).max
   def show(using DisplayScope, InfCtx, Raise) = quantify((body.show, Nil))
   private[logicsub] def quantify(renderBody: DisplayScope ?=> (Str, Ls[Str]))(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Str =
@@ -272,11 +314,11 @@ sealed abstract class Type extends InfType with TypeArg:
         case TupleType(fields) =>
           fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
         case instance @ ClassLikeType(sym = name, args = slots) =>
-          val PrettyPrinter.Members(fields, omitted) = summon[DisplayScope].receivers.members(instance)
+          val members = summon[DisplayScope].receivers.members(instance)
           // Structural records print as intersections. A refinement of a
           // nominal class binds directly to its application.
           val structural = name === summon[InfCtx].prim.objSym
-          group(if structural && fields.nonEmpty then TypePrecedence.Inter else TypePrecedence.Atom):
+          group(if structural && members.fields.nonEmpty then TypePrecedence.Inter else TypePrecedence.Atom):
             out ++= name.nme
             val args = name match
               case tag: NominalTag if tag.anonymous.isDefined => slots.take(tag.parentArity)
@@ -296,15 +338,7 @@ sealed abstract class Type extends InfType with TypeArg:
                   s"in out ${arg.posPart.show}"
                 else arg.show
               .addString(out, "[", ", ", "]")
-            def omission = s"/* omitted recursive expansion of ${omitted.mkString(", ")} */"
-            if fields.nonEmpty then
-              out ++= (if structural then " & {" else " {")
-              if omitted.nonEmpty || fields.exists(_.contains('\n')) then
-                fields.iterator.map(PrettyPrinter.indent(_, 2)).addString(out, "\n", ",\n", "\n")
-                if omitted.nonEmpty then out ++= s"  $omission\n"
-                out += '}'
-              else fields.iterator.addString(out, "", ", ", "}")
-            else if omitted.nonEmpty then out ++= s" $omission"
+            members.appendTo(out, structural)
         case AliasName(name) => out ++= name.display(_.show)
         case v: InfVar =>
           if !v.isSkolem then out += '\''

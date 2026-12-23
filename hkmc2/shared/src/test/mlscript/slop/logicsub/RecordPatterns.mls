@@ -45,6 +45,7 @@ fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
 class Box[A](val item: A)
 fun unbox(x: Box[Int]) = if x is Box(v) then v
 unbox(Box(1))
+//│ Signature of Box: [A] -> (A) -> Box[A] {item: A}
 //│ Signature of unbox: (Box[Int]) -> Int
 //│ Type: Int
 
@@ -55,6 +56,8 @@ class Sized(val size: Int | Str) extends Shape('sized)
 fun measured(x: Shape) = if x is Sized as { size: Int as n } then n + 1 else 0
 [measured(new Sized(1)), measured(new Sized('large)), measured(new Shape('plain))]
 //│ = [2, 0, 0]
+//│ Signature of Shape: (Str) -> Shape {name: Str}
+//│ Signature of Sized: (Int | Str) -> Sized {size: Int | Str}
 //│ Signature of measured: (Shape) -> Int
 //│ Type: [Int, Int, Int]
 
@@ -65,6 +68,8 @@ class Sized(val size: Int | Str) extends Shape('sized)
 fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size as Int else 0
 [whole(new Sized(1)), whole(new Sized('large)), whole(new Shape('plain))]
 //│ = [1, 0, 0]
+//│ Signature of Shape: (Str) -> Shape {name: Str}
+//│ Signature of Sized: (Int | Str) -> Sized {size: Int | Str}
 //│ Signature of whole: (Shape) -> Int
 //│ Type: [Int, Int, Int]
 
@@ -75,6 +80,7 @@ fun needs(sized: Sized { size: Int }) = sized.size + 1
 fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
 passes(new Sized(1))
 //│ = 2
+//│ Signature of Sized: (Int | Str) -> Sized {size: Int | Str}
 //│ Signature of needs: (Sized {size: Int}) -> Int
 //│ Signature of passes: (Sized) -> Int
 //│ Type: Int
@@ -93,6 +99,7 @@ let item = new Item(2)
   check(new Item('two), 9), check({count: 2}, 9), pun(new Item('two))]
 //│ = [9, 2, 2, 2, 0, 0, "two"]
 //│ item = Item(2)
+//│ Signature of Item: (Int | Str) -> Item {count: Int | Str}
 //│ Signature of check: ['x, 'res, 'field_count$, 'count, 'eff] -> ('x, 'count) ->{'eff} 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
@@ -126,6 +133,7 @@ class Small(val size: Int | Str) extends Shape('small)
 fun refined(x: Shape) = if x is Small { size: n } then n as (Int | Str) else 0
 [refined(new Small(1)), refined(new Shape('plain))]
 //│ = [1, 0]
+//│ Signature of Small: (Int | Str) -> Small {size: Int | Str}
 //│ Signature of refined: (Shape) -> 0 | Str | Int
 //│ Type: [0 | Str | Int, 0 | Str | Int]
 
@@ -156,6 +164,7 @@ fun saved(x: Moving) = if x is Moving { count: Int as old } then {
 } else 0
 saved(new Moving(1))
 //│ = 1
+//│ Signature of Moving: (Int | Str) -> Moving {mut count: Int | Str}
 //│ Signature of saved: (Moving) -> Int
 //│ Type: Int
 
@@ -201,6 +210,8 @@ class Other
 class Wrapped(val obj)
 fun nested(x) = if x is Wrapped {obj: {a: 1}} then true else false
 [nested(new Other), nested(new Wrapped({a: 2}))]
+//│ Signature of Other: () -> Other
+//│ Signature of Wrapped: ['obj] -> ('obj) -> Wrapped {obj: 'obj}
 //│ Signature of nested: ['x, 'res, 'field_a$, 'eff, 'eff1] -> ('x) ->{'eff1 | 'eff} 'res
 //│ Where:
 //│   'x <: Wrapped ∨ false <: 'res

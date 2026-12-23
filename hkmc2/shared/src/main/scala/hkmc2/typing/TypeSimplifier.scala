@@ -13,7 +13,11 @@ private[logicsub] object TypeSimplifier:
   /** The owner identifies bounds that instantiation copies with a quantified
     * variable. Other obligations must be replayed in the caller's context. */
   final case class Bound(c: SubOr, owner: Opt[InfVar])
-  final case class Result(body: InfType, bounds: Ls[Bound]):
+  /** A member introduces its own quantifiers and obligations. Its free
+    * variables participate in the enclosing signature's polarity analysis.
+    * A writable field exposes the same type in both directions. */
+  final case class Member(name: Str, getter: Bool, writable: Bool, signature: Result)
+  final case class Result(body: InfType, bounds: Ls[Bound], members: Ls[Member]):
     def literalBounds: DisplayBounds = DisplayBounds(bounds.map(_.c), Map.empty)
 
   // False inside a disjunction. The solver diagnoses an unconditional failure.
@@ -138,6 +142,21 @@ private[logicsub] object TypeSimplifier:
       visitBody(ret, pol, scan)
       scan(pol)(eff)
     case _: PolyType => ()
+
+  // An enclosing substitution sees all the uses in the interface at once.
+  // Member constraints count as uses, never as defining bounds for the
+  // enclosing variables. They need only hold under the member's binder.
+  private def visitInterface(view: Result, scan: TypeTraverser): Unit =
+    visitBody(view.body, true, scan)
+    def visit(m: Member): Unit =
+      val ty = m.signature.body match
+        case p: PolyType => p.body
+        case t => t
+      visitBody(ty, true, scan)
+      if m.writable then visitBody(ty, false, scan)
+      m.signature.bounds.foreach(b => scan(b.c))
+      m.signature.members.foreach(visit)
+    view.members.foreach(visit)
 
   private def variables(f: TypeTraverser => Unit): Set[InfVar] =
     val vs = Set.newBuilder[InfVar]
@@ -282,7 +301,15 @@ private[logicsub] object TypeSimplifier:
   private def rewrite(view: Result, sub: collection.Map[InfVar, Type], removed: SubOr => Bool)(using ctx: InfCtx): Result =
     val f = Rewrite(sub)
     val bounds = view.bounds.iterator.filterNot(b => removed(b.c)).map(b => b.copy(c = f(b.c))).toList
-    Result(f.body(view.body), simplifyGuards(bounds))
+    def rewriteMember(m: Member): Member =
+      val s = m.signature
+      val ty = s.body match
+        case p: PolyType => p.copy(body = f.body(p.body))
+        case t => f.body(t)
+      val clauses = s.bounds.map(b => b.copy(c = f(b.c)))
+      m.copy(signature = Result(ty, clauses, s.members.map(rewriteMember)))
+    val members = if sub.isEmpty then view.members else view.members.map(rewriteMember)
+    Result(f.body(view.body), simplifyGuards(bounds), members)
 
   /** Checks whether an independent direct bound covers this member of a
     * proposed substitution. A lower bound needs a supertype witness, an
@@ -325,7 +352,7 @@ private[logicsub] object TypeSimplifier:
         case AliasName(_) => super.apply(pol)(t)
         case v: InfVar => use(v, pol)
         case _ => super.apply(pol)(t)
-    visitBody(view.body, true, Scan)
+    visitInterface(view, Scan)
     def definition(c: SubOr): Opt[(InfVar, Type)] =
       val (v, t) = if positive then (c.y, c.x) else (c.x, c.y)
       v match
@@ -474,7 +501,7 @@ private[logicsub] object TypeSimplifier:
     * An inconclusive comparison stays under the same guards. */
   private def solveGuarded(view: Result, eligible: Set[InfVar])(using ctx: InfCtx): Result =
     if !view.bounds.exists(_.c.cs.isDefined) then return view
-    val visible = variables(visitBody(view.body, true, _))
+    val visible = variables(visitInterface(view, _))
     val facts = new StructuralFacts
 
     def round(bounds: Ls[Bound]): Ls[Bound] =
@@ -574,7 +601,7 @@ private[logicsub] object TypeSimplifier:
         val local = counts.keysIterator.filter(privateHere).toSet
 
         val reduced = simplifyGuards(normalized.map(Bound(_, None)))
-        val body = Result(Top, reduced)
+        val body = Result(Top, reduced, Nil)
         val projected = if local.isEmpty then body else
           eliminate(eliminate(body, local, true), local, false)
         val residual = projected.bounds.map(_.c)
@@ -677,7 +704,7 @@ private[logicsub] object TypeSimplifier:
       facts.below(intersectBounds(ts.iterator)(identity), Bot))).toSet
 
   private def live(view: Result): Set[InfVar] = variables: scan =>
-    visitBody(view.body, true, scan)
+    visitInterface(view, scan)
     view.bounds.foreach(b => scan(b.c))
 
   private def bind(p: PolyType, view: Result, used: Set[InfVar]): InfType =
@@ -690,93 +717,86 @@ private[logicsub] object TypeSimplifier:
     * displays. Projection can inline joins and remove their quantifiers. */
   final class DisplayResult private[TypeSimplifier](result: Result, binders: Opt[(PolyType, Set[InfVar])],
       possibleJoins: Set[InfVar]):
-    private[TypeSimplifier] def projectStorage(ambient: Set[InfVar])(using InfCtx): DisplayResult =
+    def members: Ls[Member] = result.members
+    /** Keep member constraints in their original scope. Factoring and
+      * projecting joins must wait for the enclosing substitution. */
+    def component: Result =
+      result.copy(body = binders.fold(result.body)((p, used) => bind(p, result, used)))
+    private[TypeSimplifier] def projectStorage(local: Bool)(using InfCtx): DisplayResult =
       if !DisplayStorage.needed(result) then this else
         // Keep even an empty binder. Otherwise the second simplification
         // could eliminate free variables supplied by the enclosing class.
         val body = binders.fold(result.body)((p, _) => p.copy(xbds = Nil, body = result.body))
-        simplifyDisplay(DisplayStorage.project(result.copy(body = body)), ambient)
+        simplifyDisplay(DisplayStorage.project(result.copy(body = body)), local)
 
     def view(projectBounds: Bool): (InfType, DisplayBounds) =
-      val bounds = if projectBounds then
-        val visible = variables(visitBody(result.body, true, _))
-        DisplayBounds.project(result.bounds.iterator.map(_.c), possibleJoins -- visible)
-      else result.literalBounds
-      val body = binders.fold(result.body)((p, used) => bind(p, result, used -- bounds.joins.keys))
-      body -> bounds
+      if !projectBounds then component.body -> result.literalBounds
+      else project(result, binders, possibleJoins)
+
+  private def project(result: Result, binders: Opt[(PolyType, Set[InfVar])],
+      possibleJoins: Set[InfVar]): (InfType, DisplayBounds) =
+    val visible = variables(visitInterface(result, _))
+    val bounds = DisplayBounds.project(result.bounds.iterator.map(_.c), possibleJoins -- visible)
+    val body = binders.fold(result.body)((p, used) => bind(p, result, used -- bounds.joins.keys))
+    body -> bounds
+
+  /** Factor a member after its enclosing signature has been simplified.
+    * Only a join bound by this member can disappear into a local guard. */
+  def memberView(result: Result, projected: Bool): (InfType, DisplayBounds) =
+    if !projected then result.body -> result.literalBounds
+    else result.body match
+      case p: PolyType =>
+        val local = p.tvs.toSet
+        project(result.copy(body = p.body), S(p -> (local ++ p.outer)), local.filterNot(_.isSkolem))
+      case _ => project(result, N, Set.empty)
 
   private class Snapshot(using InfCtx) extends BoundTraverser:
-    protected val bounds = mutable.LinkedHashSet.empty[SubOr]
+    private val bounds = mutable.LinkedHashSet.empty[SubOr]
     override def visitBound(c: SubOr): Unit = if bounds.add(c) then super.visitBound(c)
-    def collect(t: InfType): Result =
+    def collect(t: InfType, members: Ls[Member]): Result =
       visitType(t)
-      result(t)
-    protected def result(t: InfType): Result =
-      Result(t, bounds.iterator.map(Bound(_, None)).toList)
+      Result(t, bounds.iterator.map(Bound(_, None)).toList, members)
 
   /** Collects the bounds of an inferred type without changing the live
     * constraint graph. The raw view also serves debug printing. */
-  def snapshot(t: InfType)(using InfCtx): Result = new Snapshot().collect(t)
+  def snapshot(t: InfType)(using InfCtx): Result = new Snapshot().collect(t, Nil)
 
-  /** Read a method's final bounds, including the class-level variables
-    * freshened on each selection. Constructor inputs and stored variables
-    * belong to the receiver and remain free in the displayed signature. */
-  def methodBounds(t: PolyType, receiver: Receiver, member: MemberType)(using InfCtx): Result =
-    val local = member.localVariables(receiver)
-    if local.isEmpty then return snapshot(t)
-    object Read extends Snapshot:
-      private val reached = mutable.HashSet.empty[InfVar]
+  /** A constructor and its members use the same free variables. Collect
+    * the enclosing bounds once, including occurrences confined to a member.
+    * The members already carry their own scoped obligations. */
+  def interface(ctor: PolyType, members: Ls[Member])(using InfCtx): Result =
+    val collector = new Snapshot
+    foreachFree(members)(collector.visitType)
+    collector.collect(ctor, members)
+
+  /** Visit each variable supplied by the enclosing declaration once,
+    * including those used only in member constraints. */
+  def foreachFree(members: Ls[Member])(f: InfVar => Unit)(using InfCtx): Unit =
+    // Never consult a member's local store a second time. Those variables
+    // bind in the member, and the displayed clauses may already be simpler.
+    object Free extends BoundTraverser:
+      private val locals = mutable.HashSet.empty[InfVar]
+      def observe(m: Member): Unit =
+        val s = m.signature
+        s.body match
+          case p: PolyType =>
+            locals ++= p.tvs
+            locals ++= p.outer
+            visitBody(p.body, true, this)
+          case t => visitBody(t, true, this)
+        s.bounds.foreach(b => visitBound(b.c))
+        s.members.foreach(observe)
       override def visitVariable(v: InfVar): Unit =
-        reached += v
-        super.visitVariable(v)
+        if !locals(v) then f(v)
+    members.foreach(Free.observe)
 
-      // A sealed empty row contributes neither a field nor a binder,
-      // including when an error prevents further simplification.
-      override protected def visitField(pol: Bool, label: FieldLabel, field: FieldType): Unit =
-        if !CapturedLocations.emptyWitness(label) then super.visitField(pol, label, field)
-
-      def method(): Result =
-        visitType(t)
-        val used = local.filter(reached)
-        val parameters = if used.isEmpty || receiver.roots.forall(reached) then used else
-          // A method can return copy with the only edge seed <: copy
-          // stored on the constructor input seed. Include the input
-          // clauses connected to the method, even through other inputs.
-          val size = bounds.size
-          receiver.roots.foreach(visitType)
-          if bounds.size == size then used else
-            val extra = bounds.iterator.drop(size).toList
-            val connected = mutable.HashSet.from(used)
-            val keep = connectedBounds(extra, connected)
-            extra.foreach(c => if !keep(c) then bounds -= c)
-            local.filter(connected)
-        result(if parameters.isEmpty then t else t.copy(tvs = t.tvs ::: parameters))
-    Read.method()
-
-  // A clause connects all its variables, including those in a fallback.
-  // Index each occurrence once so joins and cycles require no rescanning.
-  private def connectedBounds(clauses: Ls[SubOr], reached: mutable.HashSet[InfVar]): collection.Set[SubOr] =
-    val edges = mutable.HashMap.empty[InfVar, Ls[(SubOr, Set[InfVar])]]
-    clauses.foreach: c =>
-      val vs = variables(_(c)).filterNot(_.isSkolem)
-      val edge = c -> vs
-      vs.foreach(v => edges(v) = edge :: edges.getOrElse(v, Nil))
-    val pending = mutable.ArrayDeque.from(reached)
-    val keep = mutable.HashSet.empty[SubOr]
-    while pending.nonEmpty do
-      edges.remove(pending.removeHead()).foreach(_.foreach: (c, vs) =>
-        if keep.add(c) then vs.foreach(v => if reached.add(v) then pending.append(v)))
-    keep
-
-  /** Collect a member's own obligations if it mentions a captured variable.
-    * Following free variables here would copy the receiver's bounds into
-    * every method and follow recursive receivers back into their signatures.
-    * Check for relevant captures during this walk so that unrelated methods
-    * need no simplification or projection. */
-  def memberSnapshot(t: PolyType, captures: Set[InfVarSymbol])(using InfCtx): Opt[Result] =
+  /** Collect a member's own obligations, stopping at its free variables.
+    * These belong to the surrounding signature. Following them here would
+    * copy bounds into every method and follow recursive receivers back
+    * into their signatures. */
+  def memberSnapshot(t: InfType)(free: InfVar => Unit)(using InfCtx): Result =
     object Local extends Snapshot:
       private val bound = mutable.HashSet.empty[InfVar]
-      var relevant = false
       override def visitType(t: InfType): Unit =
         t match
           case p: PolyType =>
@@ -785,40 +805,23 @@ private[logicsub] object TypeSimplifier:
           case _ => ()
         super.visitType(t)
       override def visitVariable(v: InfVar): Unit =
-        if bound(v) then super.visitVariable(v)
-        else if captures(v.sym) then relevant = true
-    val snapshot = Local.collect(t)
-    Option.when(Local.relevant)(snapshot)
+        if bound(v) then super.visitVariable(v) else free(v)
+    Local.collect(t, Nil)
 
-  /** Simplifies the outermost inferred type and retains variables observable
-    * by nested quantifiers. */
-  def forDisplay(raw: Result, receiver: Opt[Receiver])(using InfCtx): DisplayResult =
-    // Following a capture's bounds can reach unrelated calls. For example,
-    // a call returning a captured x leaves x <: result in the graph. That
-    // result is local to the call and can be projected out of the display.
-    val ambient = raw.body match
-      case p: PolyType if raw.bounds.nonEmpty =>
-        val free = mutable.HashSet.empty[InfVar]
-        val bound = p.tvs.toSet
-        object Captures extends BoundTraverser:
-          override def visitVariable(v: InfVar): Unit =
-            if bound(v) then super.visitVariable(v) else free += v
-        Captures.visitType(p)
-        // An input can constrain a method through an edge stored on
-        // the input alone. Preserve the receiver's bindings even when
-        // the method's own graph does not mention them directly.
-        variables(scan => raw.bounds.foreach(b => scan(b.c))).filterNot: v =>
-          bound(v) || free(v) || receiver.exists(r => r.inputSet(v) || r.explicit(v) || r.shared(v))
-      case _ => Set.empty[InfVar]
-    // First eliminate whole rows. This preserves the exact argument of
-    // a construction when its row has only one use. Shared rows can leave
-    // constraints on individual locations that simplify independently.
-    simplifyDisplay(raw, ambient).projectStorage(ambient)
+  /** Simplify a complete displayed interface down to level zero. Only
+    * rigid variables and the scopes of nested binders are opaque. */
+  def forDisplay(raw: Result)(using InfCtx): DisplayResult =
+    simplifyDisplay(raw, local = false).projectStorage(local = false)
 
-  private def simplifyDisplay(raw: Result, ambient: Set[InfVar])(using InfCtx): DisplayResult =
-    val (body, quantified, outerBinder) = raw.body match
-      case p: PolyType => (p.body, Some(p.tvs.toSet), p.outer)
-      case t => (t, None, None)
+  /** A component of a larger signature can eliminate its own binders.
+    * Its free variables need the polarities of the other components. */
+  def forMember(raw: Result)(using InfCtx): DisplayResult =
+    simplifyDisplay(raw, local = true).projectStorage(local = true)
+
+  private def simplifyDisplay(raw: Result, local: Bool)(using ctx: InfCtx): DisplayResult =
+    val body = raw.body match
+      case p: PolyType => p.body
+      case t => t
     val view = raw.copy(body = body)
     // A nested scheme may capture variables from this type at either polarity.
     // Keep its whole reachable graph opaque to elimination in this scope.
@@ -837,7 +840,19 @@ private[logicsub] object TypeSimplifier:
         nested(ret)
       case _: Type => ()
     nested(body)
-    val eligible = quantified.fold(live(view))(_ ++ ambient).filterNot(v => v.isSkolem || protectedVars(v))
+    def protectMember(m: Member): Unit =
+      m.signature.body match
+        case p: PolyType =>
+          protectedVars ++= p.tvs
+          protectedVars ++= p.outer
+          nested(p.body)
+        case t => nested(t)
+      m.signature.members.foreach(protectMember)
+    view.members.foreach(protectMember)
+    val candidates = if !local then live(view) else raw.body match
+      case p: PolyType => p.tvs.toSet
+      case _ => Set.empty[InfVar]
+    val eligible = candidates.filterNot(v => v.lvl <= 0 || v.isSkolem || protectedVars(v))
     // A nested forall's bounds cannot justify erasing guards outside its binder.
     val (inner, outer) = raw.bounds.partition(b => innerBounds(b.c))
     val scoped = simplify(view.copy(bounds = outer), eligible)
@@ -845,7 +860,7 @@ private[logicsub] object TypeSimplifier:
     val binders = raw.body match
       case p: PolyType => Some(p -> (live(result) ++ protectedVars))
       case _ => None
-    new DisplayResult(result, binders, eligible -- outerBinder)
+    new DisplayResult(result, binders, eligible)
 
   /** Returns the original quantified signature and a private simplified scheme
     * for calls. Only quantified flexible variables are eligible for elimination.
@@ -857,7 +872,7 @@ private[logicsub] object TypeSimplifier:
       ctx.varSt.get(v.sym).toList.flatMap: st =>
         st.lowerBounds.map(t => Bound(SubOr(t, v, N), Some(v))) :::
           st.upperBounds.iterator.map(Bound(_, Some(v))).toList
-    val raw = Result(body, bounds ::: extruded.map(Bound(_, None)))
+    val raw = Result(body, bounds ::: extruded.map(Bound(_, None)), Nil)
     val view = simplify(raw, tvs.toSet)
     val used = live(view)
     val vars = tvs.filter(used)

@@ -6,10 +6,8 @@ class C {
   fun get = b
   fun read() = b.value
 }
-//│ Signature of get: Box[in out 'A]
-//│ Where:
-//│   1 <: 'A
-//│ Signature of read: () -> 'A
+//│ Signature of Box: [A] -> (A) -> Box[in out A] {mut value: A}
+//│ Signature of C: ['A] -> () -> C {get: Box[in out 'A], read: () -> 'A}
 //│ Where:
 //│   1 <: 'A
 
@@ -83,7 +81,11 @@ share(h)
 h.get.value as Int
 //│ = 2
 //│ h = Child
-//│ Signature of get: Cell['A]
+//│ Signature of Cell: [A] -> (A) -> Cell[A] {mut value: A}
+//│ Signature of Holder: ['A] -> () -> Holder {get: Cell['A]}
+//│ Where:
+//│   1 <: 'A
+//│ Signature of Child: ['A] -> () -> Child {get: Cell['A]}
 //│ Where:
 //│   1 <: 'A
 //│ Signature of share: (Holder {get: Cell[Int]}) -> Int
@@ -106,7 +108,7 @@ class Input(val x) {
 }
 fun dependent(c: Input {y: Int}) = c.y
 dependent(new Input(1))
-//│ Signature of y: 'x
+//│ Signature of Input: ['x] -> ('x) -> Input {x: 'x, y: 'x}
 //│ Signature of dependent: (Input {y: Int}) -> Int
 //│ Type: Int
 
@@ -124,7 +126,7 @@ class Parent[A](val item: A) {
   fun get = item
 }
 fun byType(x: Parent[Int]) = x as Parent[Int] { get: Int }
-//│ Signature of get: A
+//│ Signature of Parent: [A] -> (A) -> Parent[A] {item: A, get: A}
 //│ Signature of byType: (Parent[Int]) -> Parent[Int] {get: Int}
 
 :e
@@ -166,7 +168,7 @@ class Store(val field: Int | Str) {
 fun strictAccess(x: Store {field: Int}) = x.field as Int
 fun qualifiedField(x: Store {field: Int}) = x.Store#field as Int
 fun narrowRead(x: Store {read: Int}) = x.read as Int
-//│ Signature of read: Int | Str
+//│ Signature of Store: (Int | Str) -> Store {field: Int | Str, read: Int | Str}
 //│ Signature of strictAccess: (Store {field: Int}) -> Int
 //│ Signature of qualifiedField: (Store {field: Int}) -> Int
 //│ Signature of narrowRead: (Store {read: Int}) -> Int
@@ -176,7 +178,7 @@ class Polymorphic {
 }
 fun applyId(p: Polymorphic {id: Int -> Int}) = p.id(1)
 applyId(new Polymorphic)
-//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of Polymorphic: () -> Polymorphic {id: ['x] -> ('x) -> 'x}
 //│ Signature of applyId: (Polymorphic {id: (Int) -> Int}) -> Int
 //│ Type: Int
 
@@ -185,6 +187,7 @@ declare class Library {
   fun len(): Int
 }
 fun foreign(x: Library) = x as { name: Str, len: () -> Int }
+//│ Signature of Library: () -> Library {name: Str, len: () -> Int}
 //│ Signature of foreign: (Library) -> Object & {name: Str, len: () -> Int}
 
 :e
@@ -209,7 +212,7 @@ type PointRefinement = Point {x: Int}
 fun points: (Point {x: Int}) -> Int
 fun points(p) = p.x
 fun tagged: ((Point {x: Int}) -> Int) & ((Point {x: Str}) -> Str)
-//│ Signature of y: 'x
+//│ Signature of Point: ['x] -> ('x) -> Point {x: 'x, y: 'x}
 
 fun union(p: Point {x: Int} | Point {x: Str}) = p.x
 //│ Signature of union: (Point {x: Int} | Point {x: Str}) -> Str | Int
@@ -230,7 +233,9 @@ class Nested(val p: Point {x: Int})
 fun projected(n: Nested) = n as {val p: Point {x: Int}}
 class Vacant(val p: Point {x: Nothing})
 fun vacant(n: Vacant) = n as {val p: Nothing}
+//│ Signature of Nested: (Point {x: Int}) -> Nested {p: Point {x: Int}}
 //│ Signature of projected: (Nested) -> Object & {val p: Point {x: Int}}
+//│ Signature of Vacant: (Point {x: ⊥}) -> Vacant {p: Point {x: ⊥}}
 //│ Signature of vacant: (Vacant) -> Object & {val p: ⊥}
 
 :e
@@ -241,6 +246,7 @@ fun delayed(n: Delayed) = n as {val p: Nothing}
 //│ ║        	                          ^
 //│ ╟── because: cannot constrain  Delayed  <:  Object & {val p: ⊥}
 //│ ╙── because: cannot constrain  Object & {y: ⊥} & Point  <:  ⊥
+//│ Signature of Delayed: (Point {y: ⊥}) -> Delayed {p: Point {y: ⊥}}
 //│ Signature of delayed: (Delayed) -> Object & {val p: ⊥}
 
 // Simplifying Any | A cannot turn a variable-dependent type into a pattern.
@@ -275,6 +281,7 @@ class Maker {
 fun specialize(m: Maker) = m.make() as (Int -> Int)
 fun useMaker(m: {make: () -> (Int -> Int)}) = m.make()(1)
 specialize(new Maker)(1)
+//│ Signature of Maker: () -> Maker {make: () -> [outer, 'A] -> ('A) -> 'A}
 //│ Signature of specialize: (Maker) -> (Int) -> Int
 //│ Signature of useMaker: (Object & {make: () -> (Int) -> Int}) -> Int
 //│ Type: Int
@@ -285,7 +292,7 @@ class IntMaker {
   fun make() = (i: Int) => i
 }
 useMaker(new IntMaker)
-//│ Signature of make: () -> (Int) -> Int
+//│ Signature of IntMaker: () -> IntMaker {make: () -> (Int) -> Int}
 //│ Type: Int
 
 // The structural check fails even with a monomorphic target.

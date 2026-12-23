@@ -8,13 +8,17 @@ class Child(val n) extends Base(n) {
   fun retrieve() = this.x
 }
 [new Child(1).see() as Int, new Child('s).retrieve() as Str]
-//│ Signature of read: () -> 'x
-//│ Signature of see: ['app] -> () -> 'app
-//│ Where:
-//│   'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
-//│ Signature of retrieve: ['app] -> () -> 'app
-//│ Where:
-//│   'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
+//│ Signature of Base: ['x] -> ('x) -> Base {x: 'x, read: () -> 'x}
+//│ Signature of Child: ['n] -> ('n) -> Child {
+//│   x: 'n,
+//│   n: 'n,
+//│   see: ['app] -> () -> 'app where {
+//│     'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
+//│   },
+//│   retrieve: ['app] -> () -> 'app where {
+//│     'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
+//│   }
+//│ }
 //│ Type: [Int, Str]
 
 :e

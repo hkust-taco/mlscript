@@ -34,18 +34,12 @@ let state = 1
 fun current = state
 set state = 'later
 current
-//│ Signature of current: 'state
-//│ Where:
-//│   "later" <: 'state
-//│   1 <: 'state
+//│ Signature of current: "later" | 1
 //│ Raw signature of current: [outer] -> 'state
 //│ Where:
 //│   "later" <: 'state
 //│   1 <: 'state
-//│ Simplified signature of current: 'state
-//│ Where:
-//│   "later" <: 'state
-//│   1 <: 'state
+//│ Simplified signature of current: "later" | 1
 //│ Type: "later" | 1
 //│ Raw type: 'state
 //│ Where:
@@ -63,9 +57,7 @@ choose(1)
 //│ Signature of choose: ['y, 'res] -> ('y) -> 'res
 //│ Where:
 //│   'y <: Int ∨ 'y <: 'res | Int
-//│   'y >:< Int => 'cell <: 'res
-//│   "later" <: 'cell
-//│   1 <: 'cell
+//│   'y >:< Int => "later" | 1 <: 'res
 //│ Raw signature of choose: [outer, 'y, 'eff, 'res] -> ('y) ->{'eff} 'res
 //│ Where:
 //│   'y <: Int ∨ ⊥ <: 'eff
@@ -80,9 +72,7 @@ choose(1)
 //│ Simplified signature of choose: ['y, 'res] -> ('y) -> 'res
 //│ Where:
 //│   'y <: Int ∨ 'y & ¬Int <: 'res
-//│   'y <: ¬Int ∨ 'cell <: 'res
-//│   "later" <: 'cell
-//│   1 <: 'cell
+//│   'y <: ¬Int ∨ "later" | 1 <: 'res
 //│ Type: 1 | "later"
 //│ Raw type: 'res
 //│ Where:

@@ -10,6 +10,86 @@ class Flip(x, y) {
 }
 new Flip(true, false).second as false
 //│ = false
+//│ Signature of Flip: ['x, 'y, 'res, 'x1, 'x2, 'y1, 'reach, 'y2, 'y3, 'x3, 'y4, 'x4, 'Flip, 'Flip1, 'y5, 'x5, 'reach1, 'x6, 'x7, 'y6, 'reach2, 'y7, 'y8, 'x8, 'y9, 'x9, 'Flip2, 'Flip3, 'x10, 'x11, 'y10, 'y11, 'reach3, 'reach4, 'y12, 'y13, 'x12, 'x13, 'Flip4, 'Flip5, 'Flip6, 'Flip7, 'x14, 'y14, 'x15, 'x16, 'y15, 'y16, 'reach5, 'reach6, 'y17, 'y18, 'x17, 'x18, 'Flip8, 'Flip9, 'Flip10, 'Flip11] -> ('x, 'y) -> Flip {Flip#x: 'x, Flip#y: 'y, first: 'x, second: 'res}
+//│ Where:
+//│   'x <: true ∨ 'y <: 'res
+//│   'x >:< true =>
+//│       'y <: ⊥ ∨
+//│           'x1 <: 'res
+//│           'y <: ⊥ ∨
+//│               'x16 <: 'x2
+//│               'x3 <: 'x15
+//│               'y16 <: 'y1
+//│               'y2 <: 'y15
+//│               'reach <: 'reach5
+//│               'y4 <: 'y17
+//│               'x4 <: 'x17
+//│               'Flip9 <: 'Flip
+//│               'Flip1 <: 'Flip10
+//│               'y <: 'x1
+//│               'x <: 'y3
+//│       'x <: 'y5
+//│       'y <: 'x5
+//│   'x1 >:< true =>
+//│       'x2 <: ⊥ ∨ 'y1 <: ⊥ ∨ ⊤ <: 'reach
+//│       'x1 <: 'y2
+//│       'y3 <: 'x3
+//│       'y1 <: 'y4
+//│       'x2 <: 'x4
+//│       'Flip <: 'Flip1
+//│   'x6 >:< true =>
+//│       'x7 <: ⊥ ∨ 'y6 <: ⊥ ∨ ⊤ <: 'reach2
+//│       'x6 <: 'y7
+//│       'y8 <: 'x8
+//│       'y6 <: 'y9
+//│       'x7 <: 'x9
+//│       'Flip2 <: 'Flip3
+//│   'x5 >:< true =>
+//│       'reach1 <: ⊥ ∨ 'x14 <: ⊥ ∨ 'y14 <: ⊥ ∨
+//│           'x11 <: 'x7
+//│           'x8 <: 'x10
+//│           'y11 <: 'y6
+//│           'y7 <: 'y10
+//│           'reach2 <: 'reach3
+//│           'y9 <: 'y12
+//│           'x9 <: 'x12
+//│           'Flip5 <: 'Flip2
+//│           'Flip3 <: 'Flip6
+//│           'x14 <: 'x6
+//│           'y14 <: 'y8
+//│       'x14 <: ⊥ ∨ 'y14 <: ⊥ ∨ ⊤ <: 'reach1
+//│       'x5 <: 'y14
+//│       'y5 <: 'x14
+//│       'y14 <: 'y5
+//│       'x14 <: 'x5
+//│       'x16 <: 'x11
+//│       'x10 <: 'x15
+//│       'y16 <: 'y11
+//│       'y10 <: 'y15
+//│       'reach6 <: 'reach4
+//│       'reach3 <: 'reach5
+//│       'y18 <: 'y13
+//│       'y12 <: 'y17
+//│       'x18 <: 'x13
+//│       'x12 <: 'x17
+//│       'Flip9 <: 'Flip5
+//│       'Flip4 <: 'Flip8
+//│       'Flip11 <: 'Flip7
+//│       'Flip6 <: 'Flip10
+//│   'x14 <: 'x16
+//│   'x15 <: 'x14
+//│   'y14 <: 'y16
+//│   'y15 <: 'y14
+//│   'reach1 <: 'reach6
+//│   'reach5 <: 'reach1
+//│   'y5 <: 'y18
+//│   'y17 <: 'y5
+//│   'x5 <: 'x18
+//│   'x17 <: 'x5
+//│   Object <: 'Flip9
+//│   'Flip8 <: Object
+//│   Object <: 'Flip11
+//│   'Flip10 <: Object
 //│ Type: false
 
 :e
@@ -32,6 +112,14 @@ class Swap(x, y, run: Bool) {
 }
 new Swap(1, 's, true).second as Str
 //│ = "s"
+//│ Signature of Swap: ['x, 'y, 'res, 'x1, 'y1] -> ('x, 'y, Bool) -> Swap {Swap#x: 'x, Swap#y: 'y, Swap#run: Bool, first: 'x, second: 'res}
+//│ Where:
+//│   'y <: 'res
+//│   'y <: ⊥ ∨ 'x <: ⊥ ∨
+//│       'x1 <: 'res
+//│       'y <: ⊥ ∨ 'x <: ⊥ ∨
+//│           'y <: 'x1
+//│           'x <: 'y1
 //│ Type: Str
 
 :e

@@ -226,17 +226,20 @@ tally.bump()
 tally.bump()
 //│ = 2
 //│ tally = Tally
-//│ Signature of bump: ['app, 'app1] -> () -> 'app
+//│ Signature of Tally: ['count] -> () -> Tally {
+//│   bump: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ 'count <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ }
 //│ Where:
-//│   'app1 <: ⊥ ∨ 'count <: 'app
 //│   0 <: 'count
 //│   'count <: Num
 //│   'count <: Num | BigInt
 //│   'count <: Num | Str
 //│   'count <: Num | BigInt | Str
-//│   'app1 <: 'count
-//│   'count <: ¬Num | Int ∨ Num <: 'app1
-//│   'count >:< Int => Int <: 'app1
 //│ Type: Int
 
 // One definition site can run twice inside a closure.
@@ -284,8 +287,7 @@ deferred.read() as Int
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'value  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
-//│ Signature of put: ('value) -> ()
-//│ Signature of read: () -> 'value
+//│ Signature of Deferred: ['value] -> () -> Deferred {put: ('value) -> (), read: () -> 'value}
 //│ Type: Int
 
 :js

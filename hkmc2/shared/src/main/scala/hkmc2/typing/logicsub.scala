@@ -2636,46 +2636,12 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       constrain(effect, recursiveEffect)
       signature(result, effect, Map.empty)
 
-    /** Quantify each variable at the first list that needs it. Reusing a
-      * partial constructor must preserve earlier arguments while giving
-      * each later call fresh inputs and a fresh result. Follow bounds too,
-      * since an earlier argument can constrain a variable in a later list. */
-    private def staged(scheme: PolyType): PolyType =
-      if lists.sizeIs <= 1 || scheme.tvs.isEmpty then return scheme
-      val variables = scheme.tvs.toSet
-      val stages = HashMap.empty[InfVar, Int]
-      object Collect extends BoundTraverser:
-        var index = 0
-        override def visitVariable(v: InfVar): Unit =
-          if variables(v) then
-            stages(v) = index
-            super.visitVariable(v)
-        @tailrec def scan(t: InfType): Unit = t match
-          case PolyFunType(args, next: PolyFunType, _, _) =>
-            args.foreach(visitType)
-            index += 1
-            scan(next)
-          case _ => ()
-      // Written arguments belong to the class, even when their first
-      // occurrence is in a later parameter or in the latent effect.
-      scheme.tvs.iterator.take(explicit.length).foreach(Collect.visitType)
-      scheme.xbds.foreach(Collect.visitBound)
-      Collect.scan(scheme.body)
-      val groups = scheme.tvs.groupBy(v => stages.getOrElse(v, Collect.index))
-      def nested(t: InfType, index: Int): InfType = t match
-        case fn @ PolyFunType(ret = next: PolyFunType) =>
-          val result = nested(next, index + 1)
-          val body = groups.get(index + 1) match
-            case S(vs) => PolyType(vs, N, Nil, result)
-            case N => result
-          fn.copy(ret = body)
-        case _ => t
-      scheme.copy(tvs = groups.getOrElse(0, Nil), body = nested(scheme.body, 0))
-
     def recordGuarantees(): Unit = receiver.recordGuarantees()
 
     def publish(fn: PolyFunType): Unit =
-      val scheme = staged(generalize(fn, N, explicit).scheme)
+      val inferred = generalize(fn, N, explicit)
+      val staged = if lists.sizeIs <= 1 then inferred.scheme else inferred.scheme.stageConstructor(explicit.length)
+      val scheme = if retainSignatures then new ConstructorScheme(inferred.raw, staged) else staged
       enclosing.constructors(symbol) = () => scheme
       body.stats.foreach:
         case td: TermDefinition if !generated(td) =>

@@ -90,7 +90,7 @@ let label = new Label('name)
 [label.annotated, label.inferred]
 //│ = ["name", "name"]
 //│ label = Label("name")
-//│ Signature of inferred: Str
+//│ Signature of Label: (Str) -> Label {text: Str, annotated: Str, inferred: Str}
 //│ Type: [Str, Str]
 
 // A type parameter of the header names the same type in the returned value.

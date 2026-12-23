@@ -4,7 +4,7 @@
 class Base {
   fun id(x) = x
 }
-//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of Base: () -> Base {id: ['x] -> ('x) -> 'x}
 
 :js
 :expect [1, 2, "a"]
@@ -26,6 +26,7 @@ let pair = new Pair(1)('b) {
 [pair.values(true), pair.values(2)]
 //│ = [[1, "b", true], [1, "b", 2]]
 //│ pair = $anon { a: 1, b: "b", copy: "b" }
+//│ Signature of Pair: ['a] -> ('a) -> ['b] -> ('b) -> Pair {a: 'a, b: 'b}
 //│ Type: [[1, "b", true], [1, "b", 2]]
 
 :e
@@ -94,6 +95,7 @@ fun later(x) = x
 
 class Generic[A](val value: A)
 new Generic[Int](1) { fun read() = this.value }.read() as Int
+//│ Signature of Generic: [A] -> (A) -> Generic[A] {value: A}
 //│ Type: Int
 
 :e
@@ -152,6 +154,7 @@ abstract class Abstract {
 }
 new Abstract { fun value() = 'done }.value()
 //│ = "done"
+//│ Signature of Abstract: () -> Abstract {value: () -> Str}
 //│ Type: "done"
 
 :e
@@ -177,6 +180,7 @@ class Parent(val a: Int) {
 }
 new Parent(1) { override fun value() = [this.a, true] }.value()
 //│ = [1, true]
+//│ Signature of Parent: (Int) -> Parent {a: Int, value: () -> [Int, Bool]}
 //│ Type: [Int, true]
 
 :js
@@ -288,7 +292,7 @@ open object O {
 }
 new O { fun two() = 2 }.two()
 //│ = 2
-//│ Signature of one: () -> 1
+//│ Signature of O: () -> O {one: () -> 1}
 //│ Type: 2
 
 :js
