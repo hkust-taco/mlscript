@@ -2314,9 +2314,9 @@ A fixed-point pattern can run in three ways. They give the same result.
    Each step searches from the root, so in a deep value most steps walk
    down to the place where the step before them made its change.
 3. *Refocusing* removes these repeated walks. The loop usually continues
-   at the place of the last change. For some rules that match a prefix
-   of a list, it first returns a bounded distance towards the root to
-   give an earlier rule priority.
+   at the place of the last change. For rules that read the first few
+   elements of a list, it first goes back a fixed distance towards the
+   root, where another rule may now match.
 
 Refocusing is correct only when the next step is always found at the same
 place as a search from the root would find it. This is the case for
@@ -2392,8 +2392,9 @@ matching. The compiler warns about this when the step searches, unless
   since each level of the value would need a new version of the pattern.
 
 **Further conditions for refocusing.** A loop refocuses when `S` has a
-single step that meets the conditions for immediate refocusing below
-or for bounded return at the end of this section. Several steps,
+single step that meets the conditions below, or the conditions at the
+end of this section for rules that read several elements of a list.
+Several steps,
 and two definitions that continue with each other, as in
 `pattern A = P >> B | _` and `pattern B = Q >> A | _`, always search from
 the root.
@@ -2511,48 +2512,86 @@ ordinary matching even under `@compile`. A fixed-point pattern defined
 in a class or in another file keeps its own matcher, and the compiler
 does not check it again at the use.
 
-**Bounded return for prefix rules.** Consider a parser that recognizes
-single-letter names and left-associative sums on a `Stack` of tokens.
+**Rules that read several elements of a list.** A parser can work on a
+`Stack` of tokens. Its rules read the first few elements of the list,
+and a recursive alternative skips some elements to continue in the rest
+of the list. The step below recognizes one-letter names and sums.
 
 ```mlscript
+import "./Stack.mls"
+open Stack.{ ::, Nil }
+
+data class Id(name)
+data class Op(left, op, right)
+pattern Expr = Id | Op
+
 pattern Reduce =
   | ((("a" ..= "z") as name) :: rest)           => Id(name) :: rest
   | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
   | Expr :: "+" :: Reduce
 @refocus pattern Parse = Reduce >> Parse | _
+
+let sum = "a" :: "+" :: "b" :: "+" :: "c" :: Nil
+if sum is Parse(e :: Nil) then e
+// Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
 ```
 
-After changing `"b"` to `Id("b")` in `a + b + c`, the loop returns
-past `Id("a") :: "+" ::` and reduces the first sum. Continuing in the
-suffix would give `a + (b + c)`. A single return suffices because a
-second descent would skip four tokens and no rule tests more than three.
+`Reduce` does not meet the conditions above. Its second rule matches a
+list that starts with `Id("a") :: "+" :: Id("b")`, in which the recursive
+alternative can still find a step after the first `"+"`. The tokens of
+`a + b + c` show the difference. After the step that turns `"b"` into
+`Id("b")`, a search from the root finds the sum `a + b` at the start of
+the list. A loop that continued at `Id("b")` would go on to `"c"` and
+build `b + c` first, which gives `a + (b + c)`.
 
-The compiler also accepts overlapping rules and descents of this form
-when all of the following hold.
+For a step of this kind, the loop goes back towards the root after each
+change and searches from there. The compiler works out from the patterns
+how far back a rule could match because of the change. Here the loop
+goes back over one use of the recursive alternative, to `Id("a")`. Going
+back over two would skip four elements, and no rule reads more than
+three. The distance depends only on the patterns, not on the length of
+the list.
 
-* Each descent and each rule before the last descent follows the same
-  field of the same data class for one or more cells. These rules may
-  bind the remaining suffix and use it in their output. A `where` guard
-  may read bindings from the other fields, such as an operator and its
-  precedence, but may not read the suffix itself.
-* Distinct descents have disjoint tests on the other fields of the first
-  cell. A rule between two descents must be disjoint from each earlier
-  descent there. For example, a rule starting with `"("` can follow a
-  descent starting with `Expr`.
-* The recursive alternatives end in the step itself and preserve all
-  the other fields. The loop returns only to a place where the step
-  applies, never into the middle of a multi-cell descent.
+The compiler refocuses a step in this way when all of the following
+hold.
 
-Rules after the last descent keep their original priority. The loop tries
-them only if no earlier rule or recursive search succeeds at that position.
-For example, a precedence-climbing parser can raise the precedence of a
-right operand once the suffix has no further step. At least one rule must
-occur before the last descent.
+* The recursive alternatives have the form given above. They are all
+  patterns on the same data class and continue in the same field of it,
+  after one or more objects of the class. `Expr :: "+" :: Reduce`
+  continues in the rest of the list after two elements.
+* At least one rule comes before the last recursive alternative. Each
+  rule before it is a pattern on that class too, with no name for its
+  whole input. Along that field, it reads one or more objects and then
+  ends with `_` or with a name, as `rest` above. The result of the rule
+  can use this name. A rule that tests the end of the list, such as
+  `(x :: Nil) => x`, does not qualify.
+* A `where` guard on such a rule reads only names from the other
+  fields, such as the operator between two operands. It does not read
+  the name for the rest of the list.
+* No two recursive alternatives match the same first element. More
+  precisely, their patterns for the other fields of the outermost object
+  never all match the same values. A rule between two recursive
+  alternatives differs from each earlier one in the same way. For
+  example, a rule that starts with `"("` can follow a recursive
+  alternative that starts with `Expr`.
 
-A rule reading *k* cells cannot see past *k* unchanged cells. The
-compiler counts how many complete descents can fit before the last
-tested cell, ruling out paths with incompatible first-cell tests.
-This bound depends on the patterns, independently of the input length.
+The rules after the last recursive alternative can be any patterns. As
+in a search from the root, the loop tries them on a value only when no
+earlier rule matches it and the search inside it finds no step.
+
+```mlscript
+pattern Shorten =
+  | (0 :: rest)      => 1 :: rest
+  | 7 :: Shorten
+  | (7 :: 7 :: rest) => 8 :: rest
+@refocus pattern Shortened = Shorten >> Shortened | _
+
+Shortened.apply(7 :: 7 :: 0 :: Nil)    // 8 :: 1 :: Nil
+```
+
+The last rule matches the whole list `7 :: 7 :: 0 :: Nil`. It comes
+after the recursive alternative, so the `0` changes to `1` first. The
+rule then runs on `7 :: 7 :: 1 :: Nil`, in which no other step applies.
 
 Refocusing removes the repeated walks from the root. It does not change
 the number of steps or the cost of each rule.
