@@ -58,3 +58,42 @@ fun tagged(x) = if x is (PatternOwnerLibrary.Tag ~ "c") as r then r
 //│ ║  l.XX: 	  private val bias = 11
 //│ ║        	              ^^^^
 //│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+// The library file declares the variable `shift` next to its module, and no
+// other file has a name for it. The tuple matcher calls the pattern.
+:expect [107]
+if [7] is @compile [PatternOwnerLibrary.Shifted(Int)] as r then r
+//│ = [107]
+
+// A copy can call a function of the library file that reads the variable.
+:expect [107]
+if [7] is @compile [PatternOwnerLibrary.ViaFile(Int)] as r then r
+//│ = [107]
+
+:e
+fun marked(x) = if x is (PatternOwnerLibrary.Mark ~ "c") as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Mark` to this use.
+//│ ║  l.+1: 	fun marked(x) = if x is (PatternOwnerLibrary.Mark ~ "c") as r then r
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition reads `shift`, a variable of another file.
+//│ ║  in ../../mlscript-compile/slop/PatternOwnerLibrary.mls
+//│ ║  l.XX: 	  pattern Mark = ("a" ~ "b") => shift
+//│ ║        	                                ^^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+// `Wrapped` passes its parameter on to `Plus`, so a copy of `Wrapped` needs a
+// copy of `Plus`. Ordinary matching calls `Wrapped`.
+// TODO? Call `Wrapped` from the compiled matcher too.
+:e
+fun wrapped(x) = if x is @compile [PatternOwnerLibrary.Wrapped(Int)] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Plus` to this use.
+//│ ║  l.XX: 	  pattern Wrapped(pattern P) = [Plus(P)]
+//│ ║        	                                ^^^^^^^
+//│ ╟── The definition uses private member `bias` of another file.
+//│ ║  l.XX: 	  private val bias = 11
+//│ ║        	              ^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+:expect [[18]]
+if [[7]] is [PatternOwnerLibrary.Wrapped(Int)] as r then r
+//│ = [[18]]

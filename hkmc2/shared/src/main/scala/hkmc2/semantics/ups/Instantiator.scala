@@ -26,8 +26,15 @@ object Instantiator:
     * same values as the definition.
     */
   enum Enclosing:
-    /** The pattern, as the use reaches it, belongs to `instance`. */
+    /** The pattern, as the use reaches it, belongs to `instance`, a term that a copy of
+      * the definition can repeat wherever it reads a member (see `stable`).
+      */
     case Selected(instance: Term)
+    /** The pattern, as the use reaches it, belongs to the value of `receiver`, a term
+      * that runs code of the program (see `stable`). The match has to evaluate it once,
+      * as a call of the pattern does.
+      */
+    case Computed(receiver: Term)
     /** The use reaches the pattern the way the code next to the definition does: by the
       * name that the enclosing scope gives it, or through `this`. The copy then reads
       * this place as the definition does.
@@ -47,8 +54,16 @@ object Instantiator:
       * from.
       */
     case Variable(variable: Term)
+    /** The use selects the pattern from `receiver`, which the match has to evaluate once
+      * (see `Enclosing.Computed`).
+      */
+    case Receiver(receiver: Term)
     /** Only code in the defining file can name this member's private storage. */
     case PrivateMember(member: DefinitionSymbol[?])
+    /** The definition lies in another file and reads `variable`, which that file declares
+      * outside of the pattern. A file exports its members, and no variable.
+      */
+    case ForeignVariable(variable: Term.SimpleRef)
 
   /** The term that a reference selects its member from: the prefix of a selection, or
     * the prefix that resolution found for a name written without one.
@@ -57,6 +72,35 @@ object Instantiator:
     case sel: Term.NewSel => S(sel.prefix.withoutCaptures)
     case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1.withoutCaptures)
     case _ => N
+
+  /** Whether evaluating `receiver` runs no code of the program: it is `this`, a variable,
+    * or a selection from such a receiver of an object, of a module or of a field. A call
+    * does not qualify, nor does a member that a `fun` without parameters computes, which
+    * can have effects and can give another object each time.
+    *
+    * A call of a pattern evaluates the expression that the use selects the pattern from
+    * once. A copy of the definition evaluates it wherever it reads a member, and not at
+    * all when it reads none, so it can only stand for a receiver that this function
+    * accepts. A variable or a field can still change during a match, when a guard or a
+    * transformation of this match assigns it. The language asks programs not to rely on
+    * such effects (see "When Transformations Run" in `doc/reference.md`).
+    */
+  private def stable(receiver: Term): Bool =
+    def stored(member: Symbol): Bool = member.asModOrObj.nonEmpty || member.asTrm.exists: term =>
+      term.k match
+        case _: syntax.ValLike => true
+        case _ => false
+    receiver.withoutCaptures match
+      case _: (Term.SelfRef | Term.SimpleRef) => true
+      case Term.MemberRef(member) => stored(member)
+      case sel @ Term.NewSel(prefix, _, N) =>
+        // A dynamic selection can find a member that a `fun` computes.
+        sel.tupleIndex.isEmpty && !sel.hasDynamicTarget && sel.resolvedMembers.nonEmpty &&
+          sel.resolvedMembers.forall(stored) && stable(prefix)
+      case ref: Term.UnresolvedRef if ref.dynamicPrefixes.isEmpty => ref.resolvedMembers.distinct match
+        case (prefix, member) :: Nil => stored(member) && stable(prefix)
+        case _ => false
+      case _ => false
 
   /** What the use `target` of the pattern `symbol` tells about the place next to the
     * definition that the definition can read values from (see `Instantiator.Enclosing`):
@@ -82,7 +126,7 @@ object Instantiator:
             else selectionPrefix(target) match
               // An implicit self call shares the entry of the enclosing definition.
               case S(Term.SelfRef(self)) if self is owner => Own
-              case S(other) => Selected(other)
+              case S(other) => if stable(other) then Selected(other) else Computed(other)
               case N => Unknown
           // The body of a pattern declares this pattern, and names it for each of its runs.
           case S(_: PatternSymbol) => Own
@@ -137,9 +181,11 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
         case _ => N
     case _ => N
 
-  // A selection such as other.Inner names both Inner and the instance
-  // that created it. A variable holding Inner, or an instance of a nested
-  // class, gives no path to the enclosing instance.
+  /** What a use tells about the place around `owner`, given that it tells `state` about
+    * `owner` itself. A selection such as `other.Inner` names both the object `Inner` and
+    * the instance that it belongs to. A variable that holds the object gives no name for
+    * this instance, and neither does an instance of a class declared in a class.
+    */
   private def outside(owner: ClassSymbol | ModuleOrObjectSymbol, state: Instantiator.Enclosing)
       : Instantiator.Enclosing =
     import Instantiator.Enclosing.*
@@ -156,9 +202,16 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
           case _ => Unknown
       case _ => Unknown
 
+  /** Whether a use that reaches `symbol` as `receiver` can take the body that
+    * `SplitCompiler.portableBody` gives, which every such use shares: the use reads each
+    * place around the definition as the definition does, and lies in the same file.
+    */
   private def portable(symbol: PatternSymbol, receiver: Instantiator.Enclosing): Bool =
     (receiver is Instantiator.Enclosing.Own) && (symbol.getState is State)
 
+  /** The copy of the body of `defn` that the uses reaching the pattern as `receiver`
+    * share, or what such a copy lacks (see `copiedBody`).
+    */
   private def selectedBody(defn: PatternDef, receiver: Instantiator.Enclosing): Instantiator.Missing \/ SP =
     copiedBodies.getOrElseUpdate((defn.sym, receiver), copiedBody(defn, receiver))
 
@@ -171,17 +224,33 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     */
   private def copiedBody(defn: PatternDef, start: Instantiator.Enclosing): Instantiator.Missing \/ SP =
     import Instantiator.Enclosing.*
+    start match
+      // A copy would evaluate the receiver at each read of a member, and not at all
+      // when the definition reads none.
+      case Computed(receiver) => return L(Instantiator.Missing.Receiver(receiver))
+      case _ => ()
     // A path to an imported module gives access to its public members.
     // Moving a transformation or guard can also move private accesses
-    // that were legal in the defining file.
+    // that were legal in the defining file, and reads of the variables
+    // of that file, which no other file can name.
     if defn.sym.getState isnt State then
-      def inaccessible(s: Statement): Opt[DefinitionSymbol[?]] =
+      // Elaboration wraps a reference in one `Capture` per resolution boundary between
+      // the reference and its binding, and a pattern is such a boundary. A variable
+      // under the `Capture` of this pattern is one that the pattern does not bind.
+      @tailrec def outerVariable(term: Term, leaves: Bool): Opt[Term.SimpleRef] = term match
+        case Term.Capture(base, thru) => outerVariable(base, leaves || (thru is defn.sym))
+        case ref @ Term.SimpleRef(variable: VarSymbol) if leaves && (variable.getState is defn.sym.getState) => S(ref)
+        case _ => N
+      def inaccessible(s: Statement): Opt[Instantiator.Missing] =
         val direct = s match
-          case ref: NewResolvable => ref.resolvedTargets.find(AccessPath.inaccessible)
+          case ref: NewResolvable =>
+            ref.resolvedTargets.find(AccessPath.inaccessible).map(Instantiator.Missing.PrivateMember(_))
+          case capture: Term.Capture =>
+            outerVariable(capture, leaves = false).map(Instantiator.Missing.ForeignVariable(_))
           case _ => N
-        direct.orElse(s.subStatements.iterator.map(inaccessible).collectFirst { case S(member) => member })
-      defn.pattern.subTerms.iterator.map(inaccessible).collectFirst { case S(member) => member } match
-        case S(member) => return L(Instantiator.Missing.PrivateMember(member))
+        direct.orElse(s.subStatements.iterator.map(inaccessible).collectFirst { case S(missing) => missing })
+      defn.pattern.subTerms.iterator.map(inaccessible).collectFirst { case S(missing) => missing } match
+        case S(missing) => return L(missing)
         case N => ()
     if start is Own then return R(splitCompiler.portableBody(defn))
     val owners = Ls.newBuilder[(InnerSymbol, Instantiator.Enclosing)]
@@ -203,7 +272,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
             splitCompiler.ownerPath(symbol).orElse:
               instances.find(_._1 is symbol) match
                 case S((_, Selected(instance))) => S(instance)
-                case S((owner, Unknown)) =>
+                case S((owner, Unknown | Computed(_))) =>
                   if unknown.isEmpty then unknown = S(owner)
                   N
                 // The use lies in the body of this owner, or the body of the pattern
@@ -388,8 +457,14 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
                   selections(defn.owner, name :: Nil).map: names =>
                     msg"Select the pattern through that instance, as in `x.${names.mkString(".")}`." -> N
                   .toList
+              case Instantiator.Missing.Receiver(receiver) =>
+                msg"A copy would evaluate this expression each time it reads a member of the object, where a call of the pattern evaluates it once." -> receiver.toLoc ::
+                  msg"Hold the object in a `let` variable, and select the pattern from this variable." -> N :: Nil
               case Instantiator.Missing.PrivateMember(member) =>
                 msg"The definition uses private member `${member.nme}` of another file." -> member.toLoc ::
+                  msg"Call the pattern directly or define the enclosing match in that file." -> N :: Nil
+              case Instantiator.Missing.ForeignVariable(variable) =>
+                msg"The definition reads `${variable.sym.nme}`, a variable of another file." -> variable.toLoc ::
                   msg"Call the pattern directly or define the enclosing match in that file." -> N :: Nil
               case Instantiator.Missing.Variable(variable) =>
                 val read = variable match

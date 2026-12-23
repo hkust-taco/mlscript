@@ -1,10 +1,21 @@
 #lang(0.3.x)
 
-// Public patterns that read private storage from the defining module.
+// A variable and a function of this file. Other files can call the function
+// from a copy of a pattern, and have no name for the variable.
+let shift = 100
+
+fun shifted(x) = x + shift
+
+// Public patterns that read private storage from the defining module,
+// or the variable of the file.
 module PatternOwnerLibrary {
   private val bias = 11
   fun offset() = bias
   pattern ViaCall(pattern P) = (P as x) => x + offset()
   pattern Plus(pattern P) = (P as x) => x + bias
   pattern Tag = ("a" ~ "b") => bias
+  pattern Shifted(pattern P) = (P as x) => x + shift
+  pattern ViaFile(pattern P) = (P as x) => shifted(x)
+  pattern Mark = ("a" ~ "b") => shift
+  pattern Wrapped(pattern P) = [Plus(P)]
 }

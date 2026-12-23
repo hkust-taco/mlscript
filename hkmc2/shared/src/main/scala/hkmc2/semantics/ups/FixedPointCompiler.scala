@@ -255,16 +255,28 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       .map(target -> _)
     case _ => N
 
-  // A specialized loop evaluates its receiver once. Rebind only the
-  // definition's steps and final alternatives, since the actual arguments
-  // may read the caller's own instance of the same class.
+  /** The plan that `build` makes for a use that selects the pattern `defn` from
+    * `instance`. In the steps and final alternatives of the definition, `this` stands
+    * for the value of `instance`, which the machine evaluates once, before its loop.
+    * The pattern arguments of the use keep their own `this`: they can read the instance
+    * around the use, which can belong to the same class.
+    */
   private def onInstance(defn: PatternDef, instance: Term, steps: Ls[Ls[SP]], rest: Ls[SP])
       (build: (Ls[Ls[SP]], Ls[SP]) => Opt[Plan]): Opt[Plan] =
     val self = TempSymbol(N, initErasedType = N, "receiver")
     val ref = self.safeRef
     val subst = new SymbolSubst:
       override def receiverFor(symbol: ThisSymbol): Opt[Term] =
-        if defn.owner.contains(symbol) then S(ref) else N
+        if defn.owner.contains(symbol) then S(ref)
+        else
+          // `compile` builds a machine at a use that selects an instance only for a member
+          // of an object that a path names (see `PatternAnalysis.localPattern`). The owners
+          // around this object are modules, which `SplitCompiler.portableBody` has named
+          // by their paths. A `this` of another enclosing owner would read the instance
+          // around the use.
+          softAssert(!defn.enclosing.exists(_ is symbol),
+            s"The machine of pattern '${defn.sym.nme}' would read '${symbol.nme}' at the use")
+          N
     val copy = Cloner(subst)
     build(steps.map(_.map(copy.pattern)), rest.map(copy.pattern)).map: plan =>
       Plan(plan.search, compiler =>
@@ -313,6 +325,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                             compileMachine(steps, rest, requireProgress, origin, bindings)
                           receiver match
                             case Instantiator.Enclosing.Selected(instance) if !share =>
+                              onInstance(defn, instance, steps, rest)(build)
+                            case Instantiator.Enclosing.Computed(instance) if !share =>
                               onInstance(defn, instance, steps, rest)(build)
                             case Instantiator.Enclosing.Unknown if !share => N
                             case _ => build(steps, rest))
