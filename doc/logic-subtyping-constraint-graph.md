@@ -764,6 +764,15 @@ The class name alone cannot identify the cycle. In
 `[link, new Linked(), link]` the first and last elements share a bound.
 The middle element has its own bound and an independent mutable cell.
 
+An allocation inside a method can return a new instance of the same
+class with different storage. For example, `Step.next()` passes its
+box to the new instance, which allocates a second box. The inner
+`self` refers to that new instance. Its `previous` field uses the
+outer box variable, while its `get` method uses a fresh variable
+quantified by `next`. Repeating the `next` refinement indefinitely
+would require a fresh binder at each step. The inner type keeps that
+method implicit in the nominal class.
+
 The printer prefers public members. When only a private declaration
 exposes a variable, the printer qualifies its name in the same way as
 for a private field, for example `HiddenBox#get`.

@@ -86,10 +86,13 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 object PrettyPrinter:
   def apply(output: String => Unit)(using Scope, InfCtx): PrettyPrinter = new PrettyPrinter(output)
 
+  private def projects(instance: ClassLikeType, tag: NominalTag): Bool =
+    tag.anonymous.isDefined || instance.refinement.exists(_._1.isInstanceOf[InfVarSymbol])
+
   /** Expanding a public member can reveal a cycle absent from the original
     * graph. Tie it at the receiver whose projection introduced the cycle.
     * Two instances of one declaration can have unrelated storage. */
-  private[logicsub] final class Expansion(val instance: ClassLikeType, val tag: NominalTag, scope: DisplayScope):
+  private[logicsub] final class Expansion(val instance: ClassLikeType, val tag: NominalTag, val scope: DisplayScope):
     // A completed construction includes its inferred vals. An early
     // reference to this can expose the very same vals through the row.
     // Disregard only fields whose entire type the projection reproduces.
@@ -99,19 +102,24 @@ object PrettyPrinter:
         instance.fieldsByLabel.removedAll(redundant) === other.fieldsByLabel)
 
     var reference: Opt[InfVar] = N
-    def variable(using raise: Raise): InfVar = reference.getOrElse:
+    def variable(using current: DisplayScope, raise: Raise): InfVar = reference.getOrElse:
       val v = InfVar(instance.lvl, new InfVarSymbol(tag.sym, "")(using scope.receivers.symbols), false)
-      scope.names.allocateOrGetName(v.sym)
+      // The back edge can lie under a method binder of the same name.
+      // Reserve a name visible along the entire path, including when an
+      // inner cycle closes before the outer receiver needs a name.
+      val name = current.names.allocateOrGetName(v.sym)
+      current.receivers.path.last.scope.names.addToBindings(v.sym, name, shadow = true)
       reference = S(v)
       v
 
   /** The public views needed by one signature. Cache the projected
     * members during name reservation, before the quantifiers and Where
     * clauses are printed. Only a back edge requires an extra variable. */
-  private[logicsub] final class Receivers(path: Ls[Expansion]):
+  private[logicsub] final class Receivers(private[PrettyPrinter] val path: Ls[Expansion]):
     // Display variables must not consume compiler symbol IDs or acquire
     // entries in the solver's bound store.
-    private[PrettyPrinter] lazy val symbols = new Elaborator.State
+    private[PrettyPrinter] lazy val symbols: Elaborator.State =
+      path.headOption.fold(new Elaborator.State)(_.scope.receivers.symbols)
     private val references = new java.util.IdentityHashMap[ClassLikeType, InfVar](0)
     private val fields = new java.util.IdentityHashMap[ClassLikeType, Ls[Str]](0)
     private val cycles = mutable.LinkedHashMap.empty[ClassLikeType, InfVar]
@@ -168,7 +176,7 @@ object PrettyPrinter:
       override protected def visitInstance(pol: Bool, instance: ClassLikeType): Unit =
         super.visitInstance(pol, instance)
         instance.sym match
-          case tag: NominalTag if tag.anonymous.isDefined || instance.refinement.exists(_._1.isInstanceOf[InfVarSymbol]) =>
+          case tag: NominalTag if projects(instance, tag) =>
             instances(new Identity(instance)) = tag
           case _ => ()
       override def visitType(t: InfType): Unit =
@@ -267,9 +275,11 @@ object PrettyPrinter:
   // Opening a scheme here would create fresh bounds merely by printing a type.
   private def capturedMembers(instance: ClassLikeType, tag: NominalTag, receiver: Receiver,
       slots: Ls[(InfVarSymbol, TypeArg)], path: Ls[Expansion])(using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
-    // A repeated declaration with different arguments need not have a
-    // finite unfolding. It cannot refer to the ancestor's storage.
-    if path.drop(1).exists(_.tag === instance.sym) then return Iterator.empty
+    // A method can return the same class with a fresh location at each
+    // call. Keep the projections of the new instance, including its own
+    // self cycle. Only another change of receiver on this path would
+    // require an unbounded sequence of distinct method quantifiers.
+    val revisiting = path.drop(1).exists(_.tag === instance.sym)
     val shown = mutable.HashSet.empty[InfVarSymbol]
     val captures = slots.toMap
     val members =
@@ -295,10 +305,10 @@ object PrettyPrinter:
             case body => PolyType(local, N, Nil, body)
           TypeSimplifier.memberSnapshot(scheme, captures.keySet).flatMap: snapshot =>
             val (signature, bounds) = TypeSimplifier.forDisplay(snapshot).view(projectBounds = true)
-            val project = new MemberProjection(names, captures.keySet, outer)
+            val project = new MemberProjection(names, captures.keySet, outer, if revisiting then path else Nil)
             val body = project.signature(signature, true)
             val constraints = project.constraints(bounds)
-            if !project.closed || project.used.isEmpty then N
+            if !project.displayable || project.used.isEmpty then N
             else if stored then
               val label = FieldLabel.of(sym)
               val field = instance.fieldsByLabel(label)
@@ -317,13 +327,26 @@ object PrettyPrinter:
 
   /** Project a member and its constraints through the same receiver.
     * A captured variable can occur solely in a guard or a fallback.
-    * Local binders retain their identities, so their occurrences in
-    * the signature and the nested where clause get the same names. */
-  private final class MemberProjection(names: Map[InfVarSymbol, TypeArg], captures: Set[InfVarSymbol], outer: ReserveNames)
+    * A method reappearing in its own result introduces a new binder
+    * even when the stored scheme uses the very same symbol. */
+  private final class MemberProjection(names: Map[InfVarSymbol, TypeArg], captures: Set[InfVarSymbol],
+      outer: ReserveNames, repeated: Ls[Expansion])(using scope: DisplayScope)
       extends VariableMap(polarized = true):
     val used = mutable.HashSet.empty[InfVarSymbol]
-    private val local = mutable.HashSet.empty[InfVar]
-    var closed = true
+    private val local = mutable.HashMap.empty[InfVar, InfVar]
+    var displayable = true
+
+    private def bind(v: InfVar): InfVar = local.getOrElseUpdate(v,
+      if scope.names.lookup(v.sym).isEmpty then v
+      else v.copy(sym = new InfVarSymbol(v.sym.origin, v.sym.hint)(using scope.receivers.symbols)))
+
+    override def apply(pol: Bool)(t: Type): Type =
+      val result = super.apply(pol)(t)
+      if repeated.nonEmpty then result match
+        case c @ ClassLikeType(sym = tag: NominalTag) if projects(c, tag) =>
+          if repeated.exists(_.tag === tag) && !repeated.exists(_.matches(c)) then displayable = false
+        case _ => ()
+      result
 
     protected def variable(v: InfVar, pol: Bool): Type = names.get(v.sym) match
       case S(arg) =>
@@ -332,22 +355,22 @@ object PrettyPrinter:
         outer.visitType(t)
         t
       case N =>
-        if !local(v) then closed = false
-        v
+        local.getOrElse(v, {
+          displayable = false
+          v
+        })
 
     def signature(t: InfType, pol: Bool): InfType = t match
       case p: PolyType =>
-        local ++= p.tvs
-        local ++= p.outer
         // The snapshot already includes the scheme's explicit bounds.
-        p.copy(xbds = Nil, body = signature(p.body, pol))
+        p.copy(tvs = p.tvs.map(bind), outer = p.outer.map(bind), xbds = Nil, body = signature(p.body, pol))
       case f: PolyFunType =>
         f.copy(args = f.args.map(signature(_, !pol)), ret = signature(f.ret, pol), eff = this.apply(pol)(f.eff))
       case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, this.apply(pol), signature(w.value, pol))
       case ty: Type => this.apply(pol)(ty)
 
     def constraints(bounds: DisplayBounds): DisplayBounds =
-      local ++= bounds.joins.keysIterator
+      bounds.joins.keysIterator.foreach(v => local(v) = v)
       DisplayBounds(bounds.clauses.map(this.apply), bounds.joins.view.mapValues(_.map(_.map(this.apply))).toMap)
 
   private def memberText(name: Str, signature: InfType, original: DisplayBounds, getter: Bool)

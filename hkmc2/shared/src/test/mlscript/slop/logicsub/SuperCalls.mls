@@ -21,10 +21,10 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ Where:
 //│   new Base {
 //│     value: 'value,
-//│     get: ['app] -> () -> 'app where {
+//│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
-//│           Int <: 'app
+//│           Int <: 'app1
 //│     }
 //│   } <: 'this1
 //│   2 <: 'value
@@ -32,10 +32,10 @@ let after = new Base(3) { override fun get() = super.get() }
 //│   'this1 <: 'this2
 //│   new Base {
 //│     value: 'value,
-//│     get: ['app] -> () -> 'app where {
+//│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
-//│           Int <: 'app
+//│           Int <: 'app1
 //│     }
 //│   } <: 'this2
 //│   'this2 <: Base {value: ⊤}
@@ -45,10 +45,10 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ Where:
 //│   new Base {
 //│     value: 'value,
-//│     get: ['app] -> () -> 'app where {
+//│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
-//│           Int <: 'app
+//│           Int <: 'app1
 //│     }
 //│   } <: 'this1
 //│   3 <: 'value
@@ -56,10 +56,10 @@ let after = new Base(3) { override fun get() = super.get() }
 //│   'this1 <: 'this2
 //│   new Base {
 //│     value: 'value,
-//│     get: ['app] -> () -> 'app where {
+//│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
-//│           Int <: 'app
+//│           Int <: 'app1
 //│     }
 //│   } <: 'this2
 //│   'this2 <: Base {value: ⊤}
@@ -75,14 +75,14 @@ new Generic[Int](1) { override fun read() = super.read() }.read() as Int
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
 //│   new Generic[Int] {
-//│     read: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     read: ['app3] -> () -> 'app3 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app3]
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new Generic[Int] {
-//│     read: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     read: ['app3] -> () -> 'app3 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app3]
 //│     }
 //│   } <: 'this2
 //│   'this2 <: Generic[out 'app1]
@@ -104,14 +104,14 @@ new Generic[Int](1) { override fun read() = super.read() }.read() as Str
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
 //│   new Generic[Int] {
-//│     read: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     read: ['app3] -> () -> 'app3 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app3]
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new Generic[Int] {
-//│     read: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     read: ['app3] -> () -> 'app3 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app3]
 //│     }
 //│   } <: 'this2
 //│   'this2 <: Generic[out 'app1]
@@ -130,14 +130,14 @@ new WithGetter { override fun current = super.current }.current as Int
 //│ Where:
 //│   'this1 <: ⊥ ∨ Int <: 'app
 //│   new WithGetter {
-//│     current: ['app] -> 'app where {
-//│       'this1 <: ⊥ ∨ Int <: 'app
+//│     current: ['app1] -> 'app1 where {
+//│       'this1 <: ⊥ ∨ Int <: 'app1
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new WithGetter {
-//│     current: ['app] -> 'app where {
-//│       'this1 <: ⊥ ∨ Int <: 'app
+//│     current: ['app1] -> 'app1 where {
+//│       'this1 <: ⊥ ∨ Int <: 'app1
 //│     }
 //│   } <: 'this2
 //│   'this1 <: WithGetter
@@ -155,18 +155,18 @@ fun read() = new Effect { override fun get() = super.get() }.get()
 //│       Int <: 'app
 //│       Str <: 'eff
 //│   new Effect {
-//│     get: ['app, 'eff] -> () ->{'eff} 'app where {
+//│     get: ['app1, 'eff1] -> () ->{'eff1} 'app1 where {
 //│       'this1 <: ⊥ ∨
-//│           Int <: 'app
-//│           Str <: 'eff
+//│           Int <: 'app1
+//│           Str <: 'eff1
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new Effect {
-//│     get: ['app, 'eff] -> () ->{'eff} 'app where {
+//│     get: ['app1, 'eff1] -> () ->{'eff1} 'app1 where {
 //│       'this1 <: ⊥ ∨
-//│           Int <: 'app
-//│           Str <: 'eff
+//│           Int <: 'app1
+//│           Str <: 'eff1
 //│     }
 //│   } <: 'this2
 //│   'this1 <: Effect
@@ -186,18 +186,18 @@ fun pure() = new Effect { override fun get() = super.get() }.get()
 //│       Int <: 'app
 //│       Str <: 'eff
 //│   new Effect {
-//│     get: ['app, 'eff] -> () ->{'eff} 'app where {
+//│     get: ['app1, 'eff1] -> () ->{'eff1} 'app1 where {
 //│       'this1 <: ⊥ ∨
-//│           Int <: 'app
-//│           Str <: 'eff
+//│           Int <: 'app1
+//│           Str <: 'eff1
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new Effect {
-//│     get: ['app, 'eff] -> () ->{'eff} 'app where {
+//│     get: ['app1, 'eff1] -> () ->{'eff1} 'app1 where {
 //│       'this1 <: ⊥ ∨
-//│           Int <: 'app
-//│           Str <: 'eff
+//│           Int <: 'app1
+//│           Str <: 'eff1
 //│     }
 //│   } <: 'this2
 //│   'this1 <: Effect

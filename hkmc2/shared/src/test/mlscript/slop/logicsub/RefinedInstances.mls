@@ -42,11 +42,11 @@ let pair = new Pair(1)('b) {
 //│     a: 'a1,
 //│     b: 'b3,
 //│     copy: 'b,
-//│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│     values: ['x1, 'app1, 'a4, 'reach4] -> ('x1) -> 'app1 where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach4 <: ⊥ ∨ ['a4, 'b, 'x1] <: 'app1
 //│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a}
-//│           'a <: ⊥ ∨ ⊤ <: 'reach
+//│           'this1 <: Pair {a: 'a4}
+//│           'a4 <: ⊥ ∨ ⊤ <: 'reach4
 //│     }
 //│   } <: 'this1
 //│   ⊤ <: 'reach1
@@ -66,11 +66,11 @@ let pair = new Pair(1)('b) {
 //│     a: 'a1,
 //│     b: 'b3,
 //│     copy: 'b,
-//│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│     values: ['x1, 'app1, 'a4, 'reach4] -> ('x1) -> 'app1 where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach4 <: ⊥ ∨ ['a4, 'b, 'x1] <: 'app1
 //│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a}
-//│           'a <: ⊥ ∨ ⊤ <: 'reach
+//│           'this1 <: Pair {a: 'a4}
+//│           'a4 <: ⊥ ∨ ⊤ <: 'reach4
 //│     }
 //│   } <: 'this2
 //│   'this2 <: Pair {a: 'a2}
@@ -79,11 +79,11 @@ let pair = new Pair(1)('b) {
 //│     a: 'a1,
 //│     b: 'b3,
 //│     copy: 'b,
-//│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│     values: ['x1, 'app1, 'a4, 'reach4] -> ('x1) -> 'app1 where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach4 <: ⊥ ∨ ['a4, 'b, 'x1] <: 'app1
 //│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a}
-//│           'a <: ⊥ ∨ ⊤ <: 'reach
+//│           'this1 <: Pair {a: 'a4}
+//│           'a4 <: ⊥ ∨ ⊤ <: 'reach4
 //│     }
 //│   } <: 'this3
 //│   'this3 <: Pair {a: 'a3}
@@ -163,14 +163,14 @@ new Generic[Int](1) { fun read() = this.value }.read() as Int
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
 //│   new Generic[Int] {
-//│     read: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     read: ['app2] -> () -> 'app2 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app2]
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new Generic[Int] {
-//│     read: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     read: ['app2] -> () -> 'app2 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app2]
 //│     }
 //│   } <: 'this2
 //│   'this2 <: Generic[out 'app1]
@@ -269,14 +269,14 @@ new Parent(1) { override fun value() = [this.a, true] }.value()
 //│ Where:
 //│   'this1 <: ⊥ ∨ [Int, true] <: 'app
 //│   new Parent {
-//│     value: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ [Int, true] <: 'app
+//│     value: ['app1] -> () -> 'app1 where {
+//│       'this1 <: ⊥ ∨ [Int, true] <: 'app1
 //│     }
 //│   } <: 'this1
 //│   'this1 <: 'this2
 //│   new Parent {
-//│     value: ['app] -> () -> 'app where {
-//│       'this1 <: ⊥ ∨ [Int, true] <: 'app
+//│     value: ['app1] -> () -> 'app1 where {
+//│       'this1 <: ⊥ ∨ [Int, true] <: 'app1
 //│     }
 //│   } <: 'this2
 //│   'this1 <: Parent
@@ -360,9 +360,9 @@ capture(1).pair(2)
 //│   'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
 //│   new Generic[A1] {
-//│     pair: ['app, 'A] -> (A1) -> 'app where {
-//│       'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
+//│     pair: ['app1, 'A2] -> (A1) -> 'app1 where {
+//│       'this1 <: ⊥ ∨ 'A2 <: ⊥ ∨ ['A2, A1] <: 'app1
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A2]
 //│     }
 //│   } <: 'this1
 //│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A] {

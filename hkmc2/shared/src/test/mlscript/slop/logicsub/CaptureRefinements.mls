@@ -304,6 +304,56 @@ new TwoBoxes().pick()
 //│   "right" <: 'A1
 //│ Simplified type: Box[in 'A out 'A | "right"]
 
+// The next receiver contains the current box as its input and allocates
+// a different box of its own. The two self results must stay distinct.
+class Step(val previous) {
+  let box = Box(1)
+  fun get = box
+  fun self() = this
+  fun next() = new Step(box)
+}
+new Step(false)
+//│ Signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of self: () -> 'Step1
+//│ Where:
+//│   1 <: 'A
+//│   Step {
+//│     get: Box[in out 'A],
+//│     next: ['A1, 'Step] -> () -> 'Step where {
+//│       1 <: 'A1
+//│       Step {get: Box[in out 'A1], self: () -> 'Step, previous: Box[in out 'A]} <: 'Step
+//│     },
+//│     self: () -> 'Step1,
+//│     previous: 'previous
+//│   } <: 'Step1
+//│ Signature of next: ['A, 'Step1] -> () -> 'Step1
+//│ Where:
+//│   1 <: 'A1
+//│   1 <: 'A
+//│   Step {
+//│     get: Box[in out 'A],
+//│     next: ['A2, 'Step] -> () -> 'Step where {
+//│       1 <: 'A2
+//│       Step {get: Box[in out 'A2], self: () -> 'Step, previous: Box[in out 'A]} <: 'Step
+//│     },
+//│     self: () -> 'Step1,
+//│     previous: Box[in out 'A1]
+//│   } <: 'Step1
+//│ Type: 'Step1
+//│ Where:
+//│   1 <: 'A
+//│   Step {
+//│     get: Box[in out 'A],
+//│     next: ['A1, 'Step] -> () -> 'Step where {
+//│       1 <: 'A1
+//│       Step {get: Box[in out 'A1], self: () -> 'Step, previous: Box[in out 'A]} <: 'Step
+//│     },
+//│     self: () -> 'Step1,
+//│     previous: false
+//│   } <: 'Step1
+
 // A method can return a second anonymous instance. Its signature must
 // keep the first instance's parameter in the guarded result.
 fun nested(x) = new Object() {

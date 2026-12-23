@@ -584,9 +584,9 @@ child.peek() as Int
 //│   1 <: 'xxx
 //│   ChildCell {
 //│     cell: Object & {mut x: 'xxx},
-//│     peek: ['app, 'x] -> () -> 'app where {
-//│       'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
-//│       'xxx <: ⊥ ∨ 'ChildCell <: ParentCell {cell: Object & {mut x: in ⊥ out 'x}}
+//│     peek: ['app1, 'x1] -> () -> 'app1 where {
+//│       'xxx <: ⊥ ∨ 'x1 <: ⊥ ∨ 'x1 <: 'app1
+//│       'xxx <: ⊥ ∨ 'ChildCell <: ParentCell {cell: Object & {mut x: in ⊥ out 'x1}}
 //│     }
 //│   } <: 'ChildCell
 //│ Type: Int
@@ -616,8 +616,8 @@ kid.peek() as Int
 //│   1 <: 'x
 //│   ChildSlot {
 //│     mut x: 'x,
-//│     peek: ['app] -> () -> 'app where {
-//│       'x <: ⊥ ∨ 'ChildSlot <: ParentSlot {x: 'app}
+//│     peek: ['app1] -> () -> 'app1 where {
+//│       'x <: ⊥ ∨ 'ChildSlot <: ParentSlot {x: 'app1}
 //│     }
 //│   } <: 'ChildSlot
 //│ Type: Int
