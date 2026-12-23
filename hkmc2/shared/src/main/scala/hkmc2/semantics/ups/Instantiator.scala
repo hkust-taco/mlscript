@@ -324,7 +324,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     if PatternAnalysis.hasGrowingRecursion(Iterator.single(pattern), skipSpecialization, pattern.toLoc) then (Never, new Context(Map.empty))
     else
       val entryPoint = inScope(pattern, exported)(using Map.empty)
-      (entryPoint, runInstantiationLoop)
+      (entryPoint, runInstantiationLoop(S(pattern)))
   
   /** Expand calls inside one string sequence after substituting its pattern
     * arguments. The automaton needs the definitions to choose a split.
@@ -357,7 +357,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     // graph once before instantiating any of the queued bodies.
     if calls.nonEmpty && PatternAnalysis.hasGrowingRecursion(calls.iterator, nonStringLeaf, root.diagnosticLoc)
     then (Never, new Context(Map.empty))
-    else (sequence, runInstantiationLoop)
+    else (sequence, runInstantiationLoop(N))
 
   /** Instantiate the steps and final alternatives of a fixed point under
     * the same pattern arguments. Aliases do not escape these matches.
@@ -368,14 +368,14 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
       param.sym -> new Instantiator.Argument(p, splitCompiler.compileAnonymousPattern(arg))
     .toMap
     val patterns = groups.map(_.map(p => inScope(p, Iterator.empty)(using subst)))
-    (patterns, runInstantiationLoop)
+    (patterns, runInstantiationLoop(N))
 
   /** Give a parameterless definition the same entry as its recursive
     * references, so one matcher can handle the root and its children.
     */
   def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
     val key = Instantiation(name, Nil, Instantiator.Enclosing.Own)(name.toLoc)
-    (Synonym(schedule(key, Nil)), runInstantiationLoop)
+    (Synonym(schedule(key, Nil)), runInstantiationLoop(N))
 
   /** The receiver for a specialization, or none to call the matcher
     * on the original pattern object and keep its captured values there.
@@ -418,8 +418,8 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
       case _ => false
     case _ => false)
 
-  /** Run the loop to recursively instantiate needed patterns. */
-  private def runInstantiationLoop: Context =
+  /** Instantiate pending calls. `entry` is the source pattern already expanded in the caller's scope, if any. */
+  private def runInstantiationLoop(entry: Opt[SP]): Context =
     while worklist.nonEmpty do
       val (instantiation, arguments) = worklist.dequeue()
       val defn = instantiation.symbol.defn.get
@@ -438,8 +438,12 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
         // recursive calls and delayed transforms. Cloning also freshens
         // aliases, so the extraction projection must use their new symbols.
         val source =
-          if portable(defn.sym, instantiation.enclosing) then R(splitCompiler.portableBody(defn))
-          else selectedBody(defn, instantiation.enclosing)
+          if !portable(defn.sym, instantiation.enclosing) then selectedBody(defn, instantiation.enclosing)
+          // The entry already has the right receiver for its own recursive calls.
+          // Cloning it would give the string compiler a second binding slot and
+          // action for the same step, preventing a single fold over the input.
+          else if stringPosition && entry.exists(_ is defn.pattern) then R(defn.pattern)
+          else R(splitCompiler.portableBody(defn))
         source match
           case L(missing) =>
             // A string sequence must choose its split jointly. A call
