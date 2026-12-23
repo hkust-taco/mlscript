@@ -690,8 +690,10 @@ object Pattern:
   
   type Head = syntax.Literal | ClassLikeHead
   
-  /** A specialization includes the selected class instance, object or module. Two
-    * selections of the same declaration can close over different fields.
+  /** A specialization includes the class instance, object or module that the use selects
+    * the pattern from, when the program can have several instances of the owner of the
+    * pattern (see `SplitCompiler.ownerPath`). Two selections of the same declaration can
+    * then close over different fields.
     */
   final case class Instantiation(
       symbol: PatternSymbol,

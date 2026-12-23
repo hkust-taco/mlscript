@@ -15,6 +15,20 @@ pattern Shifts = [low.Shift, high.Shift]
 Shifts.apply([7, 7])
 //│ = [9, 12]
 
+// An object defined in a class exists once for each instance of the class.
+class Scale(val factor: Int) {
+  object Unit {
+    pattern Times = (Int as x) => x * factor
+  }
+}
+let double = Scale(2)
+pattern Doubled = [double.Unit.Times]
+//│ double = Scale(2)
+
+:expect [14]
+Doubled.apply([7])
+//│ = [14]
+
 // The input bounds recursion, but each call adds a tuple to its pattern
 // argument. Eagerly specializing every call would never finish.
 pattern Nested(pattern P) = P | [0, Nested([P])]

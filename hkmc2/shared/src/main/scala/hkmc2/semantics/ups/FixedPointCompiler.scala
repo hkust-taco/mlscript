@@ -288,7 +288,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                   // otherwise the definition may be a link of an indirect
                   // recursion cycle.
                   val plan: Attempt[Plan] =
-                    recognizeShape(stripAnnotations(defn.pattern)).map:
+                    recognizeShape(stripAnnotations(splitCompiler.portableBody(defn))).map:
                       (tailSymbol, steps, rest, requireProgress) =>
                         if tailSymbol is patternSymbol then
                           R(scoped("ucs:fixpoint")(
@@ -466,7 +466,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     @tailrec def walk(current: PatternSymbol, acc: Ls[Link]): Message \/ Ls[Link] =
       val linkOpt = current.defn match
         case S(defn) if defn.patternParams.isEmpty && defn.extractionParams.isEmpty =>
-          recognizeShape(stripAnnotations(defn.pattern)) match
+          recognizeShape(stripAnnotations(splitCompiler.portableBody(defn))) match
             case S((next, steps, rest, requireProgress)) =>
               classifyRest(rest).flatMap: (middles, catchAll) =>
                 if requireProgress then L(

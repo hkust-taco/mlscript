@@ -2062,8 +2062,10 @@ A compiled matcher calls the matchers of the named patterns that it does
 not replace, as ordinary matching does. These are the patterns defined
 as a `>>` chain, as alternatives that include a `>>` chain, or as a
 string sequence, the patterns marked `@naiveMatching`, and the patterns
-defined in a class or in another file. The matcher calls such a pattern
-where it is used without arguments.
+defined in a class or in another file. A pattern of an object or a
+module counts as defined in a class when this object or module is itself
+defined in a class, in an object or in a function. The matcher calls
+such a pattern where it is used without arguments.
 
 ```mlscript
 pattern Word = "a" ~ "b"
@@ -2096,6 +2098,23 @@ Shifts.apply([7, 7])    // [9, 12]
 `Shifts` uses compiled matching. Its matcher handles the tuple, and
 calls `low.Shift` on the first element and `high.Shift` on the second
 one.
+
+An object defined in a class exists once for each instance of the class,
+so its patterns can use the fields of this instance in the same way. So
+does an object or a module defined in an object, since the class of an
+object can have subclasses. The patterns of an object defined in a
+function can use the variables of the function.
+
+```mlscript
+class Scale(val factor: Int) {
+  object Unit {
+    pattern Times = (Int as x) => x * factor
+  }
+}
+let double = Scale(2)
+pattern Doubled = [double.Unit.Times]
+Doubled.apply([7])    // [14]
+```
 
 A [string sequence](#string-sequence-patterns) has a matcher of its own,
 which decides how to cut the string among all the parts of the sequence
@@ -2305,9 +2324,10 @@ matching. The compiler warns about this when the step searches, unless
 `S` is marked `@unfocused`. It also warns when the body of `S` is marked
 `@compile`, with or without `@unfocused`.
 
-* `S` is not a member of a class and has no extraction parameters. If
-  `S` has pattern parameters, each use of `S` after `>>` passes exactly
-  these parameters, in the same order, as in
+* `S` is not defined in a class, in the sense given
+  [above](#ordinary-and-compiled-matching), and has no extraction
+  parameters. If `S` has pattern parameters, each use of `S` after `>>`
+  passes exactly these parameters, in the same order, as in
   `pattern S(pattern P) = Step(P) >> S(P) | _`.
 * No final alternative contains `>>`, and `_` can only be the last one.
 * The final alternatives accept every value, or reject every value that

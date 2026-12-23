@@ -63,12 +63,16 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
 
   /** The class instance, object or module that a use selects a member pattern from, with
     * the owner of the pattern. The definition can read the members of its owner, and the
-    * specialization reads them from this receiver. An object or a module needs it as much
-    * as a class instance: outside the body of its owner, the definition has no other way
-    * to name that owner. A use inside the owner that names no receiver has none.
+    * specialization reads them from this receiver. Outside the body of its owner, the
+    * definition has no other way to name the instance that the use selects, which for an
+    * object can be an instance of a subclass of its class. A module that the program has
+    * one instance of needs no receiver: `SplitCompiler.ownerPath` names it. A use inside
+    * the owner that names no receiver has none.
     */
   private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(InnerSymbol, Term)] =
-    symbol.defn.flatMap(_.owner).filter(_.asClsOrMod.isDefined).flatMap: owner =>
+    val selected = symbol.defn.flatMap(_.owner).filter: owner =>
+      owner.asClsOrMod.isDefined && splitCompiler.ownerPath(owner).isEmpty
+    selected.flatMap: owner =>
       val prefix = target.classHead match
         case sel: Term.NewSel => S(sel.prefix)
         case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1)
@@ -216,12 +220,17 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
         // recursive calls and delayed transforms. Cloning also freshens
         // aliases, so the extraction projection must use their new symbols.
         val source = instantiation.receiver match
-          case N => defn.pattern
+          case N => splitCompiler.portableBody(defn)
           case S((owner, receiver)) =>
             selectedBodies.getOrElseUpdate((instantiation.symbol, receiver), {
+              // TODO: An owner around `owner` that has no path keeps `this`, which is
+              // its instance at the use. The use can lie outside of it, or select the
+              // pattern from another of its instances, as `other.Inner.P(Int)` does in
+              // a class that declares `object Inner`. The uses without arguments call
+              // the matcher of such a pattern (see `PatternAnalysis.localPattern`).
               val substitution = new SymbolSubst:
                 override def receiverFor(symbol: ThisSymbol): Opt[Term] =
-                  Option.when(symbol is owner)(receiver)
+                  if symbol is owner then S(receiver) else splitCompiler.ownerPath(symbol)
               Cloner(substitution).pattern(defn.pattern)
             })
         val exported = defn.extractionParams.map: param =>

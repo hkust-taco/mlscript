@@ -121,11 +121,24 @@ private[hkmc2] object PatternAnalysis:
     args.isEmpty && name.defn.exists: d =>
       d.patternParams.isEmpty && (!localPattern(name) || (!explicit && d.naiveMatching) || separate(d.pattern, alternative = false))
 
-  // The direct matcher calls a definition without a selected receiver.
-  // Two receivers can give the same declaration different captured values.
+  // A matcher puts a copy of the definition of a local pattern in the place of a use,
+  // which can lie anywhere in the file, so the copy must be able to name there every
+  // value that the definition reads from around itself. A member of a module or an
+  // object declared at the top level, or in modules that are, meets this: paths name
+  // these modules (see `SplitCompiler.ownerPath`) and the use selects the instance of
+  // the object (see `Instantiator.selectedReceiver`).
+  // A member of an object or a module that a class, an object or a function declares
+  // can also read the members of an instance of that class or object, or the variables
+  // of a call of that function. A use outside of them has no name for these values, and
+  // a use inside of them can select the pattern from another instance or call than its
+  // own. A member of a class is not local either: the direct matcher of a definition
+  // selects no instance, and each instance can give other values to the definition.
   // An imported body can also use names private to its compilation unit.
   def localPattern(symbol: PatternSymbol)(using State): Bool =
-    (symbol.getState is State) && !symbol.defn.exists(_.owner.exists(_.isInstanceOf[ClassSymbol]))
+    (symbol.getState is State) && symbol.defn.forall(_.owner.forall:
+      case _: ClassSymbol => false
+      case owner: ModuleOrObjectSymbol => AccessPath.hasStaticPath(owner)
+      case _: PatternSymbol => true)
 
   /** The multi-matcher specializes each named reference it encounters.
     * Keep calls that need prefix, extraction or chaining semantics in
