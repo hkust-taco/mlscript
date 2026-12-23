@@ -242,6 +242,43 @@ fun skips(xs, depth) = {
 skips(Nil, 7)
 //│ = 21845
 
+// Rules after the last recursive alternative that keep a part of their
+// input. The loop does not search this part again. One rule reads three
+// elements, one gives the rest of the list as its result, one adds an
+// element, and one takes a deeper part by a call.
+fun behind(xs) = if xs is _ :: rest then rest else xs
+
+pattern Digs =
+  | (0 :: rest)           => 1 :: rest
+  | 1 :: 1 :: Digs
+  | 2 :: Digs
+  | 3 :: Digs
+  | (1 :: 2 :: 3 :: rest) => 3 :: rest
+  | (3 :: 3 :: rest)      => behind(rest)
+  | (3 :: rest)           => rest
+  | (2 :: rest)           => 1 :: 1 :: rest
+
+@naiveMatching pattern DigsOrdinary = Digs >> DigsOrdinary | _
+@refocus pattern DigsRun = Digs >> DigsRun | _
+
+// The last rule gives `1 :: 1 :: 3 :: Nil`, and removing 3 leaves two 1s.
+:expect [[1, 1], [1, 1]]
+let dug = 2 :: 3 :: Nil
+[Stack.toReverseArray(DigsOrdinary.apply(dug)), Stack.toReverseArray(DigsRun.apply(dug))]
+//│ = [[1, 1], [1, 1]]
+//│ dug = Cons(2, Cons(3, Nil))
+
+fun digs(xs, depth) = {
+  assert Runtime.render(DigsOrdinary.apply(xs)) == Runtime.render(DigsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + digs(0 :: xs, depth - 1) + digs(1 :: xs, depth - 1) + digs(2 :: xs, depth - 1)
+      + digs(3 :: xs, depth - 1)
+}
+
+:expect 87381
+digs(Nil, 8)
+//│ = 87381
+
 // The value at the end of the nested objects is a number. A rule can turn
 // its whole input into such a number.
 pattern LeftEnds =

@@ -51,7 +51,18 @@ object FixedPointCompiler:
     * the trailing rules if the recursive search failed. A positive bound
     * counts how many enclosing descents to revisit after each rewrite.
     */
-  private final case class Traversal(before: Pat, frames: Ls[Frame], bound: Int, after: Opt[Pat])
+  private final case class Traversal(before: Pat, frames: Ls[Frame], bound: Int, after: Opt[Trailing])
+
+  /** The rules after the last recursive alternative of a step. The machine tries them
+    * on a value once the search inside this value has failed.
+    *
+    * After one of these rules rewrites a value, the next search can reach values that
+    * were searched without success before the rewrite, because the result of the rule
+    * usually keeps a part of its input. The machine keeps a list of such values, most
+    * recent first. Before it searches a value, it compares this value with the first
+    * `recall` entries of the list, and it does not search a value that it finds there.
+    */
+  private final case class Trailing(rules: Pat, recall: Int)
 
   /** The compiled fixed-point matcher. The `unapply` body is assembled by
     * `Lowering` as: evaluate `prelude`, run `loop` as a `while` form (the loop
@@ -105,6 +116,8 @@ object FixedPointCompiler:
 
   // `find` searches downwards. On failure, `fallback` tries any trailing
   // rules. `up` rebuilds the parent on exhaustion or bounded return.
+  // With trailing rules, `find` first looks for the focus among the values
+  // on which the whole step failed, and goes to `up` when it finds it there.
   // `done` matches no branch of the loop split, so the loop exits.
   private val ModeFind = 0
   private val ModeUp = 1
@@ -142,7 +155,9 @@ object FixedPointCompiler:
   *      other arguments being transform-free side conditions.
   *
   * Bounded return also accepts prefix rules between disjoint descents and
-  * fallback rules after the last descent. See `prefixBound`.
+  * fallback rules after the last descent. See `prefixBound`. A machine with
+  * fallback rules keeps the values on which the whole step failed and does
+  * not search them again. See `Trailing`.
   *
   * Such a definition denotes normalization of the scrutinee with respect to
   * the rewrite rules (1) under the strategy (2). The naive compilation
@@ -798,6 +813,46 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         case later @ ClassLike(head = other) if other != head && first.mayOverlap(later, budget) => (head, other)
       case _ => N)
 
+  /** The patterns for the fields of `p`, in order, when `p` is a pattern on the class of
+    * `shape` that gives a pattern for each field.
+    */
+  private def cellFields(p: Pat, shape: Shape): Opt[Vector[Pat]] = p match
+    case ClassLike(head, S(arguments), _) if shape.head.contains(head) && arguments.size == shape.arity =>
+      S(arguments.valuesIterator.toVector)
+    case _ => N
+
+  /** How many of the values most recently searched without success the machine compares
+    * with a value before it searches this value (see `Trailing`). The `descents` all go
+    * into the same field of the same class.
+    *
+    * Take a trailing rule that reads k cells along this field and rewrites a value. The
+    * search inside this value had failed, at one place for each descent it made. The
+    * parts of the value that the rule can name are what follows each of its k cells. A
+    * search of the result enters such a part directly or by a descent that started in a
+    * new cell. The place where it enters lies at most k + n - 1 cells inside the old
+    * value, where n is the largest number of cells that a descent crosses. The failed
+    * search made at most as many descents to get there, since each crosses a cell or more.
+    *
+    * A rule that is not a pattern on the class counts as reading one cell. The count is
+    * no condition of correctness: a larger number costs comparisons, and a smaller one
+    * lets the machine search some values again. It searches again as well when the
+    * result of a rule takes a deeper part of its input by a call, or when leading rules
+    * rewrite the result and read further cells before the search goes into it.
+    */
+  private def recall(rules: Ls[Pat], descents: Ls[Descent])(using Context): Int =
+    val first = descents.head
+    // `named` holds the pattern definitions around `p`, which a recursive one names again.
+    def cells(p: Pat, named: Set[Instantiation]): Int = p match
+      case Rename(inner, _) => cells(inner, named)
+      case Extract(pattern = inner) => cells(inner, named)
+      case guarded: Guarded => cells(guarded.pattern, named)
+      case Or(alternatives) => alternatives.foldLeft(0)((most, alternative) => most.max(cells(alternative, named)))
+      case Synonym(instantiation) if !named.contains(instantiation) => cells(instantiation.body, named + instantiation)
+      case _ => cellFields(p, first.shape).fold(0)(fields => 1 + cells(fields(first.holeIndex), named))
+    val read = rules.foldLeft(1)((most, rule) => most.max(cells(rule, Set.empty)))
+    val crossed = descents.foldLeft(1)((most, descent) => most.max(descent.layers.size))
+    read + crossed - 1
+
   /** Bound how many enclosing descents a prefix rewrite must revisit. The alternatives
     * follow one field of the same constructor. A rule reading k cells cannot see
     * a change behind k unchanged cells. Every descent consumes at least one,
@@ -832,10 +887,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     val cls = head.symbol.nme
     if alternatives.forall(mentions(_, step)) then
       return refused(msg"no rule comes before the last recursive alternative.", N)
-    def fields(p: Pat): Opt[Vector[Pat]] = p match
-      case ClassLike(h, S(args), _) if h == head && args.size == shape.arity =>
-        S(args.valuesIterator.toVector)
-      case _ => N
+    def fields(p: Pat): Opt[Vector[Pat]] = cellFields(p, shape)
     // A name for the input of a rule does not take part in its tests. A guard
     // that reads this name does, which `depths` rejects.
     @tailrec def unnamed(p: Pat): Pat = p match
@@ -954,7 +1006,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           val before = redexAlternatives.dropRight(after.size)
           prefixBound(prefix, flat, ctxInst) match
             case R(n) => R(Traversal(combine(before), Frame(0, flat.head.shape, flat) :: Nil,
-              n, Option.when(after.nonEmpty)(combine(after))))
+              n, Option.when(after.nonEmpty)(Trailing(combine(after), recall(after, flat)))))
             case L(notes) => L((reason -> N) :: notes)
       if errors.nonEmpty then no(errors.head)
       else if alternatives.iterator.take(redexAlternatives.size).exists(mentions(_, ctxInst)) then
@@ -1140,7 +1192,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def assemble(search: Traversal, post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     val Traversal(redexPattern, classes, bound, after) = search
     val matchRedex = new Step(redexPattern)
-    val fallback = after.map(new Step(_))
+    val fallback = after.map(trailing => new Step(trailing.rules))
     lazy val remaining = TempSymbol(N, initErasedType = N, "remaining")
     // Side conditions only need Booleans, even when a guard needs local bindings.
     val sideCompiler = new Compiler(splitCompiler, budget)
@@ -1179,6 +1231,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // (`P as (S | _)`) tracks it: it requires the first step to succeed, so a
     // run with zero contractions is a match failure.
     val progressedSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "progressed")
+    // The values on which the whole step failed, most recent first, as a linked
+    // list of records with the value in `v` and the earlier entries in `t`.
+    // Only a machine with trailing rules keeps it (see `Trailing`). Each entry
+    // after the first is the value that the search of the previous one went into.
+    lazy val searchedSymbol = TempSymbol(N, initErasedType = N, "searched")
 
     def bool(value: Bool): Term = Term.Lit(BoolLit(value))
     def markProgress: Ls[Statement] =
@@ -1231,8 +1288,14 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // ---- `find` mode: search the focus downwards for a redex ----
     // A failed search tries trailing rules at the current node before
     // returning to its parent. A rewrite bypasses those rules entirely.
-    val failed = if fallback.isDefined then ModeFallback else ModeUp
-    def goUp(): Split = perform(setStmt(modeSymbol, int(failed)))
+    // `goUp` runs when no recursive alternative applies to the focus. The
+    // search went into no child of the focus, so the list of the values
+    // searched without success starts again from the focus. Keeping the
+    // previous list after it would let the list grow with each search that
+    // ends at a new place.
+    def goUp(): Split =
+      if fallback.isDefined then perform(setStmt(searchedSymbol, `null`), setStmt(modeSymbol, int(ModeFallback)))
+      else perform(setStmt(modeSymbol, int(ModeUp)))
     def descend(alt: Descent, child: Int => Term.SimpleRef, frame: Term, failure: () => Split)
         (enter: (Term, Term.SimpleRef) => Split): Split =
       val node = child(alt.holeIndex)
@@ -1258,10 +1321,30 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       val rewind = if bound == 0 then Nil else
         setStmt(remaining, int(bound)) :: setStmt(modeSymbol, int(ModeUp)) :: Nil
       perform((setStmt(focusSymbol, value.safeRef) :: rewind ::: markProgress)*)
+    // The whole step failed on each value of the list, and it fails again on
+    // the same value wherever a rewrite puts it. Finding the focus in the list
+    // has the outcome of a search that fails and of trailing rules that fail:
+    // the machine goes up with the focus unchanged. The entries after the one
+    // found are the values searched without success inside the focus, so they
+    // stay. The entries before it are not inside the focus and are dropped.
+    def recalled(count: Int, search: Split): Split =
+      budget.spend(count)
+      join(search, count + 1): missing =>
+        def compare(entry: Term.SimpleRef, left: Int): Split =
+          val sameSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "same")
+          val found = perform(setStmt(searchedSymbol, entry), setStmt(modeSymbol, int(ModeUp)))
+          val further = if left == 1 then missing() else
+            val nextSymbol = TempSymbol(N, initErasedType = N, "earlier")
+            Split.Let(nextSymbol, sel(entry, "t"), compare(nextSymbol.safeRef, left - 1))
+          Branch(entry, FlatPattern.Lit(UnitLit(true)), missing()) ~:
+            Split.Let(sameSymbol, refEq(focusSymbol.safeRef, sel(entry, "v")),
+              Branch(sameSymbol.safeRef, found) ~: further)
+        compare(searchedSymbol.safeRef, count)
     val findSplit =
       val classChain = classes.foldRight(goUp()): (cls, rest) =>
         decompose(cls, focusSymbol.safeRef, rest)(findDescend(cls, _))
-      matchRedex(focusSymbol.safeRef, contracted, classChain)
+      val search = matchRedex(focusSymbol.safeRef, contracted, classChain)
+      after.fold(search)(trailing => recalled(trailing.recall, search))
 
     // ---- `up` mode: plug the focus into the topmost frame ----
     // Bounded return needs only the trailing rules on exhaustion.
@@ -1360,7 +1443,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     val onFailure = fallback match
       case N => Split.End
       case S(step) =>
-        val next = step(focusSymbol.safeRef, contracted, perform(setStmt(modeSymbol, int(ModeUp))))
+        // The search inside the focus failed and so do the trailing rules:
+        // the whole step fails on the focus. The entry is a mutable record,
+        // as the frames are, because an immutable one is frozen when it is made.
+        val entry = Term.Rcd(true,
+          RcdField(str("v"), focusSymbol.safeRef) :: RcdField(str("t"), searchedSymbol.safeRef) :: Nil)
+        val next = step(focusSymbol.safeRef, contracted,
+          perform(setStmt(searchedSymbol, entry), setStmt(modeSymbol, int(ModeUp))))
         Branch(modeSymbol.safeRef, intPattern(ModeFallback), next) ~: Split.End
     val loop =
       Branch(modeSymbol.safeRef, intPattern(ModeFind), findSplit) ~:
@@ -1377,6 +1466,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         LetDecl(stackSymbol, Nil)(N), DefineVar(stackSymbol, `null`)(N),
         LetDecl(resultSymbol, Nil)(N), DefineVar(resultSymbol, `null`)(N))
       ++ (if bound > 0 then Iterator(LetDecl(remaining, Nil)(N), DefineVar(remaining, int(0))(N)) else Iterator.empty)
+      ++ (if fallback.isDefined then
+        Iterator(LetDecl(searchedSymbol, Nil)(N), DefineVar(searchedSymbol, `null`)(N))
+      else Iterator.empty)
       ++ (if requireProgress then
         Iterator(LetDecl(progressedSymbol, Nil)(N), DefineVar(progressedSymbol, bool(false))(N))
       else Iterator.empty)).toList

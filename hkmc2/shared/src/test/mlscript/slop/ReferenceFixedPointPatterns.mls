@@ -232,27 +232,6 @@ let late = 7 :: 7 :: 0 :: Nil
 //│ = [[8, 1], [8, 1]]
 //│ late = Cons(7, Cons(7, Cons(0, Nil)))
 
-// A rule after the last recursive alternative costs more than the same rule
-// before it. Both loops give the same result here. `BoundedReturnCost.mls`
-// counts the elements that each placement tests.
-pattern Early =
-  | (2 :: 2 :: rest) => 3 :: rest
-  | (0 :: rest)      => 1 :: rest
-  | Int :: Early
-@refocus pattern Earlier = Early >> Earlier | _
-
-pattern Late =
-  | (2 :: 2 :: rest) => 3 :: rest
-  | Int :: Late
-  | (0 :: rest)      => 1 :: rest
-@refocus pattern Later = Late >> Later | _
-
-:expect [[1, 1, 1], [1, 1, 1]]
-let zeros = 0 :: 0 :: 0 :: Nil
-[Stack.toReverseArray(Earlier.apply(zeros)), Stack.toReverseArray(Later.apply(zeros))]
-//│ = [[1, 1, 1], [1, 1, 1]]
-//│ zeros = Cons(0, Cons(0, Cons(0, Nil)))
-
 // At least one rule must come before the last recursive alternative.
 pattern Trailing = 7 :: Trailing | (0 :: rest) => 1 :: rest
 
