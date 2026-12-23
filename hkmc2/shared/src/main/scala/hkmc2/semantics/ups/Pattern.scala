@@ -7,7 +7,8 @@ import hkmc2.utils.*, shorthands.*
 import semantics.Pattern as SP
 import syntax.{Tree, SpreadKind}, Tree.{Ident, StrLit}
 import Message.MessageContext
-import ucs.{error, warn}
+import Elaborator.{Ctx, State}
+import ucs.{FlatPattern, error, warn}
 import Context.*
 import hkmc2.semantics.ups.Pattern.NonCompositional
 import scala.collection.immutable.SeqMap
@@ -227,6 +228,107 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       // A transformation matches exactly what its input pattern matches.
       case Extract(pattern, _, _) => loop(pattern, visiting)
     loop(this, Set.empty)
+
+  /** Whether a single value can match both this pattern and `that`. Only `false` carries
+    * information: the answer is `true` whenever no proof of disjointness is found.
+    *
+    * A proof is a place where the two patterns disagree: classes, literals or ranges that
+    * share no value according to the UCS normalizer's `areProvablyDisjoint`, tuples of
+    * different lengths, a tuple and a class whose instances are never arrays, or patterns
+    * that disagree in turn for a field of the same class, an element of two tuples of the
+    * same length or a field that two record patterns both name. Guards are ignored. A
+    * `RuntimeCall` and a wildcard stand for any value.
+    *
+    * Like `matchableHeads`, the comparison looks through `Synonym` nodes and charges its
+    * work to `budget`.
+    */
+  def mayOverlap(that: Pat, budget: PatternCompilationWorkBudget)(using Context, Raise, Ctx, State): Bool =
+    // `areProvablyDisjoint` reads only the symbol or the literal of a flat pattern, and the
+    // flat patterns built here are dropped after the comparison. They can therefore refer
+    // to the constructor term of the head itself.
+    def flatten(head: Head): FlatPattern = head match
+      case lit: syntax.Literal => FlatPattern.Lit(lit)
+      case head: ClassLikeHead => FlatPattern.ClassLike(head.constructor, head.symbol, N, false)(Tree.Dummy)
+    def disjointHeads(left: Head, right: Head): Bool =
+      ucs.Normalization.areProvablyDisjoint(flatten(left), flatten(right))
+    // The bounds of a range can exclude a literal or another range of its own domain.
+    // Its domain otherwise stands for the range.
+    def disjoint(left: Head | Range, right: Head | Range): Bool = (left, right) match
+      case (left: Range, right: Range) => left.excludes(right) || disjointHeads(left.domain, right.domain)
+      case (range: Range, literal: syntax.Literal) => disjointFromLiteral(range, literal)
+      case (literal: syntax.Literal, range: Range) => disjointFromLiteral(range, literal)
+      case (range: Range, head: ClassLikeHead) => disjointHeads(range.domain, head)
+      case (head: ClassLikeHead, range: Range) => disjointHeads(head, range.domain)
+      case (left: Head, right: Head) => disjointHeads(left, right)
+    def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
+      range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
+    // A shared or recursive synonym can revisit the same pair. Treat a
+    // back edge as possible overlap. A proof of disjointness needs a
+    // concrete mismatch along every alternative.
+    val compared = collection.mutable.HashMap.empty[(Identity[Pat], Identity[Pat]), Bool]
+    // The number of pairs grows with the product of the sizes of the two patterns: comparing
+    // the rules of a recursive step with one of its recursive alternatives visits every rule,
+    // and the fields of a rule through the same class next to every alternative of the step.
+    // An evaluator with a dozen rules already compares several hundred pairs, so only the
+    // work budget bounds that number.
+    // The nesting of the comparisons has its own bound, which keeps the recursion within the
+    // stack: along one path, two recursive patterns can reach as many distinct pairs as the
+    // product of their cycle lengths before a back edge. Patterns written by hand nest far
+    // less deeply. Reaching the bound counts as possible overlap.
+    var depth = 0
+    def loop(a: Pat, b: Pat): Bool =
+      budget.spend(1)
+      val key = Identity(a) -> Identity(b)
+      compared.get(key) match
+        case S(answer) => answer
+        case N if depth >= 256 => true
+        case N =>
+          compared(key) = true
+          depth += 1
+          val answer = compare(a, b)
+          depth -= 1
+          compared(key) = answer
+          answer
+    // Many rules test the same constructor with different fields. If the
+    // constructor alone rules out a choice (e.g. no step accepts a Lit),
+    // share that proof across all those tests.
+    lazy val constructors = collection.mutable.HashMap.empty[ClassLikeHead, ClassLike]
+    def compare(a: Pat, b: Pat): Bool = (a, b) match
+      case (Synonym(i), _) => loop(i.body, b)
+      case (_, Synonym(i)) => loop(a, i.body)
+      case (Extract(pattern = p), _) => loop(p, b)
+      case (_, Extract(pattern = p)) => loop(a, p)
+      case (Rename(p, _), _) => loop(p, b)
+      case (_, Rename(p, _)) => loop(a, p)
+      case (Guarded(pattern = p), _) => loop(p, b)
+      case (_, Guarded(pattern = p)) => loop(a, p)
+      case (Test(p), _) => loop(p, b)
+      case (_, Test(p)) => loop(a, p)
+      case (Or(ps), _) => ps.exists(loop(_, b))
+      case (ClassLike(h, S(_), _), Or(ps)) =>
+        val head = constructors.getOrElseUpdate(h, ClassLike(h, N, rebuild = false))
+        loop(head, b) && ps.exists(loop(a, _))
+      case (_, Or(ps)) => ps.exists(loop(a, _))
+      case (And(ps), _) => ps.forall(loop(_, b))
+      case (_, And(ps)) => ps.forall(loop(a, _))
+      case (ClassLike(x, S(xs), _), ClassLike(y, S(ys), _)) if x == y =>
+        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
+      case (ClassLike(head = x), ClassLike(head = y)) => x == y || !disjointHeads(x, y)
+      case (Record(xs, _), Record(ys, _)) =>
+        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
+      case (Tuple(xs, N, _), Tuple(ys, N, _)) =>
+        xs.size == ys.size && xs.lazyZip(ys).forall(loop)
+      case (_: Tuple, _: Literal | _: Range) | (_: Literal | _: Range, _: Tuple) => false
+      case (c: ClassLike, _: Tuple) => loop(b, c)
+      case (_: Tuple, ClassLike(head = h)) =>
+        !h.excludesTuples
+      case _ => (a.matchableHeads(budget), b.matchableHeads(budget)) match
+        case (S(xs), S(ys)) => xs.exists: x =>
+          ys.exists: y =>
+            budget.spend(1)
+            !disjoint(x, y)
+        case _ => true
+    loop(this, that)
 
   /** Apply a partial function to every node in the pattern tree. Replace each
    *  node with the result of the partial function. If the partial function is
@@ -498,6 +600,13 @@ object Pattern:
       case that: ClassLikeHead => that.symbol is symbol
       case _ => false
     override def hashCode: Int = symbol.hashCode
+    /** Whether no instance of this class is an array, so that no value matches both a
+      * pattern on this class and a tuple pattern. This is known of a data class that
+      * extends no other class. The answer is `false` for the built-in classes and for
+      * the classes that have a parent, whose instances can be arrays.
+      */
+    def excludesTuples: Bool =
+      symbol.asCls.flatMap(_.defn).exists(d => d.isData.nonEmpty && d.ext.isEmpty)
 
   /** A pattern that can reconstruct its result from its matched fields.
     * The source pattern determines whether to rebuild before substitution.

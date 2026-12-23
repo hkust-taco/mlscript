@@ -1860,10 +1860,9 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val prefixes = paths.collect:
           case path @ ClassLike(h, S(fields), _) if fields.nonEmpty && descent(path) =>
             ClassLike(h, S(fields.updated(fields.last._1, Pattern.Wildcard)), rebuild = false)
-        lazy val check = FixedPointCompiler(this, Request.Automatic, budget)
         paths.size == prefixes.size && rules.forall(test(_, inRule = true)) &&
           prefixes.tails.forall:
-            case first :: rest => !rest.exists(check.mayOverlap(first, _))
+            case first :: rest => !rest.exists(first.mayOverlap(_, budget))
             case Nil => true
       case _ => false
 

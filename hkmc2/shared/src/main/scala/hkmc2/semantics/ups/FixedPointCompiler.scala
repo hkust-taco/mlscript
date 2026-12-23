@@ -610,103 +610,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       Halves(stepGroups, middles.zip(middlePatterns), catchAll)
     (halves, context)
 
-  // An ordinary data class with no parent cannot be an array. Be
-  // conservative about built-ins and foreign inheritance.
-  private def excludesTuples(h: ClassLikeHead): Bool =
-    h.symbol.asCls.flatMap(_.defn).exists(d => d.isData.nonEmpty && d.ext.isEmpty)
-
-  /** Can a single value match both patterns? Conservatively `true` whenever
-    * disjointness cannot be proved, reusing the same subtyping knowledge the
-    * UCS normalizer applies to branch elimination. */
-  private[ups] def mayOverlap(left: Pat, right: Pat)(using Context): Bool =
-    // Only the symbol and the literal matter to `areProvablyDisjoint`; the
-    // constructor term of a `FlatPattern.ClassLike` is never inspected by it.
-    def flatten(head: Head): FlatPattern = head match
-      case lit: syntax.Literal => FlatPattern.Lit(lit)
-      case head: ClassLikeHead => flattenClassLike(head)
-    def flattenClassLike(head: ClassLikeHead): FlatPattern =
-      FlatPattern.ClassLike(
-        Compiler.preservedReference(head.constructor), head.symbol, N, false)(Tree.Dummy)
-    def disjointHeads(left: Head, right: Head): Bool =
-      ucs.Normalization.areProvablyDisjoint(flatten(left), flatten(right))
-    // The bounds of a range can exclude a literal or another range of its own domain.
-    // Its domain otherwise stands for the range.
-    def disjoint(left: Head | Range, right: Head | Range): Bool = (left, right) match
-      case (left: Range, right: Range) => left.excludes(right) || disjointHeads(left.domain, right.domain)
-      case (range: Range, literal: syntax.Literal) => disjointFromLiteral(range, literal)
-      case (literal: syntax.Literal, range: Range) => disjointFromLiteral(range, literal)
-      case (range: Range, head: ClassLikeHead) => disjointHeads(range.domain, head)
-      case (head: ClassLikeHead, range: Range) => disjointHeads(head, range.domain)
-      case (left: Head, right: Head) => disjointHeads(left, right)
-    def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
-      range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
-    // A shared or recursive synonym can revisit the same pair. Treat a
-    // back edge as possible overlap. A proof of disjointness needs a
-    // concrete mismatch along every alternative.
-    val compared = collection.mutable.HashMap.empty[(Identity[Pat], Identity[Pat]), Bool]
-    // The number of pairs grows with the product of the sizes of the two patterns: comparing
-    // the rules with a descent visits every rule, and the fields of a rule through the same
-    // class next to every alternative of the recursive context. An evaluator with a dozen
-    // rules already compares several hundred pairs, so only the work budget bounds that number.
-    // The nesting of the comparisons has its own bound, which keeps the recursion within the
-    // stack: along one path, two recursive patterns can reach as many distinct pairs as the
-    // product of their cycle lengths before a back edge. Patterns written by hand nest far
-    // less deeply. Reaching the bound counts as possible overlap.
-    var depth = 0
-    def loop(a: Pat, b: Pat): Bool =
-      budget.spend(1)
-      val key = Identity(a) -> Identity(b)
-      compared.get(key) match
-        case S(answer) => answer
-        case N if depth >= 256 => true
-        case N =>
-          compared(key) = true
-          depth += 1
-          val answer = compare(a, b)
-          depth -= 1
-          compared(key) = answer
-          answer
-    // Many rules test the same constructor with different fields. If the
-    // constructor alone rules out a choice (e.g. no step accepts a Lit),
-    // share that proof across all those tests.
-    lazy val constructors = collection.mutable.HashMap.empty[ClassLikeHead, ClassLike]
-    def compare(a: Pat, b: Pat): Bool = (a, b) match
-      case (Synonym(i), _) => loop(i.body, b)
-      case (_, Synonym(i)) => loop(a, i.body)
-      case (Extract(pattern = p), _) => loop(p, b)
-      case (_, Extract(pattern = p)) => loop(a, p)
-      case (Rename(p, _), _) => loop(p, b)
-      case (_, Rename(p, _)) => loop(a, p)
-      case (Guarded(pattern = p), _) => loop(p, b)
-      case (_, Guarded(pattern = p)) => loop(a, p)
-      case (Test(p), _) => loop(p, b)
-      case (_, Test(p)) => loop(a, p)
-      case (Or(ps), _) => ps.exists(loop(_, b))
-      case (ClassLike(h, S(_), _), Or(ps)) =>
-        val head = constructors.getOrElseUpdate(h, ClassLike(h, N, rebuild = false))
-        loop(head, b) && ps.exists(loop(a, _))
-      case (_, Or(ps)) => ps.exists(loop(a, _))
-      case (And(ps), _) => ps.forall(loop(_, b))
-      case (_, And(ps)) => ps.forall(loop(a, _))
-      case (ClassLike(x, S(xs), _), ClassLike(y, S(ys), _)) if x == y =>
-        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
-      case (ClassLike(head = x), ClassLike(head = y)) => x == y || !disjointHeads(x, y)
-      case (Record(xs, _), Record(ys, _)) =>
-        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
-      case (Tuple(xs, N, _), Tuple(ys, N, _)) =>
-        xs.size == ys.size && xs.lazyZip(ys).forall(loop)
-      case (_: Tuple, _: Literal | _: Range) | (_: Literal | _: Range, _: Tuple) => false
-      case (c: ClassLike, _: Tuple) => loop(b, c)
-      case (_: Tuple, ClassLike(head = h)) =>
-        !excludesTuples(h)
-      case _ => (a.matchableHeads(budget), b.matchableHeads(budget)) match
-        case (S(xs), S(ys)) => xs.exists: x =>
-          ys.exists: y =>
-            budget.spend(1)
-            !disjoint(x, y)
-        case _ => true
-    loop(left, right)
-
   /** Whether the single post-pattern test the machine performs — against the
     * final normal form — accounts for the whole naive search, and if it does
     * not, the rejection to report.
@@ -752,7 +655,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       (for
         (leftSource, leftPattern) <- left.iterator
         (rightSource, rightPattern) <- right.iterator
-        if mayOverlap(leftPattern, rightPattern)
+        if leftPattern.mayOverlap(rightPattern, budget)
       yield (leftSource, rightSource)).nextOption()
     val overlappingSteps = halves.steps.tails.flatMap:
       case first :: rest => rest.iterator.flatMap(overlapping(first, _))
@@ -879,7 +782,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         first.shape == later.shape && first.sides.exists: (index, side) =>
           // A nested path can change its enclosing field even when the
           // field itself is never a valid input to the step.
-          index == later.holeIndex && (later.inner.isDefined || mayOverlap(side, hole))
+          index == later.holeIndex && (later.inner.isDefined || side.mayOverlap(hole, budget))
       case _ => false
 
   /** Find two descents through different classes that one value may match, such as a class and
@@ -890,7 +793,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def sharedInstances(descents: Ls[Pat])(using Context): Opt[(ClassLikeHead, ClassLikeHead)] =
     descents.tails.collectFirst(Function.unlift:
       case (first @ ClassLike(head = head)) :: rest => rest.collectFirst:
-        case later @ ClassLike(head = other) if other != head && mayOverlap(first, later) => (head, other)
+        case later @ ClassLike(head = other) if other != head && first.mayOverlap(later, budget) => (head, other)
       case _ => N)
 
   /** Bound how many enclosing descents a prefix rewrite must revisit. The alternatives
@@ -912,7 +815,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         S(args.valuesIterator.toVector)
       case _ => N
     def compatible(path: Descent, cell: Vector[Pat]): Bool =
-      path.sides.forall((i, side) => mayOverlap(side, cell(i)))
+      path.sides.forall((i, side) => side.mayOverlap(cell(i), budget))
     // For each suffix of a rule's input, count the longest sequence of
     // descents that leaves at least one tested cell. Compute each suffix
     // once, even when several paths could reach it. Testing the first
@@ -1009,14 +912,14 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       else if alternatives.iterator.take(redexAlternatives.size).exists(mentions(_, ctxInst)) then
         bounded(msg"Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.")
       // Compare the two choices together so all descents share the same pair cache.
-      else if descentAlternatives.nonEmpty && mayOverlap(Or(redexAlternatives), Or(descentAlternatives)) then
+      else if descentAlternatives.nonEmpty && Or(redexAlternatives).mayOverlap(Or(descentAlternatives), budget) then
         bounded(msg"A parent and its child may both admit a rewrite.")
       // Each exhausted bit belongs to an outer field. It can stand for
       // several alternatives only if they all visit exactly the same path.
       else if flat.exists(a => flat.exists(b => a.shape == b.shape && a.holeIndex == b.holeIndex &&
           a.inner != b.inner)) then
         bounded(msg"Two descents through the same field follow different paths.")
-      else if flat.exists(_.shape.head.isEmpty) && flat.exists(_.shape.head.exists(h => !excludesTuples(h))) then
+      else if flat.exists(_.shape.head.isEmpty) && flat.exists(_.shape.head.exists(h => !h.excludesTuples)) then
         L(msg"A value may match both a class descent and a tuple descent.")
       else if canSwitchChild(flat, Synonym(ctxInst)) then
         L(msg"Rewriting one child may give another child priority.")
