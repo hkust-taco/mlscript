@@ -14,6 +14,9 @@ private[logicsub] object DisplayScope:
   given root(using names: Scope): DisplayScope = new DisplayScope(names, new PrettyPrinter.Receivers(Nil))
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
+  private def rawView(view: TypeSimplifier.Result): TypeSimplifier.Result =
+    if DisplayStorage.needed(view) then DisplayStorage.project(view) else view
+
   def print(ty: InfType)(using Raise): Unit =
     printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)), showUnit = false)
 
@@ -22,7 +25,7 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     render(label, body, bounds, implications = true, showUnit = showUnit)(using printScope.nest)
 
   def printRaw(ty: InfType)(using Raise): Unit =
-    val view = TypeSimplifier.snapshot(ty)
+    val view = rawView(TypeSimplifier.snapshot(ty))
     render("Raw type", view.body, view.literalBounds, implications = false, showUnit = false)(using printScope.nest)
 
   /** Print the formatted block result, then its raw and simplified forms
@@ -57,12 +60,14 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
   private def renderStages(subject: Str, before: TypeSimplifier.Result, after: TypeSimplifier.DisplayResult,
       freshened: Map[InfVar, InfVar])(using Raise): Unit =
     val names = printScope.nest
-    render(s"Raw $subject", before.body, before.literalBounds, implications = false, showUnit = true)(using names)
+    val raw = rawView(before)
+    render(s"Raw $subject", raw.body, raw.literalBounds, implications = false, showUnit = true)(using names)
     // The scheme owns fresh copies of its binders. Preserve their printed names
     // across the copy, including when an eliminated binder had the same hint.
+    // A row projected into its individual endpoints has no name of its own.
     val schemeNames = names.nest
     freshened.foreach: (original, copy) =>
-      schemeNames.addToBindings(copy.sym, names.lookup_!(original.sym, N), shadow = true)
+      names.lookup(original.sym).foreach(schemeNames.addToBindings(copy.sym, _, shadow = true))
     val (body, bounds) = after.view(projectBounds = false)
     render(s"Simplified $subject", body, bounds, implications = false, showUnit = true)(using schemeNames)
 
@@ -234,15 +239,13 @@ object PrettyPrinter:
   private def refinements(instance: ClassLikeType, path: Ls[Expansion])
       (using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
     val fields = instance.refinement.iterator.flatMap:
-      case (key: InfVarSymbol, _) if CapturedLocations.emptyWitness(key) => Iterator.empty
-      case (key: InfVarSymbol, field) => field match
-        case CapturedLocations.Row(slots) => key.origin match
-          case owner: BaseTypeSymbol => capturedMembers(instance, ctx.prim.classTag(owner), ctx.receiver(owner), slots, path)
-          case _ => slots.iterator.map((_, arg) => s"captures ${arg.show}")
-        case CapturedLocations.Slot(arg) => Iterator.single(s"captures ${arg.show}")
-        case ArrowType(Nil, pending, Bot, _) => Iterator.single(s"captures ${pending.show}")
-        case Writable(in, out) => Iterator.single(s"captures ${Wildcard(in, out).show}")
-        case other => Iterator.single(s"captures ${other.read.show}")
+      case (key: InfVarSymbol, CapturedLocations.Row(slots)) => key.origin match
+        case owner: BaseTypeSymbol => ctx.receiver(owner).iterator.flatMap: receiver =>
+          capturedMembers(instance, ctx.prim.classTag(owner), receiver, slots, path)
+        case _ => Iterator.empty
+      // Standalone diagnostics can refer to a receiver before its members
+      // are available. Only its known declarations have source names.
+      case (_: InfVarSymbol, _) => Iterator.empty
       case (label, field) =>
         val explicit = instance.sym match
           case tag: NominalTag if tag === ctx.prim.objSym => field.strict
@@ -257,17 +260,19 @@ object PrettyPrinter:
         if args.isEmpty then fields else
           val slots = receiver.parameters.lazyZip(args.padTo(receiver.parameters.length, Wildcard.empty))
             .map((v, arg) => v.sym -> arg)
-          fields ++ capturedMembers(instance, tag, S(receiver), slots, path)
+          fields ++ capturedMembers(instance, tag, receiver, slots, path)
       case _ => fields
 
   // Substitute into the published member types without opening their schemes.
   // Opening a scheme here would create fresh bounds merely by printing a type.
-  private def capturedMembers(instance: ClassLikeType, tag: NominalTag, info: Opt[Receiver], slots: Ls[(InfVarSymbol, TypeArg)], path: Ls[Expansion])
-      (using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
-    if path.drop(1).exists(_.tag === instance.sym) then return slots.iterator.map((_, arg) => s"captures ${arg.show}")
+  private def capturedMembers(instance: ClassLikeType, tag: NominalTag, receiver: Receiver,
+      slots: Ls[(InfVarSymbol, TypeArg)], path: Ls[Expansion])(using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
+    // A repeated declaration with different arguments need not have a
+    // finite unfolding. It cannot refer to the ancestor's storage.
+    if path.drop(1).exists(_.tag === instance.sym) then return Iterator.empty
     val shown = mutable.HashSet.empty[InfVarSymbol]
     val captures = slots.toMap
-    val members = info.iterator.flatMap: receiver =>
+    val members =
       val args = if tag.anonymous.isDefined || receiver.parameters.isEmpty then Map.empty else
         val view = instance.atAncestor(tag, checkingHeader = false).map(_.args).getOrElse(Nil)
         receiver.bindings(view.padTo(receiver.parameters.length, Wildcard.empty))
@@ -276,11 +281,13 @@ object PrettyPrinter:
       // enclosing type. Reserve its free variables in the enclosing scope
       // so that later bounds and sibling methods use the same names.
       val outer = new ReserveNames
-      receiver.members.iterator.toList.sortBy(_._1.nme).iterator.flatMap: (sym, member) =>
+      // Prefer public projections. When a private member alone exposes a
+      // shared variable, qualify its name as for a private stored field.
+      receiver.members.iterator.toList.sortBy((s, _) => (s.isPrivate, s.nme)).iterator.flatMap: (sym, member) =>
         // A recursive instance can carry its storage only through the
         // private row. Project a public val when its field is absent.
         val stored = instance.fieldsByLabel.contains(FieldLabel.of(sym))
-        if !stored && (sym.isPrivate || instance.sym != tag && !instance.member(sym.id).contains(sym)) then N
+        if !stored && !sym.isPrivate && instance.sym != tag && !instance.member(sym.id).contains(sym) then N
         else
           val local = member.localVariables(receiver)
           val scheme = member.scheme.body match
@@ -299,13 +306,14 @@ object PrettyPrinter:
               if field === body && !sym.isPrivate && sym.k.isInstanceOf[syntax.Val] then
                 path.headOption.foreach(_.redundant += label)
               N
+            else if sym.isPrivate && project.used.forall(shown) then N
             else
               shown ++= project.used
               S(() =>
                 val inner = new DisplayScope(scope.names.nest, new Receivers(path))
-                memberText(sym.nme, body, constraints, member.getter)(using inner, ctx, raise))
+                memberText(FieldLabel.display(FieldLabel.of(sym)), body, constraints, member.getter)(using inner, ctx, raise))
     // Compare the complete field view before following any method result.
-    members.toList.iterator.map(_()) ++ slots.iterator.collect { case (v, arg) if !shown(v) => s"captures ${arg.show}" }
+    members.toList.iterator.map(_())
 
   /** Project a member and its constraints through the same receiver.
     * A captured variable can occur solely in a guard or a fallback.

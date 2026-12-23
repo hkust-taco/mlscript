@@ -183,14 +183,16 @@ new Reload().next()
 //│ Signature of next: ['A] -> () -> Reload {get: Box[in out 'A]}
 //│ Where:
 //│   1 <: 'A
-//│ Raw signature of next: [outer, 'Reload, 'Reload1, 'A, 'eff] -> () ->{'eff} Reload {captures 'Reload}
+//│ Raw signature of next: [outer, 'A, 'A1, 'A2, 'A3, 'A4, 'eff] -> () ->{'eff} Reload {get: Box[in 'A out 'A1]}
 //│ Where:
-//│   'Reload1 <: 'Reload
-//│   Object & {captures 'A} <: 'Reload1
-//│   1 <: 'A
-//│ Simplified signature of next: ['A] -> () -> Reload {get: Box[in out 'A]}
+//│   'A3 <: 'A1
+//│   'A <: 'A2
+//│   'A4 <: 'A3
+//│   'A2 <: 'A4
+//│   1 <: 'A4
+//│ Simplified signature of next: ['A4] -> () -> Reload {get: Box[in out 'A4]}
 //│ Where:
-//│   1 <: 'A
+//│   1 <: 'A4
 //│ Signature of get: Box[in out 'A]
 //│ Where:
 //│   1 <: 'A
@@ -203,13 +205,14 @@ new Reload().next()
 //│ Type: Reload {get: Box[in out 'A]}
 //│ Where:
 //│   1 <: 'A
-//│ Raw type: Reload {captures 'Reload}
+//│ Raw type: Reload {get: Box[in 'A out 'A1]}
 //│ Where:
-//│   Object & {captures 'A} <: 'Reload
-//│   1 <: 'A
-//│ Simplified type: Reload {get: Box[in out 'A]}
+//│   'A2 <: 'A1
+//│   'A <: 'A2
+//│   1 <: 'A2
+//│ Simplified type: Reload {get: Box[in out 'A2]}
 //│ Where:
-//│   1 <: 'A
+//│   1 <: 'A2
 
 // A method returning this keeps the written argument and the private
 // box parameter of the same construction, including through a getter.
@@ -236,6 +239,70 @@ mirror(true)
 //│   true <: 'T
 //│   1 <: 'A
 //│   Mirror['T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+
+// When only a private method exposes a location, qualify that declaration
+// so the instance refinement cannot be mistaken for a public getter.
+class HiddenBox() {
+  let saved = Box(1)
+  private fun get() = saved
+}
+new HiddenBox()
+//│ Signature of get: () -> Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Type: HiddenBox {HiddenBox#get: () -> Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+
+// A read can require just one of several slots. Both boxes use A as the
+// parameter name. Only the location behind second can flow to pick.
+:ns
+class TwoBoxes() {
+  let left = Box(1)
+  let right = Box('right)
+  fun first = left
+  fun second = right
+  fun pick() = new TwoBoxes().second
+}
+new TwoBoxes().pick()
+//│ Signature of first: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Raw signature of first: [outer] -> Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Simplified signature of first: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of second: Box[in out 'A]
+//│ Where:
+//│   "right" <: 'A
+//│ Raw signature of second: [outer] -> Box[in out 'A]
+//│ Where:
+//│   "right" <: 'A
+//│ Simplified signature of second: Box[in out 'A]
+//│ Where:
+//│   "right" <: 'A
+//│ Signature of pick: ['A] -> () -> Box[in 'A out 'A | "right"]
+//│ Raw signature of pick: [outer, 'A, 'A1, 'eff, 'A2, 'A3, 'A4, 'A5, 'A6, 'A7] -> () ->{'eff} Box[in 'A out 'A1]
+//│ Where:
+//│   'A3 <: 'A1
+//│   'A <: 'A2
+//│   'A6 <: 'A3
+//│   'A2 <: 'A6
+//│   'A7 <: 'A5
+//│   'A4 <: 'A7
+//│   "right" <: 'A6
+//│   1 <: 'A7
+//│ Simplified signature of pick: ['A] -> () -> Box[in 'A out 'A | "right"]
+//│ Type: Box[in 'A out 'A | "right"]
+//│ Raw type: Box[in 'A out 'A1]
+//│ Where:
+//│   'A <: 'A2
+//│   "right" <: 'A2
+//│   'A2 <: 'A1
+//│   "right" <: 'A1
+//│ Simplified type: Box[in 'A out 'A | "right"]
 
 // A method can return a second anonymous instance. Its signature must
 // keep the first instance's parameter in the guarded result.

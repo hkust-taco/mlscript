@@ -207,12 +207,7 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
   /** Completes the row: the class body has been checked and has told every shared variable. */
   def seal(): Unit = complete = true
 
-  // These are type witnesses, not strict fields. A zero-argument arrow
-  // is covariant in its result and inhabited even if the result is empty.
-  // In particular, an unconstrained slot cannot make a receiver empty
-  // and thereby discharge its other obligations.
-  private def witness(t: Type)(using InfCtx): Type =
-    InfCtx.funTy(Nil, t, Bot, FunctionParams.fixed(0))
+  import CapturedLocations.witness
 
   // A nominal receiver can be selected before we know which slots
   // it has. Its witness receives the guaranteed row when the body closes.
@@ -224,13 +219,17 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
     * below that witness and an output above it, just like a class argument. */
   def row(lookup: InfVar => Opt[TypeArg])(using InfCtx): Opt[Type] =
     val fields = slots.iterator.flatMap: v =>
-      lookup(v).map: slot =>
-        val out = witness(slot.posPart)
-        val in = if slot.negPart eq slot.posPart then out else witness(slot.negPart)
-        v.sym -> Writable(in, out)
+      lookup(v).map(slot => v.sym -> CapturedLocations.Slot(slot))
     if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
 
 private[logicsub] object CapturedLocations:
+  // These are type witnesses, not strict fields. A zero-argument arrow
+  // is covariant in its result and inhabited even if the result is empty.
+  // In particular, an unconstrained slot cannot make a receiver empty
+  // and thereby discharge its other obligations.
+  private def witness(t: Type)(using InfCtx): Type =
+    InfCtx.funTy(Nil, t, Bot, FunctionParams.fixed(0))
+
   /** A recursive construction reserves a witness before the class body
     * determines which locations it needs. An empty row has no information
     * to display once the class has sealed it. */
@@ -244,8 +243,26 @@ private[logicsub] object CapturedLocations:
   /** Recover the input and output of a stored type variable. A partial
     * receiver can require different endpoints from the same instance. */
   object Slot:
+    def apply(slot: TypeArg)(using InfCtx): Writable =
+      val out = witness(slot.posPart)
+      val in = if slot.negPart eq slot.posPart then out else witness(slot.negPart)
+      Writable(in, out)
+
     def unapply(field: FieldType)(using KCtx): Opt[TypeArg] = field match
       case Writable(ArrowType(Nil, in, Bot, _), ArrowType(Nil, out, Bot, _)) => S(Wildcard(in, out))
+      case _ => N
+
+  /** A nonempty record consisting entirely of private storage witnesses. */
+  object Slots:
+    def possible(t: Type)(using ctx: KCtx): Bool = t.toBasic match
+      case row: ClassLikeType if row.sym === ctx.prim.objSym =>
+        row.refinement.headOption.exists(_._1.isInstanceOf[InfVarSymbol])
+      case _ => false
+
+    def unapply(t: Type)(using ctx: KCtx): Opt[Ls[(InfVarSymbol, TypeArg)]] = t.toBasic match
+      case row: ClassLikeType if possible(row) =>
+        val slots = row.refinement.collect { case (v: InfVarSymbol, Slot(arg)) => v -> arg }
+        Option.when(slots.lengthCompare(row.refinement) == 0)(slots)
       case _ => N
 
   /** The bindings supplied by a completed construction or projection.
@@ -253,9 +270,8 @@ private[logicsub] object CapturedLocations:
     * the class body finishes. Such a variable has no individual slots. */
   object Row:
     def unapply(field: FieldType)(using ctx: KCtx): Opt[Ls[(InfVarSymbol, TypeArg)]] = field match
-      case ArrowType(Nil, row: ClassLikeType, Bot, _) if row.sym === ctx.prim.objSym =>
-        val slots = row.refinement.collect { case (v: InfVarSymbol, Slot(arg)) => v -> arg }
-        Option.when(slots.lengthCompare(row.refinement) == 0)(slots)
+      case ArrowType(Nil, ClassLikeType(sym = obj, refinement = Nil), Bot, _) if obj === ctx.prim.objSym => S(Nil)
+      case ArrowType(Nil, row: ClassLikeType, Bot, _) => Slots.unapply(row)
       case _ => N
 
 /** The receiver parameters left free by the member schemes of a class.

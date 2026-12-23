@@ -690,6 +690,13 @@ private[logicsub] object TypeSimplifier:
     * displays. Projection can inline joins and remove their quantifiers. */
   final class DisplayResult private[TypeSimplifier](result: Result, binders: Opt[(PolyType, Set[InfVar])],
       possibleJoins: Set[InfVar]):
+    private[TypeSimplifier] def projectStorage(using InfCtx): DisplayResult =
+      if !DisplayStorage.needed(result) then this else
+        // Keep even an empty binder. Otherwise the second simplification
+        // could eliminate free variables supplied by the enclosing class.
+        val body = binders.fold(result.body)((p, _) => p.copy(xbds = Nil, body = result.body))
+        simplifyDisplay(DisplayStorage.project(result.copy(body = body)))
+
     def view(projectBounds: Bool): (InfType, DisplayBounds) =
       val bounds = if projectBounds then
         val visible = variables(visitBody(result.body, true, _))
@@ -786,6 +793,12 @@ private[logicsub] object TypeSimplifier:
   /** Simplifies the outermost inferred type and retains variables observable
     * by nested quantifiers. */
   def forDisplay(raw: Result)(using InfCtx): DisplayResult =
+    // First eliminate whole rows. This preserves the exact argument of
+    // a construction when its row has only one use. Shared rows can leave
+    // constraints on individual locations that simplify independently.
+    simplifyDisplay(raw).projectStorage
+
+  private def simplifyDisplay(raw: Result)(using InfCtx): DisplayResult =
     val (body, quantified, outerBinder) = raw.body match
       case p: PolyType => (p.body, Some(p.tvs.toSet), p.outer)
       case t => (t, None, None)

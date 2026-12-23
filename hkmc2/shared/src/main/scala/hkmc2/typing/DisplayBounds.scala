@@ -14,7 +14,10 @@ private[logicsub] final case class DisplayBounds(clauses: Ls[SubOr], joins: Map[
   /** Uses a premise when failing every test on one path gives positive
     * overlaps. Other heads express the subtype conditions for skipping the fallback. */
   def head(c: SubOr, implications: Bool)(using DisplayScope, InfCtx, Raise): Head =
-    def subtype(test: SubOr): Str = s"${test.x.show} <: ${test.y.show}"
+    def atom(test: SubOr): Str = s"${test.x.show} <: ${test.y.show}"
+    def subtype(test: SubOr): Str = DisplayStorage.comparison(test.x, test.y) match
+      case S(parts) => parts.iterator.map(atom).mkString("(", " ∧ ", ")")
+      case N => atom(test)
     def overlapType(test: SubOr): Opt[Type] = test.y.toBasic match
       case Neg(t) if !t.toBasic.isInstanceOf[Neg] && t.toBasic != Top && t.toBasic != Bot => Some(t)
       case _ => None

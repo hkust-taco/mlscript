@@ -764,6 +764,22 @@ The class name alone cannot identify the cycle. In
 `[link, new Linked(), link]` the first and last elements share a bound.
 The middle element has its own bound and an independent mutable cell.
 
+The printer prefers public members. When only a private declaration
+exposes a variable, the printer qualifies its name in the same way as
+for a private field, for example `HiddenBox#get`.
+
+A comparison between private storage rows checks each required
+location. If the source stores `'a` and a selection needs an input
+`'x` and an output `'y`, the two obligations are `'x <: 'a` and
+`'a <: 'y`. They stay under the same guard as the selection. Two
+locations with the same parameter name have distinct identities.
+
+The raw `:ns` view shows the two endpoints of each intermediate row
+variable. These names describe projections in the display. They do
+not introduce extra inference variables at a construction. The
+simplified view first eliminates whole rows, so a directly returned
+box can retain the same variable for reads and writes.
+
 [Recursive constructions](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Recursive receivers](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 
 [Member refinements](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodRefinements.mls) · [Read effects](../hkmc2/shared/src/test/mlscript/slop/logicsub/EffectfulFields.mls) · [Shared variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls)

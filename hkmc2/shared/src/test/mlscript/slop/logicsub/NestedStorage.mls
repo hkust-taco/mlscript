@@ -243,17 +243,15 @@ link.next().cell.x as 1
 //│ Where:
 //│   1 <: 'xxx
 //│   Linked {cell: Object & {mut x: 'xxx}, self: () -> 'Linked} <: 'Linked
-//│ Signature of change: ['app, 'x, 'x1, 'reach, 'x2, 'tmp, 'Linked, 'xxx] -> () -> 'app
+//│ Signature of change: ['app, 'x, 'reach, 'x1, 'tmp, 'x2] -> () -> 'app
 //│ Where:
-//│   'x1 <: ⊥ ∨
+//│   'x2 <: ⊥ ∨
 //│       'reach <: ⊥ ∨ 'tmp <: 'app
-//│       'x2 <: ⊥ ∨ ⊤ <: 'reach
-//│       'Linked <: Object & {captures out 'x2}
+//│       'x1 <: ⊥ ∨ ⊤ <: 'reach
+//│       'x2 <: 'x1
 //│       "bad" <: 'x
-//│   'reach <: ⊥ ∨ 'x2 <: 'tmp
-//│   Object & {captures 'xxx} <: 'Linked
-//│   1 <: 'xxx
-//│   'Linked <: Object & {captures in 'x out 'x1}
+//│   'reach <: ⊥ ∨ 'x1 <: 'tmp
+//│   'x | 1 <: 'x2
 //│ Type: 1
 
 // Returning the receiver closes a cycle on its own storage. References to
@@ -343,21 +341,19 @@ new Maker().make().get() as Int
 //│ ║  l.+14: 	new Maker().make().get() as Int
 //│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'app  <:  ⊥
-//│ ╟── because: cannot constrain  Made {captures 'Made}  <:  ⊥
+//│ ╟── because: cannot constrain  Made  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of make: ['app, 'eff, 'app1, 'xxx, 'y] -> () ->{'eff} 'app
+//│ Signature of make: ['app, 'eff, 'app1, 'xxx] -> () ->{'eff} 'app
 //│ Where:
 //│   'app1 <: ⊥ ∨ Made {
 //│     get: () -> 'xxx,
-//│     put: ['y1] -> ('y1) -> () where {
-//│       'xxx <: ⊥ ∨ 'y1 <: 'xxx
+//│     put: ['y] -> ('y) -> () where {
+//│       'xxx <: ⊥ ∨ 'y <: 'xxx
 //│     }
 //│   } <: 'app
 //│   1 <: 'xxx
-//│   Object & {captures 'xxx} <: Object & {captures in 'y}
-//│   'y <: 'xxx
-//│   ('y) -> () <: ("bad") ->{'eff} 'app1
+//│   ('xxx) -> () <: ("bad") ->{'eff} 'app1
 //│ Signature of put: ['y] -> ('y) -> ()
 //│ Where:
 //│   'xx <: ⊥ ∨ 'y <: 'xx
@@ -443,10 +439,7 @@ m.borrow().x as 1
 //│ = 1
 //│ b = {x: "bad"}
 //│ m = M()
-//│ Signature of borrow: ['x, 'x1, 'xxx] -> () -> Object & {mut x: in 'x out 'x1}
-//│ Where:
-//│   Object & {captures 'xxx} <: Object & {captures in 'x out 'x1}
-//│   1 <: 'xxx
+//│ Signature of borrow: ['x] -> () -> Object & {mut x: in 'x out 'x | 1}
 //│ Type: 1
 
 
@@ -1273,14 +1266,36 @@ received.Dispatch#read()
 //│ sent = Dispatch()
 //│ Signature of pass: ['app, 'eff, 'Dispatch] -> (Dispatch) ->{'eff} 'app
 //│ Where:
-//│   () -> Dispatch {captures 'Dispatch} <: () ->{'eff} 'app
-//│   Object & {captures in 1} <: 'Dispatch
-//│   'Dispatch <: Object & {captures ?}
+//│   () -> 'Dispatch <: () ->{'eff} 'app
+//│   Dispatch {
+//│     alias: () -> 'Dispatch,
+//│     cell: Object & {mut value: in 1 out ⊤},
+//│     read: ['app1] -> () -> 'app1 where {
+//│       ⊤ <: ⊥ ∨ ⊤ <: 'app1
+//│     },
+//│     self: () -> 'Dispatch,
+//│     write: ['value, 'app1] -> ('value) -> 'app1 where {
+//│       ⊤ <: ⊥ ∨
+//│           'value <: 1
+//│           () <: 'app1
+//│     }
+//│   } <: 'Dispatch
 //│ Signature of indirect: ['app, 'eff, 'Dispatch] -> (Dispatch) ->{'eff} 'app
 //│ Where:
-//│   () -> Dispatch {captures 'Dispatch} <: () ->{'eff} 'app
-//│   Object & {captures in 1} <: 'Dispatch
-//│   'Dispatch <: Object & {captures ?}
+//│   () -> 'Dispatch <: () ->{'eff} 'app
+//│   Dispatch {
+//│     alias: () -> 'Dispatch,
+//│     cell: Object & {mut value: in 1 out ⊤},
+//│     read: ['app1] -> () -> 'app1 where {
+//│       ⊤ <: ⊥ ∨ ⊤ <: 'app1
+//│     },
+//│     self: () -> 'Dispatch,
+//│     write: ['value, 'app1] -> ('value) -> 'app1 where {
+//│       ⊤ <: ⊥ ∨
+//│           'value <: 1
+//│           () <: 'app1
+//│     }
+//│   } <: 'Dispatch
 //│ Signature of self: () -> 'Dispatch
 //│ Where:
 //│   1 <: 'valuevalue
