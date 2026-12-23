@@ -1,0 +1,29 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+class Holder(val n: Int) {
+  object Inner {
+    pattern Add(pattern P) = (P as x) => x + n
+  }
+}
+
+// A direct match can call the matcher of the selected object.
+// A tuple forces a copy, which needs the missing Holder instance.
+let held = new Holder(5).Inner
+//│ held = Inner { Add: pattern Add }
+
+:expect 12
+if 7 is @compile held.Add(Int) as r then r
+//│ = 12
+
+:e
+fun nested(x) = if x is @compile [held.Add(Int)] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Add` to this use.
+//│ ║  l.+1: 	fun nested(x) = if x is @compile [held.Add(Int)] as r then r
+//│ ║        	                                  ^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Holder`, and the use does not tell which instance of `Holder` the pattern belongs to.
+//│ ║  l.XX: 	class Holder(val n: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Add`.

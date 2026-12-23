@@ -2109,6 +2109,7 @@ function can use the variables of the function.
 class Scale(val factor: Int) {
   object Unit {
     pattern Times = (Int as x) => x * factor
+    pattern ScaleBy(pattern P) = (P as x) => x * factor
     pattern Word = ("a" ~ "b") => factor
   }
 }
@@ -2122,10 +2123,15 @@ which decides how to cut the string among all the parts of the sequence
 at once. For this reason, the compiler replaces every named pattern that
 is a part of a sequence with its definition.
 
-A pattern that is a part of a sequence, or that is given arguments under
-`@compile`, is not called: the matcher gets a copy of its definition. The
-copy has to read the same fields as the definition. It can when the use
-selects the pattern through the objects around it, starting from the
+A direct match such as `x is @compile unit.ScaleBy(Int)` can call the
+matcher of a pattern defined in a class or in another file, even with
+arguments. When the same pattern takes arguments inside a larger
+compiled pattern, the compiler copies its definition. A string sequence
+that depends on the pattern arguments can also require a copy at a
+direct use.
+
+A copy has to read the same fields as the definition. It can when the
+use selects the pattern through the objects around it, starting from the
 instance of the class. When the definition uses a field and the use does
 not show which instance this field belongs to, the compiler reports an
 error.
@@ -2135,10 +2141,16 @@ pattern Tagged = double.Unit.Word ~ "c"
 Tagged.apply("abc")              // "2c"
 let unit = double.Unit
 pattern Lost = unit.Word ~ "c"   // error
+
+open annotations.{ compile }
+if 7 is @compile unit.ScaleBy(Int) as y then y        // 14
+if [7] is @compile [unit.ScaleBy(Int)] as ys then ys  // error
 ```
 
 `Tagged` reads `factor` from `double`. `unit` holds the same object, but
-does not show which `Scale` it belongs to.
+does not show which `Scale` it belongs to. The direct match calls
+`unit.ScaleBy` on that object. The tuple match needs a copy and fails
+for the same reason as `Lost`.
 
 The same applies to the variables of a function that defines the pattern,
 or the class or the object around it. Each call of the function has its
@@ -2152,8 +2164,8 @@ A copy in another file can call a public function that reads a private
 field. If the definition reads the private field directly, the compiler
 reports an error at the use that requires the copy.
 
-A pattern defined in a class that is given arguments without `@compile`
-keeps ordinary matching, so none of this applies to it.
+Without `@compile`, a match can call a pattern defined in a class with
+its arguments and leave the field accesses in the pattern's own matcher.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
