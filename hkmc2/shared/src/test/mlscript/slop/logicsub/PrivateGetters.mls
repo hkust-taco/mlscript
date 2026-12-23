@@ -1,5 +1,6 @@
 :.
 
+
 // The getter evaluates on every read. The let allocates one box per
 // instance, so every call on the same receiver returns the same box.
 :js
@@ -18,6 +19,51 @@ alias
 //│ Where:
 //│   1 <: 'A
 //│ Type: Box[in 'A out 'A | 1]
+
+c
+//│ Type: C {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+
+:ns
+c.get
+//│ Type: Box[in 'A out 'A | 1]
+//│ Raw type: Box[in 'A out 'A1]
+//│ Where:
+//│   'A <: 'A2
+//│   1 <: 'A2
+//│   'A2 <: 'A1
+//│   1 <: 'A1
+//│   'A2 <: 'A3
+//│   1 <: 'A3
+//│ Simplified type: Box[in 'A out 'A | 1]
+
+(c as C).get
+//│ Type: Box[in 1]
+
+c.get.value
+//│ Type: 1
+
+:e
+(c as C).get.value
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	(c as C).get.value
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+1: 	(c as C).get.value
+//│ ╙──      	^^^^^^^^^^^^
+//│ Type: ‹error›
+
+:e
+set (c as C).get.value = 2
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	set (c as C).get.value = 2
+//│ ║        	    ^^^^^^^^^^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ╟── The shape of this value is unknown.
+//│ ║  l.+1: 	set (c as C).get.value = 2
+//│ ╙──      	    ^^^^^^^^^^^^
 
 :js
 :expect ["later", "later", 1]
@@ -99,3 +145,50 @@ set first.value = 'later
 //│ Where:
 //│   1 <: 'A
 //│ Type: [1 | "later", 1]
+
+
+:e
+set c.get.value += 1
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	set c.get.value += 1
+//│ ║        	    ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('A, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['A, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'A | Int & ¬Int & 'A  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "later"  <:  Int | Num | BigInt
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	set c.get.value += 1
+//│ ║        	    ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('A, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['A, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'A | Int & ¬Int & 'A  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Int | Num | BigInt
+//│ ╟── because: cannot constrain  "later"  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	set c.get.value += 1
+//│ ║        	    ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('A, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['A, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'A | Int & ¬Int & 'A  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Int | Num
+//│ ╙── because: cannot constrain  "later"  <:  Int | Num
+
+
+let c = new C
+
+set c.get.value += 1
+
+c
+//│ Type: C {get: Box[in out 'A]}
+//│ Where:
+//│   Int <: 'A
+//│   1 <: 'A
+//│   'A <: ¬Num | Int ∨ Num <: 'A
+//│   'A <: Num
+//│   'A <: Num | BigInt
+//│   'A <: Num | Str
+//│   'A <: Num | BigInt | Str
+
+
