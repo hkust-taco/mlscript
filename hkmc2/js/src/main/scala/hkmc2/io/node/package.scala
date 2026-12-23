@@ -18,6 +18,7 @@ package object node:
   @JSImport("fs", JSImport.Namespace)
   object fs extends js.Object:
     def readFileSync(path: Str, encoding: Str): Str = js.native
+    def mkdirSync(path: Str, options: js.Object): Unit = js.native
     def writeFileSync(path: Str, data: Str): Unit = js.native
     def appendFileSync(path: Str, data: Str): Unit = js.native
     def readdirSync(path: Str): js.Array[Str] = js.native

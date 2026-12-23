@@ -83,7 +83,7 @@ class MLsCompiler
     val compilerTL = TraceLogger.silent
     
     val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, mkRaise(preludeFile)).ctx
-    val artifact = cctx.requestArtifact(file, preludeCtx, mkRaise)(using compilerTL)
+    val artifact = cctx.requestArtifact(file, preludeCtx, cctx.rootConfig.target.backend.profile, mkRaise)(using compilerTL)
     val exportedSymbol = artifact.compilationUnit.defaultExport
     
     given Elaborator.State = artifact.state
@@ -104,7 +104,7 @@ class MLsCompiler
     // * Having `module id"import" with ...` in `prelude.mls` will generate `globalThis.import` that is undefined.
     baseScp.addToBindings(Elaborator.State.importSymbol, "import", shadow = false)
     val nestedScp = baseScp.nest
-    val out = cctx.moduleResolver.jsTarget(file)
+    val out = artifact.compilationUnit.outputPath
     val je = nestedScp.givenIn:
       jsb.program(exportedSymbol, out)
     val jsStr = je.stripBreaks.mkString(100)

@@ -110,14 +110,16 @@ class Importer:
             
             val artifact = tl.trace(dbg">>> Importing $file"):
               given TL = tl
-              cctx.getElaboratedBlock(file, prelude)
+              cctx.requestArtifact(file, prelude, cfg.target.backend.profile, _ => raise)
             
-            // Source imports link the bindings that each unit's own backend compiles. Reporting a mismatch here
-            // makes it an error of the importing unit, which its artifact records like any other.
-            if !artifact.config.target.sameBackend(cfg.target) then raise(ErrorReport(
-              msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
-                loc :: Nil,
-              source = Diagnostic.Source.Compilation))
+            // A target directive can constrain the dependency. Charge the error to this
+            // importer even if the constrained artifact came from a successful standalone build.
+            if !artifact.config.target.sameBackend(cfg.target) then
+              val directive = artifact.config.targetDirective.flatMap(_.toLoc)
+              raise(ErrorReport(
+                msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
+                  loc :: msg"The imported file specifies its target here" -> directive :: Nil,
+                source = Diagnostic.Source.Compilation))
             
             val jsPath = artifact.compilationUnit.modulePath
             if namespace then

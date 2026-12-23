@@ -23,14 +23,25 @@ trait ModuleResolver:
     */
   def targetPathForSource(sourcePath: io.Path): Opt[io.Path] = N
 
-  /** The path of the JavaScript module that the compiler writes for the MLscript source `file`:
+  /** The standalone deployment path of the JavaScript module for the MLscript source `file`:
     * the path given by [[targetPathForSource]] if this resolver relocates the source, and the
     * `.mjs` file beside the source otherwise. For a Wasm source, it is the path of the JavaScript
     * loader of the Wasm module. */
   final def jsTarget(file: io.Path): io.Path =
-    // The JavaScript emitter, the Wasm loader and the import provenance of references inlined
-    // into other compilation units all take the path from here, so that they cannot disagree.
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
+
+  /** The location of a compiled JS module or Wasm loader. A standalone build keeps its
+    * usual URL. Group variants by profile under the owning output root, independently
+    * of the entry point. Mirror the standalone path within `baseDir`, the session's base
+    * directory. Outputs outside that tree use their own parent as the output root. */
+  final def moduleTarget(file: io.Path, profile: CompilationProfile, standalone: CompilationProfile, baseDir: io.Path): io.Path =
+    val out = jsTarget(file)
+    if profile == standalone then out
+    else
+      out.relativeTo(baseDir) match
+        case S(rel) if out.isAbsolute == baseDir.isAbsolute && out.segments.startsWith(baseDir.segments) =>
+          baseDir / ".mls-build" / profile.directory / rel
+        case _ => out.up / ".mls-build" / profile.directory / out.last
 
 object ModuleResolver:
   val stdPrefix = "std/"

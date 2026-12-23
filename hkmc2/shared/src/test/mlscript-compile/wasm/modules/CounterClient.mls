@@ -1,0 +1,7 @@
+#lang(0.3.x)
+#config(target: Wasm, inlining: None)
+
+import "../../slop/PortableCounter.mls"
+
+module CounterClient with
+  fun next() = PortableCounter.next()

@@ -246,6 +246,63 @@ class CompilerTest extends AnyFunSuite:
     assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
     assert(fs.readCount(Path("/Lib.mls")) == 1)
 
+  test("JS and Wasm reuse separate builds of a relocated source in either request order"):
+    // Worksheets cannot select deployment paths, count parses or edit a source between
+    // requests to a single compiler. Both profiles must notice a change in its directives.
+    for wasmFirst <- true :: false :: Nil do
+      val fs = new CountingFileSystem(loadStandardLibrary())
+      val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+        override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+          case "/lib/Library.mls" => S(Path("/dist/vendor/lib #1.mjs"))
+          case "/Main.mls" => S(Path("/dist/app.mjs"))
+          case _ => N
+      val compiler = compilerWithResolver(fs, resolver)
+      val library = "/lib/Library.mls"
+      val main = "/Main.mls"
+      val portable = "#lang(0.3.x)\nfun Library() = 42"
+      fs.write(library, portable)
+      fs.write(main, "#lang(0.3.x)\n#config(target: Wasm)\nimport \"std/Library.mls\"\nfun Main() = Library()")
+      def compile(path: String): Unit =
+        val result = compiler.compile(path)
+        assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+
+      val jsPath = Path("/dist/vendor/lib #1.mjs")
+      val dir = "/.mls-build/abi1_wasm/dist/vendor/"
+      val loader = Path(dir + "lib #1.mjs")
+      val wat = Path(dir + "lib #1.wat")
+      if wasmFirst then
+        compile(main)
+        assert(!fs.exists(jsPath))
+        compile(library)
+      else
+        compile(library)
+        assert(!fs.exists(loader))
+        compile(main)
+      val originalJs = fs.read(jsPath)
+      val originalLoader = fs.read(loader)
+      assert(originalJs.contains("export default Library"))
+      assert(originalLoader.contains("wat: \"./lib%20%231.wat\""))
+      assert(fs.read("/dist/app.mjs").contains("../.mls-build/abi1_wasm/dist/vendor/lib%20%231.mjs"))
+      assert(fs.exists(wat) && !fs.exists(Path("/dist/vendor/lib #1.wat")))
+      fs.write(loader, "stale")
+      compile(main)
+      compile(library)
+      assert(fs.read(jsPath) == originalJs && fs.read(loader) == originalLoader)
+      assert(fs.readCount(Path(library)) == 2)
+
+      fs.write(library, "#lang(0.3.x)\n#config(target: JS)\nfun Library() = 43")
+      compile(library)
+      val constrainedJs = fs.read(jsPath)
+      val conflict = compiler.compile(main)
+      assert(!conflict.compiled && conflict.diagnostics.nonEmpty)
+      assert(fs.read(jsPath) == constrainedJs && fs.read(loader) == originalLoader)
+      assert(fs.readCount(Path(library)) == 3)
+      fs.write(library, portable)
+      compile(main)
+      compile(library)
+      assert(fs.readCount(Path(library)) == 5)
+      assert(fs.read(jsPath) == originalJs && fs.read(loader) == originalLoader)
+
   test("WASM artifacts use the virtual filesystem and invalidate with their dependencies"):
     val fs = new CountingFileSystem(loadStandardLibrary())
     given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(io.Path("/")))

@@ -1,4 +1,6 @@
 #lang(0.3.x)
+// Wasm uses the symbols of this JS library to generate its separate system module.
+#config(target: JS)
 import "./RuntimeJS.mjs"
 import "./Rendering.mjs"
 import "./LazyFingerTree.mjs"
