@@ -2593,6 +2593,32 @@ The last rule matches the whole list `7 :: 7 :: 0 :: Nil`. It comes
 after the recursive alternative, so the `0` changes to `1` first. The
 rule then runs on `7 :: 7 :: 1 :: Nil`, in which no other step applies.
 
+A rule after the last recursive alternative costs more than a rule
+before it. The loop tries it on a list only after a search to the end of
+that list has found no step. After the rule makes its change, the next
+search goes to the end again.
+
+```mlscript
+pattern Early =
+  | (2 :: 2 :: rest) => 3 :: rest
+  | (0 :: rest)      => 1 :: rest
+  | Int :: Early
+@refocus pattern Earlier = Early >> Earlier | _
+
+pattern Late =
+  | (2 :: 2 :: rest) => 3 :: rest
+  | Int :: Late
+  | (0 :: rest)      => 1 :: rest
+@refocus pattern Later = Late >> Later | _
+```
+
+Both loops turn a list of zeros into a list of ones. `Earlier` changes
+the first zero first and reads each element a few times. `Later` changes
+the last zero first and searches to the end of the list after each
+change, so a list twice as long takes four times as long. Where both
+orders give the same result, put the rule before the recursive
+alternatives.
+
 Refocusing removes the repeated walks from the root. It does not change
 the number of steps or the cost of each rule.
 
