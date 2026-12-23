@@ -155,6 +155,117 @@ fun marked(xs, depth) = {
 marked(0, 6)
 //│ = 137257
 
+// Names for the whole input of a rule, which the result of the rule uses.
+// The name holds the object that the rule matched, with its own class.
+pattern Kept =
+  | (Cell(a, xs) as all where a == 0) => Cell(3, all)
+  | (Cell(1, Cell(3, xs)) as all)     => Cell(6, xs)
+  | Cell(1, Kept)
+  | (Cell(6, Cell(6, xs)) as all)     => Cell(3, all)
+
+@naiveMatching pattern KeptOrdinary = Kept >> KeptOrdinary | _
+@refocus pattern KeptRun = Kept >> KeptRun | _
+
+:expect [Cell(6, Mark(0, 5)), Cell(6, Mark(0, 5))]
+let named = Mark(1, Mark(0, 5))
+[KeptOrdinary.apply(named), KeptRun.apply(named)]
+//│ = [Cell(6, Mark(0, 5)), Cell(6, Mark(0, 5))]
+//│ named = Mark(1, Mark(0, 5))
+
+fun kept(xs, depth) = {
+  assert Runtime.render(KeptOrdinary.apply(xs)) == Runtime.render(KeptRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + kept(Cell(0, xs), depth - 1) + kept(Cell(1, xs), depth - 1) + kept(Cell(3, xs), depth - 1)
+      + kept(Cell(6, xs), depth - 1) + kept(Mark(0, xs), depth - 1) + kept(Mark(1, xs), depth - 1)
+      + kept(Mark(6, xs), depth - 1)
+}
+
+:expect 19608
+kept(0, 5)
+//│ = 19608
+
+
+// Rules that test the end of the list. A step that shortens the list lets
+// such a rule match up to three elements earlier.
+pattern Ends =
+  | (0 :: rest)          => 1 :: rest
+  | (1 :: 2 :: Nil)      => 3 :: Nil
+  | (3 :: Nil)           => Nil
+  | (2 :: 1 :: 1 :: Nil) => 0 :: Nil
+  | Int :: Ends
+  | (2 :: Nil)           => 1 :: Nil
+
+@naiveMatching pattern EndsOrdinary = Ends >> EndsOrdinary | _
+@refocus pattern EndsRun = Ends >> EndsRun | _
+
+// Removing 3 gives `2 :: 1 :: 1 :: Nil`, three elements earlier.
+:expect [[1], [1]]
+let ending = 2 :: 1 :: 1 :: 3 :: Nil
+[Stack.toReverseArray(EndsOrdinary.apply(ending)), Stack.toReverseArray(EndsRun.apply(ending))]
+//│ = [[1], [1]]
+//│ ending = Cons(2, Cons(1, Cons(1, Cons(3, Nil))))
+
+fun ends(xs, depth) = {
+  assert Runtime.render(EndsOrdinary.apply(xs)) == Runtime.render(EndsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + ends(0 :: xs, depth - 1) + ends(1 :: xs, depth - 1) + ends(2 :: xs, depth - 1)
+      + ends(3 :: xs, depth - 1)
+}
+
+:expect 21845
+ends(Nil, 7)
+//│ = 21845
+
+// The same rules with recursive alternatives of one and two elements. A guard
+// reads the name of the value that ends the list.
+pattern Skips =
+  | (0 :: rest)                           => 1 :: rest
+  | (1 :: 2 :: Nil)                       => 3 :: Nil
+  | (3 :: (Nil as end) where end is Nil)  => Nil
+  | 1 :: 1 :: Skips
+  | (2 :: 1 :: 1 :: Nil)                  => 0 :: Nil
+  | 2 :: Skips
+  | 3 :: Skips
+  | (2 :: Nil)                            => 1 :: Nil
+
+@naiveMatching pattern SkipsOrdinary = Skips >> SkipsOrdinary | _
+@refocus pattern SkipsRun = Skips >> SkipsRun | _
+
+fun skips(xs, depth) = {
+  assert Runtime.render(SkipsOrdinary.apply(xs)) == Runtime.render(SkipsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + skips(0 :: xs, depth - 1) + skips(1 :: xs, depth - 1) + skips(2 :: xs, depth - 1)
+      + skips(3 :: xs, depth - 1)
+}
+
+:expect 21845
+skips(Nil, 7)
+//│ = 21845
+
+// The value at the end of the nested objects is a number. A rule can turn
+// its whole input into such a number.
+pattern LeftEnds =
+  | Snoc(xs, 0)         => Snoc(xs, 3)
+  | Snoc(Snoc(7, 3), 3) => Snoc(8, 1)
+  | Snoc(7, 1)          => 8
+  | Snoc(8, 3)          => 7
+  | Snoc(LeftEnds, Int)
+  | Snoc(8, 1)          => 7
+
+@naiveMatching pattern LeftEndsOrdinary = LeftEnds >> LeftEndsOrdinary | _
+@refocus pattern LeftEndsRun = LeftEnds >> LeftEndsRun | _
+
+fun leftEnds(xs, depth) = {
+  assert Runtime.render(LeftEndsOrdinary.apply(xs)) == Runtime.render(LeftEndsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + leftEnds(Snoc(xs, 0), depth - 1) + leftEnds(Snoc(xs, 1), depth - 1) + leftEnds(Snoc(xs, 3), depth - 1)
+}
+
+:expect [1093, 1093]
+[leftEnds(7, 6), leftEnds(8, 6)]
+//│ = [1093, 1093]
+
+
 // The rules before the last recursive alternative must be patterns on the
 // class of the recursive alternatives. A rule on a subclass is refused.
 pattern Named =
@@ -167,4 +278,5 @@ pattern Named =
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern NamedRun = Named >> NamedRun | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Cell` pattern.

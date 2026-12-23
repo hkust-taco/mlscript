@@ -91,6 +91,7 @@ pattern Counting = Count >> Counting | _
 //│ ║  l.+1: 	pattern Counting = Count >> Counting | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Counting` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won", "won"]
@@ -108,6 +109,7 @@ pattern Descend = Down >> Descend | _
 //│ ║  l.+1: 	pattern Descend = Down >> Descend | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
 //│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Descend` with `@unfocused` to accept restarting at the root.
 
 :expect [Box(2), Box(2)]
@@ -119,7 +121,8 @@ pattern Descend = Down >> Descend | _
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern CountingChecked = Count >> CountingChecked | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 
 // Rules that read several elements of a list. The loop goes back before
@@ -185,44 +188,33 @@ let equal = 4 :: 2 :: 1 :: 1 :: Nil
 //│ equal = Cons(4, Cons(2, Cons(1, Cons(1, Nil))))
 
 // A guard that reads the rest of the list can depend on a change at any depth.
+:e
 pattern Ahead =
   | ((Int as a) :: rest where rest is Nil) => Nil
   | Int :: Ahead
-
-:e
 @refocus pattern LookAhead = Ahead >> LookAhead | _
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
-//│ ║  l.+1: 	@refocus pattern LookAhead = Ahead >> LookAhead | _
+//│ ║  l.+4: 	@refocus pattern LookAhead = Ahead >> LookAhead | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `rest`, whose value a step at any depth can change.
+//│ ║  l.+2: 	  | ((Int as a) :: rest where rest is Nil) => Nil
+//│ ╙──      	                              ^^^^^^^^^^^
 
-// A rule that tests the end of the list is refused as well. The compiler
-// accepts only `_` or a name for the rest of the list, although this test
-// reads a single value more.
+// A rule can test the end of the list. Removing the last 1 lets the rule
+// match one element earlier.
 pattern Ending =
   | (0 :: rest) => 1 :: rest
   | (1 :: Nil)  => Nil
   | Int :: Ending
-
-:e // TODO: allow?
 @refocus pattern Ended = Ending >> Ended | _
-//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
-//│ ║  l.+1: 	@refocus pattern Ended = Ending >> Ended | _
-//│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+@naiveMatching pattern EndedOrdinary = Ending >> EndedOrdinary | _
 
-// So is a rule with a name for its whole input, which only its result reads.
-pattern Whole =
-  | ((0 :: rest) as all) => 1 :: all
-  | 7 :: Whole
-  | (9 :: rest)          => rest
-
-:e // TODO: allow?
-@refocus pattern Wholes = Whole >> Wholes | _
-//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
-//│ ║  l.+1: 	@refocus pattern Wholes = Whole >> Wholes | _
-//│ ║        	^^^^^^^^
-//│ ╙── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+:expect [[2], [2]]
+let ones = 2 :: 1 :: 0 :: Nil
+[Stack.toReverseArray(Ended.apply(ones)), Stack.toReverseArray(EndedOrdinary.apply(ones))]
+//│ = [[2], [2]]
+//│ ones = Cons(2, Cons(1, Cons(0, Nil)))
 
 // The rules after the last recursive alternative run only where the search
 // inside finds no step. The last rule matches the whole list, but the 0
@@ -248,4 +240,5 @@ pattern Trailing = 7 :: Trailing | (0 :: rest) => 1 :: rest
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern Trailed = Trailing >> Trailed | _
 //│ ║        	^^^^^^^^
-//│ ╙── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because no rule comes before the last recursive alternative.

@@ -63,7 +63,7 @@ object FixedPointCompiler:
     */
   enum Search:
     case Flat, Refocus
-    case Restart(reason: Opt[Message])
+    case Restart(reasons: Opt[Rejection])
 
   /** Reuse the instantiated patterns and validated context across match sites.
     * Each site assembles its own machine so local functions have fresh symbols.
@@ -83,12 +83,12 @@ object FixedPointCompiler:
     * with its own locations; and `R(S(_))` when it succeeded. */
   private type Attempt[A] = Opt[Message \/ Opt[A]]
 
-  /** Why a fixed-point definition cannot be machine-compiled, as the bits to
-    * append to the warning. A rejection always names two patterns that are
-    * not adjacent in the source, and a `Loc` is a single contiguous range, so
-    * each gets a bit of its own rather than one message over a location
-    * spanning everything in between. */
-  private type Rejection = Ls[(Message, Opt[Loc])]
+  /** Why a fixed-point definition cannot be machine-compiled, or why its machine
+    * restarts at the root after each step, as the bits to append to the diagnostic.
+    * A rejection can name several patterns that are not adjacent in the source,
+    * and a `Loc` is a single contiguous range, so each gets a bit of its own
+    * rather than one message over a location spanning everything in between. */
+  type Rejection = Ls[(Message, Opt[Loc])]
 
   /** The outcome of `compile` on a fixed-point-shaped pattern. */
   enum Outcome:
@@ -236,11 +236,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       (msg"Annotate `${origin.definition.nme}` with `@unfocused` to accept restarting at the root." -> N) :: Nil
     else Nil
 
-  // A cached plan carries the reason for restarting, but its location belongs
-  // to each use. The order of definitions and explicit requests must not matter.
+  // A cached plan carries the reasons for restarting, but the location of the
+  // diagnostic belongs to each use. The order of definitions and explicit requests
+  // must not matter. A reason can have a location of its own, which lies in a
+  // definition: only a plan with no pattern arguments is cached.
   private def compiled(plan: Plan, origin: Origin, output: Opt[SP]): Opt[Outcome] =
     plan.search match
-      case Search.Restart(S(reason)) => cannotRefocus(origin, reason -> N :: Nil)
+      case Search.Restart(S(reasons)) => cannotRefocus(origin, reasons)
       case Search.Restart(N) if !request.isInstanceOf[Request.Refocus] && !origin.unfocused =>
         warn(msg"This loop cannot refocus. Each iteration searches from the root." -> origin.loc :: unfocusedHint(origin)*)
       case _ => ()
@@ -764,12 +766,12 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
             // Even without a context stack the checks above suffice for a loop. It
             // matches the whole step against the root of each result, which searches the
             // value in the same order as ordinary matching does.
-            case L(reason) => request match
+            case L(reasons) => request match
               case _: Request.Refocus =>
-                cannotRefocus(origin, reason -> N :: Nil)
+                cannotRefocus(origin, reasons)
                 N
               case Request.Automatic | Request.Explicit =>
-                S(Plan(Search.Restart(S(reason)), _.assemble(Traversal(entry, Nil, 0, N), post, requireProgress)(using context)))
+                S(Plan(Search.Restart(S(reasons)), _.assemble(Traversal(entry, Nil, 0, N), post, requireProgress)(using context)))
 
   /** Can rewriting one child enable an earlier descent into another child?
     * In `Pair(Step, _) | Pair(_, Step)` the left child stays exhausted while
@@ -800,67 +802,114 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * follow one field of the same constructor. A rule reading k cells cannot see
     * a change behind k unchanged cells. Every descent consumes at least one,
     * so returning k - 1 descents suffices even when their lengths differ.
-    * Return None if the input tests do not establish a bound or a unique
-    * path. The caller excludes trailing rules, which run only on failure.
+    * A rule can also test the value after its k cells with a pattern that matches
+    * no cell, such as the end of a list. It then sees a change of that one value
+    * more, and returning k descents suffices.
+    * The caller excludes trailing rules, which run only on failure.
+    *
+    * `L` holds the notes that tell why the input tests establish no bound or no unique
+    * path. They complete the reason for which the loop cannot continue at the rewrite.
+    * There is none when the descents do not follow one field of one data class: no
+    * change to the rules would then make a bounded return apply.
     */
   private def prefixBound(alternatives: Ls[Pat], descents: Ls[Descent], step: Instantiation)
-      (using Context): Opt[Int] =
+      (using Context): Rejection \/ Int =
+    def refused(cause: Message, loc: Opt[Loc]): Left[Rejection, Nothing] =
+      L((msg"The loop cannot go back a fixed distance towards the root instead, because ${cause}" -> loc) :: Nil)
     val first = descents.head
     val field = first.holeIndex
     val shape = first.shape
-    if !shape.head.exists(_.symbol.asCls.flatMap(_.defn).exists(_.isData.nonEmpty)) ||
-        descents.exists(_.layers.exists(d => d.shape != shape || d.holeIndex != field)) then return N
+    // The class of the cells and the name of its field that the descents follow.
+    val (head, next) = (for
+      head <- shape.head
+      definition <- head.symbol.asCls.flatMap(_.defn)
+      if definition.isData.nonEmpty
+      parameter <- definition.paramsOpt.flatMap(_.params.lift(field))
+      if !descents.exists(_.layers.exists(d => d.shape != shape || d.holeIndex != field))
+    yield (head, parameter.sym.nme)) match
+      case S(found) => found
+      case N => return L(Nil)
+    val cls = head.symbol.nme
+    if alternatives.forall(mentions(_, step)) then
+      return refused(msg"no rule comes before the last recursive alternative.", N)
     def fields(p: Pat): Opt[Vector[Pat]] = p match
-      case ClassLike(h, S(args), _) if shape.head.contains(h) && args.size == shape.arity =>
+      case ClassLike(h, S(args), _) if h == head && args.size == shape.arity =>
         S(args.valuesIterator.toVector)
       case _ => N
+    // A name for the input of a rule does not take part in its tests. A guard
+    // that reads this name does, which `depths` rejects.
+    @tailrec def unnamed(p: Pat): Pat = p match
+      case Rename(inner, _) => unnamed(inner)
+      case _ => p
     def compatible(path: Descent, cell: Vector[Pat]): Bool =
       path.sides.forall((i, side) => side.mayOverlap(cell(i), budget))
+    val anyCell = ClassLike(head, N, rebuild = false)
     // For each suffix of a rule's input, count the longest sequence of
     // descents that leaves at least one tested cell. Compute each suffix
     // once, even when several paths could reach it. Testing the first
     // cell alone can overestimate the bound, which only costs more visits.
-    def depths(p: Pat, reads: Ls[VarSymbol]): Opt[Ls[Int]] = p match
+    def depths(p: Pat, guard: Opt[Guarded]): Rejection \/ Ls[Int] = p match
       // A guard may inspect any binding off the path, but a binding of
       // the suffix itself could expose an arbitrarily distant change.
-      case Rename(inner, name) if !reads.contains(name) => depths(inner, reads)
-      case And(Nil) => S(Nil)
-      case _ => fields(p).flatMap: cell =>
-        depths(cell(field), reads).map: rest =>
+      // The name of a value that is no cell exposes a change of that value only.
+      case Rename(inner, name) => guard.filter(_.inputs.contains(name)) match
+        case S(Guarded(guard = condition)) if inner.mayOverlap(anyCell, budget) =>
+          val loc = condition.toLoc
+          refused(msg"${if loc.isEmpty then "a" else "this"} guard reads `${name.nme
+            }`, whose value a step at any depth can change.", loc)
+        case _ => depths(inner, guard)
+      case And(Nil) => R(Nil)
+      case _ => fields(p) match
+        case S(cell) => depths(cell(field), guard).map: rest =>
           val depth = descents.foldLeft(0): (n, path) =>
             rest.drop(path.layers.size - 1) match
               case below :: _ if compatible(path, cell) => n.max(1 + below)
               case _ => n
           depth :: rest
+        // A pattern that matches no cell tests a single value more. While a cell
+        // stands there, the pattern fails whatever a rewrite below builds. Only a
+        // rewrite of that value itself can make the pattern match, so the value
+        // counts as a tested cell with no tested suffix.
+        case N if !p.mayOverlap(anyCell, budget) => R(0 :: Nil)
+        case N => refused(msg"the number of `${cls}` objects that a rule reads is not known.", N)
     // A failed descent need not try another path, and a rule can move
     // before an earlier descent, only when an unchanged field distinguishes
     // them. Comparing the recursive holes themselves would not prove this.
-    var earlier = Ls.empty[Descent]
-    var bound = 1
-    val paths = descents.iterator
-    val valid = alternatives.forall: alt =>
-      val test = alt match
-        case Extract(pattern = p) => p
-        case p => p
-      val (input, reads) = test match
-        case Guarded(pattern = p, inputs = names) => (p, names)
-        case p => (p, Nil)
-      if !fields(input).exists(cell => !earlier.exists(compatible(_, cell))) then false
-      else if mentions(alt, step) then
-        earlier = paths.next() :: earlier
-        true
-      else depths(input, reads) match
-        case S(n :: _) =>
-          bound = bound.max(n)
-          true
-        case _ => false
-    Option.when(valid)(bound)
+    // `paths` holds the descents of the recursive alternatives that remain.
+    @tailrec def check(alternatives: Ls[Pat], paths: Ls[Descent], earlier: Ls[Descent], bound: Int)
+        : Rejection \/ Int = alternatives match
+      case Nil => R(bound)
+      case alt :: rest =>
+        val path = if mentions(alt, step) then paths.headOption else N
+        val test = alt match
+          case Extract(pattern = p) => p
+          case p => p
+        val (input, guard) = test match
+          case guarded: Guarded => (guarded.pattern, S(guarded))
+          case p => (p, N)
+        fields(unnamed(input)) match
+          case S(cell) if earlier.exists(compatible(_, cell)) =>
+            val both = if path.isEmpty then "a rule and a recursive alternative before it" else "two recursive alternatives"
+            refused(msg"${both} may accept the same values for every field of their outermost `${cls}` other than `${next}`.", N)
+          case S(_) => path match
+            case S(path) => check(rest, paths.tail, path :: earlier, bound)
+            case N => depths(input, guard) match
+              case R(depth :: _) => check(rest, paths, earlier, bound.max(depth))
+              case R(Nil) => check(rest, paths, earlier, bound)
+              case L(notes) => L(notes)
+          case N =>
+            softAssert(path.isEmpty, "A descent through the class of its frame has the fields of this class")
+            // This includes a rule given by the name of a pattern and a rule on
+            // a disjunction: the tests above read the fields of one written cell.
+            refused(msg"a rule before the last recursive alternative is not written as a single `${cls}` pattern.", N)
+    check(alternatives, descents, Nil, 1)
 
   /** Choose where to restart after a rewrite, or explain why the matcher
     * must repeat the entire search from the root.
     */
   private def classify(ctxInst: Instantiation, alternatives: Ls[Pat])(using Context)
-      : Message \/ Traversal =
+      : Rejection \/ Traversal =
+    def no(reason: Message): Left[Rejection, Nothing] = L((reason -> N) :: Nil)
     val (redexAlternatives, descentAlternatives) =
       alternatives.partition(pattern => !mentions(pattern, ctxInst))
     // Instantiated patterns can combine nodes from several source files.
@@ -889,26 +938,25 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
       // would degenerate to a catch-all — would search forever.
-      L(msg"The recursive context has no redex alternative, so no rewriting step can apply.")
+      no(msg"The recursive context has no redex alternative, so no rewriting step can apply.")
     else
       val (errors, flat) = descentAlternatives.partitionMap(parse)
       def combine(rules: Ls[Pat]): Pat = rules match
         case single :: Nil => single
         case multiple => Or(multiple)
-      def bounded(reason: Message): Message \/ Traversal =
-        if flat.isEmpty then L(reason)
+      def bounded(reason: Message): Rejection \/ Traversal =
+        if flat.isEmpty then no(reason)
         else
           // A rule following every descent never competes with a successful
           // child step. Leave it on the way up, outside the return bound.
           val end = alternatives.lastIndexWhere(mentions(_, ctxInst)) + 1
           val (prefix, after) = alternatives.splitAt(end)
           val before = redexAlternatives.dropRight(after.size)
-          if before.isEmpty then L(reason)
-          else prefixBound(prefix, flat, ctxInst) match
-            case S(n) => R(Traversal(combine(before), Frame(0, flat.head.shape, flat) :: Nil,
+          prefixBound(prefix, flat, ctxInst) match
+            case R(n) => R(Traversal(combine(before), Frame(0, flat.head.shape, flat) :: Nil,
               n, Option.when(after.nonEmpty)(combine(after))))
-            case N => L(reason)
-      if errors.nonEmpty then L(errors.head)
+            case L(notes) => L((reason -> N) :: notes)
+      if errors.nonEmpty then no(errors.head)
       else if alternatives.iterator.take(redexAlternatives.size).exists(mentions(_, ctxInst)) then
         bounded(msg"Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.")
       // Compare the two choices together so all descents share the same pair cache.
@@ -920,11 +968,11 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           a.inner != b.inner)) then
         bounded(msg"Two descents through the same field follow different paths.")
       else if flat.exists(_.shape.head.isEmpty) && flat.exists(_.shape.head.exists(h => !h.excludesTuples)) then
-        L(msg"A value may match both a class descent and a tuple descent.")
+        no(msg"A value may match both a class descent and a tuple descent.")
       else if canSwitchChild(flat, Synonym(ctxInst)) then
-        L(msg"Rewriting one child may give another child priority.")
+        no(msg"Rewriting one child may give another child priority.")
       else sharedInstances(descentAlternatives) match
-        case S((head, other)) => L(
+        case S((head, other)) => no(
           msg"A value may match the recursive alternatives through both `${head.symbol.nme}` and `${other.symbol.nme}`.")
         case N =>
           // Group the alternatives by their head constructor, preserving both

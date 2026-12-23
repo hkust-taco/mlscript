@@ -61,7 +61,8 @@ pattern Count = 0 => 1 | 1 => 2 | Box(One) => 'won | Box(Count)
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern Unsafe = Count >> Unsafe | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 :w
 pattern Root = Count >> Root | _
@@ -69,6 +70,7 @@ pattern Root = Count >> Root | _
 //│ ║  l.+1: 	pattern Root = Count >> Root | _
 //│ ║        	               ^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Root` with `@unfocused` to accept restarting at the root.
 
 :expect "won"

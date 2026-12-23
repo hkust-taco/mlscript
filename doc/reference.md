@@ -2560,14 +2560,14 @@ hold.
   after one or more objects of the class. `Expr :: "+" :: Reduce`
   continues in the rest of the list after two elements.
 * At least one rule comes before the last recursive alternative. Each
-  rule before it is a pattern on that class too, with no name for its
-  whole input. Along that field, it reads one or more objects and then
-  ends with `_` or with a name, as `rest` above. The result of the rule
-  can use this name. A rule that tests the end of the list, such as
-  `(x :: Nil) => x`, does not qualify.
+  rule before it is a pattern on that class too. Along that field, it
+  reads one or more objects and then ends in one of three ways: with
+  `_`, with a name, as `rest` above, or with a pattern that matches no
+  object of the class, as `Nil` does in `(x :: Nil) => x`. The result of
+  the rule can use the name.
 * A `where` guard on such a rule reads only names from the other
   fields, such as the operator between two operands. It does not read
-  the name for the rest of the list.
+  a name for the rest of the list or for the whole input of the rule.
 * No two recursive alternatives match the same first element. More
   precisely, their patterns for the other fields of the outermost object
   never all match the same values. A rule between two recursive

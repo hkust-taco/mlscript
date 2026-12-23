@@ -288,11 +288,13 @@ fun orderGo(x) = if x is @compile OrderGo(r) then r else "<no match>"
 //│ ║  l.+4: 	fun orderGo(x) = if x is @compile OrderGo(r) then r else "<no match>"
 //│ ║        	                                  ^^^^^^^^^^
 //│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Pair` pattern.
 //│ ╙── Annotate `OrderGo` with `@unfocused` to accept restarting at the root.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+3: 	pattern OrderGo = OrderCtx(OrderSum) >> OrderGo | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Pair` pattern.
 //│ ╙── Annotate `OrderGo` with `@unfocused` to accept restarting at the root.
 
 

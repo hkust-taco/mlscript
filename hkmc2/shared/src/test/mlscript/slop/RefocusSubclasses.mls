@@ -32,6 +32,7 @@ pattern Searches = Search >> Searches | _
 //│ ║  l.+1: 	pattern Searches = Search >> Searches | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Derived` pattern.
 //│ ╙── Annotate `Searches` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won"]
@@ -45,7 +46,8 @@ let derived = Derived(0)
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern CheckedSearches = Search >> CheckedSearches | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Derived` pattern.
 
 
 // An instance of a subclass matches descents through both classes. The child
