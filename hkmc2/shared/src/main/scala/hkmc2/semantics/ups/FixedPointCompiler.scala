@@ -420,14 +420,15 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * search — a step written as a disjunction commits to the first of its
     * alternatives that applies (see `unmatchedIntermediates`). */
   private def recognizeShape(pattern: SP): Opt[(PatternSymbol, Ls[Ls[SP]], Ls[SP], Bool)] =
-    // A recursive call can reuse the same machine only if every argument
-    // is its own formal parameter. Compare symbols, including through
-    // shadowing, before discarding the call.
+    // A loop drops the tail call, so it must preserve the receiver as
+    // well as every argument. Inside an object, `O.P` can select a different
+    // instance than `this.P` when a subclass inherits the pattern.
     object Tail:
       def unapply(p: SP): Opt[PatternSymbol] = p match
         case SP.Constructor(target, args) =>
           target.resolvedSym.flatMap(_.asPat).filter: name =>
-            (explicit || PatternAnalysis.localPattern(name)) && (args match
+            (explicit || PatternAnalysis.localPattern(name)) &&
+            (Instantiator.enclosing(name, target, splitCompiler) is Instantiator.Enclosing.Own) && (args match
               case N => name.defn.forall(_.patternParams.isEmpty)
               case S(actuals) => name.defn.exists: d =>
                 d.patternParams.nonEmpty && actuals.size == d.patternParams.size &&

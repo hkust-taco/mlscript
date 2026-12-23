@@ -48,6 +48,45 @@ object Instantiator:
       */
     case Variable(variable: Term)
 
+  /** The term that a reference selects its member from: the prefix of a selection, or
+    * the prefix that resolution found for a name written without one.
+    */
+  private def selectionPrefix(reference: Term): Opt[Term] = reference.classHead match
+    case sel: Term.NewSel => S(sel.prefix.withoutCaptures)
+    case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1.withoutCaptures)
+    case _ => N
+
+  /** What the use `target` of the pattern `symbol` tells about the place next to the
+    * definition that the definition can read values from (see `Instantiator.Enclosing`):
+    * the instance of the class, object or module that owns the pattern, or the run of the
+    * function or block that declares a pattern without an owner.
+    *
+    * Outside the body of its owner, the definition has no other way to name the instance
+    * that the use selects, which for an object can be an instance of a subclass of its
+    * class. A use by the name that the declaring scope gives the pattern is `Own`. So is
+    * every use of a pattern that the program has one instance of: a pattern of a module
+    * that `SplitCompiler.ownerPath` names, or one that the top level declares.
+    */
+  private[ups] def enclosing(symbol: PatternSymbol, target: Term, splitCompiler: SplitCompiler): Instantiator.Enclosing =
+    import Instantiator.Enclosing.*
+    symbol.defn match
+      // The references of the legacy resolver do not record what they select from.
+      case S(defn) if splitCompiler.newResolution => target.withoutCaptures match
+        // The name that the declaring scope gives the pattern.
+        case Term.MemberRef(member) if member is defn.bsym => Own
+        case _ => defn.owner match
+          case S(owner: (ClassSymbol | ModuleOrObjectSymbol)) =>
+            if splitCompiler.ownerPath(owner).isDefined then Own
+            else selectionPrefix(target) match
+              // An implicit self call shares the entry of the enclosing definition.
+              case S(Term.SelfRef(self)) if self is owner => Own
+              case S(other) => Selected(other)
+              case N => Unknown
+          // The body of a pattern declares this pattern, and names it for each of its runs.
+          case S(_: PatternSymbol) => Own
+          case N => if defn.enclosing.isEmpty then Own else Unknown
+      case _ => Own
+
 class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: Opt[SP])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import tl.*
   private val budget = new PatternCompilationBudget
@@ -90,45 +129,6 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
       receiverPath(prefix).map(id.name :: sel.resolvedMembers ::: _)
     case _ => N
 
-  /** The term that a reference selects its member from: the prefix of a selection, or
-    * the prefix that resolution found for a name written without one.
-    */
-  private def selectionPrefix(reference: Term): Opt[Term] = reference.classHead match
-    case sel: Term.NewSel => S(sel.prefix.withoutCaptures)
-    case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1.withoutCaptures)
-    case _ => N
-
-  /** What the use `target` of the pattern `symbol` tells about the place next to the
-    * definition that the definition can read values from (see `Instantiator.Enclosing`):
-    * the instance of the class, object or module that owns the pattern, or the run of the
-    * function or block that declares a pattern without an owner.
-    *
-    * Outside the body of its owner, the definition has no other way to name the instance
-    * that the use selects, which for an object can be an instance of a subclass of its
-    * class. A use by the name that the declaring scope gives the pattern is `Own`. So is
-    * every use of a pattern that the program has one instance of: a pattern of a module
-    * that `SplitCompiler.ownerPath` names, or one that the top level declares.
-    */
-  private def enclosing(symbol: PatternSymbol, target: Term): Instantiator.Enclosing =
-    import Instantiator.Enclosing.*
-    symbol.defn match
-      // The references of the legacy resolver do not record what they select from.
-      case S(defn) if splitCompiler.newResolution => target.withoutCaptures match
-        // The name that the declaring scope gives the pattern.
-        case Term.MemberRef(member) if member is defn.bsym => Own
-        case _ => defn.owner match
-          case S(owner: (ClassSymbol | ModuleOrObjectSymbol)) =>
-            if splitCompiler.ownerPath(owner).isDefined then Own
-            else selectionPrefix(target) match
-              // An implicit self call shares the entry of the enclosing definition.
-              case S(Term.SelfRef(self)) if self is owner => Own
-              case S(other) => Selected(receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
-              case N => Unknown
-          // The body of a pattern declares this pattern, and names it for each of its runs.
-          case S(_: PatternSymbol) => Own
-          case N => if defn.enclosing.isEmpty then Own else Unknown
-      case _ => Own
-
   // A selection such as other.Inner names both Inner and the instance
   // that created it. A variable holding Inner, or an instance of a nested
   // class, gives no path to the enclosing instance.
@@ -142,14 +142,14 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
           case Term.MemberRef(member) if owner.bms.exists(_ is member) => Own
           // A dynamic selection can resolve to a member of another class with the same name.
           case sel: Term.NewSel if !sel.hasDynamicTarget && sel.resolvedSym.exists(_ is owner) =>
-            selectionPrefix(sel).fold(Unknown)(Selected(_))
+            Instantiator.selectionPrefix(sel).fold(Unknown)(Selected(_))
           case ref: Term.UnresolvedRef if ref.resolvedSym.exists(_ is owner) =>
-            selectionPrefix(ref).fold(Unknown)(Selected(_))
+            Instantiator.selectionPrefix(ref).fold(Unknown)(Selected(_))
           case _ => Unknown
       case _ => Unknown
 
   /** A copy of the body of `defn` for a use that reaches the pattern as `start` (see
-    * `enclosing`). The body refers to its owner and to the owners around it as `this`.
+    * `Instantiator.enclosing`). The body refers to its owner and to the owners around it as `this`.
     * The copy reads their members from the instances that the use tells (see
     * `outside`), or from their paths (see `SplitCompiler.ownerPath`). The result
     * tells what is missing when the use does not tell where the copy can read a value
@@ -478,7 +478,11 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
             forwarded.getOrElse:
               new Instantiator.Argument(loop(source), close(splitCompiler.compileAnonymousPattern(source)))
           val args = arguments.getOrElse(Nil).map(argument)
-          val instantiation = Instantiation(symbol, args.map(_.pattern), enclosing(symbol, target))(pattern.toLoc)
+          val receiver = Instantiator.enclosing(symbol, target, splitCompiler) match
+            case Instantiator.Enclosing.Selected(other) =>
+              Instantiator.Enclosing.Selected(receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
+            case other => other
+          val instantiation = Instantiation(symbol, args.map(_.pattern), receiver)(pattern.toLoc)
           Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
       case N if splitCompiler.newResolution => Never // Resolution reported the error.
