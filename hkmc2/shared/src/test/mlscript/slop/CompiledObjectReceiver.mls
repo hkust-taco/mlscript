@@ -248,9 +248,8 @@ if [7] is @compile [holder.Inner.Shift] as result then result
 [holder.shift(other, [7]), holder.own([7]), holder.ownOpt([7])]
 //│ = [[12], [107], [107]]
 
-// A use that gives arguments to such a pattern cannot call its matcher. It
-// copies the definition, and the copy reads the members of the class instance
-// from the instance that the use selects the object through.
+// A copy can read the enclosing class instance when the use selects
+// the object through that instance.
 :expect [12]
 holder.opt(other, [7])
 //│ = [12]
@@ -312,16 +311,10 @@ if "abc" is (loose.Word ~ "c") as result then result
 //│ ╙── Select the pattern through that instance, as in `x.Inner.Word`.
 //│ ═══[RUNTIME ERROR] Error: match error
 
-:e
+// The tuple matcher can call Opt on the selected object.
+:expect [12]
 if [7] is @compile [loose.Deep.Opt(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Opt` to this use.
-//│ ║  l.+1: 	if [7] is @compile [loose.Deep.Opt(Int)] as result then result
-//│ ║        	                    ^^^^^^^^^^^^^^^^^^^
-//│ ╟── The definition reads the members of `Keeper`, and the use does not tell which instance of `Keeper` the pattern belongs to.
-//│ ║  l.XX: 	class Keeper(val base: Int) {
-//│ ║        	      ^^^^^^
-//│ ╙── Select the pattern through that instance, as in `x.Inner.Deep.Opt`.
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = [12]
 
 // A definition that reads none of them can be copied.
 :expect Box(Box(0))
@@ -334,36 +327,25 @@ let LoosePair = spare.Pair
 //│ LooseOpt = pattern Opt
 //│ LoosePair = pattern Pair
 
-:e
+:expect [12]
 if [7] is @compile [LooseOpt(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Opt` to this use.
-//│ ║  l.+1: 	if [7] is @compile [LooseOpt(Int)] as result then result
-//│ ║        	                    ^^^^^^^^^^^^^
-//│ ╟── The definition reads the members of `Keeper`, and the use does not tell which instance of `Keeper` the pattern belongs to.
-//│ ║  l.XX: 	class Keeper(val base: Int) {
-//│ ║        	      ^^^^^^
-//│ ╙── Select the pattern through that instance, as in `x.Opt`.
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = [12]
 
 :expect [[7, 7]]
 if [[7, 7]] is @compile [LoosePair(Int)] as result then result
 //│ = [[7, 7]]
 
-// Inside the class, such a copy would read the members of `this`.
-:e
+// A copy would read the members of `this`. The call keeps the other instance.
 class Mixer(val base: Int) {
   pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
   fun opt(other: Mixer, x) =
     let Held = other.Opt
     if x is @compile [Held(Int)] as result then result
 }
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Opt` to this use.
-//│ ║  l.+5: 	    if x is @compile [Held(Int)] as result then result
-//│ ║        	                      ^^^^^^^^^
-//│ ╟── The definition reads the members of `Mixer`, and the use does not tell which instance of `Mixer` the pattern belongs to.
-//│ ║  l.+1: 	class Mixer(val base: Int) {
-//│ ║        	      ^^^^^
-//│ ╙── Select the pattern through that instance, as in `x.Opt`.
+
+:expect [12]
+new Mixer(100).opt(new Mixer(5), [7])
+//│ = [12]
 
 // An instance of a class defined in a class does not tell the instance of
 // the outer class either.
@@ -379,15 +361,9 @@ let slot = new shelf.Slot(1)
 //│ shelf = Shelf(100)
 //│ slot = Slot(1)
 
-:e
+:expect [108]
 if [7] is @compile [slot.At(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `At` to this use.
-//│ ║  l.+1: 	if [7] is @compile [slot.At(Int)] as result then result
-//│ ║        	                    ^^^^^^^^^^^^
-//│ ╟── The definition reads the members of `Shelf`, and the use does not tell which instance of `Shelf` the pattern belongs to.
-//│ ║  l.XX: 	class Shelf(val base: Int) {
-//│ ╙──      	      ^^^^^
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = [108]
 
 :expect [[8], [108]]
 [if [7] is @compile [slot.Own(Int)] as result then result, if [7] is [slot.At(Int)] as result then result]
@@ -421,16 +397,9 @@ fun stretched(factor) =
 let stretch = stretched(2)
 //│ stretch = Scaler { Times: pattern Times, Twice: pattern Twice }
 
-:e
+:expect [14]
 if [7] is @compile [stretch.Times(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Times` to this use.
-//│ ║  l.+1: 	if [7] is @compile [stretch.Times(Int)] as result then result
-//│ ║        	                    ^^^^^^^^^^^^^^^^^^
-//│ ╟── The definition reads `factor`, which each call of the enclosing function defines anew.
-//│ ║  l.XX: 	    pattern Times(pattern P) = (P as x) => x * factor
-//│ ║        	                                               ^^^^^^
-//│ ╙── The use does not tell which of these calls the pattern comes from.
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = [14]
 
 // Ordinary matching calls the matcher of the object, and a definition that
 // reads no variable of the function can be copied.
@@ -481,20 +450,16 @@ fun local(x, k) =
 local(1, 10)
 //│ = [[12], [1002], [11], "10c"]
 
-:e
 fun localSum(x, k) =
   class Local(val n: Int) {
     pattern Sum(pattern A) = (A as y) => y + n + k
   }
   let instance = new Local(1)
   if [x] is @compile [instance.Sum(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Sum` to this use.
-//│ ║  l.+6: 	  if [x] is @compile [instance.Sum(Int)] as result then result
-//│ ║        	                      ^^^^^^^^^^^^^^^^^
-//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
-//│ ║  l.+3: 	    pattern Sum(pattern A) = (A as y) => y + n + k
-//│ ║        	                                                 ^
-//│ ╙── The use does not tell which of these calls the pattern comes from.
+
+:expect [12]
+localSum(1, 10)
+//│ = [12]
 
 // An object that a method defines can read the members of the instance that
 // the method runs for. A variable that holds the object tells neither the
@@ -512,26 +477,13 @@ class Maker(val base: Int) {
 let made = new Maker(5).make(1)
 //│ made = Made { Based: pattern Based, Keyed: pattern Keyed, Plain: pattern Plain }
 
-:e
+:expect [12]
 if [7] is @compile [made.Based(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Based` to this use.
-//│ ║  l.+1: 	if [7] is @compile [made.Based(Int)] as result then result
-//│ ║        	                    ^^^^^^^^^^^^^^^
-//│ ╟── The definition reads the members of `Maker`, and the use does not tell which instance of `Maker` the pattern belongs to.
-//│ ║  l.XX: 	class Maker(val base: Int) {
-//│ ╙──      	      ^^^^^
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = [12]
 
-:e
+:expect [8]
 if [7] is @compile [made.Keyed(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Keyed` to this use.
-//│ ║  l.+1: 	if [7] is @compile [made.Keyed(Int)] as result then result
-//│ ║        	                    ^^^^^^^^^^^^^^^
-//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
-//│ ║  l.XX: 	      pattern Keyed(pattern P) = (P as x) => x + k
-//│ ║        	                                                 ^
-//│ ╙── The use does not tell which of these calls the pattern comes from.
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = [8]
 
 :expect [[[7, 7]], [12], [8]]
 [
@@ -542,28 +494,20 @@ if [7] is @compile [made.Keyed(Int)] as result then result
 //│ = [[[7, 7]], [12], [8]]
 
 // A variable that holds a pattern of the function does not tell the call
-// either. Ordinary matching calls the pattern that the variable holds.
-:e
+// either. Both matchers can call the pattern that the variable holds.
 fun heldCopy(x, k) =
   pattern Plus(pattern A) = (A as y) => y + k
   let Held = Plus
   if [x] is @compile [Held(Int)] as result then result
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Plus` to this use.
-//│ ║  l.+4: 	  if [x] is @compile [Held(Int)] as result then result
-//│ ║        	                      ^^^^^^^^^
-//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
-//│ ║  l.+2: 	  pattern Plus(pattern A) = (A as y) => y + k
-//│ ║        	                                            ^
-//│ ╙── The use does not tell which of these calls the pattern comes from.
 
 fun heldCall(x, k) =
   pattern Plus(pattern A) = (A as y) => y + k
   let Held = Plus
   if [x] is [Held(Int)] as result then result
 
-:expect [11]
-heldCall(1, 10)
-//│ = [11]
+:expect [[11], [11]]
+[heldCopy(1, 10), heldCall(1, 10)]
+//│ = [[11], [11]]
 
 // A pattern of such an object that takes arguments is copied for the object
 // that the use names. Each copy names this object again where the pattern

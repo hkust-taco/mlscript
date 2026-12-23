@@ -20,18 +20,34 @@ if 7 is @compile PatternOwnerLibrary.Plus(Int) as r then r
 if [7] is @compile [PatternOwnerLibrary.ViaCall(Int)] as r then r
 //│ = [18]
 
-// A copy would read private storage from outside the library.
-:e
-fun use(x) = if x is @compile [PatternOwnerLibrary.Plus(Int)] as r then r
-//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Plus` to this use.
-//│ ║  l.+1: 	fun use(x) = if x is @compile [PatternOwnerLibrary.Plus(Int)] as r then r
-//│ ║        	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── The definition uses private member `bias` of another file.
-//│ ║  in ../../mlscript-compile/slop/PatternOwnerLibrary.mls
-//│ ║  l.XX: 	  private val bias = 11
-//│ ║        	              ^^^^
-//│ ╙── Call the pattern directly or define the enclosing match in that file.
+// The tuple stays compiled and calls Plus on its element.
+fun use(x) = if x is @compile [PatternOwnerLibrary.Plus(Int)] as r then r else false
 
+:expect [[18], false]
+[use([7]), use(["7"])]
+//│ = [[18], false]
+
+// A later failure must discard the argument's transformation.
+// Two readers of the successful result must share it.
+let calls = 0
+fun tick(x) =
+  set calls += 1
+  x
+fun twice(input) =
+  if input is @compile [PatternOwnerLibrary.Plus((Int as x) => tick(x)) as y, 0]
+    then [y, y]
+    else false
+//│ calls = 0
+
+:expect [false, 0]
+[twice([7, 1]), calls]
+//│ = [false, 0]
+
+:expect [[18, 18], 1]
+[twice([7, 0]), calls]
+//│ = [[18, 18], 1]
+
+// A sequence needs one matcher to choose the split.
 :e
 fun tagged(x) = if x is (PatternOwnerLibrary.Tag ~ "c") as r then r
 //│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Tag` to this use.

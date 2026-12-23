@@ -2118,54 +2118,53 @@ pattern Doubled = [double.Unit.Times]
 Doubled.apply([7])    // [14]
 ```
 
-A [string sequence](#string-sequence-patterns) has a matcher of its own,
-which decides how to cut the string among all the parts of the sequence
-at once. For this reason, the compiler replaces every named pattern that
-is a part of a sequence with its definition.
+Even under `@compile`, a matcher can call a pattern with arguments.
+A direct match can call the matcher of a pattern defined in a class or
+in another file. Inside a larger compiled pattern, the compiler tries
+to copy the definition. If the copy would lose access to a field or a
+variable, the enclosing matcher stays compiled and calls the pattern on
+the object that the use selects.
 
-A direct match such as `x is @compile unit.ScaleBy(Int)` can call the
-matcher of a pattern defined in a class or in another file, even with
-arguments. When the same pattern takes arguments inside a larger
-compiled pattern, the compiler copies its definition. A string sequence
-that depends on the pattern arguments can also require a copy at a
-direct use.
+```mlscript
+open annotations.{ compile }
+let unit = double.Unit
+if 7 is @compile unit.ScaleBy(Int) as y then y         // 14
+if [7] is @compile [unit.ScaleBy(Int)] as ys then ys  // [14]
+```
 
-A copy has to read the same fields as the definition. It can when the
-use selects the pattern through the objects around it, starting from the
-instance of the class. When the definition uses a field and the use does
-not show which instance this field belongs to, the compiler reports an
-error.
+Both matches call `unit.ScaleBy`. The variable `unit` holds the object
+but does not show which `Scale` it belongs to. The matcher of `ScaleBy`
+can read `factor` from that instance. The tuple matcher only needs to
+pass `Int` and the element to it.
+
+The same rule applies when a function defines the object. Calling the
+pattern on the object reads the variables of the function call that
+made it. Across files, calling a public pattern lets it read private
+fields in its own file.
+
+Inside a larger compiled pattern, the compiler can keep such a call
+when it can pass the arguments as written. The call must be independent
+of enclosing pattern parameters and have no extraction arguments. For
+example, given `pattern Pair(pattern P) = [P, unit.ScaleBy(Int)]`, the
+matcher for `@compile Pair(0)` can pass `Int` directly. If the body
+were `[P, unit.ScaleBy(P)]`, the compiler would need to substitute `0`
+for `P` inside the call. This requires a copy and gives an error because
+the copy cannot reach `factor`.
+
+A [string sequence](#string-sequence-patterns) needs one matcher to
+decide how to split the input among its parts. Calling a prefix matcher
+separately could commit to the wrong split. The compiler therefore
+needs a copy of each named part. A sequence that depends on pattern
+arguments can require a copy even at a direct use.
 
 ```mlscript
 pattern Tagged = double.Unit.Word ~ "c"
 Tagged.apply("abc")              // "2c"
-let unit = double.Unit
 pattern Lost = unit.Word ~ "c"   // error
-
-open annotations.{ compile }
-if 7 is @compile unit.ScaleBy(Int) as y then y        // 14
-if [7] is @compile [unit.ScaleBy(Int)] as ys then ys  // error
 ```
 
-`Tagged` reads `factor` from `double`. `unit` holds the same object, but
-does not show which `Scale` it belongs to. The direct match calls
-`unit.ScaleBy` on that object. The tuple match needs a copy and fails
-for the same reason as `Lost`.
-
-The same applies to the variables of a function that defines the pattern,
-or the class or the object around it. Each call of the function has its
-own variables. A definition that uses one of them can be copied to a use
-in the body of that class or object, and to a use that names the pattern
-or the object as the function defines it. Any other use is an error, such
-as a use through a variable that holds the object, which can come from
-another call.
-
-A copy in another file can call a public function that reads a private
-field. If the definition reads the private field directly, the compiler
-reports an error at the use that requires the copy.
-
-Without `@compile`, a match can call a pattern defined in a class with
-its arguments and leave the field accesses in the pattern's own matcher.
+The copy of `Word` in `Tagged` reads `factor` from `double`. In `Lost`,
+the compiler cannot recover that instance from `unit`.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 

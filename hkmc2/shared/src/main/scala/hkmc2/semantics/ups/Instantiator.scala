@@ -156,6 +156,12 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
           case _ => Unknown
       case _ => Unknown
 
+  private def portable(symbol: PatternSymbol, receiver: Instantiator.Enclosing): Bool =
+    (receiver is Instantiator.Enclosing.Own) && (symbol.getState is State)
+
+  private def selectedBody(defn: PatternDef, receiver: Instantiator.Enclosing): Instantiator.Missing \/ SP =
+    copiedBodies.getOrElseUpdate((defn.sym, receiver), copiedBody(defn, receiver))
+
   /** A copy of the body of `defn` for a use that reaches the pattern as `start` (see
     * `Instantiator.enclosing`). The body refers to its owner and to the owners around it as `this`.
     * The copy reads their members from the instances that the use tells (see
@@ -271,8 +277,8 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
           progress(inst) = S(visit(body))
         ref
       case RuntimeCall(ctor: SP.Constructor) =>
-        // A call to unapply would commit to a single split. Only
-        // parameterless calls can be opaque, so no substitution is needed.
+        // A call to unapply would commit to a single split. Opaque
+        // calls are independent of the enclosing specialization.
         calls += ctor
         inScope(ctor, Iterator.empty)(using Map.empty)
       case other => other
@@ -302,15 +308,34 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     val key = Instantiation(name, Nil, Instantiator.Enclosing.Own)(name.toLoc)
     (Synonym(schedule(key, Nil)), runInstantiationLoop)
 
-  private def callMatcher(ctor: SP.Constructor, symbol: PatternSymbol): Bool =
-    !stringPosition && splitCompiler.newResolution && !expand.exists(_ is ctor) &&
-      PatternAnalysis.ordinaryCall(symbol, ctor.arguments, explicit = expand.isDefined)
+  /** The receiver for a specialization, or none to call the matcher
+    * on the original pattern object and keep its captured values there.
+    */
+  private def specialization(ctor: SP.Constructor, symbol: PatternSymbol): Opt[Instantiator.Enclosing] =
+    val whole = !stringPosition && splitCompiler.newResolution
+    if whole && !expand.exists(_ is ctor) &&
+        PatternAnalysis.ordinaryCall(symbol, ctor.arguments, explicit = expand.isDefined) then return N
+    val receiver = Instantiator.enclosing(symbol, ctor.target, splitCompiler) match
+      case Instantiator.Enclosing.Selected(other) =>
+        Instantiator.Enclosing.Selected(receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
+      case other => other
+    // RuntimeCall passes the original arguments and returns one output.
+    // It cannot substitute enclosing parameters or export bindings from
+    // extraction subpatterns. A parametric string site would request
+    // this same specialization again to choose a split.
+    def closed = !SplitCompiler.referencedSymbols(ctor.subTerms).exists:
+      case sym: VarSymbol => sym.decl.exists(_.isPatternConstructor)
+      case _ => false
+    if whole && !portable(symbol, receiver) && symbol.defn.exists: defn =>
+      ctor.arguments.fold(0)(_.size) == defn.patternParams.size &&
+        selectedBody(defn, receiver).isLeft && closed && !StringRegion.isParametricStringSite(symbol, ctor.arguments)
+    then N else S(receiver)
 
   // A separate matcher owns its own recursion. The growth check must
   // follow exactly the definitions that this instantiation expands.
   private def skipSpecialization(pattern: SP): Bool = pattern match
     case ctor @ SP.Constructor(target, _) if !stringPosition =>
-      target.resolvedSym.flatMap(_.asPat).exists(callMatcher(ctor, _))
+      target.resolvedSym.flatMap(_.asPat).exists(s => specialization(ctor, s).isEmpty)
     case _ => nonStringLeaf(pattern)
 
   /** Whether this leaf cannot match the input of a string region. */
@@ -343,15 +368,13 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
         // Bind free references to the selected instance, including in
         // recursive calls and delayed transforms. Cloning also freshens
         // aliases, so the extraction projection must use their new symbols.
-        val source = instantiation.enclosing match
-          case Instantiator.Enclosing.Own if defn.sym.getState is State => R(splitCompiler.portableBody(defn))
-          case enclosing =>
-            copiedBodies.getOrElseUpdate((instantiation.symbol, enclosing), copiedBody(defn, enclosing))
+        val source =
+          if portable(defn.sym, instantiation.enclosing) then R(splitCompiler.portableBody(defn))
+          else selectedBody(defn, instantiation.enclosing)
         source match
           case L(missing) =>
-            // A use without arguments calls the matcher of such a pattern, which reads
-            // these values where the pattern is taken from at run time. A copy of the
-            // definition has to name them at the use.
+            // A string sequence must choose its split jointly. A call
+            // whose arguments need substitution also needs a copy.
             val name = instantiation.symbol.nme
             val reason = missing match
               case Instantiator.Missing.Instance(around) =>
@@ -485,9 +508,10 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
           ClassLike(head, N, rebuild = false)
-        case S(symbol: PatternSymbol) if callMatcher(ctor, symbol) =>
-          RuntimeCall(ctor)
         case S(symbol: PatternSymbol) =>
+          val receiver = specialization(ctor, symbol) match
+            case N => return RuntimeCall(ctor)
+            case S(value) => value
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction
           // arguments here.
@@ -502,10 +526,6 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
             forwarded.getOrElse:
               new Instantiator.Argument(loop(source), close(splitCompiler.compileAnonymousPattern(source)))
           val args = arguments.getOrElse(Nil).map(argument)
-          val receiver = Instantiator.enclosing(symbol, target, splitCompiler) match
-            case Instantiator.Enclosing.Selected(other) =>
-              Instantiator.Enclosing.Selected(receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
-            case other => other
           val instantiation = Instantiation(symbol, args.map(_.pattern), receiver)(pattern.toLoc)
           Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
