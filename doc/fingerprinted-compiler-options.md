@@ -275,14 +275,15 @@ not request a variant of a similarly named MLscript source.
 ### Dynamic bindings to MLscript sources
 
 The JS runtime needs to load some MLscript libraries without first
-elaborating them. For example, `Runtime.mls` imports `LazyArray.mjs`,
-but [LazyArray.mls](../hkmc2/shared/src/test/mlscript-compile/LazyArray.mls)
+elaborating them. For example, `Runtime.mls` imports `Iter.mjs`,
+but [Iter.mls](../hkmc2/shared/src/test/mlscript-compile/Iter.mls)
 needs the runtime's symbols. A literal `.mjs` path can load the standalone
 library even when the application imports a variant. The two copies then
-disagree on the identity of classes used in lazy spread patterns.
+disagree on the identity of `Iter.IterableBase`. The runtime's
+`Tuple.isArrayLike` can reject an iterable created by the application.
 
 Give a dynamic binding a source path. One possible spelling in `Runtime.mls`
-is `import dyn "./LazyArray.mls"`. The binding has the same dynamic lookup
+is `import dyn "./Iter.mls"`. The binding has the same dynamic lookup
 and static ES module import as today's `.mjs` binding. It does not
 introduce a promise or defer module initialization.
 
@@ -374,11 +375,11 @@ affected builds and their importers without creating a new profile directory.
   lifting disabled locally. Check that a `sync` runtime primitive restores
   the stack limit and that ordinary instrumented bodies retain the diagnostic
   for `set … in`.
-* Under a non-default JS profile, import `LazyArray.mls` directly and use
-  it on the rest of a [lazy spread pattern](../hkmc2/shared/src/test/mlscript/basics/LazySpreads.mls)
-  produced by `Runtime.Tuple.lazySlice`. Check that the runtime and the
-  application reach the same library with and without standalone outputs
-  present. Include the cycle between `Predef` and `Term`.
+* Under a non-default JS profile, import `Iter.mls` directly and pass the
+  [result of `Iter.mapping`](../hkmc2/shared/src/test/mlscript/std/IterTest.mls)
+  to `Runtime.Tuple.isArrayLike`. Check that it returns `true` both with
+  and without standalone outputs present. Include the cycle between
+  `Predef` and `Term`.
 * Exercise a local handler opt-in and a conflicting file-wide opt-out. Check
   incompatible directives at the import and verify that an explicit JS host
   import keeps its deployed path.
