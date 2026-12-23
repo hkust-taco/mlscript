@@ -255,6 +255,22 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       .map(target -> _)
     case _ => N
 
+  // A specialized loop evaluates its receiver once. Rebind only the
+  // definition's steps and final alternatives, since the actual arguments
+  // may read the caller's own instance of the same class.
+  private def onInstance(defn: PatternDef, instance: Term, steps: Ls[Ls[SP]], rest: Ls[SP])
+      (build: (Ls[Ls[SP]], Ls[SP]) => Opt[Plan]): Opt[Plan] =
+    val self = TempSymbol(N, initErasedType = N, "receiver")
+    val ref = self.safeRef
+    val subst = new SymbolSubst:
+      override def receiverFor(symbol: ThisSymbol): Opt[Term] =
+        if defn.owner.contains(symbol) then S(ref) else N
+    val copy = Cloner(subst)
+    build(steps.map(_.map(copy.pattern)), rest.map(copy.pattern)).map: plan =>
+      Plan(plan.search, compiler =>
+        val machine = plan.build(compiler)
+        machine.copy(prelude = LetDecl(self, Nil)(N) :: DefineVar(self, instance)(N) :: machine.prelude))
+
   /** Try to compile the given pattern into a fixed-point
     * machine. Two shapes are recognized:
     *
@@ -278,28 +294,39 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                 S((defn.patternParams.lazyZip(ps).map((p, arg) => p -> arg), outputs.flatMap(_.headOption)))
               case _ => N
             args.flatMap: (bindings, outputPattern) =>
-              // A plan specialized with actual arguments belongs to this
-              // use. Neither share it nor reuse the generic plan for it.
-              val cached = if bindings.isEmpty then patternSymbol.fixedPointPlan else N
+              val origin = Origin(patternSymbol, pattern.toLoc)
+              val receiver = Instantiator.enclosing(patternSymbol, target, splitCompiler)
+              // A plan specialized for the arguments or receiver of one use
+              // cannot be shared with another use. A call to the definition's
+              // own matcher already passes the receiver.
+              val share = bindings.isEmpty && ((receiver is Instantiator.Enclosing.Own) ||
+                reusableMethod(pattern).isDefined)
+              val cached = if share then patternSymbol.fixedPointPlan else N
               cached match
-                case S(plan) => compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
+                case S(plan) => compiled(plan, origin, outputPattern)
                 case N =>
-                  // A self-recursive body is the definition's own fixed point;
-                  // otherwise the definition may be a link of an indirect
-                  // recursion cycle.
                   val plan: Attempt[Plan] =
                     recognizeShape(stripAnnotations(splitCompiler.portableBody(defn))).map:
                       (tailSymbol, steps, rest, requireProgress) =>
-                        if tailSymbol is patternSymbol then
-                          R(scoped("ucs:fixpoint")(
-                            compileMachine(steps, rest, requireProgress, Origin(patternSymbol, pattern.toLoc), bindings)))
+                        if tailSymbol is patternSymbol then R(scoped("ucs:fixpoint"):
+                          def build(steps: Ls[Ls[SP]], rest: Ls[SP]) =
+                            compileMachine(steps, rest, requireProgress, origin, bindings)
+                          receiver match
+                            case Instantiator.Enclosing.Selected(instance) if !share =>
+                              onInstance(defn, instance, steps, rest)(build)
+                            case Instantiator.Enclosing.Unknown if !share => N
+                            case _ => build(steps, rest))
+                        // A cycle through other definitions needs the receiver of every
+                        // link. Keep the call when it starts on another instance.
+                        else if !(receiver is Instantiator.Enclosing.Own) then R(N)
                         else recognizeCycle(patternSymbol).map: links =>
-                          scoped("ucs:fixpoint")(compileAlternatingMachine(links, Origin(patternSymbol, pattern.toLoc)))
+                          scoped("ucs:fixpoint")(compileAlternatingMachine(links, origin))
                   plan match
                     case S(R(S(plan))) =>
-                      if bindings.isEmpty then patternSymbol.fixedPointPlan = S(plan)
-                      compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
-                    // A failed analysis has already reported its own diagnostic.
+                      if share then patternSymbol.fixedPointPlan = S(plan)
+                      compiled(plan, origin, outputPattern)
+                    // Keep the call if we lack a receiver or analysis has already
+                    // reported why it cannot build a machine.
                     case S(R(N)) => S(Outcome.Unsupported)
                     case S(L(reason)) => unsupported(reason, pattern.toLoc)
                     case N => N
