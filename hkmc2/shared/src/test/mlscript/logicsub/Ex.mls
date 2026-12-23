@@ -214,19 +214,15 @@ all2(cons(tru, nil))
 //│ Type: 'res
 //│ Where:
 //│   Tru <: 'res
-//│   'res <: 'app
-//│   Tru <: 'app
-//│   'app >:< Fls => Fls <: 'res
-//│   'app <: Tru | Fls
+//│   'res >:< Fls => Fls <: 'res
+//│   'res <: Tru | Fls
 
 all2(cons(tru, cons(tru, nil)))
 //│ Type: 'res
 //│ Where:
 //│   Tru <: 'res
-//│   'res <: 'app
-//│   Tru <: 'app
-//│   'app >:< Fls => Fls <: 'res
-//│   'app <: Tru | Fls
+//│   'res >:< Fls => Fls <: 'res
+//│   'res <: Tru | Fls
 
 all2(cons(tru, cons(fls, nil)))
 //│ Type: Fls | Tru

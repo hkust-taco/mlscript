@@ -312,13 +312,18 @@ private[logicsub] object TypeSimplifier:
     val blocked = mutable.HashSet.empty[InfVar]
     val uses = mutable.HashMap.empty[InfVar, Int]
     val defs = mutable.LinkedHashMap.empty[InfVar, mutable.LinkedHashSet[Type]]
+    val pending = mutable.ArrayDeque.empty[InfVar]
+    def reached(v: InfVar): Bool = blocked(v) || uses.contains(v)
+    def use(v: InfVar, pol: Bool): Unit = if eligible(v) then
+      if !reached(v) then pending.append(v)
+      if pol != positive then blocked += v
+      else uses.update(v, uses.getOrElse(v, 0) + 1)
     object Scan extends TypeTraverser:
       override protected def invariant(pol: Bool, t: Type): Unit =
-        blocked ++= variables(_(pol)(t))
+        variables(_(pol)(t)).foreach(use(_, !positive))
       override def apply(pol: Bool)(t: Type): Unit = t.toBasic match
-        case v: InfVar if eligible(v) =>
-          if pol != positive then blocked += v
-          else uses.update(v, uses.getOrElse(v, 0) + 1)
+        case AliasName(_) => super.apply(pol)(t)
+        case v: InfVar => use(v, pol)
         case _ => super.apply(pol)(t)
     visitBody(view.body, true, Scan)
     def definition(c: SubOr): Opt[(InfVar, Type)] =
@@ -328,19 +333,29 @@ private[logicsub] object TypeSimplifier:
         case _ => None
     view.bounds.foreach: b =>
       definition(b.c) match
-        case Some((v, t)) =>
-          defs.getOrElseUpdate(v, mutable.LinkedHashSet.empty) += t
-          Scan(positive)(t)
+        case Some((v, t)) => defs.getOrElseUpdate(v, mutable.LinkedHashSet.empty) += t
         case None => Scan(b.c)
 
+    // Count uses from the body and residual obligations, following definitions
+    // only when their target is reachable. A previous selection may have left
+    // X <: oldResult in the graph. Counting that edge as a second use of X
+    // prevents inlining X into the result of the current selection.
+    while pending.nonEmpty do
+      defs.get(pending.removeHead()).foreach(_.foreach(Scan(positive)))
+
     val sub = mutable.HashMap.empty[InfVar, Type]
-    lazy val dependents = defs.iterator.flatMap: (v, bounds) =>
+    lazy val dependents = defs.iterator.filter((v, _) => reached(v)).flatMap: (v, bounds) =>
       bounds.iterator.collect { case u: InfVar => u -> v }
     .toList.groupMap(_._1)(_._2)
+    // Unreachable definitions admit the simultaneous solution ⊤ for lower
+    // bounds or ⊥ for upper bounds, including in a recursive component.
     // ⊤ <: V and V <: ⊥ fix V even in invariant and shared positions.
     // Propagate each equality through unconditional bounds in its direction.
     val extremum = if positive then Top else Bot
-    val fixed = mutable.ArrayDeque.from(defs.keysIterator.filter(v => defs(v).contains(extremum)))
+    val fixed = mutable.ArrayDeque.empty[InfVar]
+    defs.foreach: (v, bounds) =>
+      if !reached(v) then sub += v -> extremum
+      else if bounds(extremum) then fixed.append(v)
     while fixed.nonEmpty do
       val v = fixed.removeHead()
       if !sub.contains(v) then
@@ -363,12 +378,26 @@ private[logicsub] object TypeSimplifier:
     def dischargedEdge(t: Type, target: InfVar): Bool = t match
       case v: InfVar => discharged.get(v).contains(target)
       case _ => false
+    // Propagation can record both T <: X <: Y and T <: Y. When forming Y's
+    // solution keep X alone for these two operands, even if X itself is about
+    // to be inlined. The dual removes redundant conjuncts of upper bounds.
+    // Probe a bounded number of variables per operand in wide definitions.
+    def operands(target: InfVar): Iterator[Type] =
+      def direct = defs.get(target).iterator.flatMap(_.iterator).filterNot(dischargedEdge(_, target))
+      if !defs.get(target).exists(_.size > 1) then return direct
+      var witnesses = List.empty[InfVar]
+      direct.collect { case v: InfVar if defs.contains(v) => v }.take(16).foreach: v =>
+        // A witness can subsume an earlier one. Keep at least one member
+        // of a cycle, so that two operands cannot remove one another.
+        if !witnesses.exists(w => defs(w)(v)) then
+          witnesses = v :: witnesses.filterNot(defs(v)(_))
+      direct.filterNot(t => witnesses.exists(w => w != t && defs(w)(t)))
     // Process dependencies first. A compound replacement may move into one
     // use. Keeping a variable at a fan-out prevents a shared DAG expanding
     // exponentially in the printed type or a stored scheme.
     SccAnalysis.sccsFrom(deps, candidates).foreach:
       case v :: Nil if !deps(v)(v) =>
-        val ts = defs.get(v).iterator.flatMap(_.iterator).filterNot(dischargedEdge(_, v))
+        val ts = operands(v)
         val replacement = if positive then ts.map(f(positive)).foldLeft[Type](Bot)(union)
           else intersectBounds(ts)(f(positive))
         val atomic = replacement match

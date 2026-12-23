@@ -27,7 +27,17 @@ set alias.value = 'later
 //│ Type: ["later" | 1, 1 | "later", 1]
 
 alias
-//│ Type: Box[in out 'A]
+//│ Type: Box[in 'A out 'A | 1]
+//│ Where:
+//│   "later" <: 'A
+
+// The previous reads impose no further requirements on a new projection.
+// Returning both references together keeps the shared bound visible.
+c.get
+//│ Type: Box[in 'A out 'A | "later" | 1]
+
+[alias, c.get]
+//│ Type: [Box[in out 'A], Box[in out 'A]]
 //│ Where:
 //│   "later" <: 'A
 //│   1 <: 'A

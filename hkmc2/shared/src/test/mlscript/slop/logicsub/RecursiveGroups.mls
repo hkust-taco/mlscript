@@ -134,7 +134,7 @@ fun begin[A](x: A, done: Bool) = if done then x else finish(x, true)
 fun finish(x, done: Bool) = if done then x else begin(x, true)
 [begin(1, false), finish('s, false)]
 //│ Signature of begin: [A] -> (A, Bool) -> A
-//│ Signature of finish: ['x, A] -> ('x, Bool) -> 'x | A
+//│ Signature of finish: ['x, A] -> ('x, Bool) -> 'x
 //│ Where:
 //│   A <: 'x
 //│   'x <: A
