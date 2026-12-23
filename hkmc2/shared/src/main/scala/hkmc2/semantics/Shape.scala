@@ -20,8 +20,8 @@ object ShapeEvent:
   // The host retains the candidate alongside its key, so it already owns
   // the portable comparison view. Interning it again on each publication
   // adds a second hash lookup even when the host rejects a duplicate.
-  given [A <: ShapeEvent]: CandidateKey[A] with
-    def apply(value: A)(using ResolutionContext): Any = value.comparison
+  given CandidateKey[ShapeEvent] with
+    def apply(value: ShapeEvent)(using ResolutionContext): Any = value.comparison
 
 
 sealed trait Shape extends ShapeEvent:

@@ -22,12 +22,14 @@ private[hkmc2] object ShapeListener:
     (shape, current) => listener(shape)(using current)
 
 /** Equality policy chosen at the host's payload type, never by the collection. */
-trait CandidateKey[A]:
+trait CandidateKey[-A]:
   def apply(value: A)(using ResolutionContext): Any
 
 object CandidateKey:
-  given [A]: CandidateKey[A] with
-    def apply(value: A)(using ResolutionContext): Any = value
+  private object ByValue extends CandidateKey[Any]:
+    def apply(value: Any)(using ResolutionContext): Any = value
+
+  given [A]: CandidateKey[A] = ByValue
 
 /** Distinct candidates in publication order. The index provides constant-time
   * deduplication; the append-only buffer permits bounded replay during callbacks.

@@ -54,7 +54,7 @@ class PublisherTest extends AnyFunSuite:
 
   test("candidate iteration distinguishes a snapshot from draining appended values"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[Int]])
+    val candidates = Candidates[Int](summon)
     candidates.add(1)
     val snapshot = candidates.snapshot
     candidates.add(2)
@@ -72,7 +72,7 @@ class PublisherTest extends AnyFunSuite:
 
   test("candidate snapshots stay exhausted when publication appends more values"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[Int]])
+    val candidates = Candidates[Int](summon)
     val empty = candidates.snapshot
     candidates.add(1)
     assert(!empty.hasNext)
@@ -88,7 +88,7 @@ class PublisherTest extends AnyFunSuite:
 
   test("candidate existence checks are bounded under publication and short-circuit"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[Int]])
+    val candidates = Candidates[Int](summon)
     assert(!candidates.exists(_ => fail("An empty host has no candidates")))
     candidates.add(1)
     candidates.add(2)
@@ -313,9 +313,13 @@ class PublisherTest extends AnyFunSuite:
     val second = UnknownValueShape(source, fromPublicInterface = false)(provenance)
     // Publication compares semantic keys; the witnesses remain distinct objects.
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[semantics.ShapeEvent]])
+    val candidates = Candidates[semantics.ShapeEvent](summon)
     assert(candidates.add(first))
     assert(!candidates.add(second))
+    // A narrower payload must use the same semantic comparison policy.
+    val terms = Candidates[TermShape](summon)
+    assert(terms.add(first))
+    assert(!terms.add(second))
     assert(RecordShape.Unknown(first) == RecordShape.Unknown(second))
     assert(evaluated == 0)
     first.provenance.diagnostic(msg"Operation failed", None)
