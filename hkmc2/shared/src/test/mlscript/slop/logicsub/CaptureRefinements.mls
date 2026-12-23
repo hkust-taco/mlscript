@@ -381,6 +381,61 @@ new Step(false)
 //│     previous: false
 //│   } <: 'Step1
 
+// The second structural read of next needs the new Step's private
+// storage. Its row appears as a variable at this point in the proof.
+type Steps = { next: () -> Steps }
+
+:fixme
+new Step(false) as Steps
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation with expected type Steps
+//│ ║  l.+1: 	new Step(false) as Steps
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Step {
+//│   get: Box[in out 'A],
+//│   next: ['A1, 'Step1] -> () -> 'Step1 where {
+//│     1 <: 'A1
+//│     Step {
+//│       get: Box[in out 'A1],
+//│       next: ['A2, 'Step] -> () -> 'Step where {
+//│         1 <: 'A2
+//│         Step {
+//│           get: Box[in out 'A2],
+//│           self: () -> 'Step,
+//│           previous: Box[in out 'A1]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step
+//│       },
+//│       self: () -> 'Step1,
+//│       previous: Box[in out 'A]
+//│     } <: 'Step1
+//│   },
+//│   self: () -> 'Step1 where {
+//│     Step {
+//│       get: Box[in out 'A],
+//│       next: ['A1, 'Step] -> () -> 'Step where {
+//│         1 <: 'A1
+//│         Step {
+//│           get: Box[in out 'A1],
+//│           self: () -> 'Step,
+//│           previous: Box[in out 'A]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step
+//│       },
+//│       self: () -> 'Step1,
+//│       previous: 'previous
+//│     } <: 'Step1
+//│   },
+//│   previous: 'previous
+//│ }  <:  Object & {next: () -> Steps}
+//│ ╟── because: cannot constrain  'previous  <:  ⊥
+//│ ╟── because: cannot constrain  false  <:  ⊥
+//│ ╟── because: cannot constrain  () ->{'eff} Step {previous: 'previous1}  <:  () -> Steps
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╟── because: cannot constrain  Step {previous: 'previous1}  <:  Object & {next: () -> Steps}
+//│ ╟── because: cannot constrain  'previous1  <:  ⊥
+//│ ╙── because: cannot constrain  Box[in out 'A]  <:  ⊥
+//│ Type: Steps
+
 // A method can return a second anonymous instance. Its signature must
 // keep the first instance's parameter in the guarded result.
 fun nested(x) = new Object() {
