@@ -257,3 +257,43 @@ fun collapsed: [A, B] -> (((Any | A) & {val x: Int}) | B) -> Int
 //│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
 //│ ║  l.+1: 	fun collapsed: [A, B] -> (((Any | A) & {val x: Int}) | B) -> Int
 //│ ╙──      	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A structural view can specialize the identity method to Int (applyId).
+// Keeping it polymorphic would let each call choose a different type.
+:fixme
+fun keepId(p: Polymorphic) = p as {id: [A] -> A -> A}
+//│ ╔══[COMPILATION ERROR] General type is not allowed here.
+//│ ║  l.+1: 	fun keepId(p: Polymorphic) = p as {id: [A] -> A -> A}
+//│ ╙──      	                                              ^^^^^^
+//│ Signature of keepId: (Polymorphic) -> Object & {id: ‹error›}
+
+// The result of make is polymorphic. A direct call can specialize it
+// to Int after the call returns.
+class Maker {
+  fun make: () -> ([A] -> A -> A)
+  fun make() = x => x
+}
+fun specialize(m: Maker) = m.make() as (Int -> Int)
+fun useMaker(m: {make: () -> (Int -> Int)}) = m.make()(1)
+specialize(new Maker)(1)
+//│ Signature of specialize: (Maker) -> (Int) -> Int
+//│ Signature of useMaker: (Object & {make: () -> (Int) -> Int}) -> Int
+//│ Type: Int
+
+// A method returning a function fits the same requirement when that
+// function has no type parameters.
+class IntMaker {
+  fun make() = (i: Int) => i
+}
+useMaker(new IntMaker)
+//│ Signature of make: () -> (Int) -> Int
+//│ Type: Int
+
+// The structural check fails even with a monomorphic target.
+:fixme
+useMaker(new Maker)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	useMaker(new Maker)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Maker  <:  Object & {make: () -> (Int) -> Int}
+//│ Type: Int
