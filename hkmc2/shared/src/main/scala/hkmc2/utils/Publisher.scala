@@ -31,33 +31,55 @@ object CandidateKey:
 
   given [A]: CandidateKey[A] = ByValue
 
-/** Distinct candidates in publication order. The index provides constant-time
-  * deduplication; the append-only buffer permits bounded replay during callbacks.
+object Candidates:
+  private final class One[A](val value: A, val id: Any)
+  private final class Many[A]:
+    // Reserve space for two candidates, accounting for the hash table's load factor.
+    val keys = new mutable.HashSet[Any](4, 0.75)
+    val ordered = new ArrayBuffer[A](2)
+
+/** Distinct candidates in publication order. Insertion takes amortized constant
+  * time. Ordinary iteration and replay visit only the candidates present at the
+  * start, even if a callback publishes more. Use `foreachGrowing` to include them.
   */
 final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
-  // Many syntax hosts never publish. Allocate the index and replay buffer
-  // together on the first insertion. Reserve space for two candidates,
-  // accounting for the hash table's load factor.
-  private var keys: mutable.HashSet[Any] | Null = null
-  private var ordered: ArrayBuffer[A] | Null = null
-  private def allocate(): Unit =
-    keys = new mutable.HashSet[Any](4, 0.75)
-    ordered = new ArrayBuffer[A](2)
-  private def insert(candidate: A, id: Any): Bool =
-    if ordered == null then allocate()
-    val added = keys.nn.add(id)
-    if added then ordered.nn += candidate
-    added
+  import Candidates.{One, Many}
+  // Most hosts see at most one candidate. Keep its portable key with it so a
+  // consumer can add a second value without recomputing the first key in a
+  // different scope. Only the second distinct key needs a hash index and buffer.
+  private var entries: One[A] | Many[A] | Null = null
+  private def insert(candidate: A, id: Any): Bool = entries match
+    case null =>
+      entries = new One(candidate, id)
+      true
+    case one: One[A] =>
+      if one.id == id then false
+      else
+        val many = new Many[A]
+        many.keys += one.id
+        many.keys += id
+        many.ordered += one.value
+        many.ordered += candidate
+        entries = many
+        true
+    case many: Many[A] =>
+      val added = many.keys.add(id)
+      if added then many.ordered += candidate
+      added
   def add(candidate: A)(using ResolutionContext): Bool = insert(candidate, key(candidate))
   /** Copy a host's existing candidates with their portable semantic keys. This
     * also serves post-resolution syntax cloning, which has no inference context.
     */
   def copyFrom(other: Candidates[A]): Unit =
     assert(isEmpty, "Candidate copies must start with an empty host")
-    if other.nonEmpty then
-      allocate()
-      keys.nn ++= other.keys.nn
-      ordered.nn ++= other.ordered.nn
+    // One is immutable. Promotion replaces only the receiving host's entry.
+    entries = other.entries match
+      case source: Many[A] =>
+        val copy = new Many[A]
+        copy.keys ++= source.keys
+        copy.ordered ++= source.ordered
+        copy
+      case one => one
   /** A completed graph may be renamed without an inference context. The caller
     * supplies portable keys for the rewritten values, as in `copyFrom` above.
     */
@@ -66,10 +88,18 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
     other.foreach: candidate =>
       val value = f(candidate)
       insert(value, portableKey(value))
-  override def size: Int = if ordered == null then 0 else ordered.nn.size
+  override def size: Int = entries match
+    case null => 0
+    case _: One[A] => 1
+    case many: Many[A] => many.ordered.size
+  private def at(index: Int): A = entries.nn match
+    case one: One[A] => one.value
+    case many: Many[A] => many.ordered(index)
   override def knownSize: Int = size
   /** The sole candidate, if there is exactly one at the time of the query. */
-  private[hkmc2] def single: Opt[A] = if size == 1 then S(ordered.nn(0)) else N
+  private[hkmc2] def single: Opt[A] = entries match
+    case one: One[A] => S(one.value)
+    case _ => N
   /** The candidates present when iteration starts. */
   def snapshot: Iterator[A] =
     val limit = size
@@ -79,31 +109,31 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
       def hasNext: Bool = index < limit
       def next(): A =
         if !hasNext then throw new NoSuchElementException("next on empty candidate iterator")
-        val value = ordered.nn(index)
+        val value = at(index)
         index += 1
         value
   def iterator: Iterator[A] = snapshot
-  // Callbacks can publish into this buffer. Capture the initial bound for every
-  // ordinary traversal, so publication delivers new candidates only once.
+  // Capture the initial bound so publication delivers new candidates only
+  // once. Promotion preserves the first value at index zero.
   override def foreach[U](f: A => U): Unit = foreachInitial(f)
   private[utils] inline def foreachInitial[U](inline f: A => U): Unit =
     val limit = size
     var index = 0
     while index < limit do
-      f(ordered.nn(index))
+      f(at(index))
       index += 1
   override def exists(p: A => Bool): Bool =
     val limit = size
     var index = 0
     while index < limit do
-      if p(ordered.nn(index)) then return true
+      if p(at(index)) then return true
       index += 1
     false
   /** Also visits candidates appended by `f`. */
   def foreachGrowing[U](f: A => U): Unit =
     var i = 0
     while i < size do
-      f(ordered.nn(i))
+      f(at(i))
       i += 1
   override def toString: Str = mkString("{", ", ", "}")
 

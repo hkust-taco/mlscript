@@ -66,6 +66,34 @@ class PublisherTest extends AnyFunSuite:
     assert(host.shapes.toList == List(1))
     assert(copy.shapes.toList == List(2))
 
+  test("copies and renamings keep their portable key when a singleton gains a distinct value"):
+    given ResolutionContext = new Elaborator.State().newResolverState.context
+    val byParity = new CandidateKey[Int]:
+      def apply(value: Int)(using ResolutionContext): Any =
+        // Only mapFrom's portable key is available for the rewritten value.
+        assert(value != 2, "Promotion must reuse the key supplied during renaming")
+        value % 2
+    val source = Candidates[Int](summon)
+    source.add(1)
+    source.add(3)
+    val renamed = Candidates[Int](byParity)
+    renamed.mapFrom(source)(_ + 1, _ % 2)
+    val copied = Candidates[Int](byParity)
+    copied.copyFrom(renamed)
+    val before = copied.snapshot
+    assert(!copied.add(6))
+    assert(copied.add(3))
+    assert(!copied.add(5))
+    assert(!copied.add(8))
+    assert(before.toList == List(2))
+    assert(copied.toList == List(2, 3))
+    assert(renamed.single == Some(2))
+    val drained = ArrayBuffer.empty[Int]
+    renamed.foreachGrowing: value =>
+      drained += value
+      renamed.add(value + 1)
+    assert(drained.toList == List(2, 3))
+
   test("candidate iteration distinguishes a snapshot from draining appended values"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
     val candidates = Candidates[Int](summon)
