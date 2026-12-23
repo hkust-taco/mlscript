@@ -5,23 +5,39 @@ read({a: 1})
 //│ Signature of read: (Object & {a: Int}) -> Int
 //│ Type: Int
 
+// Both outcomes require a. The fallback tests the field's value.
+:js
+:expect [true, false]
 fun fallback(x) = if x is {a: 1} then true else false
-fallback({a: 1})
-fallback({b: 2})
-//│ Signature of fallback: ['x, 'res, 'field_a$] -> ('x) -> 'res
+[fallback({a: 1}), fallback({a: 2})]
+//│ = [true, false]
+//│ Signature of fallback: ['field_a$, 'res] -> (Object & {a: 'field_a$}) -> 'res
 //│ Where:
-//│   'x <: Object & {a: ⊤} ∧ ('x <: ¬(Object & {a: ⊤}) ∨ 'field_a$ <: 1) ∨ false <: 'res
-//│   'x >:< Object & {a: ⊤} =>
-//│       'field_a$ >:< 1 => true <: 'res
-//│       'x & Object & {a: ⊤} <: Object & {a: 'field_a$}
-//│ Type: false | true
+//│   'field_a$ <: 1 ∨ false <: 'res
+//│   'field_a$ >:< 1 => true <: 'res
+//│ Type: [true, false]
+
+:e
+fallback({b: 2})
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fallback({b: 2})
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {b: 2}  <:  Object & {a: 'field_a$}
+//│ Type: ⊥
+
+:e
+fun missing(x: {b: Int}) = if x is {a: 1} then true else false
+//│ ╔══[COMPILATION ERROR] Type error in `if` expression
+//│ ║  l.+1: 	fun missing(x: {b: Int}) = if x is {a: 1} then true else false
+//│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {b: Int}  <:  Object & {a: 'field_a$}
+//│ Signature of missing: (Object & {b: Int}) -> ⊥
 
 :e
 fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
 //│ ║  l.+1: 	fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
 //│ ║        	                                                 ^^^^^
-//│ ╟── because: cannot constrain  Object & {a: Str}  <:  ¬(Object & {a: ⊤})
 //│ ╟── because: cannot constrain  'field_a$  <:  Int
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Signature of wrong: (Object & {a: Str}) -> Int
@@ -79,29 +95,29 @@ let item = new Item(2)
 //│ item = Item(2)
 //│ Signature of check: ['x, 'res, 'field_count$, 'count] -> ('x, 'count) -> 'res
 //│ Where:
-//│   'x <: ⊥ ∨ 0 <: 'res
-//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ 0 <: 'res
 //│       'field_count$ >:< Int => 'count <: 'res
-//│       'x & Item & Object & {count: ⊤} <: Object & {count: 'field_count$}
+//│       'x & Item <: Object & {count: 'field_count$}
 //│ Signature of alias: ['x, 'eff, 'res, 'field_count$, 'eff1, 'app] -> ('x) ->{'eff} 'res
 //│ Where:
-//│   'x <: ⊥ ∨ 0 <: 'res
-//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ 0 <: 'res
 //│       'field_count$ >:< Int =>
 //│           'eff1 <: 'eff
 //│           'app <: 'res
 //│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff1} 'app
-//│       'x & Item & Object & {count: ⊤} <: Object & {count: 'field_count$}
+//│       'x & Item <: Object & {count: 'field_count$}
 //│ Signature of variable: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
-//│   'x <: ¬Item | Object & {count: ⊤} ∨ 0 <: 'res
-//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨ 'x & Item & Object & {count: ⊤} <: Object & {count: 'res}
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res}
 //│ Signature of pun: ['x, 'res] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
-//│   'x <: ¬Item | Object & {count: ⊤} ∨ 0 <: 'res
-//│   'x <: ¬(Object & {count: ⊤}) | ¬Item ∨ 'x & Item & Object & {count: ⊤} <: Object & {count: 'res}
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res}
 //│ Type: [9 | 0, Int, Str | Int, Str | Int, 9 | 0, 9 | 0, Str | Int]
 
 :js
@@ -118,7 +134,7 @@ fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
 //│ ║  l.+1: 	fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
 //│ ║        	                                                        ^
-//│ ╟── because: cannot constrain  Shape  <:  ¬Small | ¬(Object & {size: ⊤})
+//│ ╟── because: cannot constrain  Shape  <:  ¬Small
 //│ ╟── because: cannot constrain  'field_size$  <:  Int
 //│ ╙── because: cannot constrain  Str  <:  Int
 //│ Signature of badField: (Shape) -> Int
@@ -155,7 +171,7 @@ changed(new Moving(1))
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+3: 	  x.count as Int
 //│ ║        	  ^^^^^^^
-//│ ╟── because: cannot constrain  Moving  <:  ¬Moving | ¬(Object & {count: ⊤})
+//│ ╟── because: cannot constrain  Moving  <:  ¬Moving
 //│ ╟── because: cannot constrain  'field_count$  <:  ¬Int
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╙── because: cannot constrain  Int | Str  <:  Int
@@ -179,3 +195,33 @@ fun passCount(x: Item) = if x is Item { count: Int } then needsCount(x) else 0
 //│ Signature of needsCount: (Item {count: Int}) -> Int
 //│ Signature of passCount: (Item) -> Int
 //│ Type: [Int, Int]
+
+// A class test guards the requirement on a nested record pattern.
+class Other
+class Wrapped(val obj)
+fun nested(x) = if x is Wrapped {obj: {a: 1}} then true else false
+[nested(new Other), nested(new Wrapped({a: 2}))]
+//│ Signature of nested: ['x, 'res, 'field_a$] -> ('x) -> 'res
+//│ Where:
+//│   'x <: Wrapped ∨ false <: 'res
+//│   'x >:< Wrapped =>
+//│       'field_a$ <: 1 ∨ false <: 'res
+//│       'field_a$ >:< 1 => true <: 'res
+//│       'x & Wrapped <: Object & {obj: Object & {a: 'field_a$}}
+//│ Type: [false, false]
+
+:e
+nested(new Wrapped({b: 2}))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	nested(new Wrapped({b: 2}))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  'x
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped
+//│ ╟── because: cannot constrain  'obj  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {b: 2}  <:  ⊥
+//│ ╟── because: cannot constrain  Wrapped & 'x  <:  Object & {obj: Object & {a: 'field_a$}}
+//│ ╟── because: cannot constrain  'x  <:  ¬Wrapped | Object & {obj: Object & {a: 'field_a$}}
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped | Object & {obj: Object & {a: 'field_a$}}
+//│ ╟── because: cannot constrain  'obj  <:  Object & {a: 'field_a$}
+//│ ╙── because: cannot constrain  Object & {b: 2}  <:  Object & {a: 'field_a$}
+//│ Type: ⊥

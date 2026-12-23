@@ -1451,6 +1451,24 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     val matching = ctx.arm.fold(new SplitTyping)(_.split)
     val incoming = ctx.arm.fold[MatchCtx](Always)(_.path)
 
+    def subject(ref: Term.SimpleRef, path: MatchCtx)(using lexical: InfCtx): Subject =
+      matching.subject(ref, matching.under(path, lexical).givenIn:
+        tryMkMono(typeCheck(ref)._1, ref, Top))
+
+    // A chained pattern can extract fields from a class matched by an
+    // earlier test of this same scrutinee. Keep that view on the read.
+    def extract(s: Subject, path: MatchCtx, bindings: Ls[(FieldLabel, LocalVarSymbol)])(using lexical: InfCtx): InfCtx =
+      val nested = lexical.nest
+      matching.under(path, nested).givenIn:
+        val fields = bindings.map: (key, sym) =>
+          val v = freshVar(sym, "")
+          nested += sym -> v
+          matching.rememberField(sym, s, key, path)
+          key -> v
+        val source = summon[InfCtx].arm.flatMap(_.binding(s.ref.sym)).flatMap(mono).getOrElse(s.tpe)
+        constrain(source, InfCtx.refinedObj(fields))
+      nested
+
     // Return the condition for falling off this subtree, relative to its
     // entry. The enclosing alternative receives both ways the branch can
     // fail, even when the consequent contains more scrutinees or bindings.
@@ -1461,11 +1479,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         visit(cons, Never)
         visit(alts, Never)
         Never
+      case Split.Cons(Branch(ref, FlatPattern.Record(entries), cons), alts) =>
+        // Structural negation preserves the keys. Both outcomes of a
+        // record pattern require its fields on every path reaching the
+        // test. Only tests on the extracted values can choose the fallback.
+        val inside = extract(subject(ref, entry), entry, entries)
+        val residual = visit(cons, entry)(using inside)
+        residual.and(visit(alts, entry.and(residual)))
       case Split.Cons(Branch(ref, pat, cons), alts) =>
         val pattern = pat match
           case cp: FlatPattern.ClassLike => ctx.prim.classPattern(cp.symbol) :: Nil
-          case FlatPattern.Record(entries) =>
-            InfCtx.refinedObj(entries.map((key, _) => key -> Top)) :: Nil
           case FlatPattern.Lit(literal) =>
             // Floating-point patterns compare numerically. Both signed zeros take the
             // same branch even though their signs are observable in arithmetic.
@@ -1477,33 +1500,19 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           case _ => Nil
         pattern match
           case p :: rest =>
-            val s = matching.subject(ref, matching.under(entry, lexical).givenIn:
-              tryMkMono(typeCheck(ref)._1, ref, Top))
+            val s = subject(ref, entry)
             val hit = rest.foldLeft[MatchCtx](Test(s, p, true))((r, alt) => r.or(Test(s, alt, true)))
             val miss = rest.foldLeft[MatchCtx](Test(s, p, false))((r, alt) => r.and(Test(s, alt, false)))
             // Pattern variables are snapshots taken only after the runtime
             // test succeeds. Constrain their reads under that same test.
             val bindings: Ls[(FieldLabel, LocalVarSymbol)] = pat match
-              case FlatPattern.Record(entries) => entries
               case FlatPattern.ClassLike(symbol = cls: ClassSymbol, arguments = S(args)) =>
                 // Generated tests can omit trailing fields, e.g. the
                 // bindings of MatchSuccess when only its output is used.
                 cls.destructuredFields.getOrElse(Nil).lazyZip(args).map((field, arg) => FieldLabel.of(field) -> arg._1)
               case _ => Nil
             val accepted = entry.and(hit)
-            val inside = if bindings.isEmpty then lexical else
-              val nested = lexical.nest
-              matching.under(accepted, nested).givenIn:
-                val fields = bindings.map: (key, sym) =>
-                  val v = freshVar(sym, "")
-                  nested += sym -> v
-                  matching.rememberField(sym, s, key, accepted)
-                  key -> v
-                // A chained pattern can extract fields from the class
-                // matched by an earlier test of this same scrutinee.
-                val source = summon[InfCtx].arm.flatMap(_.binding(ref.sym)).flatMap(mono).getOrElse(s.tpe & p)
-                constrain(source, InfCtx.refinedObj(fields))
-              nested
+            val inside = if bindings.isEmpty then lexical else extract(s, accepted, bindings)
             val residual = visit(cons, accepted)(using inside)
             // miss ∨ (hit ∧ residual) is equivalent to miss ∨ residual.
             val next = miss.or(residual)
