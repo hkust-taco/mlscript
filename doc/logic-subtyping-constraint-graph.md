@@ -784,8 +784,11 @@ box to the new instance, which allocates a second box. The inner
 `self` refers to that new instance. Its `previous` field uses the
 outer box variable, while its `get` method uses a fresh variable
 quantified by `next`. Repeating the `next` refinement indefinitely
-would require a fresh binder at each step. The inner type keeps that
-method implicit in the nominal class.
+would require a fresh binder at each step. The printer marks the
+cut in the inner type with `/* omitted recursive expansion of next */`.
+The method remains available through the nominal class. The comment
+records where the printer stopped expanding a changing receiver. It
+does not claim that every continued expansion would be infinite.
 
 The printer prefers public members. When only a private declaration
 exposes a variable, the printer qualifies its name in the same way as

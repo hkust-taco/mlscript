@@ -98,6 +98,7 @@ object PrettyPrinter:
     // also appears in the result.
     var lower = false
     var upper = false
+    var omitted: Ls[Str] = Nil
 
     // A completed construction includes its inferred vals. An early
     // reference to this can expose the very same vals through the row.
@@ -118,6 +119,10 @@ object PrettyPrinter:
       reference = S(v)
       v
 
+  /** An omitted method belongs to the nominal type. Keep its name
+    * separate from the fields so a comment needs no field separator. */
+  private[logicsub] final case class Members(fields: Ls[Str], omitted: Ls[Str])
+
   /** The public views needed by one signature. Cache the projected
     * members during name reservation, before the quantifiers and Where
     * clauses are printed. Only a back edge requires an extra variable. */
@@ -127,18 +132,16 @@ object PrettyPrinter:
     private[PrettyPrinter] lazy val symbols: Elaborator.State =
       path.headOption.fold(new Elaborator.State)(_.scope.receivers.symbols)
     private val references = new java.util.IdentityHashMap[ClassLikeType, InfVar](0)
-    private val fields = new java.util.IdentityHashMap[ClassLikeType, Ls[Str]](0)
+    private val fields = new java.util.IdentityHashMap[ClassLikeType, Members](0)
     private val cycles = mutable.LinkedHashMap.empty[ClassLikeType, (InfVar, Expansion)]
 
     def resolve(t: BasicType): BasicType = t match
       case c: ClassLikeType => Option(references.get(c)).getOrElse(c)
       case _ => t
 
-    def members(instance: ClassLikeType)(using DisplayScope, InfCtx, Raise): Iterator[Str] =
-      Option(fields.get(instance)) match
-        case S(members) => members.iterator
-        // A diagnostic can print a type outside a signature.
-        case N => refinements(instance, Nil)
+    def members(instance: ClassLikeType)(using DisplayScope, InfCtx, Raise): Members =
+      // A diagnostic can print a type outside a signature.
+      Option(fields.get(instance)).getOrElse(Members(refinements(instance, Nil).toList, Nil))
 
     def project(node: Expansion)(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Unit =
       val instance = node.instance
@@ -157,7 +160,8 @@ object PrettyPrinter:
               ancestor.upper = true
             references.put(instance, ancestor.variable)
           case N =>
-            val members = refinements(instance, node :: path).toList
+            val projected = refinements(instance, node :: path).toList
+            val members = Members(projected, node.omitted.reverse)
             node.reference match
               case N => fields.put(instance, members)
               case S(v) =>
@@ -350,7 +354,7 @@ object PrettyPrinter:
             val project = new MemberProjection(names, captures.keySet, outer, if revisiting then path else Nil)
             val body = project.signature(signature, true)
             val constraints = project.constraints(bounds)
-            if !project.displayable || project.used.isEmpty then N
+            if !project.closed || project.used.isEmpty then N
             else if stored then
               val label = FieldLabel.of(sym)
               val field = instance.fieldsByLabel(label)
@@ -359,6 +363,12 @@ object PrettyPrinter:
                 path.headOption.foreach(_.redundant += label)
               N
             else if sym.isPrivate && project.used.forall(shown) then N
+            else if project.expands then
+              // Omitted projections cannot stand in for a private member
+              // that supplies the only visible name for a location.
+              val node = path.head
+              node.omitted = FieldLabel.display(FieldLabel.of(sym)) :: node.omitted
+              N
             else
               shown ++= project.used
               S(() =>
@@ -376,7 +386,8 @@ object PrettyPrinter:
       extends VariableMap(polarized = true):
     val used = mutable.HashSet.empty[InfVarSymbol]
     private val local = mutable.HashMap.empty[InfVar, InfVar]
-    var displayable = true
+    var closed = true
+    var expands = false
 
     private def bind(v: InfVar): InfVar = local.getOrElseUpdate(v,
       if scope.names.lookup(v.sym).isEmpty then v
@@ -386,7 +397,7 @@ object PrettyPrinter:
       val result = super.apply(pol)(t)
       if repeated.nonEmpty then result match
         case c @ ClassLikeType(sym = tag: NominalTag) if projects(c, tag) =>
-          if repeated.exists(_.tag === tag) && !repeated.exists(_.matches(c)) then displayable = false
+          if repeated.exists(_.tag === tag) && !repeated.exists(_.matches(c)) then expands = true
         case _ => ()
       result
 
@@ -398,7 +409,7 @@ object PrettyPrinter:
         t
       case N =>
         local.getOrElse(v, {
-          displayable = false
+          closed = false
           v
         })
 

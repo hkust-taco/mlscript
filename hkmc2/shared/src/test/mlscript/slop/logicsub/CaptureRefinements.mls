@@ -335,7 +335,12 @@ new Step(false)
 //│     get: Box[in out 'A],
 //│     next: ['A1, 'Step] -> () -> 'Step where {
 //│       1 <: 'A1
-//│       Step {get: Box[in out 'A1], self: () -> 'Step, previous: Box[in out 'A]} <: 'Step
+//│       Step {
+//│         get: Box[in out 'A1],
+//│         self: () -> 'Step,
+//│         previous: Box[in out 'A]
+//│         /* omitted recursive expansion of next */
+//│       } <: 'Step
 //│     },
 //│     self: () -> 'Step1,
 //│     previous: 'previous
@@ -348,7 +353,12 @@ new Step(false)
 //│     get: Box[in out 'A],
 //│     next: ['A2, 'Step] -> () -> 'Step where {
 //│       1 <: 'A2
-//│       Step {get: Box[in out 'A2], self: () -> 'Step, previous: Box[in out 'A]} <: 'Step
+//│       Step {
+//│         get: Box[in out 'A2],
+//│         self: () -> 'Step,
+//│         previous: Box[in out 'A]
+//│         /* omitted recursive expansion of next */
+//│       } <: 'Step
 //│     },
 //│     self: () -> 'Step1,
 //│     previous: Box[in out 'A1]
@@ -360,7 +370,12 @@ new Step(false)
 //│     get: Box[in out 'A],
 //│     next: ['A1, 'Step] -> () -> 'Step where {
 //│       1 <: 'A1
-//│       Step {get: Box[in out 'A1], self: () -> 'Step, previous: Box[in out 'A]} <: 'Step
+//│       Step {
+//│         get: Box[in out 'A1],
+//│         self: () -> 'Step,
+//│         previous: Box[in out 'A]
+//│         /* omitted recursive expansion of next */
+//│       } <: 'Step
 //│     },
 //│     self: () -> 'Step1,
 //│     previous: false

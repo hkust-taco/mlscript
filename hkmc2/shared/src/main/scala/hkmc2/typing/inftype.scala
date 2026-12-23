@@ -266,7 +266,7 @@ sealed abstract class Type extends InfType with TypeArg:
         case TupleType(fields) =>
           fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
         case instance @ ClassLikeType(sym = name, args = slots) =>
-          val fields = summon[DisplayScope].receivers.members(instance)
+          val PrettyPrinter.Members(fields, omitted) = summon[DisplayScope].receivers.members(instance)
           // Structural records print as intersections. A refinement of a
           // nominal class binds directly to its application.
           val structural = name === summon[InfCtx].prim.objSym
@@ -290,12 +290,15 @@ sealed abstract class Type extends InfType with TypeArg:
                   s"in out ${arg.posPart.show}"
                 else arg.show
               .addString(out, "[", ", ", "]")
+            def omission = s"/* omitted recursive expansion of ${omitted.mkString(", ")} */"
             if fields.nonEmpty then
-              val members = fields.toList
               out ++= (if structural then " & {" else " {")
-              if members.exists(_.contains('\n')) then
-                members.iterator.map(PrettyPrinter.indent(_, 2)).addString(out, "\n", ",\n", "\n}")
-              else members.iterator.addString(out, "", ", ", "}")
+              if omitted.nonEmpty || fields.exists(_.contains('\n')) then
+                fields.iterator.map(PrettyPrinter.indent(_, 2)).addString(out, "\n", ",\n", "\n")
+                if omitted.nonEmpty then out ++= s"  $omission\n"
+                out += '}'
+              else fields.iterator.addString(out, "", ", ", "}")
+            else if omitted.nonEmpty then out ++= s" $omission"
         case AliasName(name) => out ++= name.display(_.show)
         case v: InfVar =>
           if !v.isSkolem then out += '\''
