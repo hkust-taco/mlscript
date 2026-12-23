@@ -183,12 +183,17 @@ object Elaborator:
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
-    /** Record the owners and captured local bindings of a pattern while the
-      * lexical environments that resolved its names are available. A lambda
-      * can bind a fresh value on every call without introducing a resolution
-      * boundary. Counting Capture wrappers would conflate it with its parent.
+    /** What a pattern declared in this context with the body `body` can read from
+      * around itself: the classes, objects and modules around it, and one reference of
+      * `body` to a binding of each function, block or pattern around it that binds a
+      * name that `body` reads. The list goes from the innermost scope to the top level,
+      * which it leaves out (see `PatternDef.Enclosing`).
       */
     def patternEnvironment(body: Pattern): Ls[PatternDef.Enclosing] =
+      // The environments tell which scope binds a name. The `Capture` wrappers of a
+      // reference do not: a lambda binds its parameters anew on every call and is no
+      // resolution boundary, so a reference to one of them has the wrappers of a
+      // reference to a binding of the scope around the lambda.
       // Top-level definitions and definitions in modules normally need no
       // search for local variables. Do not retain the environments themselves.
       lazy val reads =

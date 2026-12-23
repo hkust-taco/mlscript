@@ -63,6 +63,33 @@ if 7 is @compile unit.ScaleBy(Int) as y then y
 if [7] is @compile [unit.ScaleBy(Int)] as ys then ys
 //│ = [14]
 
+// A use that selects the object through the instance gets a copy. The
+// matcher calls the pattern of an object that the use computes.
+:expect [[14], [14]]
+[
+  if [7] is @compile [double.Unit.ScaleBy(Int)] as ys then ys,
+  if [7] is @compile [Scale(2).Unit.ScaleBy(Int)] as ys then ys
+]
+//│ = [[14], [14]]
+
+// The argument of `ScaleBy` mentions the parameter of `Pair`, so a compiled
+// matcher of `Pair` needs a copy of `ScaleBy`.
+pattern Pair(pattern P) = [P, unit.ScaleBy(P)]
+
+:e
+fun pair(x) = if x is @compile Pair(0) as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `ScaleBy` to this use.
+//│ ║  l.XX: 	pattern Pair(pattern P) = [P, unit.ScaleBy(P)]
+//│ ║        	                              ^^^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Scale`, and the use does not tell which instance of `Scale` the pattern belongs to.
+//│ ║  l.XX: 	class Scale(val factor: Int) {
+//│ ║        	      ^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Unit.ScaleBy`.
+
+:expect [0, 0]
+if [0, 0] is Pair(0) as r then r
+//│ = [0, 0]
+
 // The input bounds recursion, but each call adds a tuple to its pattern
 // argument. Eagerly specializing every call would never finish.
 pattern Nested(pattern P) = P | [0, Nested([P])]

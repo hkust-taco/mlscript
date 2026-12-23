@@ -348,7 +348,7 @@ new Mixer(100).opt(new Mixer(5), [7])
 //│ = [12]
 
 // An instance of a class defined in a class does not tell the instance of
-// the outer class either.
+// the outer class either. The matcher calls a pattern that reads it.
 class Shelf(val base: Int) {
   class Slot(val index: Int) {
     pattern At(pattern P) = (P as x) => x + index + base
@@ -386,7 +386,7 @@ if [7] is @compile [double.Times] as result then result
 
 // A copy of a definition that reads a variable of the function has to read
 // the variable of the call that made the object. The value in `stretch` can
-// come from any call.
+// come from any call, so the matcher calls such a pattern.
 fun stretched(factor) =
   object Scaler {
     pattern Times(pattern P) = (P as x) => x * factor
@@ -463,7 +463,7 @@ localSum(1, 10)
 
 // An object that a method defines can read the members of the instance that
 // the method runs for. A variable that holds the object tells neither the
-// call nor this instance.
+// call nor this instance. The matcher calls the patterns that read them.
 class Maker(val base: Int) {
   fun make(k) =
     object Made {

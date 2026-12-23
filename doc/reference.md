@@ -2118,44 +2118,42 @@ pattern Doubled = [double.Unit.Times]
 Doubled.apply([7])    // [14]
 ```
 
-Even under `@compile`, a matcher can call a pattern with arguments.
-A direct match can call the matcher of a pattern defined in a class or
-in another file. Inside a larger compiled pattern, the compiler tries
-to copy the definition. If the copy would lose access to a field or a
-variable, the enclosing matcher stays compiled and calls the pattern on
-the object that the use selects.
+A pattern defined in a class or in another file that is given arguments
+keeps ordinary matching by default. Under `@compile`, the matcher uses a
+copy of the definition where the copy can read the same fields and
+variables as the definition. Where it cannot, the matcher calls the
+pattern. Both give the same result.
 
 ```mlscript
 open annotations.{ compile }
 let unit = double.Unit
-if 7 is @compile unit.ScaleBy(Int) as y then y         // 14
-if [7] is @compile [unit.ScaleBy(Int)] as ys then ys  // [14]
+if [7] is @compile [double.Unit.ScaleBy(Int)] as ys then ys  // [14]
+if [7] is @compile [unit.ScaleBy(Int)] as ys then ys         // [14]
 ```
 
-Both matches call `unit.ScaleBy`. The variable `unit` holds the object
-but does not show which `Scale` it belongs to. The matcher of `ScaleBy`
-can read `factor` from that instance. The tuple matcher only needs to
-pass `Int` and the element to it.
+The first match copies `ScaleBy`, and the copy reads `factor` from
+`double`. In the second match, `unit` holds the object but does not show
+which `Scale` it belongs to, so the matcher calls `unit.ScaleBy`.
 
-The same rule applies when a function defines the object. Calling the
-pattern on the object reads the variables of the function call that
-made it. Across files, calling a public pattern lets it read private
-fields in its own file.
+A copy cannot read:
 
-Inside a larger compiled pattern, the compiler can keep such a call
-when it can pass the arguments as written. The call must be independent
-of enclosing pattern parameters and have no extraction arguments. For
-example, given `pattern Pair(pattern P) = [P, unit.ScaleBy(Int)]`, the
-matcher for `@compile Pair(0)` can pass `Int` directly. If the body
-were `[P, unit.ScaleBy(P)]`, the compiler would need to substitute `0`
-for `P` inside the call. This requires a copy and gives an error because
-the copy cannot reach `factor`.
+- a field of an instance that the use does not show, as with `unit`
+  above;
+- a variable of the function call that made the object;
+- a private member or a variable of another file;
+- a field of an object that the use computes, as in
+  `Scale(2).Unit.ScaleBy(Int)`. A call of the pattern computes this
+  object once, and a copy would compute it each time it reads a field.
 
-A [string sequence](#string-sequence-patterns) needs one matcher to
-decide how to split the input among its parts. Calling a prefix matcher
-separately could commit to the wrong split. The compiler therefore
-needs a copy of each named part. A sequence that depends on pattern
-arguments can require a copy even at a direct use.
+Two kinds of uses need a copy. They are errors when the copy cannot read
+one of these values:
+
+- A use whose arguments mention a parameter of the definition around
+  it. Given `pattern Pair(pattern P) = [P, unit.ScaleBy(P)]`, the match
+  `x is @compile Pair(0)` is an error.
+- A named part of a [string sequence](#string-sequence-patterns). A
+  sequence has one matcher, which decides how to cut the string among
+  all its parts at once, so it needs the definition of each named part.
 
 ```mlscript
 pattern Tagged = double.Unit.Word ~ "c"
@@ -2163,8 +2161,8 @@ Tagged.apply("abc")              // "2c"
 pattern Lost = unit.Word ~ "c"   // error
 ```
 
-The copy of `Word` in `Tagged` reads `factor` from `double`. In `Lost`,
-the compiler cannot recover that instance from `unit`.
+`Tagged` reads `factor` from `double`. `Lost` has no instance of `Scale`
+to read it from.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
