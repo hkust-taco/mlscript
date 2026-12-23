@@ -1,0 +1,80 @@
+:.
+
+open annotations.{ naiveMatching, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// `seen` counts the list elements that the first rule of a step is tested on.
+let visits = 0
+fun seen(x) = {
+  set visits += 1
+  false
+}
+//│ visits = 0
+
+fun zeros(n) = if n == 0 then Nil else 0 :: zeros(n - 1)
+
+
+// The rule that makes the steps comes before the recursive alternative. The
+// refocused loop tests three elements for each step. Ordinary matching walks
+// from the root to the place of each step.
+pattern Before =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | (0 :: rest) => 1 :: rest
+  | Int :: Before
+@refocus pattern BeforeRun = Before >> BeforeRun | _
+@naiveMatching pattern BeforeOrdinary = Before >> BeforeOrdinary | _
+
+:expect [299, 5150]
+set visits = 0
+BeforeRun.apply(zeros(100))
+let refocused = visits
+set visits = 0
+BeforeOrdinary.apply(zeros(100))
+[refocused, visits]
+//│ = [299, 5150]
+//│ refocused = 299
+
+:expect [599, 20300]
+set visits = 0
+BeforeRun.apply(zeros(200))
+let refocused = visits
+set visits = 0
+BeforeOrdinary.apply(zeros(200))
+[refocused, visits]
+//│ = [599, 20300]
+//│ refocused = 599
+
+
+// The same rule comes after the recursive alternative. It runs on a list in
+// which the search found no step, so each step follows a search that went to
+// the end of the list, and the next search goes to the end again. The loop
+// saves the walk from the root to the place of the step and no more: doubling
+// the length of the list makes both counts four times larger.
+pattern After =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: After
+  | (0 :: rest) => 1 :: rest
+@refocus pattern AfterRun = After >> AfterRun | _
+@naiveMatching pattern AfterOrdinary = After >> AfterOrdinary | _
+
+:expect [5249, 10100]
+set visits = 0
+AfterRun.apply(zeros(100))
+let refocused = visits
+set visits = 0
+AfterOrdinary.apply(zeros(100))
+[refocused, visits]
+//│ = [5249, 10100]
+//│ refocused = 5249
+
+:expect [20499, 40200]
+set visits = 0
+AfterRun.apply(zeros(200))
+let refocused = visits
+set visits = 0
+AfterOrdinary.apply(zeros(200))
+[refocused, visits]
+//│ = [20499, 40200]
+//│ refocused = 20499
