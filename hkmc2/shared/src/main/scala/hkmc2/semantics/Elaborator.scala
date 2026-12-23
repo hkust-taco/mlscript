@@ -183,6 +183,35 @@ object Elaborator:
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
+    /** Record the owners and captured local bindings of a pattern while the
+      * lexical environments that resolved its names are available. A lambda
+      * can bind a fresh value on every call without introducing a resolution
+      * boundary. Counting Capture wrappers would conflate it with its parent.
+      */
+    def patternEnvironment(body: Pattern): Ls[PatternDef.Enclosing] =
+      // Top-level definitions and definitions in modules normally need no
+      // search for local variables. Do not retain the environments themselves.
+      lazy val reads =
+        val refs = mutable.HashMap.empty[Symbol, Term.SimpleRef | Term.MemberRef]
+        def visit(s: Statement): Unit = s match
+          case ref @ Term.SimpleRef(sym) => refs.getOrElseUpdate(sym, ref)
+          case ref @ Term.MemberRef(sym) => refs.getOrElseUpdate(sym, ref)
+          case _ => s.subStatements.foreach(visit)
+        body.subTerms.foreach(visit)
+        refs
+      def loop(c: Ctx): Ls[PatternDef.Enclosing] =
+        if c.isTopLevel then Nil else
+          val rest = c.parent.fold(Ls.empty[PatternDef.Enclosing])(loop)
+          c.outer match
+            case OuterCtx.InnerScope(owner: (ClassSymbol | ModuleOrObjectSymbol)) => owner :: rest
+            case _ =>
+              // An import names a binding from elsewhere. Follow the original
+              // references in its prefix, which keep their lexical symbols.
+              c.env.valuesIterator.collectFirst:
+                case Ctx.RefElem(sym) if reads.contains(sym) => reads(sym)
+              .fold(rest)(_ :: rest)
+      loop(this)
+
     /** Explicit bindings in any enclosing scope take precedence over every wildcard import. */
     def get(name: Str)(using config: Config): Opt[Ctx.Elem] =
       get(name, config.language.useNewResolution)
@@ -3645,7 +3674,7 @@ extends Importer:
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, signature, pat, ext, applyMethod, matchedType, annotations)(outerCtx.scope, statementLoc, headerLoc)
+              patternParams, extractionParams, signature, pat, ext, applyMethod, matchedType, annotations)(outerCtx.patternEnvironment(pat), statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd

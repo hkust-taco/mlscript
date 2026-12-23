@@ -1,0 +1,37 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+// A lambda binds k on each call. The outer binding of top is shared.
+let top = 11
+let make = k =>
+  object Inner {
+    pattern Sum(pattern P) = (P as n) => n + k
+    pattern Fixed(pattern P) = (P as n) => n + top
+  }
+  Inner
+let held = make(5)
+//│ held = Inner { Sum: pattern Sum, Fixed: pattern Fixed }
+//│ make = fun
+//│ top = 11
+
+:expect [18]
+if [7] is [held.Fixed(Int)] as r then r
+//│ = [18]
+
+fun fixed(x) = if [x] is @compile [held.Fixed(Int)] as r then r
+
+:expect [18]
+fixed(7)
+//│ = [18]
+
+:e
+fun add(x) = if [x] is @compile [held.Sum(Int)] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Sum` to this use.
+//│ ║  l.+1: 	fun add(x) = if [x] is @compile [held.Sum(Int)] as r then r
+//│ ║        	                                 ^^^^^^^^^^^^^
+//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
+//│ ║  l.XX: 	    pattern Sum(pattern P) = (P as n) => n + k
+//│ ║        	                                             ^
+//│ ╙── The use does not tell which of these calls the pattern comes from.

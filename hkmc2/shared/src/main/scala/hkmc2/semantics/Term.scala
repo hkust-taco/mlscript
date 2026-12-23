@@ -1201,10 +1201,9 @@ case class PatternDef(
     matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
 )(
-    /** The scope that declares the pattern. With the scopes around it, it tells what a use has to share
-     *  with the definition to read the same values as its body: the instance of each class, object or
-     *  module on the way to the top level, and the call of each function. */
-    val path: SrcScope,
+    /** The enclosing instances and local bindings that a copy of this pattern needs,
+      * innermost first. See `PatternDef.Enclosing`. */
+    val enclosing: Ls[PatternDef.Enclosing],
     val toLoc: Opt[Loc],
     val headerLoc: Opt[Loc],
 ) extends ClassLikeDef:
@@ -1262,6 +1261,12 @@ case class PatternDef(
       case S(_) => MismatchedExtractionArguments
 
 object PatternDef:
+  /** An instance on the path to the declaring scope, or a reference to a binding
+    * of an enclosing function, block or pattern. One such reference per scope
+    * suffices to explain why a copy needs the same activation.
+    */
+  type Enclosing = ClassSymbol | ModuleOrObjectSymbol | Term.SimpleRef | Term.MemberRef
+
   /** The interface of a whole-value match. The output includes any transformations
     * or extraction parameters. The name of the pattern as a type remains independent. */
   final case class Signature(input: Term, output: Term)

@@ -408,12 +408,18 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
                 case S(New(cls = TyApp(_, input :: output :: Nil))) => PatternDef.Signature(input, output)
                 case _ => lastWords("A signed pattern object must extend Runtime.Pattern[Input, Output]")
               else PatternDef.Signature(scope.term(sig.input), scope.term(sig.output))
+            // The owner symbols must agree with the references in the copy.
+            // Local reads only locate the original binding for diagnostics.
+            val enclosing = s.enclosing.map:
+              case owner: ClassSymbol => mapClsSym(owner)
+              case owner: ModuleOrObjectSymbol => mapModuleSym(owner)
+              case ref: (Term.SimpleRef | Term.MemberRef) => ref
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
               signature = signature,
               pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
-              annotations = annotations)(s.path, s.toLoc, s.headerLoc)
+              annotations = annotations)(enclosing, s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
         (source.sym, copy.sym) match
