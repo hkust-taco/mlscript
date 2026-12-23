@@ -11,7 +11,7 @@ class Cell() {
 }
 new Cell().next().item as Nothing
 //│ = 1
-//│ Signature of next: ['item] -> () ->{'eff} Cell & {mut item: 'item}
+//│ Signature of next: ['item] -> () ->{'eff} Cell {captures 'Cell, mut item: 'item}
 //│ Where:
 //│   'item1 <: 'item
 //│   'item <: 'item1
@@ -45,7 +45,7 @@ class Reset(mut val item) {
 }
 new Reset(0).next().item as Int
 //│ = "bad"
-//│ Signature of next: ['item] -> () ->{'eff} Reset & {mut item: 'item}
+//│ Signature of next: ['item] -> () ->{'eff} Reset {mut item: 'item}
 //│ Where:
 //│   1 <: 'item
 //│   'item1 <: 'item
@@ -119,7 +119,7 @@ class Filled[A](seed: A) {
 }
 new Filled[Str]('ok).next().item as Int
 //│ = 1
-//│ Signature of next: ['item] -> () ->{'eff} Filled[Int] & {mut item: 'item}
+//│ Signature of next: ['item] -> () ->{'eff} Filled[Int] {captures 'Filled, mut item: 'item}
 //│ Where:
 //│   'item1 <: 'item
 //│   'item <: 'item1

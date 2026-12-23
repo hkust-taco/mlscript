@@ -166,7 +166,7 @@ o.get() as Int
 //│ Signature of put: ['y, 'app] -> ('y) -> 'app
 //│ Where:
 //│   'x <: ⊥ ∨
-//│       State & {mut x: 'x} <: Object & {mut x: in 'y out ⊤}
+//│       State {mut x: 'x} <: Object & {mut x: in 'y out ⊤}
 //│       () <: 'app
 //│   1 <: 'x
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
@@ -235,17 +235,17 @@ set link.self().cell.x = 'bad
 link.next().cell.x as 1
 //│ = 1
 //│ link = Linked()
-//│ Signature of self: () -> Linked
-//│ Signature of next: () ->{'eff} Linked
+//│ Signature of self: () -> Linked {captures 'Linked}
+//│ Signature of next: () ->{'eff} Linked {captures 'Linked}
 //│ Signature of change: ['app, 'x, 'x1, 'reach, 'x2, 'tmp] -> () ->{'eff} 'app
 //│ Where:
 //│   'x1 <: ⊥ ∨
 //│       'reach <: ⊥ ∨ 'tmp <: 'app
 //│       'x2 <: ⊥ ∨ ⊤ <: 'reach
-//│       'Linked <: Object
+//│       'Linked <: Object & {captures out 'x2}
 //│       "bad" <: 'x
 //│   'reach <: ⊥ ∨ 'x2 <: 'tmp
-//│   'Linked <: Object
+//│   'Linked <: Object & {captures in 'x out 'x1}
 //│ Type: 1
 
 :e
@@ -322,7 +322,7 @@ new Maker().make().get() as Int
 //│ = "bad"
 //│ Signature of make: ['app, 'eff, 'app1] -> () ->{'eff1 | 'eff} 'app
 //│ Where:
-//│   'app1 <: ⊥ ∨ Made <: 'app
+//│   'app1 <: ⊥ ∨ Made {captures 'Made} <: 'app
 //│   'Made <: 'Made1
 //│   'put <: ("bad") ->{'eff} 'app1
 //│ Signature of put: ['y] -> ('y) -> ()
@@ -337,7 +337,7 @@ new Maker().make().get() as Int
 //│ ║  l.+14: 	new Maker().make().get() as Int
 //│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'app  <:  ⊥
-//│ ╟── because: cannot constrain  Made  <:  ⊥
+//│ ╟── because: cannot constrain  Made {captures 'Made}  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
@@ -419,7 +419,7 @@ m.borrow().x as 1
 //│ m = M()
 //│ Signature of borrow: ['x, 'x1] -> () ->{'eff} Object & {mut x: in 'x out 'x1}
 //│ Where:
-//│   'M <: Object
+//│   'M <: Object & {captures in 'x out 'x1}
 //│ Type: 1
 
 
@@ -554,7 +554,7 @@ child.peek() as Int
 //│ Signature of peek: ['app, 'x] -> () -> 'app
 //│ Where:
 //│   'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
-//│   'xxx <: ⊥ ∨ ChildCell & {cell: Object & {mut x: 'xxx}} <: ParentCell
+//│   'xxx <: ⊥ ∨ ChildCell {cell: Object & {mut x: 'xxx}, captures 'ChildCell} <: ParentCell {captures out 'x}
 //│   1 <: 'xxx
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+9: 	child.peek() as Int
@@ -579,7 +579,7 @@ kid.peek() as Int
 //│ kid = ChildSlot()
 //│ Signature of peek: ['app] -> () -> 'app
 //│ Where:
-//│   'x <: ⊥ ∨ ChildSlot & {mut x: 'x} <: ParentSlot & {x: 'app}
+//│   'x <: ⊥ ∨ ChildSlot {mut x: 'x, captures 'ChildSlot} <: ParentSlot {x: 'app}
 //│   1 <: 'x
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+7: 	kid.peek() as Int
@@ -1253,10 +1253,10 @@ received.Dispatch#read()
 //│ Signature of indirect: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
 //│ Where:
 //│   'alias <: () ->{'eff} 'app
-//│ Signature of self: () -> Dispatch
+//│ Signature of self: () -> Dispatch {captures 'Dispatch}
 //│ Signature of alias: () -> 'x
 //│ Where:
-//│   Dispatch <: 'x
+//│   Dispatch {captures 'Dispatch} <: 'x
 //│ Signature of read: ['app] -> () -> 'app
 //│ Where:
 //│   'valuevalue <: ⊥ ∨ 'valuevalue <: 'app

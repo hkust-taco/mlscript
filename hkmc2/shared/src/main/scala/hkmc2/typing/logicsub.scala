@@ -20,6 +20,7 @@ import hkmc2.syntax.Keyword.out
 
 class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, Config):
   import tl.{trace, log}
+  import InfCtx.mono
   require(config.language.useNewResolution, "Logic subtyping requires the new resolver")
 
   /** Observe an unannotated function at its definition site, while its original
@@ -47,17 +48,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def freshWildcard(s: Symbol)(using InfCtx) = Wildcard(freshVar(s, ""),freshVar(s, ""))
   private def freshOuter(sym: Symbol)(using ctx: InfCtx): InfVar =
     InfVar(ctx.lvl + 1, InfVarSymbol(sym, ""), true)
-
-  private def mono(ty: InfType)(using InfCtx): Opt[Type] = ty match
-    case x: Type => S(x)
-    // A single solver arrow describes one arity. Keep optional functions
-    // intact so each direct call can select its own arity.
-    case f @ PolyFunType(args, ret, eff, _) if f.arity.fixed =>
-      val a = args.map(mono)
-      val r = mono(ret)
-      if (r::a).exists(_.isEmpty) then N
-      else S(InfCtx.funTy(a.flatten, r.get, eff, f.params))
-    case _ => N
 
   private def monoOrErr(ty: InfType, sc: Located)(using InfCtx): Type =
     mono(ty).getOrElse(error(msg"General type is not allowed here." -> sc.toLoc :: Nil, N))
@@ -1601,9 +1591,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def arrow(t: InfType)(using ctx: InfCtx): Opt[PolyFunType] = t match
     case v @ InfVar(sym = _: AliasName) => arrow(AliasName.head(v))
     case f: PolyFunType => S(f)
-    case ClassLikeType(sym = f, refinement = Nil, ov = S(overload),
-        args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, result) :: Wildcard(Bot, effect) :: Nil)
-        if f === ctx.prim.fnSym =>
+    case ArrowType(fields, result, effect, overload) =>
       S(PolyFunType(fields.values.toList, result, effect, overload.params))
     case _ => N
 

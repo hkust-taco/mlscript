@@ -3,6 +3,7 @@ package typing
 package logicsub
 import scala.collection.mutable
 import hkmc2.utils.*, shorthands.*
+import semantics.{BaseTypeSymbol, InfVarSymbol}
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
   def print(ty: InfType)(using Raise): Unit =
@@ -110,6 +111,79 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 
 object PrettyPrinter:
   def apply(output: String => Unit)(using Scope, InfCtx): PrettyPrinter = new PrettyPrinter(output)
+
+  /** Display the refinements of an instance, including the variables shared
+    * by its methods. The private witnesses have no source field names. */
+  private[logicsub] def refinements(instance: ClassLikeType)(using ctx: InfCtx, scope: Scope, raise: Raise): Iterator[Str] =
+    val fields = instance.refinement.iterator.flatMap:
+      case (key: InfVarSymbol, field) => field match
+        case CapturedLocations.Row(slots) => key.origin match
+          case owner: BaseTypeSymbol => capturedMembers(instance, ctx.prim.classTag(owner), ctx.receiver(owner), slots)
+          case _ => slots.iterator.map((_, arg) => s"captures ${arg.show}")
+        case CapturedLocations.Slot(arg) => Iterator.single(s"captures ${arg.show}")
+        case ArrowType(Nil, pending, Bot, _) => Iterator.single(s"captures ${pending.show}")
+        case Writable(in, out) => Iterator.single(s"captures ${Wildcard(in, out).show}")
+        case other => Iterator.single(s"captures ${other.read.show}")
+      case (label, field) => Iterator.single(field.render(label, _.show))
+    instance.sym match
+      case tag: NominalTag if tag.anonymous.isDefined =>
+        val receiver = tag.anonymous.get
+        val args = instance.args.drop(tag.parentArity)
+        if args.isEmpty then fields else
+          val slots = receiver.parameters.lazyZip(args.padTo(receiver.parameters.length, Wildcard.empty))
+            .map((v, arg) => v.sym -> arg)
+          fields ++ capturedMembers(instance, tag, S(receiver), slots)
+      case _ => fields
+
+  // Substitute into the published member types without opening their schemes.
+  // Opening a scheme here would create fresh bounds merely by printing a type.
+  private def capturedMembers(instance: ClassLikeType, tag: NominalTag, info: Opt[Receiver], slots: Ls[(InfVarSymbol, TypeArg)])
+      (using ctx: InfCtx, scope: Scope, raise: Raise): Iterator[Str] =
+    val shown = mutable.HashSet.empty[InfVarSymbol]
+    val captures = slots.toMap
+    val members = info.iterator.flatMap: receiver =>
+      val names = if tag.anonymous.isDefined || receiver.parameters.isEmpty then captures else
+        val args = instance.atAncestor(tag, checkingHeader = false).map(_.args).getOrElse(Nil)
+        receiver.bindings(args.padTo(receiver.parameters.length, Wildcard.empty)) ++ captures
+      receiver.members.iterator.toList.sortBy(_._1.nme).iterator.flatMap: (sym, member) =>
+        val (params, body) = member.scheme.body match
+          case PolyType(vars, _, Nil, result) if vars.forall(v => ctx.varSt.get(v.sym).forall(st =>
+              st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext)) => vars -> result
+          case t => Nil -> t
+        val ty = InfCtx.mono(body)
+        val signature = if member.getter then ty.collect { case ArrowType(Nil, result, Bot, _) => result }
+          else ty
+        signature.flatMap: t =>
+          val used = mutable.HashSet.empty[InfVarSymbol]
+          var closed = true
+          object Project extends VariableMap(polarized = false):
+            protected def variable(v: InfVar, pol: Bool): Type = names.get(v.sym) match
+              case S(a) if a.negPart === a.posPart =>
+                if captures.contains(v.sym) then used += v.sym
+                a.posPart
+              case _ if params.contains(v) => v
+              case _ =>
+                closed = false
+                v
+            override def apply(pol: Bool)(t: Type): Type = t match
+              // Do not recursively expand a member returning its own instance.
+              case c: ClassLikeType if c.refinement.exists(_._1.isInstanceOf[InfVarSymbol]) || (c.sym match
+                  case nominal: NominalTag => nominal.anonymous.isDefined
+                  case _ => false) =>
+                closed = false
+                t
+              case _ => super.apply(pol)(t)
+          val projected = Project.apply(true)(t)
+          if !closed || used.isEmpty then N
+          else if sym.k.isInstanceOf[syntax.Val] then
+            if instance.fieldsByLabel.get(FieldLabel.of(sym)).exists(_.read === projected) then shown ++= used
+            N
+          else if sym.isPrivate || instance.sym != tag && !instance.declaration(sym.id).exists(_._1 === sym) then N
+          else
+            shown ++= used
+            val result = if params.isEmpty then projected else PolyType(params, N, Nil, projected)
+            S(s"${sym.nme}: ${result.show}")
+    members ++ slots.iterator.collect { case (v, arg) if !shown(v) => s"captures ${arg.show}" }
 
   /** Gives residual higher-rank results display names in their enclosing
     * quantifier. Their guarded lower bounds use the ordinary Where notation.

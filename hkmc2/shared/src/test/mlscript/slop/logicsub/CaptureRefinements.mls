@@ -1,0 +1,94 @@
+:.
+
+// The getter is evaluated on every read. Its box is allocated once per
+// construction and all three members share the box's single argument.
+class Box[out A](mut val value: A)
+class C {
+  let b = Box(1)
+  fun get = b
+  fun read() = b.value
+  fun put(x) = set b.value = x
+}
+fun make() = new C
+let c = make()
+[c, c.get]
+//│ Signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of read: () -> 'A
+//│ Where:
+//│   1 <: 'A
+//│ Signature of put: ('A) -> ()
+//│ Where:
+//│   1 <: 'A
+//│ Signature of make: ['A] -> () -> C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}
+//│ Where:
+//│   1 <: 'A
+//│ Type: [C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}, Box[in out 'A]]
+//│ Where:
+//│   1 <: 'A
+
+c.put('later)
+c
+//│ Type: C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}
+//│ Where:
+//│   "later" <: 'A
+//│   1 <: 'A
+
+// Identically named parameters of independent boxes need distinct names,
+// including when a subclass inherits one of the boxes.
+class Pair {
+  let a = Box(1)
+  let b = Box('yes)
+  fun left = a
+  fun right = b
+}
+new Pair
+//│ Signature of left: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of right: Box[in out 'A]
+//│ Where:
+//│   "yes" <: 'A
+//│ Type: Pair {left: Box[in out 'A], right: Box[in out 'A1]}
+//│ Where:
+//│   1 <: 'A
+//│   "yes" <: 'A1
+
+class Sub extends C {
+  let other = Box('yes)
+  fun second = other
+}
+new Sub
+//│ Signature of second: Box[in out 'A]
+//│ Where:
+//│   "yes" <: 'A
+//│ Type: Sub {second: Box[in out 'A], get: Box[in out 'A1], put: ('A1) -> (), read: () -> 'A1}
+//│ Where:
+//│   "yes" <: 'A
+//│   1 <: 'A1
+
+// The public field also exposes the variable of the captured box.
+class Exposed {
+  val item = Box(1)
+  fun get = item
+}
+new Exposed
+//│ Signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Type: Exposed {get: Box[in out 'A], item: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+
+// An anonymous subclass captures both its own parameter and its parent's box.
+fun extra(x) = new C { fun echo = x }
+extra(false)
+//│ Signature of echo: 'x
+//│ Signature of extra: ['x, 'A] -> ('x) -> new C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A, echo: 'x}
+//│ Where:
+//│   1 <: 'A
+//│ Type: new C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A, echo: 'x}
+//│ Where:
+//│   false <: 'x
+//│   1 <: 'A

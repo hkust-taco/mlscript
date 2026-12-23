@@ -260,18 +260,18 @@ sealed abstract class Type extends InfType with TypeArg:
           append(n, TypePrecedence.Neg)
         // Arrow notation expresses the input's lower bound and the result's and
         // effect's upper bounds. Other intervals need explicit Function arguments.
-        case ClassLikeType(sym = f, refinement = Nil, ov = S(overload),
-            args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
-            if f === summon[InfCtx].prim.fnSym =>
+        case ArrowType(fields, ret, eff, overload) =>
           group(TypePrecedence.Arrow):
             val args = fields.iterator.zipWithIndex.map((field, i) => overload.params.render(i, field._2.show))
             out ++= showArrow(args, ret.show, eff)
         case TupleType(fields) =>
           fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
-        case ClassLikeType(sym = name, args = slots, refinement = allFields) =>
-          val fields = allFields.filterNot(_._1.isInstanceOf[InfVarSymbol])
-          // A refinement prints as an intersection, including under negation.
-          group(if fields.isEmpty then TypePrecedence.Atom else TypePrecedence.Inter):
+        case instance @ ClassLikeType(sym = name, args = slots) =>
+          val fields = PrettyPrinter.refinements(instance)
+          // Structural records print as intersections. A refinement of a
+          // nominal class binds directly to its application.
+          val structural = name === summon[InfCtx].prim.objSym
+          group(if structural && fields.nonEmpty then TypePrecedence.Inter else TypePrecedence.Atom):
             out ++= name.nme
             val args = name match
               case tag: NominalTag if tag.anonymous.isDefined => slots.take(tag.parentArity)
@@ -291,8 +291,7 @@ sealed abstract class Type extends InfType with TypeArg:
                   s"in out ${arg.posPart.show}"
                 else arg.show
               .addString(out, "[", ", ", "]")
-            if fields.nonEmpty then
-              out ++= fields.iterator.map((l, ty) => ty.render(l, _.show)).mkString(" & {", ", ", "}")
+            if fields.nonEmpty then fields.addString(out, if structural then " & {" else " {", ", ", "}")
         case AliasName(name) => out ++= name.display(_.show)
         case v: InfVar =>
           if !v.isSkolem then out += '\''

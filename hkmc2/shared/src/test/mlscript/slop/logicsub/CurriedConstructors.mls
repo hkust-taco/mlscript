@@ -85,7 +85,7 @@ new Child('bad)(true)
 //│ ║        	          ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'n
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: Child & {right: 'right, n: 'n, Child#s: 's}
+//│ Type: Child {right: 'right, n: 'n, Child#s: 's}
 //│ Where:
 //│   true <: 'right
 //│   "bad" <: 'n
@@ -122,7 +122,7 @@ new Narrow(0)(2)
 //│ ║        	              ^
 //│ ╟── because: cannot constrain  2  <:  'last
 //│ ╙── because: cannot constrain  2  <:  1
-//│ Type: Narrow & {first: 'first, last: 'last}
+//│ Type: Narrow {first: 'first, last: 'last}
 //│ Where:
 //│   0 <: 'first
 //│   2 <: 'last
@@ -133,7 +133,7 @@ class Node(val x)(val y) {
   fun next(z) = new Node(y)(z)
 }
 new Node('s)(true).next(1).y as Int
-//│ Signature of next: ['z] -> ('z) ->{'eff} Node & {x: 'y, y: 'z}
+//│ Signature of next: ['z] -> ('z) ->{'eff} Node {x: 'y, y: 'z}
 //│ Where:
 //│   'y <: 'x
 //│   'z <: 'y1
@@ -158,9 +158,9 @@ class Delayed(val x: Int)(val y: Bool) {
 fun partial(f: () ->{Int} Int) = new Delayed(f())
 fun full(f: () ->{Bool} Bool) = new Delayed(0)(f())
 fun complete(f: () ->{Bool} Bool) = Delayed(0)(f())
-//│ Signature of partial: (() ->{Int} Int) ->{Int} (Bool) ->{Str} Delayed & {result: Int}
-//│ Signature of full: (() ->{Bool} Bool) ->{Bool | Str} Delayed & {result: Int}
-//│ Signature of complete: (() ->{Bool} Bool) ->{Bool | Str} Delayed & {result: Int}
+//│ Signature of partial: (() ->{Int} Int) ->{Int} (Bool) ->{Str} Delayed {result: Int}
+//│ Signature of full: (() ->{Bool} Bool) ->{Bool | Str} Delayed {result: Int}
+//│ Signature of complete: (() ->{Bool} Bool) ->{Bool | Str} Delayed {result: Int}
 
 :e
 fun bad: () -> Delayed
@@ -231,7 +231,7 @@ class OnlyBody {
 fun construct(a, b) = Later(a)(b)
 class Later(val a)(val b)
 [construct(1, 'two).b as Str, construct('s, false).a as Str]
-//│ Signature of construct: ['a, 'b, 'b1] -> ('a, 'b) -> Later & {a: 'a, b: 'b1}
+//│ Signature of construct: ['a, 'b, 'b1] -> ('a, 'b) -> Later {a: 'a, b: 'b1}
 //│ Where:
 //│   'a <: ⊥ ∨ 'b <: 'b1
 //│ Type: [Str, Str]

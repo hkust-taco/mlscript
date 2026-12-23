@@ -102,7 +102,7 @@ class Node(val x) {
 //│ Signature of next: ['y, 'app, 'eff] -> ('y) ->{'eff} 'app
 //│ Where:
 //│   'make <: ('y) ->{'eff} 'app
-//│ Signature of make: ['x] -> ('x) -> Node & {x: 'x}
+//│ Signature of make: ['x] -> ('x) -> Node {x: 'x}
 //│ Type: ["s", 2]
 
 :e
@@ -149,7 +149,7 @@ class Peer() {
 new Peer().ask(new Part('s))
 //│ Signature of run: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} 'value | 'app
 //│ Where:
-//│   'ask <: (Part & {value: 'value}) ->{'eff} 'app
+//│   'ask <: (Part {value: 'value}) ->{'eff} 'app
 //│ Signature of ask: ['app, 'eff] -> (Part) ->{'eff} 'app
 //│ Where:
 //│   'run <: (true) ->{'eff} 'app

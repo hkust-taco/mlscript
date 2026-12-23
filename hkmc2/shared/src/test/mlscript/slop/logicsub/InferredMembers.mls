@@ -59,7 +59,7 @@ fun forget(box: Box) = box.x as Int
 
 fun indirect(x) = new Box(x)
 [indirect(2).x as Int, indirect('s).read() as Str]
-//│ Signature of indirect: ['x] -> ('x) -> Box & {x: 'x, copy: 'x}
+//│ Signature of indirect: ['x] -> ('x) -> Box {x: 'x, copy: 'x}
 //│ Type: [Int, Str]
 
 :e
@@ -121,7 +121,7 @@ new Check('bad)
 //│ ║        	          ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'x
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: Check & {x: 'x}
+//│ Type: Check {x: 'x}
 //│ Where:
 //│   "bad" <: 'x
 //│   'x <: Int
@@ -230,7 +230,7 @@ new Applied((n: Int) => n, 'bad)
 //│ ║        	                           ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'x
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: Applied & {x: 'x, y: Int}
+//│ Type: Applied {x: 'x, y: Int}
 //│ Where:
 //│   "bad" <: 'x
 //│   'x <: Int

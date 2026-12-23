@@ -361,7 +361,7 @@ new Realized('bad)
 //│ ║        	             ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'x
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: Realized & {x: 'x}
+//│ Type: Realized {x: 'x}
 //│ Where:
 //│   "bad" <: 'x
 //│   'x <: Int
@@ -376,7 +376,7 @@ class RecBase {
 }
 new RecBase().child().id(1) as Int
 //│ Signature of id: ['x] -> ('x) -> 'x
-//│ Signature of child: () ->{'eff} RecChild
+//│ Signature of child: () ->{'eff} RecChild {captures 'RecChild}
 //│ Type: Int
 
 :e
@@ -398,7 +398,7 @@ class BrokenBase {
 //│ ╟── because: cannot constrain  [A]  <:  ⊥
 //│ ╟── because: cannot constrain  A  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of child: () ->{'eff} BrokenChild
+//│ Signature of child: () ->{'eff} BrokenChild {captures 'BrokenChild}
 
 fun instance() = new Factory { override fun id(x) = x }
 class Factory {
@@ -423,7 +423,7 @@ class Product {
 }
 new Producer().build(1).keep(true)
 //│ Signature of keep: ['y] -> ('y) -> ['x, 'y]
-//│ Signature of build: ['x] -> ('x) ->{'eff} new Product
+//│ Signature of build: ['x] -> ('x) ->{'eff} new Product {keep: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: ⊥ ∨ 'x <: 1
 //│ Signature of producer: () ->{'eff} Producer
@@ -528,7 +528,7 @@ new Fixed('bad)
 //│ ║        	          ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'n
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: Fixed & {n: 'n}
+//│ Type: Fixed {n: 'n}
 //│ Where:
 //│   "bad" <: 'n
 //│   'n <: Int
@@ -548,7 +548,7 @@ new InferredField { override val x = 2 }
 //│ ║  l.XX: 	  open val x = 1
 //│ ║        	  ^^^^^^^^^^
 //│ ╙── because: cannot constrain  2  <:  1
-//│ Type: new InferredField & {x: 2}
+//│ Type: new InferredField {x: 2}
 
 // An inline signature promises a pure implementation.
 :e
@@ -565,7 +565,7 @@ class ChildField extends InferredField {
   override val x = 1
 }
 [new ChildField, new InferredField { override val x = 1 }]
-//│ Type: [ChildField & {x: 1}, new InferredField & {x: 1}]
+//│ Type: [ChildField {x: 1}, new InferredField {x: 1}]
 
 // A method type variable shared by input and output remains independent
 // of an enclosing factory's inferred parameter.
@@ -575,7 +575,7 @@ class Tagged {
 fun tagWith(x) = new Tagged { override fun tag(y) = [x, y] }
 [tagWith(1).tag(true), tagWith(1).tag('s)]
 //│ Signature of tag: ['y] -> ('y) -> ['x, 'y]
-//│ Signature of tagWith: ['x] -> ('x) -> new Tagged
+//│ Signature of tagWith: ['x] -> ('x) -> new Tagged {tag: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: 1
 //│ Type: [[1, true], [1, "s"]]

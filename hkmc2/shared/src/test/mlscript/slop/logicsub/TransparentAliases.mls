@@ -124,7 +124,7 @@ fun invalidRefinement(s: Storage { mut number: 1 }) = s.number
 //│ ║  l.+1: 	fun invalidRefinement(s: Storage { mut number: 1 }) = s.number
 //│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of invalidRefinement: (Storage & {mut number: in Count | 1 out Count & 1}) -> 1
+//│ Signature of invalidRefinement: (Storage {mut number: in Count | 1 out Count & 1}) -> 1
 
 type IntCell = { mut n: Int }
 

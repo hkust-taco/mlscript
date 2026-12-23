@@ -22,12 +22,12 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   'this1 <: ⊥ ∨
-//│       'this1 <: Base & {value: ⊤}
+//│       'this1 <: Base {value: ⊤}
 //│       Int <: 'app
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   'this1 <: ⊥ ∨
-//│       'this1 <: Base & {value: ⊤}
+//│       'this1 <: Base {value: ⊤}
 //│       Int <: 'app
 //│ Type: [Int, Int, Int]
 
@@ -102,5 +102,5 @@ class Later {
 }
 new First().size as Int
 //│ Signature of size: Int
-//│ Signature of make: () ->{'eff} First
+//│ Signature of make: () ->{'eff} First {captures 'First}
 //│ Type: Int

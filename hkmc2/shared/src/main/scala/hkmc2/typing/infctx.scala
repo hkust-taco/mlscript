@@ -216,6 +216,24 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
         v.sym -> Writable(in, out)
     if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
 
+private[logicsub] object CapturedLocations:
+  /** Recover the input and output of a stored type variable. A partial
+    * receiver can require different endpoints from the same instance. */
+  object Slot:
+    def unapply(field: FieldType)(using KCtx): Opt[TypeArg] = field match
+      case Writable(ArrowType(Nil, in, Bot, _), ArrowType(Nil, out, Bot, _)) => S(Wildcard(in, out))
+      case _ => N
+
+  /** The bindings supplied by a completed construction or projection.
+    * A recursive reference can hold a variable for the entire row until
+    * the class body finishes. Such a variable has no individual slots. */
+  object Row:
+    def unapply(field: FieldType)(using ctx: KCtx): Opt[Ls[(InfVarSymbol, TypeArg)]] = field match
+      case ArrowType(Nil, row: ClassLikeType, Bot, _) if row.sym === ctx.prim.objSym =>
+        val slots = row.refinement.collect { case (v: InfVarSymbol, Slot(arg)) => v -> arg }
+        Option.when(slots.lengthCompare(row.refinement) == 0)(slots)
+      case _ => N
+
 /** The receiver parameters left free by the member schemes of a class.
   * Written parameters and anonymous captures have both input and output
   * bounds. An inferred immutable field supplies only a read bound. */
@@ -586,6 +604,15 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
       case _: UnitLit => N
     LiteralTag(LitSymbol(value), base.map(classTag))
 
+/** The function types that have a single arrow representation. Other
+  * argument intervals must retain their explicit Function arguments. */
+private[logicsub] object ArrowType:
+  def unapply(t: InfType)(using ctx: KCtx): Opt[(Ls[(FieldLabel, Type)], Type, Type, Overload)] = t match
+    case ClassLikeType(sym = f, refinement = Nil, ov = S(overload),
+        args = Wildcard(TupleType(fields), Top) :: Wildcard(Bot, ret) :: Wildcard(Bot, eff) :: Nil)
+        if f === ctx.prim.fnSym => S((fields, ret, eff, overload))
+    case _ => N
+
 /** The positional fields of an exact tuple in index order. Partial array
   * refinements can arise during solving and must retain their field labels. */
 private[logicsub] object TupleType:
@@ -668,8 +695,21 @@ object InfCtx:
 
   def mkTag(s: ClsTag): ClassLikeType = ClassLikeType(s, Nil, Nil, Nil, N)
   def litTy(lit: Literal)(using ctx: InfCtx): ClassLikeType = mkTag(ctx.prim.litTag(lit))
-  def funTy(args: Ls[Type], ret: Type, eff: Type, params: FunctionParams)(using ctx: InfCtx): ClassLikeType =
+  def funTy(args: Ls[Type], ret: Type, eff: Type, params: FunctionParams)(using ctx: KCtx): ClassLikeType =
     ctx.prim.functionType(args, ret, eff, Overload.Signature(params))
+  /** Represent a first-order type using ordinary class and function types,
+    * when no quantifier, guard or choice of arity would be lost. */
+  private[logicsub] def mono(ty: InfType)(using KCtx): Opt[Type] = ty match
+    case x: Type => S(x)
+    // A single solver arrow describes one arity. Keep optional functions
+    // intact so each direct call can select its own arity.
+    case f @ PolyFunType(args, ret, eff, _) if f.arity.fixed =>
+      val a = args.map(mono)
+      val r = mono(ret)
+      if (r::a).exists(_.isEmpty) then N
+      else S(InfCtx.funTy(a.flatten, r.get, eff, f.params))
+    case _ => N
+
   def tupTy(e: Ls[Type])(using ctx: InfCtx): ClassLikeType = ctx.prim.tupTy(e)
   def refinedObj(r: Ls[FieldLabel -> FieldType])(using ctx: InfCtx): ClassLikeType =
     ClassLikeType(ctx.prim.objSym, Nil, r, Nil, N)

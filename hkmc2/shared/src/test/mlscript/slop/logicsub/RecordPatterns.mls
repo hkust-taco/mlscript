@@ -59,7 +59,7 @@ fun needs(sized: Sized { size: Int }) = sized.size + 1
 fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
 passes(new Sized(1))
 //│ = 2
-//│ Signature of needs: (Sized & {size: Int}) -> Int
+//│ Signature of needs: (Sized {size: Int}) -> Int
 //│ Signature of passes: (Sized) -> Int
 //│ Type: Int
 
@@ -176,6 +176,6 @@ fun needsCount(x: Item { count: Int }) = x.count + 1
 fun passCount(x: Item) = if x is Item { count: Int } then needsCount(x) else 0
 [passCount(new Item(1)), passCount(new Item('one))]
 //│ = [2, 0]
-//│ Signature of needsCount: (Item & {count: Int}) -> Int
+//│ Signature of needsCount: (Item {count: Int}) -> Int
 //│ Signature of passCount: (Item) -> Int
 //│ Type: [Int, Int]

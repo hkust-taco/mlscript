@@ -31,12 +31,12 @@ let pair = new Pair(1)('b) {
 //│ Where:
 //│   'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
 //│   'this1 <: ⊥ ∨
-//│       'this1 <: Pair & {a: 'a}
+//│       'this1 <: Pair {a: 'a}
 //│       ⊤ <: 'reach1
 //│       'a <: ⊥ ∨ ⊤ <: 'reach
 //│   'reach1 <: ⊥ ∨
 //│       'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ⊤ <: 'reach3
-//│       'this1 <: Pair & {b: 'b}
+//│       'this1 <: Pair {b: 'b}
 //│   ⊤ <: 'reach2
 //│ Type: [[1, "b", true], [1, "b", 2]]
 
@@ -72,7 +72,7 @@ let one = make(1)
 //│ one = $anon { item: 1 }
 //│ Signature of read: () -> 'x
 //│ Signature of add: ['y] -> ('y) -> ['x, 'y]
-//│ Signature of make: ['x] -> ('x) -> new Base & {item: 'x}
+//│ Signature of make: ['x] -> ('x) -> new Base {item: 'x, add: ['y] -> ('y) -> ['x, 'y], read: () -> 'x}
 //│ Type: [[1, true], ["s", 2], 1]
 
 :e
@@ -104,7 +104,7 @@ fun later(x) = x
 [earlier(1).invoke() as Int, earlier('s).invoke() as Str]
 //│ Signature of later: ['x] -> ('x) -> 'x
 //│ Signature of invoke: () -> 'x
-//│ Signature of earlier: ['x] -> ('x) -> new Base
+//│ Signature of earlier: ['x] -> ('x) -> new Base {invoke: () -> 'x}
 //│ Type: [Int, Str]
 
 class Generic[A](val value: A)
@@ -148,9 +148,9 @@ fun selfTest(x) = new Base {
 selfTest(1).self().value() as Int
 //│ Signature of self: () -> 'this1
 //│ Signature of value: () -> 'x
-//│ Signature of selfTest: ['x, 'this1] -> ('x) -> new Base
+//│ Signature of selfTest: ['x, 'this1] -> ('x) -> new Base {self: () -> 'this1, value: () -> 'x}
 //│ Where:
-//│   new Base <: 'this1
+//│   new Base {self: () -> 'this1, value: () -> 'x} <: 'this1
 //│ Type: Int
 
 :e
@@ -159,8 +159,8 @@ selfTest('bad).self().value() as Int
 //│ ║  l.+1: 	selfTest('bad).self().value() as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'this1  <:  ⊥
-//│ ╟── because: cannot constrain  new Base  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╟── because: cannot constrain  new Base {self: () -> 'this2, value: () -> 'x}  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
@@ -238,7 +238,7 @@ counted(0).left(true)
 //│       'eff <: 'eff1
 //│       'res <: 'res1
 //│       false <: 'y
-//│ Signature of counted: ['x] -> ('x) -> new Base
+//│ Signature of counted: ['x] -> ('x) -> new Base {captures 'x}
 //│ Type: 0
 
 :e
@@ -258,9 +258,9 @@ capture(1).pair(2)
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
-//│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A]
+//│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A] {captures A, captures 'this1}
 //│ Where:
-//│   new Generic[A] <: 'this1
+//│   new Generic[A] {captures A, captures 'this1} <: 'this1
 //│ Type: [2 | 1, 2 | 1]
 
 :e
@@ -286,7 +286,7 @@ fun effects() = new Base {
 }
 fun force() = effects().delayed
 //│ Signature of delayed: Str
-//│ Signature of effects: () ->{Str} new Base & {eager: Int}
+//│ Signature of effects: () ->{Str} new Base {eager: Int}
 //│ Signature of force: () ->{Str | Bool} Str
 
 :e

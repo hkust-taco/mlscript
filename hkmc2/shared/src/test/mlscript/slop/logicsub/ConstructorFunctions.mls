@@ -26,7 +26,7 @@ module Factory {
   fun wrap(x) = Mixed(x, true)
 }
 [Factory.wrap(1).x, Factory.Mixed('s, true).x]
-//│ Signature of wrap: ['x] -> ('x) -> Mixed & {x: 'x}
+//│ Signature of wrap: ['x] -> ('x) -> Mixed {x: 'x}
 //│ Type: [1, "s"]
 
 :e
@@ -39,7 +39,7 @@ Factory.Mixed(1, 2)
 //│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  [1, 2]  <:  ['x, Bool]
 //│ ╙── because: cannot constrain  2  <:  Bool
-//│ Type: Mixed & {x: 1}
+//│ Type: Mixed {x: 1}
 
 class Strict(val action: () ->{Str} Int) {
   val value = action()

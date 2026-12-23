@@ -17,7 +17,7 @@ counter.current()
 //│ Where:
 //│   'count <: ⊥ ∨ 'app1 <: ⊥ ∨
 //│       () <: 'app
-//│       Counter & {mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
+//│       Counter {captures 'Counter, mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
 //│   0 <: 'count
 //│   'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
 //│ Signature of current: () -> 'count
@@ -41,7 +41,7 @@ keeper.current() as Int
 //│ Signature of keep: ['value, 'app] -> ('value) -> 'app
 //│ Where:
 //│   'kept <: ⊥ ∨
-//│       Keeper & {mut Keeper#kept: 'kept} <: Object & {mut Keeper#kept: in 'value out ⊤}
+//│       Keeper {captures 'Keeper, mut Keeper#kept: 'kept} <: Object & {mut Keeper#kept: in 'value out ⊤}
 //│       () <: 'app
 //│   1 <: 'kept
 //│ Signature of current: () -> 'kept
@@ -77,7 +77,7 @@ set derived.state = 'changed
 //│ Where:
 //│   'state <: ⊥ ∨ 'app1 <: ⊥ ∨
 //│       () <: 'app
-//│       Base & {mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
+//│       Base {captures 'Base, mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
 //│   1 <: 'state
 //│   'state <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
 //│ Signature of baseState: () -> 'state
