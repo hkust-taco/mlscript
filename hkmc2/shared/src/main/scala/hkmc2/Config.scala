@@ -844,7 +844,11 @@ object ConfigParser:
     case "target" =>
       parsedField(value)(parseCompilationTarget)(v => _.copy(target = v))
     case "noOpt" =>
-      parsedField(value)(parseBool)(v => _.mapOptimizer(_ => Optimizer.NoOpt))
+      parsedField(value)(parseBool):
+        case true => _.copy(optimizer = Optimizer.NoOpt)
+        case false =>
+          expect("'true' for 'noOpt'. Omit 'noOpt' to keep the current optimization settings.")(value)
+          identity
     case "tailRecOpt" =>
       parsedField(value)(parseBool)(v => _.mapOptimizer(_.copy(tailRecOpt = v)))
     case "noFreeze" =>
