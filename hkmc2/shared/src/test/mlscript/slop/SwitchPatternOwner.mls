@@ -1,0 +1,26 @@
+:.
+:checkIR
+
+open annotations.{ naiveMatching }
+
+data class Box(value)
+
+// The first match runs on stride. Peeling a box explicitly selects
+// Counter as the receiver for the next match.
+object Counter {
+  mut val step = 1
+  @naiveMatching pattern Ordinary = ((Box(x) => x) >> Counter.Ordinary) | ((Int as n) => n + step)
+  pattern Peel = ((Box(x) => x) >> Counter.Peel) | ((Int as n) => n + step)
+}
+class Stride extends Counter
+let stride = new Stride
+set stride.step = 2
+//│ stride = Stride { Ordinary: pattern Ordinary, Peel: pattern Peel }
+
+:expect [3, 2]
+[stride.Ordinary.apply(1), stride.Ordinary.apply(Box(1))]
+//│ = [3, 2]
+
+:expect [3, 2]
+[stride.Peel.apply(1), stride.Peel.apply(Box(1))]
+//│ = [3, 2]

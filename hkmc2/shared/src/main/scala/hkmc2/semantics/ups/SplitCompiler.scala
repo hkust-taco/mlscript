@@ -227,6 +227,43 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
   private lazy val lt = State.builtinOpsMap("<")
   private lazy val add = State.builtinOpsMap("+")
 
+  // One path per owner serves every copy of a body that this compiler makes.
+  private val ownerPaths = HashMap.empty[ModuleOrObjectSymbol, Opt[Term]]
+
+  /** A path to `owner` that holds wherever this compiler places a copy of a body, when
+    * the program has one instance of `owner`: a module declared at the top level, or in
+    * modules that are (see `AccessPath.findStaticPath`). A copy needs the path in the
+    * place of `this`, which denotes `owner` in the body of `owner` only. The other owners
+    * have no such path, since they can have several instances. A class has one per
+    * construction. An object has the instances of the subclasses of its class besides
+    * its own. A module declared in a class, in an object or in a function has one per
+    * instance of the class or of the class of the object, or per call of the function.
+    */
+  private[ups] def ownerPath(owner: ThisSymbol): Opt[Term] = owner match
+    case owner: ModuleOrObjectSymbol if owner.tree.k is syntax.Mod =>
+      ownerPaths.getOrElseUpdate(owner, AccessPath.findStaticPath(owner).toOption)
+    case _ => N
+
+  // One copy per definition. A specialization compares the terms of its arguments by
+  // identity, so a pattern that reaches itself must pass the same argument terms at
+  // every round, or each round would be another specialization.
+  private val portableBodies = HashMap.empty[PatternSymbol, SP]
+
+  /** The body of `definition` for a use that selects no instance of its owner: a use
+    * inside the owner, or a use of a member of a module that `ownerPath` names, which
+    * can lie anywhere in the file. The body of a member refers to its owner and to the
+    * owners around it as `this`. The copy names by their paths the owners that have one,
+    * and these paths hold in every scope of the file. The other owners keep `this`: the
+    * use lies inside them.
+    */
+  private[ups] def portableBody(definition: PatternDef): SP = definition.owner match
+    case N => definition.pattern
+    case S(_) => portableBodies.getOrElseUpdate(definition.sym, {
+      val substitution = new SymbolSubst:
+        override def receiverFor(symbol: ThisSymbol): Opt[Term] = ownerPath(symbol)
+      Cloner(substitution).pattern(definition.pattern)
+    })
+
   /** Read an output at a use that needs its value, such as a guard,
     * a transformation argument or a source-level binding.
     */
@@ -1793,11 +1830,11 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
 
   /** Use a single local function for a bounded match without exported aliases. */
   private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] = pattern match
-    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil, N)) =>
+    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil, Instantiator.Enclosing.Own)) =>
       symbol.defn.collect:
         case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
           val matcher = Compiler.Matcher("matcher", N)
-          matcher -> (defineDirectMatcher(matcher, d.pattern, mode) :: Nil)
+          matcher -> (defineDirectMatcher(matcher, portableBody(d), mode) :: Nil)
     case _ => N
 
   /** Build an entry point for the requested use of its output. Return the
@@ -1969,7 +2006,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     // boundary entirely, so retain its specialized calling convention.
     val erasure = summon[codegen.Erasure]
     (pattern, synonym) match
-      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil, N)))
+      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil, Instantiator.Enclosing.Own)))
           if newResolution && owner.isEmpty && needsValues && PatternAnalysis.localPattern(name) &&
             erasure.deferredOutputs(name) && !erasure.requiresDirectMatch(name) &&
             name.defn.exists(d => d.parameters.isEmpty && !directDefinition(name, d.pattern)) &&
@@ -2106,8 +2143,13 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
             case S(annotation) if !PatternAnalysis.localPattern(name) =>
               // The machine specializes the definitions that the step refers to. A member
               // of a class keeps ordinary matching, since each instance of the class can
-              // give these definitions different captured values.
-              error(msg"`@refocus` requires a definition outside of a class." -> annotation.toLoc)
+              // give these definitions different captured values. So does a member of an
+              // object or a module nested in a class, an object or a function, which can
+              // read the values of each instance or call around it.
+              val place = name.defn.flatMap(_.owner) match
+                case S(_: ClassSymbol) => "a class"
+                case _ => "an object or a module nested in a class, an object or a function"
+              error(msg"`@refocus` requires a definition outside of ${place}." -> annotation.toLoc)
               RejectSplit
             case S(annotation) =>
               // The requirement concerns the body whether or not it also carries `@compile`.

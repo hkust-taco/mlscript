@@ -63,8 +63,8 @@ if [Box(0), Box(Box(0))] is @compile [Tree.Node, Even.Depth] as result then resu
 //│ = [Box(1), Box(Box("even"))]
 
 
-// Outside the body of a module, a member pattern reads the other members
-// through the module that the use names, as for an object.
+// A member pattern of a module reads the other members of this module
+// outside the body of the module too.
 module Scale {
   val factor = 3
   pattern Times = (Int as x) => x * factor
@@ -86,9 +86,46 @@ if ["xab", "ab"] is @compile ["x" ~ Scale.Word, Scale.Word] as result then resul
 //│ = ["x3", 3]
 
 
-// TODO: A definition can also read the members of an owner around its own
-// owner. The use names the inner module or object only, so the
-// specialization has no way to name the outer one.
+// The class of an object can have subclasses. A pattern of the object reads
+// the members of the instance that the use selects it from, or of the
+// instance that the use is in.
+object Counter {
+  mut val step = 1
+  pattern Next = (Int as x) => x + step
+  pattern Peel = ((Box(x) => x) >> Peel) | Next
+  pattern Deep = Next | Box(Deep)
+  pattern Word = ("a" ~ "b") => step
+  fun next(x) = if x is @compile [Next] as result then result
+  fun peel(x) = if x is @compile Peel as result then result
+}
+class Stride extends Counter
+let stride = new Stride
+set stride.step = 2
+//│ stride = Stride {
+//│   Next: pattern Next,
+//│   Peel: pattern Peel,
+//│   Deep: pattern Deep,
+//│   Word: pattern Word
+//│ }
+
+:expect [[2], 2, [3], 3]
+[Counter.next([1]), Counter.peel(Box(1)), stride.next([1]), stride.peel(Box(1))]
+//│ = [[2], 2, [3], 3]
+
+:expect [[3], 3, Box(3), "2c"]
+[
+  if [1] is @compile [stride.Next] as result then result,
+  if Box(1) is @compile stride.Peel as result then result,
+  if Box(1) is @compile stride.Deep as result then result,
+  if "abc" is @compile (stride.Word ~ "c") as result then result
+]
+//│ = [[3], 3, Box(3), "2c"]
+
+
+// A definition can also read the members of an owner around its own owner.
+// The program has one instance of each module declared at the top level, or
+// in such a module. Every use reads the members of these same modules,
+// whichever way it names the pattern.
 module Outer {
   val base = 100
   module Inner {
@@ -100,31 +137,388 @@ module Outer {
 if 7 is Outer.Inner.Shift as result then result
 //│ = 107
 
-:fixme
 :expect [107]
 if [7] is @compile [Outer.Inner.Shift] as result then result
-//│ ═══[RUNTIME ERROR] ReferenceError: Outer is not defined
-//│ ═══[RUNTIME ERROR] Expected: '[107]', got: 'undefined'
+//│ = [107]
+
+let inner = Outer.Inner
+//│ inner = class Inner { Shift: pattern Shift }
+
+:expect [107]
+if [7] is @compile [inner.Shift] as result then result
+//│ = [107]
+
+open Outer.Inner.{ Shift }
+
+:expect [107]
+if [7] is @compile [Shift] as result then result
+//│ = [107]
+
+// A fixed-point pattern that takes arguments builds its loop at each use.
+module Peeler {
+  val bonus = 3
+  pattern Count(pattern P) = ((Box(P as x) => x) >> Count(P)) | ((Int as n) => n + bonus)
+}
+
+:expect [4, 4]
+[if Box(1) is Peeler.Count(Int) as result then result, if Box(1) is @compile Peeler.Count(Int) as result then result]
+//│ = [4, 4]
+
+// A pattern of a class reads the members of its instance from the use, and
+// the members of the module around the class from this module.
+module Lib {
+  val unit = 10
+  class Meter(val count: Int) {
+    pattern Total(pattern P) = (P as x) => x + count + unit
+    pattern Word = ("a" ~ "b") => unit + count
+  }
+}
+
+let meter = new Lib.Meter(1)
+//│ meter = Meter(1)
+
+:expect [12]
+if [1] is @compile [meter.Total(Int)] as result then result
+//│ = [12]
+
+:expect "11c"
+if "abc" is @compile (meter.Word ~ "c") as result then result
+//│ = "11c"
+
+
+// An object or a module declared in an object exists once per instance of
+// the class of this object, and one declared in a class once per instance of
+// the class. A compiled matcher calls the matcher of the patterns of such an
+// owner, as for the patterns of a class, so the definition reads the members
+// of the instances that the use selects.
+object Top {
+  mut val base = 100
+  object Inner {
+    pattern Shift = (Int as x) => x + base
+  }
+  module Static {
+    pattern Shift = (Int as x) => x + base
+  }
+  // This use runs while the object is created.
+  val early = if [7] is @compile [Inner.Shift] as result then result
+  fun own(x) = if x is @compile [Inner.Shift, Static.Shift] as result then result
+}
+class Bottom extends Top
+let bottom = new Bottom
+set bottom.base = 5
+//│ bottom = Bottom {
+//│   Inner: Inner { Shift: pattern Shift },
+//│   Static: class Static { Shift: pattern Shift },
+//│   early: [107]
+//│ }
+
+:expect [[107], [107, 107], [107, 107]]
+[Top.early, Top.own([7, 7]), if [7, 7] is @compile [Top.Inner.Shift, Top.Static.Shift] as result then result]
+//│ = [[107], [107, 107], [107, 107]]
+
+:expect [[107], [12, 12], [12, 12]]
+[bottom.early, bottom.own([7, 7]), if [7, 7] is @compile [bottom.Inner.Shift, bottom.Static.Shift] as result then result]
+//│ = [[107], [12, 12], [12, 12]]
 
 class Holder(val base: Int) {
   object Inner {
     pattern Shift = (Int as x) => x + base
+    pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
   }
+  fun shift(other: Holder, x) = if x is @compile [other.Inner.Shift] as result then result
+  fun own(x) = if x is @compile [Inner.Shift] as result then result
+  fun opt(other: Holder, x) = if x is @compile [other.Inner.Opt(Int)] as result then result
+  fun ownOpt(x) = if x is @compile [Inner.Opt(Int)] as result then result
 }
 
 let holder = new Holder(100)
+let other = new Holder(5)
 //│ holder = Holder(100)
+//│ other = Holder(5)
 
 :expect 107
 if 7 is holder.Inner.Shift as result then result
 //│ = 107
 
-:fixme
 :expect [107]
 if [7] is @compile [holder.Inner.Shift] as result then result
-//│ ╔══[INTERNAL ERROR] Receiver for 'Holder' is not in scope
-//│ ║  l.XX: 	class Holder(val base: Int) {
-//│ ╙──      	      ^^^^^^
-//│ > let scrut4, matched16, suspendPatternInput14, suspendPatternInput15, inlinedVal6, element10, output1$5, matched17;try { suspendPatternInput15 = function suspendPatternInput(input3) {   runtime.checkArgs("suspendPatternInput", 1, arguments.length);   let lambda5;   lambda5 = (undefined, function () {     runtime.checkArgs("", 0, arguments.length);     return input3   });   return lambda5 }; suspendPatternInput14 = suspendPatternInput15; scrut4 = globalThis.Object.freeze([   7 ]); if (runtime.Tuple.isArrayLike(scrut4) && scrut4.length === 1) {   let input3, inlinedVal7, transform1;   element10 = runtime.Tuple.get(scrut4, 0);   input3 = element10;   if (globalThis.Number.isInteger(input3)) {     let lambda5, lambda6;     lambda5 = (undefined, function (args) {       runtime.checkArgs("", 1, arguments.length);       return args + ‹MISSING_THIS›.base     });     transform1 = lambda5;     lambda6 = (undefined, function () {       runtime.checkArgs("", 0, arguments.length);       let tmp18, tmp19;       tmp18 = suspendPatternInput14(input3);       tmp19 = tmp18();       return transform1(tmp19)     });     inlinedVal7 = lambda6;   } else {     inlinedVal7 = false;   }   if (true === true) {     matched17 = inlinedVal7 !== false;     if (matched17 === true) {       let lambda5;       output1$5 = inlinedVal7;       lambda5 = (undefined, function () {         runtime.checkArgs("", 0, arguments.length);         let tmp18;         tmp18 = output1$5();         return globalThis.Object.freeze([           tmp18         ])       });       inlinedVal6 = lambda5;     } else {       inlinedVal6 = false;     }   } else {     inlinedVal6 = false;   } } else {   inlinedVal6 = false; } matched16 = inlinedVal6 !== false; if (matched16 === true) {   block$res26 = inlinedVal6() /* as! Array */; } else { throw globalThis.Object.freeze(new globalThis.Error("match error")) }; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
-//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
-//│ ═══[RUNTIME ERROR] Expected: '[107]', got: 'undefined'
+//│ = [107]
+
+:expect [[12], [107], [107]]
+[holder.shift(other, [7]), holder.own([7]), holder.ownOpt([7])]
+//│ = [[12], [107], [107]]
+
+// A copy can read the enclosing class instance when the use selects
+// the object through that instance.
+:expect [12]
+holder.opt(other, [7])
+//│ = [12]
+
+:expect [12]
+if [7] is @compile [other.Inner.Opt(Int)] as result then result
+//│ = [12]
+
+// The same holds for an object in the object, for a selection through `this`,
+// and for a part of a string sequence, which every mode copies.
+class Keeper(val base: Int) {
+  pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
+  pattern Pair(pattern P) = [P, P]
+  object Inner {
+    pattern Word = ("a" ~ "b") => base
+    pattern Free(pattern P) = P | Box(Free(P))
+    object Deep {
+      pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
+    }
+  }
+  fun deep(other: Keeper, x) =
+    if x is @compile [Inner.Deep.Opt(Int), this.Inner.Deep.Opt(Int), other.Inner.Deep.Opt(Int)] as result then result
+  fun word(other: Keeper, x) = if x is (other.Inner.Word ~ "c") as result then result
+}
+
+let keeper = new Keeper(100)
+let spare = new Keeper(5)
+//│ keeper = Keeper(100)
+//│ spare = Keeper(5)
+
+:expect [[107, 107, 12], "5c"]
+[keeper.deep(spare, [7, 7, 7]), keeper.word(spare, "abc")]
+//│ = [[107, 107, 12], "5c"]
+
+:expect [[12], "5c"]
+[if [7] is @compile [spare.Inner.Deep.Opt(Int)] as result then result, if "abc" is (spare.Inner.Word ~ "c") as result then result]
+//│ = [[12], "5c"]
+
+pattern Spared = spare.Inner.Word ~ "c"
+
+:expect "5c"
+Spared.apply("abc")
+//│ = "5c"
+
+// A variable that holds the object does not tell which instance of the class
+// the object belongs to. A copy of a definition that reads the members of the
+// class has no instance to read them from.
+let loose = spare.Inner
+//│ loose = Inner { Word: pattern Word, Free: pattern Free, Deep: Deep { Opt: pattern Opt } }
+
+:e
+if "abc" is (loose.Word ~ "c") as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+1: 	if "abc" is (loose.Word ~ "c") as result then result
+//│ ║        	             ^^^^^^^^^^
+//│ ╟── The definition reads the members of `Keeper`, and the use does not tell which instance of `Keeper` the pattern belongs to.
+//│ ║  l.XX: 	class Keeper(val base: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Word`.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// The tuple matcher can call Opt on the selected object.
+:expect [12]
+if [7] is @compile [loose.Deep.Opt(Int)] as result then result
+//│ = [12]
+
+// A definition that reads none of them can be copied.
+:expect Box(Box(0))
+if Box(Box(0)) is @compile loose.Free(0) as result then result
+//│ = Box(Box(0))
+
+// The same goes for a variable that holds the pattern.
+let LooseOpt = spare.Opt
+let LoosePair = spare.Pair
+//│ LooseOpt = pattern Opt
+//│ LoosePair = pattern Pair
+
+:expect [12]
+if [7] is @compile [LooseOpt(Int)] as result then result
+//│ = [12]
+
+:expect [[7, 7]]
+if [[7, 7]] is @compile [LoosePair(Int)] as result then result
+//│ = [[7, 7]]
+
+// A copy would read the members of `this`. The call keeps the other instance.
+class Mixer(val base: Int) {
+  pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
+  fun opt(other: Mixer, x) =
+    let Held = other.Opt
+    if x is @compile [Held(Int)] as result then result
+}
+
+:expect [12]
+new Mixer(100).opt(new Mixer(5), [7])
+//│ = [12]
+
+// An instance of a class defined in a class does not tell the instance of
+// the outer class either. The matcher calls a pattern that reads it.
+class Shelf(val base: Int) {
+  class Slot(val index: Int) {
+    pattern At(pattern P) = (P as x) => x + index + base
+    pattern Own(pattern P) = (P as x) => x + index
+  }
+}
+
+let shelf = new Shelf(100)
+let slot = new shelf.Slot(1)
+//│ shelf = Shelf(100)
+//│ slot = Slot(1)
+
+:expect [108]
+if [7] is @compile [slot.At(Int)] as result then result
+//│ = [108]
+
+:expect [[8], [108]]
+[if [7] is @compile [slot.Own(Int)] as result then result, if [7] is [slot.At(Int)] as result then result]
+//│ = [[8], [108]]
+
+// An object declared in a function exists once per call. Its patterns can
+// read the variables of this call.
+fun scaled(factor) =
+  object Scaler {
+    pattern Times = (Int as x) => x * factor
+  }
+  Scaler
+
+let double = scaled(2)
+//│ double = Scaler { Times: pattern Times }
+
+:expect [14]
+if [7] is @compile [double.Times] as result then result
+//│ = [14]
+
+// A copy of a definition that reads a variable of the function has to read
+// the variable of the call that made the object. The value in `stretch` can
+// come from any call, so the matcher calls such a pattern.
+fun stretched(factor) =
+  object Scaler {
+    pattern Times(pattern P) = (P as x) => x * factor
+    pattern Twice(pattern P) = (P as x) => x * 2
+  }
+  Scaler
+
+let stretch = stretched(2)
+//│ stretch = Scaler { Times: pattern Times, Twice: pattern Twice }
+
+:expect [14]
+if [7] is @compile [stretch.Times(Int)] as result then result
+//│ = [14]
+
+// Ordinary matching calls the matcher of the object, and a definition that
+// reads no variable of the function can be copied.
+:expect [[14], [14]]
+[if [7] is [stretch.Times(Int)] as result then result, if [7] is @compile [stretch.Twice(Int)] as result then result]
+//│ = [[14], [14]]
+
+// Here the object comes from an earlier call, with another `factor`.
+:e
+fun reworded() =
+  fun go(factor, previous) =
+    class Scaler {
+      pattern Word = ("a" ~ "b") => factor
+    }
+    if previous is Box(scaler) and "abc" is (scaler.Word ~ "c") as result then result else new Scaler
+  go(3, Box(go(2, 0)))
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+6: 	    if previous is Box(scaler) and "abc" is (scaler.Word ~ "c") as result then result else new Scaler
+//│ ║        	                                             ^^^^^^^^^^^
+//│ ╟── The definition reads `factor`, which each call of the enclosing function defines anew.
+//│ ║  l.+4: 	      pattern Word = ("a" ~ "b") => factor
+//│ ║        	                                    ^^^^^^
+//│ ╙── The use does not tell which of these calls the pattern comes from.
+
+// The definition can read the names of the top level, and a use in the body
+// of the class shares the call with the definition. So does a use of the name
+// that the function gives a pattern.
+let offset = 1000
+//│ offset = 1000
+
+fun local(x, k) =
+  pattern Plus(pattern A) = (A as y) => y + k
+  pattern Word = ("a" ~ "b") => k
+  class Local(val n: Int) {
+    pattern Sum(pattern A) = (A as y) => y + n + k
+    pattern Far(pattern A) = (A as y) => y + n + offset
+    fun own(y) = if y is @compile [Sum(Int)] as result then result
+  }
+  let instance = new Local(1)
+  [
+    instance.own([x]),
+    if [x] is @compile [instance.Far(Int)] as result then result,
+    if [x] is @compile [Plus(Int)] as result then result,
+    if "abc" is (Word ~ "c") as result then result
+  ]
+
+:expect [[12], [1002], [11], "10c"]
+local(1, 10)
+//│ = [[12], [1002], [11], "10c"]
+
+fun localSum(x, k) =
+  class Local(val n: Int) {
+    pattern Sum(pattern A) = (A as y) => y + n + k
+  }
+  let instance = new Local(1)
+  if [x] is @compile [instance.Sum(Int)] as result then result
+
+:expect [12]
+localSum(1, 10)
+//│ = [12]
+
+// An object that a method defines can read the members of the instance that
+// the method runs for. A variable that holds the object tells neither the
+// call nor this instance. The matcher calls the patterns that read them.
+class Maker(val base: Int) {
+  fun make(k) =
+    object Made {
+      pattern Based(pattern P) = (P as x) => x + base
+      pattern Keyed(pattern P) = (P as x) => x + k
+      pattern Plain(pattern P) = [P, P]
+    }
+    Made
+}
+
+let made = new Maker(5).make(1)
+//│ made = Made { Based: pattern Based, Keyed: pattern Keyed, Plain: pattern Plain }
+
+:expect [12]
+if [7] is @compile [made.Based(Int)] as result then result
+//│ = [12]
+
+:expect [8]
+if [7] is @compile [made.Keyed(Int)] as result then result
+//│ = [8]
+
+:expect [[[7, 7]], [12], [8]]
+[
+  if [[7, 7]] is @compile [made.Plain(Int)] as result then result,
+  if [7] is [made.Based(Int)] as result then result,
+  if [7] is [made.Keyed(Int)] as result then result
+]
+//│ = [[[7, 7]], [12], [8]]
+
+// A variable that holds a pattern of the function does not tell the call
+// either. Both matchers can call the pattern that the variable holds.
+fun heldCopy(x, k) =
+  pattern Plus(pattern A) = (A as y) => y + k
+  let Held = Plus
+  if [x] is @compile [Held(Int)] as result then result
+
+fun heldCall(x, k) =
+  pattern Plus(pattern A) = (A as y) => y + k
+  let Held = Plus
+  if [x] is [Held(Int)] as result then result
+
+:expect [[11], [11]]
+[heldCopy(1, 10), heldCall(1, 10)]
+//│ = [[11], [11]]
+
+// A pattern of such an object that takes arguments is copied for the object
+// that the use names. Each copy names this object again where the pattern
+// reaches itself, and all these names stand for one object.
+fun deepen(x) =
+  object Nest {
+    val leaf = 1
+    pattern Node(pattern P) = (P => leaf) | Box(Nest.Node(P))
+  }
+  if x is @compile Nest.Node(0) as result then result
+
+:expect Box(Box(1))
+deepen(Box(Box(0)))
+//│ = Box(Box(1))

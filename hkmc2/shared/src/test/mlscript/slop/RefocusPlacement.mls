@@ -41,6 +41,56 @@ module Space {
 Space.Member.lift(Box(0))
 //│ = Box(2)
 
+// An object or a module nested in a class, an object or a function exists
+// once per instance of the class or of the class of the object, or per call
+// of the function, so its members cannot meet the requirement either.
+:e
+class Outside {
+  object Nested {
+    @refocus pattern Member = Step >> Member | _
+  }
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of an object or a module nested in a class, an object or a function.
+//│ ║  l.+3: 	    @refocus pattern Member = Step >> Member | _
+//│ ╙──      	    ^^^^^^^^
+
+:e
+object Around {
+  module Nested {
+    @refocus pattern Member = Step >> Member | _
+  }
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of an object or a module nested in a class, an object or a function.
+//│ ║  l.+3: 	    @refocus pattern Member = Step >> Member | _
+//│ ╙──      	    ^^^^^^^^
+
+:e
+fun spaced(x) = {
+  object Local {
+    @refocus pattern Member = Step >> Member | _
+  }
+  if x is Local.Member(y) then y
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of an object or a module nested in a class, an object or a function.
+//│ ║  l.+3: 	    @refocus pattern Member = Step >> Member | _
+//│ ╙──      	    ^^^^^^^^
+
+// A member of an object at the top level can, also for an instance of a
+// subclass of the class of the object.
+object Rewriter {
+  mut val goal = 2
+  pattern Step = Context(0 => goal)
+  @refocus pattern Member = Step >> Member | _
+}
+class Other extends Rewriter
+let rewriter = new Other
+set rewriter.goal = 3
+//│ rewriter = Other { Step: pattern Step, Member: pattern Member }
+
+:expect [Box(2), Box(3), Box(3)]
+[Rewriter.Member.lift(Box(0)), rewriter.Member.lift(Box(0)), if Box(0) is @compile rewriter.Member as result then result]
+//│ = [Box(2), Box(3), Box(3)]
+
 // So can a definition local to a function.
 fun normalize(x) = {
   @refocus pattern Inner = Step >> Inner | _

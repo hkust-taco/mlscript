@@ -2062,8 +2062,10 @@ A compiled matcher calls the matchers of the named patterns that it does
 not replace, as ordinary matching does. These are the patterns defined
 as a `>>` chain, as alternatives that include a `>>` chain, or as a
 string sequence, the patterns marked `@naiveMatching`, and the patterns
-defined in a class or in another file. The matcher calls such a pattern
-where it is used without arguments.
+defined in a class or in another file. A pattern of an object or a
+module counts as defined in a class when this object or module is itself
+defined in a class, in an object or in a function. The matcher calls
+such a pattern where it is used without arguments.
 
 ```mlscript
 pattern Word = "a" ~ "b"
@@ -2097,10 +2099,70 @@ Shifts.apply([7, 7])    // [9, 12]
 calls `low.Shift` on the first element and `high.Shift` on the second
 one.
 
-A [string sequence](#string-sequence-patterns) has a matcher of its own,
-which decides how to cut the string among all the parts of the sequence
-at once. For this reason, the compiler replaces every named pattern that
-is a part of a sequence with its definition.
+An object defined in a class exists once for each instance of the class,
+so its patterns can use the fields of this instance in the same way. So
+does an object or a module defined in an object, since the class of an
+object can have subclasses. The patterns of an object defined in a
+function can use the variables of the function.
+
+```mlscript
+class Scale(val factor: Int) {
+  object Unit {
+    pattern Times = (Int as x) => x * factor
+    pattern ScaleBy(pattern P) = (P as x) => x * factor
+    pattern Word = ("a" ~ "b") => factor
+  }
+}
+let double = Scale(2)
+pattern Doubled = [double.Unit.Times]
+Doubled.apply([7])    // [14]
+```
+
+A pattern defined in a class or in another file that is given arguments
+keeps ordinary matching by default. Under `@compile`, the matcher uses a
+copy of the definition where the copy can read the same fields and
+variables as the definition. Where it cannot, the matcher calls the
+pattern. Both give the same result.
+
+```mlscript
+open annotations.{ compile }
+let unit = double.Unit
+if [7] is @compile [double.Unit.ScaleBy(Int)] as ys then ys  // [14]
+if [7] is @compile [unit.ScaleBy(Int)] as ys then ys         // [14]
+```
+
+The first match copies `ScaleBy`, and the copy reads `factor` from
+`double`. In the second match, `unit` holds the object but does not show
+which `Scale` it belongs to, so the matcher calls `unit.ScaleBy`.
+
+A copy cannot read:
+
+- a field of an instance that the use does not show, as with `unit`
+  above;
+- a variable of the function call that made the object;
+- a private member or a variable of another file;
+- a field of an object that the use computes, as in
+  `Scale(2).Unit.ScaleBy(Int)`. A call of the pattern computes this
+  object once, and a copy would compute it each time it reads a field.
+
+Two kinds of uses need a copy. They are errors when the copy cannot read
+one of these values:
+
+- A use whose arguments mention a parameter of the definition around
+  it. Given `pattern Pair(pattern P) = [P, unit.ScaleBy(P)]`, the match
+  `x is @compile Pair(0)` is an error.
+- A named part of a [string sequence](#string-sequence-patterns). A
+  sequence has one matcher, which decides how to cut the string among
+  all its parts at once, so it needs the definition of each named part.
+
+```mlscript
+pattern Tagged = double.Unit.Word ~ "c"
+Tagged.apply("abc")              // "2c"
+pattern Lost = unit.Word ~ "c"   // error
+```
+
+`Tagged` reads `factor` from `double`. `Lost` has no instance of `Scale`
+to read it from.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
@@ -2305,9 +2367,10 @@ matching. The compiler warns about this when the step searches, unless
 `S` is marked `@unfocused`. It also warns when the body of `S` is marked
 `@compile`, with or without `@unfocused`.
 
-* `S` is not a member of a class and has no extraction parameters. If
-  `S` has pattern parameters, each use of `S` after `>>` passes exactly
-  these parameters, in the same order, as in
+* `S` is not defined in a class, in the sense given
+  [above](#ordinary-and-compiled-matching), and has no extraction
+  parameters. If `S` has pattern parameters, each use of `S` after `>>`
+  passes exactly these parameters, in the same order, as in
   `pattern S(pattern P) = Step(P) >> S(P) | _`.
 * No final alternative contains `>>`, and `_` can only be the last one.
 * The final alternatives accept every value, or reject every value that

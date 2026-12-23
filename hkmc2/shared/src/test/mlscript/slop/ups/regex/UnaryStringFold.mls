@@ -33,3 +33,22 @@ Layers.unapply("aaa?tail")
 :expect [25010, 25005]
 [Layers.unapply("aa".repeat(25000) + "!").output, calls]
 //│ = [25010, 25005]
+
+// A module member must share its recursive step with the entry match.
+// Both parsers give the same answers if they allocate a node per step,
+// so check that each emits the constant-space fold.
+module Counts {
+  pattern Count = (("x" ~ (Count as n)) => n + 1) | ("!" => 0)
+}
+
+fun usesFold(method) =
+  let matcher = globalThis.Reflect.get(Counts.Count, globalThis.Symbol.for(method))
+  globalThis.String(matcher).includes("suspendFold(")
+
+:expect [true, true]
+[usesFold("mlscript.matchPattern"), usesFold("mlscript.matchPrefix")]
+//│ = [true, true]
+
+:expect [3, [2, "tail"]]
+[Counts.Count.unapply("xxx!").output, Counts.Count.unapplyStringPrefix("xx!tail").output]
+//│ = [3, [2, "tail"]]
