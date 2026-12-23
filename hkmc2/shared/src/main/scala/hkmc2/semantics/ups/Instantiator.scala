@@ -47,6 +47,8 @@ object Instantiator:
       * from.
       */
     case Variable(variable: Term)
+    /** Only code in the defining file can name this member's private storage. */
+    case PrivateMember(member: DefinitionSymbol[?])
 
   /** The term that a reference selects its member from: the prefix of a selection, or
     * the prefix that resolution found for a name written without one.
@@ -163,6 +165,19 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     */
   private def copiedBody(defn: PatternDef, start: Instantiator.Enclosing): Instantiator.Missing \/ SP =
     import Instantiator.Enclosing.*
+    // A path to an imported module gives access to its public members.
+    // Moving a transformation or guard can also move private accesses
+    // that were legal in the defining file.
+    if defn.sym.getState isnt State then
+      def inaccessible(s: Statement): Opt[DefinitionSymbol[?]] =
+        val direct = s match
+          case ref: NewResolvable => ref.resolvedTargets.find(AccessPath.inaccessible)
+          case _ => N
+        direct.orElse(s.subStatements.iterator.map(inaccessible).collectFirst { case S(member) => member })
+      defn.pattern.subTerms.iterator.map(inaccessible).collectFirst { case S(member) => member } match
+        case S(member) => return L(Instantiator.Missing.PrivateMember(member))
+        case N => ()
+    if start is Own then return R(splitCompiler.portableBody(defn))
     val owners = Ls.newBuilder[(InnerSymbol, Instantiator.Enclosing)]
     @tailrec def follow(path: Ls[PatternDef.Enclosing], state: Instantiator.Enclosing): Opt[Term] =
       if state is Own then N else path match
@@ -329,7 +344,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
         // recursive calls and delayed transforms. Cloning also freshens
         // aliases, so the extraction projection must use their new symbols.
         val source = instantiation.enclosing match
-          case Instantiator.Enclosing.Own => R(splitCompiler.portableBody(defn))
+          case Instantiator.Enclosing.Own if defn.sym.getState is State => R(splitCompiler.portableBody(defn))
           case enclosing =>
             copiedBodies.getOrElseUpdate((instantiation.symbol, enclosing), copiedBody(defn, enclosing))
         source match
@@ -350,6 +365,9 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
                   selections(defn.owner, name :: Nil).map: names =>
                     msg"Select the pattern through that instance, as in `x.${names.mkString(".")}`." -> N
                   .toList
+              case Instantiator.Missing.PrivateMember(member) =>
+                msg"The definition uses private member `${member.nme}` of another file." -> member.toLoc ::
+                  msg"Call the pattern directly or define the enclosing match in that file." -> N :: Nil
               case Instantiator.Missing.Variable(variable) =>
                 val read = variable match
                   case Term.SimpleRef(symbol) => s"`${symbol.nme}`"

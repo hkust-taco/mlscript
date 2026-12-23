@@ -2148,6 +2148,10 @@ or the object as the function defines it. Any other use is an error, such
 as a use through a variable that holds the object, which can come from
 another call.
 
+A copy in another file can call a public function that reads a private
+field. If the definition reads the private field directly, the compiler
+reports an error at the use that requires the copy.
+
 A pattern defined in a class that is given arguments without `@compile`
 keeps ordinary matching, so none of this applies to it.
 

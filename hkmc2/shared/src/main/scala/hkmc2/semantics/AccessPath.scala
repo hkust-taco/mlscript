@@ -31,10 +31,13 @@ object AccessPath:
     */
   private final case class Plan(base: Base, selections: Ls[DefinitionSymbol[?]])
 
-  private def accessFailure(target: DefinitionSymbol[?])(using state: State): Opt[Failure] =
-    if (target.getState isnt state) && codegen.MemberStorage.sourcePrivateDefinition(target).nonEmpty
-    then S(Failure.PrivateMember(target))
-    else N
+  /** Whether a reference to this member would cross a file boundary
+    * that its private runtime storage cannot cross. */
+  private[semantics] def inaccessible(target: DefinitionSymbol[?])(using state: State): Bool =
+    (target.getState isnt state) && codegen.MemberStorage.sourcePrivateDefinition(target).nonEmpty
+
+  private def accessFailure(target: DefinitionSymbol[?])(using State): Opt[Failure] =
+    Option.when(inaccessible(target))(Failure.PrivateMember(target))
 
   private def select(plan: Plan, target: DefinitionSymbol[?])(using State): Either[Failure, Plan] =
     accessFailure(target).toLeft(plan.copy(selections = plan.selections :+ target))

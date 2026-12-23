@@ -1,0 +1,44 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+import "../../mlscript-compile/slop/PatternOwnerLibrary.mls"
+
+// Calling either matcher keeps the private field access in the library.
+:expect [18, 11]
+if [7, "ab"] is [PatternOwnerLibrary.Plus(Int), PatternOwnerLibrary.Tag] as r then r
+//│ = [18, 11]
+
+// A direct match calls the matcher in the library even under @compile.
+:expect 18
+if 7 is @compile PatternOwnerLibrary.Plus(Int) as r then r
+//│ = 18
+
+// A copy can call a public function that reads the private field.
+:expect [18]
+if [7] is @compile [PatternOwnerLibrary.ViaCall(Int)] as r then r
+//│ = [18]
+
+// A copy would read private storage from outside the library.
+:e
+fun use(x) = if x is @compile [PatternOwnerLibrary.Plus(Int)] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Plus` to this use.
+//│ ║  l.+1: 	fun use(x) = if x is @compile [PatternOwnerLibrary.Plus(Int)] as r then r
+//│ ║        	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition uses private member `bias` of another file.
+//│ ║  in ../../mlscript-compile/slop/PatternOwnerLibrary.mls
+//│ ║  l.XX: 	  private val bias = 11
+//│ ║        	              ^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+:e
+fun tagged(x) = if x is (PatternOwnerLibrary.Tag ~ "c") as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Tag` to this use.
+//│ ║  l.+1: 	fun tagged(x) = if x is (PatternOwnerLibrary.Tag ~ "c") as r then r
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition uses private member `bias` of another file.
+//│ ║  in ../../mlscript-compile/slop/PatternOwnerLibrary.mls
+//│ ║  l.XX: 	  private val bias = 11
+//│ ║        	              ^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.

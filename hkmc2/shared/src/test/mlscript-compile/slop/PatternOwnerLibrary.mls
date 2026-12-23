@@ -1,0 +1,10 @@
+#lang(0.3.x)
+
+// Public patterns that read private storage from the defining module.
+module PatternOwnerLibrary {
+  private val bias = 11
+  fun offset() = bias
+  pattern ViaCall(pattern P) = (P as x) => x + offset()
+  pattern Plus(pattern P) = (P as x) => x + bias
+  pattern Tag = ("a" ~ "b") => bias
+}
