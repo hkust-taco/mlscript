@@ -18,7 +18,6 @@ fun wrap[A](x) = {
 //│ ║        	                   ^^^^^^^
 //│ ║  l.+3: 	  inner()([x])
 //│ ╙──      	^^^^^^^^^^^^^^
-//│ Signature of inner: [outer] -> () -> (outer1 | outer) -> outer1 | outer
 //│ Signature of wrap: [outer] -> (⊥) -> outer
 
 // With no ambient regions at the call site, wrap cannot return.
@@ -37,7 +36,6 @@ fun preserve(x) = {
   fun inner[B]() = envId()
   inner()(x)
 }
-//│ Signature of inner: [outer] -> () -> (P | outer) -> P | outer
 
 :e
 envId()(1)

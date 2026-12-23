@@ -17,14 +17,6 @@ fun both(f: () ->{Str} Int) = {
   fun run() = read(new Effectful(f))
   [pure, run]
 }
-//│ Signature of read: ['v, 'eff, 'tmp] -> ('v) ->{'eff} 'tmp
-//│ Where:
-//│   'v >:< Effectful =>
-//│       Str <: 'eff
-//│       Int <: 'tmp
-//│   'v >:< Pure => 1 <: 'tmp
-//│   'v <: Effectful | Pure
-//│ Signature of run: () ->{Str} Int
 //│ Signature of both: (() ->{Str} Int) -> [() -> Int, () ->{Str} Int]
 
 :e

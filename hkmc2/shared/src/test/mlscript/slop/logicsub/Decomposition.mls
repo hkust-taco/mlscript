@@ -7,15 +7,6 @@ let witness =
   fun helper(x) = a => b => [b, x, [a]] as Nothing
   helper(true)
 witness
-//│ Signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
-//│ Where:
-//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
-//│ Raw signature of helper: [outer, 'x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
-//│ Where:
-//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
-//│ Simplified signature of helper: ['x, 'a, 'b] -> ('x) -> ('a) -> ('b) -> ⊥
-//│ Where:
-//│   'b <: ⊥ ∨ 'x <: ⊥ ∨ 'a <: ⊥
 //│ Type: ('a) -> ('b) -> ⊥
 //│ Where:
 //│   'b <: ⊥ ∨ 'a <: ⊥

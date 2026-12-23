@@ -418,12 +418,18 @@ the raw signature. `underGuard` shows the corresponding result staying
 conditional when the call occurs inside another arm.
 [Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
 
-The diff-test runner prints inferred signatures after checking the whole
-block. During inference it keeps a reference to each scheme and its
-lexical context. A later call or write in the block can add bounds to
-a captured variable. The ordinary signature and both `:ns` views read
-those final bounds. The raw view uses the original binders and the
-simplified view uses the scheme prepared for calls.
+After checking the whole block, the diff-test runner visits its
+declarations in source order. It descends into named modules, classes
+and objects. A module shares the enclosing scope. A class or object has
+its own scope, which also contains any nested declarations. Only the
+defining statement prints a signature, even if an alias shares its
+scheme. Local helpers and anonymous implementations can contribute to
+the type of a result without printing separate signatures.
+
+A later call or write in the block can add bounds to a captured variable.
+The ordinary signature and both `:ns` views read those final bounds. The
+raw view uses the original binders and the simplified view uses the
+scheme prepared for calls.
 
 Following a captured variable can also reach a caller's private
 variables. For example, a call to `choose(1)` can leave a bound

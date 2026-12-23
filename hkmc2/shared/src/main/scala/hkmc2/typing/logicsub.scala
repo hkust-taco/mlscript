@@ -18,15 +18,13 @@ import utils.Scope
 import hkmc2.syntax.Keyword.out
 
 
-class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, Config):
+/** Infer types and check uses against their declarations. Clients that
+  * inspect declarations after inference can retain the original schemes
+  * and class body scopes alongside the types used at call sites. */
+class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, Config):
   import tl.{trace, log}
   import InfCtx.mono
   require(config.language.useNewResolution, "Logic subtyping requires the new resolver")
-
-  /** Observe an inferred definition in its lexical context. Its scheme
-    * shares variables with enclosing definitions. Consumers that need
-    * their final bounds must wait for inference of the block to finish. */
-  protected def onInferredSignature(sym: TermSymbol, signature: InferredSignature, getter: Bool)(using InfCtx): Unit = ()
 
   private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any])(using ctx: InfCtx): Type =
     raise(ErrorReport(msg, extraInfo = extraInfo))
@@ -507,8 +505,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     def publish(ty: InfType, outer: InfVar): Unit =
       val signature = generalize(ty, S(outer), explicit)
-      enclosing.env.update(td.sym, binding(signature.scheme))
-      onInferredSignature(td.tsym, signature, getter = lambda.isEmpty)
+      // Callers only need the simplified scheme. Keep the original binders
+      // with the declaration when a client will inspect generalization.
+      val scheme = if retainSignatures then new DefinitionScheme(td, signature) else signature.scheme
+      enclosing.env.update(td.sym, binding(scheme))
   end PendingFunction
 
   /** Recursive calls in an inferred definition share a monomorphic recursion
@@ -1099,10 +1099,6 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       choices.iterator.collect { case (v, i) if !blocked(v) => i -> v }.toMap
     case _ => Map.empty
 
-
-  private def memberValue(binding: Binding): InfType = binding match
-    case WhenInhabited(_, value) => value
-    case g: Getter => g.arrow
 
   /** A resolved declaration that supplies a type for an instance selection.
     * A constructor annotation is available even for an imported class.
@@ -2335,7 +2331,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 members(td.tsym) = MemberType(PolyType(Nil, N, Nil, ty), binding.isInstanceOf[Getter])
             case _ => ()
           val parameters = captures.result()
-          local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty, N, N)
+          local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty, N, N, bodyContext = N)
           // Only the anonymous tag has these extra slots. They let an
           // escaping method recover the captures of the selected instance,
           // even across separate instantiations of the enclosing function.
@@ -2430,7 +2426,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       environment.fold(inputs)(c => (c.result.sym -> c.result) :: inputs)
     private val receiver = new Receiver(explicit, inputs, sharedInputs,
       cls.tparams.map(p => links.interval(p.sym)), HashMap.empty,
-      writable, environment, S(links))
+      writable, environment, S(links),
+      // Nested objects have their own receivers and nested module functions
+      // share this scope. Neither appears in the enclosing lexical environment.
+      bodyContext = Option.when(retainSignatures)(local))
     inputs.foreach((label, v) => if receiver.writable(label) then markLocation(v))
     private def storage(slots: Ls[(FieldLabel, InfVar)]): Ls[(FieldLabel, FieldType)] = slots match
       case (_: InfVarSymbol, v) :: rest => environment.get.field(v) :: receiver.storage(rest)

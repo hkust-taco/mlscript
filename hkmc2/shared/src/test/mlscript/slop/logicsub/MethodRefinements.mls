@@ -139,7 +139,6 @@ fun invalid(x: Parent[Str]) = x as Parent[Str] { get: Int }
 fun anon(x: Object { fun get: Int }) = x.get
 anon(new Object() { fun get = 1 })
 //│ Signature of anon: (Object & {get: Int}) -> Int
-//│ Signature of get: 1
 //│ Type: Int
 
 :e

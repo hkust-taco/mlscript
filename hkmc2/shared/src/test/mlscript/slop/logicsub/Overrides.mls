@@ -18,8 +18,6 @@ let old = (new Service with { override fun apply(n: Int) = 3 })
 //│ old = $anon
 //│ refined = $anon
 //│ Signature of apply: (⊤) -> Int
-//│ Signature of apply: (⊤) -> 2
-//│ Signature of apply: (Int) -> 3
 //│ Type: [Int, 2, 3]
 
 // The same runtime representation can hide a narrower input or a
@@ -50,7 +48,6 @@ new Service { override fun apply(n: 1) = n }
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of apply: (1) -> 1
 //│ Type: new Service
 
 :e
@@ -64,7 +61,6 @@ new Service with { override fun apply(n: 1) = n }
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of apply: (1) -> 1
 //│ Type: new Service
 
 :e
@@ -93,7 +89,6 @@ new Service { override fun one(): Int = 1 }
 //│ ╟── because: cannot constrain  () -> Int  <:  () -> 1
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of one: () -> Int
 //│ Type: new Service
 
 fun tick: () ->{Str} Int
@@ -124,7 +119,6 @@ new Service { override fun apply(n) = tick() }
 //│ ╟── because: cannot constrain  (⊤) ->{Str} Int  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
-//│ Signature of apply: (⊤) ->{Str} Int
 //│ Type: new Service
 
 abstract class Generic[A] {
@@ -170,8 +164,6 @@ new Generic[Num] {
 //│ ╟── because: cannot constrain  (Int) -> Int  <:  (Num) -> ⊤
 //│ ╟── because: cannot constrain  [Num]  <:  [Int]
 //│ ╙── because: cannot constrain  Num  <:  Int
-//│ Signature of read: () -> 1
-//│ Signature of write: (Int) -> Int
 //│ Type: new Generic[Num]
 
 class Fields {
@@ -222,7 +214,6 @@ new Getter { override fun number = tick() }
 //│ ╟── because: cannot constrain  () ->{Str} Int  <:  () -> Num
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
-//│ Signature of number: Int
 //│ Type: new Getter
 
 // The inherited method keeps its own universal binder.
@@ -234,7 +225,6 @@ class PolyOK extends Poly {
 }
 new Poly { fun echo(x) = x }.echo(1)
 //│ Signature of echo: [B] -> (B) -> B
-//│ Signature of echo: ['x] -> ('x) -> 'x
 //│ Type: 1
 
 :e
@@ -284,7 +274,6 @@ class Curried {
   open fun pick(x: Int)(y: Int): Int = y
 }
 new Curried { override fun pick(x)(y) = y }.pick(1)(2)
-//│ Signature of pick: ['y] -> (⊤) -> ('y) -> 'y
 //│ Type: 2
 
 :e
@@ -300,7 +289,6 @@ new Curried { override fun pick(x)(y: 1) = y }
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of pick: (⊤) -> (1) -> 1
 //│ Type: new Curried
 
 class Default {
@@ -308,7 +296,6 @@ class Default {
   fun number() = tick()
 }
 fun callDefault() = new Default { override fun number() = tick() }.number()
-//│ Signature of number: () ->{Str} Int
 //│ Signature of callDefault: () ->{Str} Int
 
 :e
@@ -406,11 +393,10 @@ class Factory {
   fun again() = instance()
 }
 instance().id('ok) as Str
-//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of instance: () -> new Factory
 //│ Signature of again: ['app, 'eff] -> () ->{'eff} 'app
 //│ Where:
 //│   () -> new Factory <: () ->{'eff} 'app
-//│ Signature of instance: () -> new Factory
 //│ Type: Str
 
 // A public signature is available even when the factory is checked first.
@@ -422,9 +408,6 @@ class Product {
   fun producer() = new Producer
 }
 new Producer().build(1).keep(true)
-//│ Signature of keep: ['y] -> ('y) -> ['x, 'y]
-//│ Where:
-//│   'x <: ⊥ ∨ 'x <: 1
 //│ Signature of build: ['x] -> ('x) -> new Product {keep: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: ⊥ ∨ 'x <: 1
@@ -489,7 +472,6 @@ new Service { open fun extra(x) = x }
 //│ ║  l.+1: 	new Service { open fun extra(x) = x }
 //│ ║        	              ^^^^^^^^^^^^^^^^^
 //│ ╙── Annotate every parameter and the result, or provide a separate signature.
-//│ Signature of extra: ['x] -> ('x) -> 'x
 //│ Type: new Service
 
 // The type bound belongs to the parent, whose type argument is Int here.
@@ -497,7 +479,6 @@ abstract class Bounded[A] {
   fun keep: [B extends A] -> B -> A
 }
 new Bounded[Int] { fun keep(x) = x }.keep(1) as Int
-//│ Signature of keep: ['x] -> ('x) -> 'x
 //│ Type: Int
 
 :e
@@ -512,7 +493,6 @@ new Bounded[Int] { fun keep(x): Num = 1 }
 //│ ╟── because: cannot constrain  [B]  <:  ⊥
 //│ ╟── because: cannot constrain  B  <:  ⊥
 //│ ╙── because: cannot constrain  Num  <:  Int
-//│ Signature of keep: (⊤) -> Num
 //│ Type: new Bounded[Int]
 
 // The override result constrains the subclass's own inferred input.
@@ -578,9 +558,6 @@ class Tagged {
 }
 fun tagWith(x) = new Tagged { override fun tag(y) = [x, y] }
 [tagWith(1).tag(true), tagWith(1).tag('s)]
-//│ Signature of tag: ['y] -> ('y) -> ['x, 'y]
-//│ Where:
-//│   'x <: 1
 //│ Signature of tagWith: ['x] -> ('x) -> new Tagged {tag: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: 1

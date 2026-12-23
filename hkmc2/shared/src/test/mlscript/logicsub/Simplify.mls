@@ -325,10 +325,6 @@ fun enclosing(y) =
   let choose = x => if x is Int then hold([y]) else false
   fun dormant() = choose(1)
   choose
-//│ Signature of dormant: () ->{'eff} 'res
-//│ Where:
-//│   ['y] <: 'input
-//│   'y <: ⊥ ∨ 'input <: 'res
 //│ Signature of enclosing: ['y, 'res, 'x] -> ('y) -> ('x) -> 'res
 //│ Where:
 //│   'y <: ⊥ ∨ 'input <: 'res

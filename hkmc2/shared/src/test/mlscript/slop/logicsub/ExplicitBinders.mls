@@ -46,7 +46,6 @@ fun enclosing(x) = {
   }
   0
 }
-//│ Signature of read: () -> Token[out A]
 //│ Signature of enclosing: (Token[⊥]) -> 0
 
 // A declaration's own binder is rigid even without a separate forall.
@@ -54,7 +53,6 @@ fun enclosingFun(x) = {
   fun read[A](): Token[out A] = x
   0
 }
-//│ Signature of read: [A] -> () -> Token[out A]
 //│ Signature of enclosingFun: (Token[⊥]) -> 0
 
 // Repeated signatures name the declaration's binder.
@@ -78,12 +76,6 @@ fun inside(x) = {
   }
   0
 }
-//│ Signature of dormant: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true =>
-//│       Int <: 'res
-//│       'x <: Int
 //│ Signature of inside: (⊤) -> 0
 
 inside('valid)

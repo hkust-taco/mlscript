@@ -634,7 +634,7 @@ object CompilerCache:
           given TL = TraceLogger.silent
           given utils.Scope = utils.Scope.empty(utils.Scope.Cfg.default)
           given typing.logicsub.InfCtx = typing.logicsub.InfCtx.init
-          new typing.logicsub.Typer().typePurely(term)
+          new typing.logicsub.Typer(retainSignatures = false).typePurely(term)
           reports.result()
 
     // Wasm importers need the backend interface, including symbols allocated during code generation.

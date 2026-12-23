@@ -84,7 +84,6 @@ new Exposed
 // An anonymous subclass captures both its own parameter and its parent's box.
 fun extra(x) = new C { fun echo = x }
 extra(false)
-//│ Signature of echo: 'x
 //│ Signature of extra: ['x, 'A] -> ('x) -> new C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A, echo: 'x}
 //│ Where:
 //│   1 <: 'A
@@ -121,9 +120,6 @@ private fun delayed(thunk) = new Object() {
   fun get = thunk()
 }
 delayed(() => 1)
-//│ Signature of get: ['app] -> 'app
-//│ Where:
-//│   'thunk <: () ->{⊤} 'app
 //│ Signature of delayed: ['thunk] -> ('thunk) -> new Object {
 //│   get: ['app, 'eff] -> 'app ! 'eff where {
 //│     'thunk <: () ->{'eff} 'app
@@ -146,10 +142,6 @@ fun choose(x) = {
   }
 }
 [choose(1), choose('two)]
-//│ Signature of pick: ['x, 'res] -> ('x) -> 'res
-//│ Where:
-//│   'x <: true ∨ false <: 'res
-//│   'x >:< true => 'x1 <: 'res
 //│ Signature of choose: ['x] -> ('x) -> new Object {
 //│   pick: ['x1, 'res] -> ('x1) -> 'res where {
 //│     'x1 <: true ∨ false <: 'res
@@ -442,11 +434,6 @@ fun nested(x) = new Object() {
   fun choose(flag) = if flag is true then new Object() { fun get = x } else false
 }
 nested(1)
-//│ Signature of get: 'x
-//│ Signature of choose: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ false <: 'res
-//│   'flag >:< true => new Object {get: 'x} <: 'res
 //│ Signature of nested: ['x] -> ('x) -> new Object {
 //│   choose: ['flag, 'res] -> ('flag) -> 'res where {
 //│     'flag <: true ∨ false <: 'res

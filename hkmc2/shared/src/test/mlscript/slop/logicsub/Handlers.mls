@@ -155,7 +155,6 @@ fun askThroughHelper() = {
   fetch(h)
 }
 askThroughHelper()
-//│ Signature of fetch: ['eff] -> (Ask | Object & {val read: ((Str) ->{'eff} Int)}) ->{'eff} Int
 //│ Signature of askThroughHelper: () -> Int
 //│ Type: Int
 
@@ -173,7 +172,6 @@ fun deferredHelper() = {
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ║  l.+5: 	  () => fetch(h)
 //│ ╙──      	^^^^^^^^^^^^^^^^
-//│ Signature of fetch: ['eff] -> (Ask | Object & {val read: ((Str) ->{'eff} Int)}) ->{'eff} Int
 //│ Signature of deferredHelper: () -> ‹error›
 
 

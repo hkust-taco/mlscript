@@ -272,7 +272,6 @@ let adopting = new Plain('plain) { fun id"then"(resolve: Int -> (), reject: Any 
 //│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
 //│ ║  l.XX: 	open class Plain(val label: Str)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
 
 // A subclass can replace the `then` member that its parent declares.
 :js

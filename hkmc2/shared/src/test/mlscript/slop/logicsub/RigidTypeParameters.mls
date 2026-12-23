@@ -47,7 +47,6 @@ fun throughLocal(x) = {
   fun keep(y) = y
   keep(x)
 }
-//│ Signature of keep: ['y] -> ('y) -> 'y
 
 class Container[T](val value: T)
 
@@ -243,9 +242,6 @@ fun attach(x) = {
   pair as [A] -> A -> [1, A]
 }
 [attach(1)(true), attach(1)('s)]
-//│ Signature of pair: ['y] -> ('y) -> ['x, 'y]
-//│ Where:
-//│   'x <: 1
 //│ Signature of attach: (1) -> [outer, 'A] -> ('A) -> [1, 'A]
 //│ Type: [[1, true], [1, "s"]]
 

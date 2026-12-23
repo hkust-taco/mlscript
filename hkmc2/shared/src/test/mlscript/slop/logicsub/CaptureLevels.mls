@@ -5,12 +5,6 @@ fun unused(x) = {
   fun use(flag) = if flag is true then x as Int else 0
   0
 }
-//│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true =>
-//│       Int <: 'res
-//│       'x <: Int
 //│ Signature of unused: (⊤) -> 0
 
 unused('ok)
@@ -20,11 +14,6 @@ fun used(x) = {
   fun use(flag) = if flag is true then x as Int else 0
   use(true)
 }
-//│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true => Int <: 'res
-//│   'x <: Int
 //│ Signature of used: (Int) -> Int
 
 used(42)

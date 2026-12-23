@@ -121,10 +121,10 @@ class Node(val x) {
   fun next(y) = make(y)
 }
 [new Node(1).next('s).x, make(2).x]
+//│ Signature of make: ['x] -> ('x) -> Node {x: 'x}
 //│ Signature of next: ['y, 'app, 'eff, 'x] -> ('y) ->{'eff} 'app
 //│ Where:
 //│   ('x) -> Node {x: 'x} <: ('y) ->{'eff} 'app
-//│ Signature of make: ['x] -> ('x) -> Node {x: 'x}
 //│ Type: ["s", 2]
 
 :e
@@ -201,8 +201,6 @@ fun forward(x) = {
   new Local(x).read()
 }
 forward(1)
-//│ Signature of nested: () -> Int
-//│ Signature of read: () -> Int
 //│ Signature of forward: ['x, 'app] -> ('x) -> 'app
 //│ Where:
 //│   'x <: ⊥ ∨ Int <: 'app
@@ -239,18 +237,6 @@ fun enclosing(x) = {
   new One().get(false)
 }
 enclosing(1)
-//│ Signature of get: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} 'x | 'app
-//│ Where:
-//│   'x <: Int
-//│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│   Int <: 'app1
-//│   'x <: 'app1
-//│ Signature of fetch: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} Int | 'app
-//│ Where:
-//│   (Bool) ->{'eff1} 'x | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│   'x <: Int
-//│   'x <: 'app1
-//│   Int <: 'app1
 //│ Signature of enclosing: ['x] -> ('x) -> 'x | Int
 //│ Where:
 //│   'x <: Int
@@ -388,28 +374,6 @@ class Deeper() {
   fun use(x, stop: Bool) = if stop then x as Int else new Deep().call(x, true)
 }
 new Deep().call(1, false) as Int
-//│ Signature of inner: ['z, 'app, 'eff] -> ('z) ->{'eff1 | 'eff} 'app
-//│ Where:
-//│   'use <: ('z, true) ->{'eff} 'app
-//│   ('x, Bool) ->{'eff2} Int | 'app1 <: 'use
-//│   'x <: Int
-//│   'x <: ⊥ ∨
-//│       'app2 | 'x <: 'app1
-//│       'eff1 | 'eff3 <: 'eff2
-//│       Int | 'app1 <: 'app2
-//│       'eff2 <: 'eff3
-//│   'use <: ('x, true) ->{'eff3} 'app2
-//│ Signature of relay: ['y, 'app, 'eff] -> ('y) ->{'eff1 | 'eff} 'app
-//│ Where:
-//│   'use <: ('y, true) ->{'eff} 'app
-//│   ('x, Bool) ->{'eff2} Int | 'app1 <: 'use
-//│   'x <: Int
-//│   'x <: ⊥ ∨
-//│       'app2 | 'x <: 'app1
-//│       'eff1 | 'eff3 <: 'eff2
-//│       Int | 'app1 <: 'app2
-//│       'eff2 <: 'eff3
-//│   'use <: ('x, true) ->{'eff3} 'app2
 //│ Signature of call: ['x, 'eff, 'eff1, 'app, 'res, 'app1, 'eff2, 'x1, 'app2, 'eff3] -> ('x, Bool) ->{'eff1} 'res
 //│ Where:
 //│   'x <: ⊥ ∨

@@ -362,10 +362,6 @@ f(ib, 1)
 fun capture(x) =
   fun choose(y) = if y is Int then x else y
   choose(1)
-//│ Signature of choose: ['y, 'res] -> ('y) -> 'res
-//│ Where:
-//│   'y <: Int ∨ 'y <: 'res | Int
-//│   'y >:< Int => 'x <: 'res
 //│ Signature of capture: ['x] -> ('x) -> 'x
 
 capture("s") as "s"

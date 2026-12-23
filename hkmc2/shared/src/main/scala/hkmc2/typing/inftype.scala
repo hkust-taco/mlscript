@@ -107,7 +107,13 @@ object Wildcard:
 
 /** A function's quantified type before simplification and the scheme used by its callers.
   * Each surviving quantified variable has a fresh counterpart in the stored scheme. */
-private[hkmc2] final case class InferredSignature(raw: PolyType, scheme: PolyType, freshened: Map[InfVar, InfVar])
+private[logicsub] final case class InferredSignature(raw: PolyType, scheme: PolyType, freshened: Map[InfVar, InfVar])
+
+/** A declaration's simplified scheme with its source and generalization
+  * stages available for inspection. An alias may share the same scheme,
+  * so only the defining statement should report it. */
+private[logicsub] final class DefinitionScheme(val origin: TermDefinition, val signature: InferredSignature)
+  extends PolyType(signature.scheme.tvs, signature.scheme.outer, signature.scheme.xbds, signature.scheme.body)
 
 case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: InfType) extends InfType:
   lazy val lvl = (body :: tvs).map(_.lvl).max

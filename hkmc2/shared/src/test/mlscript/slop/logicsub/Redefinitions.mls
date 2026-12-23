@@ -16,7 +16,6 @@ fun local() = {
 //│ ╟── defined here
 //│ ║  l.+3: 	  fun count = 'two
 //│ ╙──      	  ^^^^^^^^^^^^^^^^
-//│ Signature of count: "two"
 //│ Signature of local: () -> "two"
 
 :e

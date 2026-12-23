@@ -79,11 +79,6 @@ fun perArgument() = {
 }
 perArgument()
 //│ = [1, "a"]
-//│ Signature of read: ['v, 'tmp] -> ('v) -> 'tmp
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'v >:< Wide => Str <: 'tmp
-//│   'v <: Wide | Left
 //│ Signature of perArgument: () -> [Int, Str]
 //│ Type: [Int, Str]
 
@@ -91,10 +86,6 @@ fun narrowedArgument() = {
   fun read(v) = if v is Left then v.shared else 0
   [read(new Left(1)), read(new Wide("a"))]
 }
-//│ Signature of read: ['v, 'res] -> ('v) -> 'res
-//│ Where:
-//│   'v <: Left ∨ 0 <: 'res
-//│   'v >:< Left => Int <: 'res
 //│ Signature of narrowedArgument: () -> [Int, 0]
 
 // A nested function can read the field of a value that an enclosing function
@@ -110,16 +101,6 @@ fun perEnclosingArgument() = {
 }
 perEnclosingArgument()
 //│ = [1, "a"]
-//│ Signature of read: ['tmp] -> () -> 'tmp
-//│ Where:
-//│   'v >:< Wide => Str <: 'tmp
-//│   'v <: Wide | Left
-//│   'v >:< Left => Int <: 'tmp
-//│ Signature of enclosing: ['v, 'tmp] -> ('v) -> 'tmp
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'v >:< Wide => Str <: 'tmp
-//│   'v <: Wide | Left
 //│ Signature of perEnclosingArgument: () -> [Int, Str]
 //│ Type: [Int, Str]
 
@@ -139,13 +120,6 @@ fun usedAtOneType() = {
 //│ ╟── because: cannot constrain  Int  <:  ⊥
 //│ ╟── because: cannot constrain  Wide  <:  'v
 //│ ╙── because: cannot constrain  Wide  <:  Left
-//│ Signature of use: (Int) -> Int
-//│ Signature of read: ['v, 'tmp, 'app] -> ('v) -> 'app
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'tmp <: ⊥ ∨ Int <: 'app
-//│   'tmp <: Int
-//│   'v <: Left
 //│ Signature of usedAtOneType: () -> ⊥
 
 // The use can be in the branch of its class.
@@ -154,11 +128,6 @@ fun usedInBranch() = {
   fun read(v) = if v is Left then use(v.shared) else 0
   [read(new Left(1)), read(new Wide("a"))]
 }
-//│ Signature of use: (Int) -> Int
-//│ Signature of read: ['v, 'res] -> ('v) -> 'res
-//│ Where:
-//│   'v <: Left ∨ 0 <: 'res
-//│   'v >:< Left => Int <: 'res
 //│ Signature of usedInBranch: () -> [Int, 0]
 
 // A class test can leave one declaration even when the selection resolves to
@@ -190,7 +159,6 @@ fun inferredFlag() = {
   fun read(v): true = v.ok || false
   [read(new Ready(true)), read(new Done(true))]
 }
-//│ Signature of read: (Done | Ready) -> true
 //│ Signature of inferredFlag: () -> [true, true]
 
 :w

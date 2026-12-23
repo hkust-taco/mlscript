@@ -7,8 +7,8 @@ fun both() = [later(1), later('ok)]
 fun later(x) = x
 both()
 //│ = [1, "ok"]
-//│ Signature of later: ['x] -> ('x) -> 'x
 //│ Signature of both: () -> [1, "ok"]
+//│ Signature of later: ['x] -> ('x) -> 'x
 //│ Type: [1, "ok"]
 
 // Both entry points must see the constraint learned in the second body.
@@ -107,8 +107,6 @@ fun capture(x) = {
   run(false)
 }
 [capture(1) as Int, capture('ok) as Str]
-//│ Signature of run: (Bool) -> 'x
-//│ Signature of retry: (Bool) -> 'x
 //│ Signature of capture: ['x] -> ('x) -> 'x
 //│ Type: [Int, Str]
 
@@ -157,30 +155,6 @@ fun top(x, b: Bool) = {
   if b then x as Int else middle(x)
 }
 top(1, false)
-//│ Signature of nested: ['z, 'app, 'eff] -> ('z) ->{'eff} 'app
-//│ Where:
-//│   'top <: ('z, true) ->{'eff} 'app
-//│   ('x, Bool) ->{'eff1} 'res <: 'top
-//│   'x <: ⊥ ∨
-//│       'eff2 <: 'eff1
-//│       'app1 <: 'res
-//│       'res <: 'app1
-//│       'eff1 <: 'eff2
-//│   Int <: 'res
-//│   'x <: Int
-//│   'top <: ('x, true) ->{'eff2} 'app1
-//│ Signature of middle: ['y, 'app, 'eff] -> ('y) ->{'eff} 'app
-//│ Where:
-//│   'top <: ('y, true) ->{'eff} 'app
-//│   ('x, Bool) ->{'eff1} 'res <: 'top
-//│   'x <: ⊥ ∨
-//│       'eff2 <: 'eff1
-//│       'app1 <: 'res
-//│       'res <: 'app1
-//│       'eff1 <: 'eff2
-//│   Int <: 'res
-//│   'x <: Int
-//│   'top <: ('x, true) ->{'eff2} 'app1
 //│ Signature of top: (Int, Bool) -> Int
 //│ Type: Int
 

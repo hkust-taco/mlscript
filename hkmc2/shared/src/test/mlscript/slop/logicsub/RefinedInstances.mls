@@ -14,7 +14,6 @@ let second = (new Base with { fun read() = 2 })
 //│ = [1, 2, "a"]
 //│ first = $anon { value: 1 }
 //│ second = $anon
-//│ Signature of read: () -> 2
 //│ Type: [1, 2, "a"]
 
 :js
@@ -27,37 +26,6 @@ let pair = new Pair(1)('b) {
 [pair.values(true), pair.values(2)]
 //│ = [[1, "b", true], [1, "b", 2]]
 //│ pair = $anon { a: 1, b: "b", copy: "b" }
-//│ Signature of values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app
-//│ Where:
-//│   'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
-//│   "b" <: 'b
-//│   'this1 <: ⊥ ∨
-//│       'this1 <: Pair {a: 'a}
-//│       'a <: ⊥ ∨ ⊤ <: 'reach
-//│   new Pair {
-//│     a: 1,
-//│     b: "b",
-//│     copy: 'b,
-//│     values: ['x1, 'app1, 'a1, 'reach2] -> ('x1) -> 'app1 where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ['a1, 'b, 'x1] <: 'app1
-//│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a1}
-//│           'a1 <: ⊥ ∨ ⊤ <: 'reach2
-//│     }
-//│   } <: 'this1
-//│   ⊤ <: 'reach1
-//│   'this1 | new Pair {
-//│     a: 1,
-//│     b: "b",
-//│     copy: 'b,
-//│     values: ['x1, 'app1, 'a1, 'reach2] -> ('x1) -> 'app1 where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ['a1, 'b, 'x1] <: 'app1
-//│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a1}
-//│           'a1 <: ⊥ ∨ ⊤ <: 'reach2
-//│     }
-//│   } <: Pair {a: ⊤}
-//│   'this1 <: Pair {b: 'b}
 //│ Type: [[1, "b", true], [1, "b", 2]]
 
 :e
@@ -90,8 +58,6 @@ let one = make(1)
 [one.add(true), make('s).add(2), one.read()]
 //│ = [[1, true], ["s", 2], 1]
 //│ one = $anon { item: 1 }
-//│ Signature of read: () -> 'x
-//│ Signature of add: ['y] -> ('y) -> ['x, 'y]
 //│ Signature of make: ['x] -> ('x) -> new Base {item: 'x, add: ['y] -> ('y) -> ['x, 'y], read: () -> 'x}
 //│ Type: [[1, true], ["s", 2], 1]
 
@@ -122,26 +88,12 @@ fun earlier(x) = new Base {
 }
 fun later(x) = x
 [earlier(1).invoke() as Int, earlier('s).invoke() as Str]
-//│ Signature of later: ['x] -> ('x) -> 'x
-//│ Signature of invoke: () -> 'x
 //│ Signature of earlier: ['x] -> ('x) -> new Base {invoke: () -> 'x}
+//│ Signature of later: ['x] -> ('x) -> 'x
 //│ Type: [Int, Str]
 
 class Generic[A](val value: A)
 new Generic[Int](1) { fun read() = this.value }.read() as Int
-//│ Signature of read: ['app] -> () -> 'app
-//│ Where:
-//│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
-//│   new Generic[Int] {
-//│     read: ['app1] -> () -> 'app1 where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app1]
-//│     }
-//│   } <: 'this1
-//│   'this1 | new Generic[Int] {
-//│     read: ['app1] -> () -> 'app1 where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app1]
-//│     }
-//│   } <: Generic[out Int]
 //│ Type: Int
 
 :e
@@ -176,10 +128,6 @@ fun selfTest(x) = new Base {
   fun value() = x
 }
 selfTest(1).self().value() as Int
-//│ Signature of self: () -> 'this1
-//│ Where:
-//│   new Base {self: () -> 'this1, value: () -> 'x} <: 'this1
-//│ Signature of value: () -> 'x
 //│ Signature of selfTest: ['x, 'this1] -> ('x) -> new Base {self: () -> 'this1, value: () -> 'x}
 //│ Where:
 //│   new Base {self: () -> 'this1, value: () -> 'x} <: 'this1
@@ -204,7 +152,6 @@ abstract class Abstract {
 }
 new Abstract { fun value() = 'done }.value()
 //│ = "done"
-//│ Signature of value: () -> "done"
 //│ Type: "done"
 
 :e
@@ -221,7 +168,6 @@ new Abstract { fun value() = 1 } as Abstract
 //│ ╟── because: cannot constrain  () -> 1  <:  () -> Str
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ Signature of value: () -> 1
 //│ Type: Abstract
 
 :js
@@ -231,15 +177,6 @@ class Parent(val a: Int) {
 }
 new Parent(1) { override fun value() = [this.a, true] }.value()
 //│ = [1, true]
-//│ Signature of value: ['app] -> () -> 'app
-//│ Where:
-//│   'this1 <: ⊥ ∨ [Int, true] <: 'app
-//│   new Parent {
-//│     value: ['app1] -> () -> 'app1 where {
-//│       'this1 <: ⊥ ∨ [Int, true] <: 'app1
-//│     }
-//│   } <: 'this1
-//│   'this1 <: Parent
 //│ Type: [Int, true]
 
 :js
@@ -250,30 +187,6 @@ fun counted(x) = new Base {
 }
 counted(0).left(true)
 //│ = 0
-//│ Signature of left: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res
-//│ Where:
-//│   'y <: true ∨ 'x <: 'res
-//│   'y >:< true =>
-//│       'eff1 <: 'eff
-//│       'res1 <: 'res
-//│       false <: 'y1
-//│   'y1 <: true ∨ 'x <: 'res1
-//│   'y1 >:< true =>
-//│       'eff <: 'eff1
-//│       'res <: 'res1
-//│       false <: 'y
-//│ Signature of right: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res
-//│ Where:
-//│   'y <: true ∨ 'x <: 'res
-//│   'y >:< true =>
-//│       'eff1 <: 'eff
-//│       'res1 <: 'res
-//│       false <: 'y1
-//│   'y1 <: true ∨ 'x <: 'res1
-//│   'y1 >:< true =>
-//│       'eff <: 'eff1
-//│       'res <: 'res1
-//│       false <: 'y
 //│ Signature of counted: ['x] -> ('x) -> new Base {
 //│   left: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res where {
 //│     'y <: true ∨ 'x <: 'res
@@ -315,16 +228,6 @@ fun capture[A](x: A) = new Generic[A](x) {
   fun pair(y: A) = [this.value, y]
 }
 capture(1).pair(2)
-//│ Signature of pair: ['app, 'A] -> (A1) -> 'app
-//│ Where:
-//│   'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
-//│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
-//│   new Generic[A1] {
-//│     pair: ['app1, 'A2] -> (A1) -> 'app1 where {
-//│       'this1 <: ⊥ ∨ 'A2 <: ⊥ ∨ ['A2, A1] <: 'app1
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A2]
-//│     }
-//│   } <: 'this1
 //│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A] {
 //│   pair: ['app, 'A1] -> (A) -> 'app where {
 //│     'this1 <: ⊥ ∨ 'A1 <: ⊥ ∨ ['A1, A] <: 'app
@@ -362,7 +265,6 @@ fun effects() = new Base {
   fun delayed = laterEffect()
 }
 fun force() = effects().delayed
-//│ Signature of delayed: Str
 //│ Signature of effects: () ->{Str} new Base {eager: Int}
 //│ Signature of force: () ->{Str | Bool} Str
 
@@ -387,12 +289,10 @@ open object O {
 new O { fun two() = 2 }.two()
 //│ = 2
 //│ Signature of one: () -> 1
-//│ Signature of two: () -> 2
 //│ Type: 2
 
 :js
 :expect 4
 (new with { fun four() = 4 }).four()
 //│ = 4
-//│ Signature of four: () -> 4
 //│ Type: 4

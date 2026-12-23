@@ -278,8 +278,8 @@ class Forward(val seed) {
   fun keep(x) = x
 }
 new Forward(1).read()
-//│ Signature of keep: ['x] -> ('x) -> 'x
 //│ Signature of read: () -> 'seed
+//│ Signature of keep: ['x] -> ('x) -> 'x
 //│ Type: 1
 
 :e
@@ -309,3 +309,24 @@ class Derived() extends Root
 [Root.get(), new Root().get(), new Derived().get()]
 //│ Signature of get: () -> 1
 //│ Type: [1, 1, 1]
+
+// Print the named members in source order. The alias shares the scheme
+// of keep, and the local helper belongs to the body of read.
+module Library {
+  class Outer(val seed) {
+    object Nested {
+      fun read() = {
+        fun local(x) = x
+        local(seed)
+      }
+    }
+    fun keep(x) = x
+    val alias = keep
+    module Tools {
+      fun identity(x) = x
+    }
+  }
+}
+//│ Signature of read: () -> 'seed
+//│ Signature of keep: ['x] -> ('x) -> 'x
+//│ Signature of identity: ['x] -> ('x) -> 'x

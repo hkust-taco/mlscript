@@ -30,7 +30,6 @@ fun captured() = {
 //│ ║        	          ^^^^^^
 //│ ╟── because: cannot constrain  "wrong"  <:  'v
 //│ ╙── because: cannot constrain  "wrong"  <:  Int
-//│ Signature of read: () -> Int
 //│ Signature of captured: () -> Int
 
 :e
@@ -158,77 +157,6 @@ fun summed() = {
 }
 summed()
 //│ = 3
-//│ Signature of add: ['amount, 'app, 'app1] -> ('amount) -> 'app
-//│ Where:
-//│   'amount <: Num | BigInt | Str
-//│   Int <: 'total
-//│   0 <: 'total
-//│   'total <: ¬Num | Int ∨
-//│       Num <: 'total
-//│       Num & 'amount <: ⊥ ∨ Num <: 'app1
-//│   2 <: ¬Num | Int ∨ Num <: 'total
-//│   2 <: Num | BigInt | Str
-//│   2 <: Int | BigInt | Str ∨ 'total <: Num | Int
-//│   2 <: Num | Str ∨
-//│       'total <: BigInt
-//│       (¬Num | Int) & 'total <: BigInt
-//│       'total <: Int | BigInt
-//│   2 <: Int | Str ∨ 'total <: Num | Int | BigInt
-//│   2 <: Num | BigInt ∨
-//│       'total <: Str
-//│       (¬Num | Int) & 'total <: Str
-//│       'total <: Int | Str
-//│   2 <: Int | BigInt ∨ 'total <: Num | Int | Str
-//│   'total <: Num
-//│   'total <: Num | BigInt
-//│   'total <: Num | Str
-//│   'total <: Num | BigInt | Str
-//│   1 <: ¬Num | Int ∨ Num <: 'total
-//│   1 <: Num | BigInt | Str
-//│   1 <: Int | BigInt | Str ∨ 'total <: Num | Int
-//│   1 <: Num | Str ∨
-//│       'total <: BigInt
-//│       (¬Num | Int) & 'total <: BigInt
-//│       'total <: Int | BigInt
-//│   1 <: Int | Str ∨ 'total <: Num | Int | BigInt
-//│   1 <: Num | BigInt ∨
-//│       'total <: Str
-//│       (¬Num | Int) & 'total <: Str
-//│       'total <: Int | Str
-//│   1 <: Int | BigInt ∨ 'total <: Num | Int | Str
-//│   'amount <: Int | BigInt | Str ∨ 'total <: Num | Int
-//│   'amount <: Num | Str ∨
-//│       'total <: BigInt
-//│       (¬Num | Int) & 'total <: BigInt
-//│       'total <: Int | BigInt
-//│   'amount <: Int | Str ∨ 'total <: Num | Int | BigInt
-//│   'amount <: Num | BigInt ∨
-//│       'total <: Str
-//│       (¬Num | Int) & 'total <: Str
-//│       'total <: Int | Str
-//│   'amount <: Int | BigInt ∨ 'total <: Num | Int | Str
-//│   'amount <: Num ∨
-//│       'total <: BigInt | Str
-//│       (¬Num | Int) & 'total <: BigInt | Str
-//│       'total <: Int | BigInt | Str
-//│   'amount <: Int ∨ 'total <: Num | Int | BigInt | Str
-//│   'app1 <: ⊥ ∨ () <: 'app
-//│   'app1 <: 'total
-//│   'total <: Int | BigInt | Str ∨
-//│       'amount <: Num
-//│       (¬Num | Int) & 'amount <: Num
-//│   'total <: Int | Str ∨
-//│       'amount <: Num | BigInt
-//│       (¬Num | Int) & 'amount <: Num | BigInt
-//│   'total <: Int | BigInt ∨
-//│       'amount <: Num | Str
-//│       (¬Num | Int) & 'amount <: Num | Str
-//│   'total <: Int ∨
-//│       'amount <: Num | BigInt | Str
-//│       (¬Num | Int) & 'amount <: Num | BigInt | Str
-//│   'total >:< Int =>
-//│       Num & 'amount <: Int ∨ Num <: 'app1
-//│       Int & 'amount <: ⊥ ∨ Int <: 'app1
 //│ Signature of summed: () -> Int
 //│ Type: Int
 
@@ -333,11 +261,6 @@ repeatWrite()
 //│ ╟── because: cannot constrain  1  <:  ¬Int
 //│ ╟── because: cannot constrain  'value  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
-//│ Signature of put: ('value) -> ()
-//│ Where:
-//│   "later" <: 'value
-//│   1 <: 'value
-//│   'value <: Int
 //│ Signature of repeatWrite: () -> Int
 //│ Type: Int
 

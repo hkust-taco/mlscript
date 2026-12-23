@@ -33,7 +33,7 @@
 - `:dp`: Debug parsing.
 - `:de`: Debug elaboration.
 - `:dr`: Debug resolution.
-- Logic-subtyping tests print the simplified, prettified signature of each function whose signature is inferred.
+- Logic-subtyping tests print inferred signatures in source order after checking the whole block. They include top-level functions and members of named modules, classes and objects. Local helpers and anonymous implementations have no separate signature line.
 - With `:ns`, each inferred signature and block result prints in three forms. The usual simplified, prettified form comes first, followed by the raw and simplified forms with unfactored subtype constraints. The raw signature includes bounds before generalization simplifies them.
 - `:dl`: Debug lowering.
 - `:dopt`: Debug optimizations.

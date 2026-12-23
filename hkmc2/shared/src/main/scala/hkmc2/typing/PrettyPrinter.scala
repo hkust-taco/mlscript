@@ -36,9 +36,28 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     printProjected("Type", simplified, showUnit = true)
     renderStages("type", raw, simplified, Map.empty)
 
+  /** Print the block's inferred signatures in declaration order, including
+    * the members of named classes, objects and modules. Call this after
+    * checking the block with `retainSignatures` so each scheme reflects
+    * the final bounds of its free variables. */
+  def printSignatures(block: semantics.Term.Blk, showStages: Bool)(using Raise): Unit =
+    block.stats.foreach:
+      case td: semantics.TermDefinition if td.body.isDefined =>
+        ctx.completed(td.sym).foreach: (_, binding) =>
+          memberValue(binding) match
+            case d: DefinitionScheme if d.origin is td =>
+              printSignature(td.tsym, d.signature, binding.isInstanceOf[Getter], showStages)
+            case _ => ()
+      // Modules share the enclosing scope. Each class or object has its own.
+      case mod: semantics.ModuleOrObjectDef if mod.kind is syntax.Mod => printSignatures(mod.body.blk, showStages)
+      case cls: (semantics.ClassDef | semantics.ModuleOrObjectDef) =>
+        cls.sym.asClsOrMod.flatMap(ctx.receiver).flatMap(_.bodyContext).foreach: local =>
+          PrettyPrinter(output)(using printScope, local).printSignatures(cls.body.blk, showStages)
+      case _ => ()
+
   /** Show a named function's simplified, formatted signature. When requested,
     * append its raw and simplified forms with their literal subtype bounds. */
-  def printSignature(sym: TermSymbol, sig: InferredSignature, getter: Bool, showStages: Bool)(using Raise): Unit =
+  private def printSignature(sym: TermSymbol, sig: InferredSignature, getter: Bool, showStages: Bool)(using Raise): Unit =
     val name = sym.nme
     val method = for
       owner <- sym.owner.flatMap(_.asClsOrMod)

@@ -151,6 +151,11 @@ trait KCtx(using val prim: PrimCtx):
 final class Getter(val arrow: PolyType | PolyFunType)
 type Binding = WhenInhabited[InfType] | Getter
 
+/** The type stored by a definition, including the implicit arrow of a getter. */
+private[logicsub] def memberValue(binding: Binding): InfType = binding match
+  case WhenInhabited(_, value) => value
+  case g: Getter => g.arrow
+
 /** A member's class-level quantifiers surround its method-level quantifiers.
   * A getter's scheme includes the implicit read and its latent effect. */
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool):
@@ -281,7 +286,8 @@ private[logicsub] final class Receiver(
   val parameters: Ls[InfVar], val inputs: Ls[(FieldLabel, InfVar)],
   val recursiveInputs: Ls[(FieldLabel, TypeArg)], val recursiveArgs: Ls[Wildcard],
   val members: HashMap[TermSymbol, MemberType], val writable: Set[FieldLabel],
-  val captures: Opt[CapturedLocations], private var recursion: Opt[RecursiveVariables]
+  val captures: Opt[CapturedLocations], private var recursion: Opt[RecursiveVariables],
+  val bodyContext: Opt[InfCtx]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
   val roots = inputs.map(_._2)
