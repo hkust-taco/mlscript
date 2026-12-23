@@ -82,3 +82,56 @@ private fun loop(xs: Loop) = xs.length
 //│ ╔══[COMPILATION ERROR] This selection of member 'length' has no resolved target
 //│ ║  l.+2: 	private fun loop(xs: Loop) = xs.length
 //│ ╙──      	                             ^^^^^^^^^
+
+// Checking a parameter's type must not depend on whether its body uses it.
+:ge
+private fun unused(xs: [...Int]) = 0
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	private fun unused(xs: [...Int]) = 0
+//│ ║        	                           ^^^
+//│ ╟── A tuple type spread requires an Array or tuple interface.
+//│ ║  l.+1: 	private fun unused(xs: [...Int]) = 0
+//│ ║        	                           ^^^
+//│ ╟── This type does not supply an array interface.
+//│ ║  l.+1: 	private fun unused(xs: [...Int]) = 0
+//│ ╙──      	                           ^^^
+
+:ge
+type Spread[T] = [...T]
+private fun unusedAlias(xs: Spread[Int]) = 0
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	type Spread[T] = [...T]
+//│ ║        	                     ^
+//│ ╟── A tuple type spread requires an Array or tuple interface.
+//│ ║  l.+1: 	type Spread[T] = [...T]
+//│ ║        	                     ^
+//│ ╟── This type does not supply an array interface.
+//│ ║  l.+2: 	private fun unusedAlias(xs: Spread[Int]) = 0
+//│ ╙──      	                                   ^^^
+
+:ge
+private fun ignore(xs: Later) = 1
+type Later = [...Int]
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+2: 	type Later = [...Int]
+//│ ║        	                 ^^^
+//│ ╟── A tuple type spread requires an Array or tuple interface.
+//│ ║  l.+2: 	type Later = [...Int]
+//│ ║        	                 ^^^
+//│ ╟── This type does not supply an array interface.
+//│ ║  l.+2: 	type Later = [...Int]
+//│ ╙──      	                 ^^^
+
+// An explicit return must reach the result constraint even when erasure uses the annotation.
+:ge
+private declare fun never: () -> [...Int]
+private fun early[A](): A = { return never() }
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+1: 	private declare fun never: () -> [...Int]
+//│ ║        	                                     ^^^
+//│ ╟── A tuple type spread requires an Array or tuple interface.
+//│ ║  l.+1: 	private declare fun never: () -> [...Int]
+//│ ║        	                                     ^^^
+//│ ╟── This type does not supply an array interface.
+//│ ║  l.+1: 	private declare fun never: () -> [...Int]
+//│ ╙──      	                                     ^^^

@@ -69,7 +69,7 @@ class CanonicalTypeTest extends AnyFunSuite:
         tpe.withPolarity(false).withNamespaces(annotation).withoutNamespaces.withPolarity(true)
       for context <- source :: consumer :: Nil do
         assert(update()(using context) == tpe)
-        val sourceSize = source.state.typeReferences.size
+        val sourceSize = source.state.workspace.typeReferences.size
         val repetitions = 100
         val before = allocation.getCurrentThreadAllocatedBytes
         var result = tpe
@@ -80,7 +80,7 @@ class CanonicalTypeTest extends AnyFunSuite:
         val bytes = allocation.getCurrentThreadAllocatedBytes - before
         assert(result == tpe)
         assert(bytes <= repetitions * 1024L, s"Updating $size bindings allocated $bytes bytes")
-        assert(source.state.typeReferences.size == sourceSize)
+        assert(source.state.workspace.typeReferences.size == sourceSize)
 
   test("canonical DAG comparisons allocate independently of graph depth"):
     val allocation = allocationCounter
@@ -152,7 +152,7 @@ class CanonicalTypeTest extends AnyFunSuite:
     (1 to 20).foreach: _ =>
       val repeated = tree()
       assert(first == repeated && first.hashCode == repeated.hashCode)
-    assert(context.state.typeReferences.size == 65)
+    assert(context.state.workspace.typeReferences.size == 65)
 
   // Canonical keys alone do not bound retained memory: a cache hit can still
   // rebuild a per-use tree around the shared references. Count distinct retained
@@ -197,12 +197,12 @@ class CanonicalTypeTest extends AnyFunSuite:
       val imported = DeclaredType(resolution, Map(a -> TypeArgument.invariant(original), b -> TypeArgument.invariant(independent)), TypeSubstitution.empty, true)(N)(using consumer)
       val repeated = DeclaredType(resolution, Map(b -> TypeArgument.invariant(original), a -> TypeArgument.invariant(independent)), TypeSubstitution.empty, true)(N)(using consumer)
       assert(imported == repeated)
-    assert(consumer.state.typeReferences.size == 66)
-    assert(consumer.state.typeReferences.importedCount == 130)
-    assert(source.state.typeReferences.size == 65)
-    assert(source.state.typeReferences.importedCount == 0)
-    assert(other.state.typeReferences.size == 65)
-    assert(other.state.typeReferences.importedCount == 0)
+    assert(consumer.state.workspace.typeReferences.size == 66)
+    assert(consumer.state.workspace.typeReferences.importedCount == 130)
+    assert(source.state.workspace.typeReferences.size == 65)
+    assert(source.state.workspace.typeReferences.importedCount == 0)
+    assert(other.state.workspace.typeReferences.size == 65)
+    assert(other.state.workspace.typeReferences.importedCount == 0)
 
   test("annotated arguments stay local and importing their shared DAG is bounded"):
     given owner: Elaborator.State = new Elaborator.State
@@ -230,10 +230,10 @@ class CanonicalTypeTest extends AnyFunSuite:
       assert(original != different)
       val imported = DeclaredType(resolution, Map(argument -> TypeArgument.invariant(original)), TypeSubstitution.empty, true)(N)(using consumer)
       assert(imported.bindings(argument) == TypeArgument.invariant(independent))
-    assert(source.state.typeReferences.size == 66)
-    assert(source.state.typeReferences.importedCount == 0)
-    assert(consumer.state.typeReferences.size == 132)
-    assert(consumer.state.typeReferences.importedCount == 65)
+    assert(source.state.workspace.typeReferences.size == 66)
+    assert(source.state.workspace.typeReferences.importedCount == 0)
+    assert(consumer.state.workspace.typeReferences.size == 132)
+    assert(consumer.state.workspace.typeReferences.importedCount == 65)
 
   test("repeated alias annotations and diagnostic views reuse canonical references"):
     given owner: Elaborator.State = new Elaborator.State
@@ -249,4 +249,4 @@ class CanonicalTypeTest extends AnyFunSuite:
         .withOrigin(S(TypeInterfaceReason.Unrestricted(Term.UnitVal())))
       assert(current.reference eq annotated.reference)
       assert(current.withoutNamespaces.reference eq plain.reference)
-    assert(context.state.typeReferences.size == 2)
+    assert(context.state.workspace.typeReferences.size == 2)

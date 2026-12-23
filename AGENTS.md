@@ -171,6 +171,12 @@ and use clear language and terminology.
 
 ## Performance Gotchas
 
+**Justify every addition to resolver state**, including workspaces, graph nodes and listener captures.
+Give a concrete failure or a demonstrated complexity problem. Check existing syntax and graph facts
+for duplication, review the simplest design and its worst-case cost, and identify the last reader.
+Keep only data needed by future consumers in cached units. Verify reachability from finished artifacts.
+See [the resolver state review checklist](doc/new-resolution-design.md#reviewing-resolver-state).
+
 **Consider worst-case time and space complexity** when choosing or changing an
 algorithm. Compare the proposed approach with the existing one and avoid
 asymptotic regressions, especially exponential blowups. Account for repeated
