@@ -136,7 +136,10 @@ new Node('s)(true).next(1).y as Int
 //│ Signature of next: ['z] -> ('z) ->{'eff} Node {x: 'y, y: 'z}
 //│ Where:
 //│   'y <: 'x
+//│   'x <: 'x1
 //│   'z <: 'y1
+//│   'y1 <: 'y2
+//│   'y2 <: 'x
 //│ Type: Int
 
 :e

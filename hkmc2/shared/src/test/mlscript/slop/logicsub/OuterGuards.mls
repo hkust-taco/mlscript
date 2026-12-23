@@ -10,7 +10,6 @@ fun wrap[A](x) = {
   fun inner[B]() = envId()
   inner()([x])
 }
-//│ Signature of inner: [outer] -> () -> (outer1 | outer) -> outer1 | outer
 //│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
 //│ ║  l.+1: 	fun wrap[A](x) = {
 //│ ║        	            ^
@@ -19,6 +18,7 @@ fun wrap[A](x) = {
 //│ ║        	                   ^^^^^^^
 //│ ║  l.+3: 	  inner()([x])
 //│ ╙──      	^^^^^^^^^^^^^^
+//│ Signature of inner: [outer] -> () -> (outer1 | outer) -> outer1 | outer
 //│ Signature of wrap: [outer] -> (⊥) -> outer
 
 // With no ambient regions at the call site, wrap cannot return.

@@ -112,9 +112,13 @@ perEnclosingArgument()
 //│ = [1, "a"]
 //│ Signature of read: ['tmp] -> () -> 'tmp
 //│ Where:
-//│   'v >:< Wide => Str <: 'tmp
+//│   'v >:< Wide =>
+//│       Str <: 'tmp
+//│       Str <: 'tmp1
+//│   'v >:< Left =>
+//│       Int <: 'tmp1
+//│       Int <: 'tmp
 //│   'v <: Wide | Left
-//│   'v >:< Left => Int <: 'tmp
 //│ Signature of enclosing: ['v, 'tmp] -> ('v) -> 'tmp
 //│ Where:
 //│   'v >:< Left => Int <: 'tmp
@@ -132,13 +136,6 @@ fun usedAtOneType() = {
   fun read(v) = use(v.shared)
   [read(new Left(1)), read(new Wide("a"))]
 }
-//│ Signature of use: (Int) -> Int
-//│ Signature of read: ['v, 'tmp, 'app] -> ('v) -> 'app
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'tmp <: ⊥ ∨ Int <: 'app
-//│   'tmp <: Int
-//│   'v <: Left
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+4: 	  [read(new Left(1)), read(new Wide("a"))]
 //│ ║        	                      ^^^^^^^^^^^^^^^^^^^
@@ -146,6 +143,13 @@ fun usedAtOneType() = {
 //│ ╟── because: cannot constrain  Int  <:  ⊥
 //│ ╟── because: cannot constrain  Wide  <:  'v
 //│ ╙── because: cannot constrain  Wide  <:  Left
+//│ Signature of use: (Int) -> Int
+//│ Signature of read: ['v, 'tmp, 'app] -> ('v) -> 'app
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'tmp <: ⊥ ∨ Int <: 'app
+//│   'tmp <: Int
+//│   'v <: Left
 //│ Signature of usedAtOneType: () -> ⊥
 
 // The use can be in the branch of its class.

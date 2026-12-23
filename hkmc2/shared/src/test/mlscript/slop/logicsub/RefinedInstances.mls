@@ -30,14 +30,61 @@ let pair = new Pair(1)('b) {
 //│ Signature of values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app
 //│ Where:
 //│   'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│   "b" <: 'b
+//│   'b <: 'b1
+//│   "b" <: 'b1
+//│   'b <: 'b2
+//│   "b" <: 'b2
 //│   'this1 <: ⊥ ∨
 //│       'this1 <: Pair {a: 'a}
-//│       ⊤ <: 'reach1
 //│       'a <: ⊥ ∨ ⊤ <: 'reach
-//│   'reach1 <: ⊥ ∨
-//│       'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ⊤ <: 'reach3
-//│       'this1 <: Pair {b: 'b}
+//│   new Pair {
+//│     a: 'a1,
+//│     b: 'b3,
+//│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│       'this1 <: ⊥ ∨
+//│           'this1 <: Pair {a: 'a}
+//│           'a <: ⊥ ∨ ⊤ <: 'reach
+//│     }
+//│   } <: 'this1
+//│   ⊤ <: 'reach1
+//│   'reach1 <: 'reach2
 //│   ⊤ <: 'reach2
+//│   'reach1 <: 'reach3
+//│   ⊤ <: 'reach3
+//│   1 <: 'a1
+//│   'a1 <: 'a2
+//│   1 <: 'a2
+//│   'a1 <: 'a3
+//│   1 <: 'a3
+//│   "b" <: 'b3
+//│   'b3 <: 'b
+//│   'this1 <: 'this2
+//│   new Pair {
+//│     a: 'a1,
+//│     b: 'b3,
+//│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│       'this1 <: ⊥ ∨
+//│           'this1 <: Pair {a: 'a}
+//│           'a <: ⊥ ∨ ⊤ <: 'reach
+//│     }
+//│   } <: 'this2
+//│   'this2 <: Pair {a: 'a2}
+//│   'this1 <: 'this3
+//│   new Pair {
+//│     a: 'a1,
+//│     b: 'b3,
+//│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
+//│       'this1 <: ⊥ ∨
+//│           'this1 <: Pair {a: 'a}
+//│           'a <: ⊥ ∨ ⊤ <: 'reach
+//│     }
+//│   } <: 'this3
+//│   'this3 <: Pair {a: 'a3}
+//│   'this1 <: Pair {b: 'b}
 //│ Type: [[1, "b", true], [1, "b", 2]]
 
 :e
@@ -112,6 +159,20 @@ new Generic[Int](1) { fun read() = this.value }.read() as Int
 //│ Signature of read: ['app] -> () -> 'app
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│   new Generic[Int] {
+//│     read: ['app] -> () -> 'app where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     }
+//│   } <: 'this1
+//│   'this1 <: 'this2
+//│   new Generic[Int] {
+//│     read: ['app] -> () -> 'app where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
+//│     }
+//│   } <: 'this2
+//│   'this2 <: Generic[out 'app1]
+//│   Int <: 'app1
+//│   'app1 <: Int
 //│ Type: Int
 
 :e
@@ -147,6 +208,8 @@ fun selfTest(x) = new Base {
 }
 selfTest(1).self().value() as Int
 //│ Signature of self: () -> 'this1
+//│ Where:
+//│   new Base {self: () -> 'this1, value: () -> 'x} <: 'this1
 //│ Signature of value: () -> 'x
 //│ Signature of selfTest: ['x, 'this1] -> ('x) -> new Base {self: () -> 'this1, value: () -> 'x}
 //│ Where:
@@ -180,7 +243,6 @@ new Abstract { fun value() = 1 } as Abstract
 //│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
 //│ ║  l.+1: 	new Abstract { fun value() = 1 } as Abstract
 //│ ╙──      	                             ^
-//│ Signature of value: () -> 1
 //│ ╔══[COMPILATION ERROR] Member 'value' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Abstract { fun value() = 1 } as Abstract
 //│ ║        	               ^^^^^^^^^^^
@@ -190,6 +252,7 @@ new Abstract { fun value() = 1 } as Abstract
 //│ ╟── because: cannot constrain  () -> 1  <:  () -> Str
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  Str
+//│ Signature of value: () -> 1
 //│ Type: Abstract
 
 :js
@@ -201,9 +264,19 @@ new Parent(1) { override fun value() = [this.a, true] }.value()
 //│ = [1, true]
 //│ Signature of value: ['app] -> () -> 'app
 //│ Where:
-//│   'this1 <: ⊥ ∨
-//│       [Int, true] <: 'app
-//│       'this1 <: Parent
+//│   'this1 <: ⊥ ∨ [Int, true] <: 'app
+//│   new Parent {
+//│     value: ['app] -> () -> 'app where {
+//│       'this1 <: ⊥ ∨ [Int, true] <: 'app
+//│     }
+//│   } <: 'this1
+//│   'this1 <: 'this2
+//│   new Parent {
+//│     value: ['app] -> () -> 'app where {
+//│       'this1 <: ⊥ ∨ [Int, true] <: 'app
+//│     }
+//│   } <: 'this2
+//│   'this1 <: Parent
 //│ Type: [Int, true]
 
 :js
@@ -283,6 +356,12 @@ capture(1).pair(2)
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
+//│   new Generic[A1] {
+//│     pair: ['app, 'A] -> (A1) -> 'app where {
+//│       'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
+//│     }
+//│   } <: 'this1
 //│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A] {
 //│   pair: ['app, 'A1] -> (A) -> 'app where {
 //│     'this1 <: ⊥ ∨ 'A1 <: ⊥ ∨ ['A1, A] <: 'app

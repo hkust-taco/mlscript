@@ -38,6 +38,13 @@ keeper.keep('text)
 keeper.current() as Int
 //│ = "text"
 //│ keeper = Keeper
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	keeper.current() as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'kept  <:  Int
+//│ ╙── because: cannot constrain  "text"  <:  Int
 //│ Signature of keep: ['value, 'app] -> ('value) -> 'app
 //│ Where:
 //│   'kept <: ⊥ ∨
@@ -47,13 +54,6 @@ keeper.current() as Int
 //│ Signature of current: () -> 'kept
 //│ Where:
 //│   1 <: 'kept
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+8: 	keeper.current() as Int
-//│ ║        	^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'reach  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'kept  <:  Int
-//│ ╙── because: cannot constrain  "text"  <:  Int
 //│ Type: Int
 
 // A subclass can declare a public field with the name of a private field of its parent.

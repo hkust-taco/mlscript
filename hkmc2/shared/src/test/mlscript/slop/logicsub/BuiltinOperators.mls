@@ -210,10 +210,10 @@ fun square(x: Int) = x * x
 fun classify(x: Int) = if x is Int then "integer" else "other"
 classify(square(square(square(square(square(square(1000000)))))))
 //│ = "other"
-//│ Signature of square: (Int) -> Int
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+2: 	fun classify(x: Int) = if x is Int then "integer" else "other"
 //│ ╙──      	                                                       ^^^^^^^
+//│ Signature of square: (Int) -> Int
 //│ Signature of classify: (Int) -> "integer"
 //│ Type: "integer"
 

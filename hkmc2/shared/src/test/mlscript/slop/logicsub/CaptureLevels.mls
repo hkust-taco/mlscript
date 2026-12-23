@@ -23,9 +23,8 @@ fun used(x) = {
 //│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
 //│ Where:
 //│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true =>
-//│       Int <: 'res
-//│       'x <: Int
+//│   'flag >:< true => Int <: 'res
+//│   'x <: Int
 //│ Signature of used: (Int) -> Int
 
 used(42)
@@ -38,3 +37,29 @@ used('bad)
 //│ ║        	^^^^^^^^^^
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
+
+// The write follows the getter's definition in a separate component.
+// All three views of its signature see the final bounds of this block.
+:ns
+let state = 1
+fun current = state
+set state = 'later
+current
+//│ Signature of current: 'state
+//│ Where:
+//│   "later" <: 'state
+//│   1 <: 'state
+//│ Raw signature of current: [outer] -> 'state
+//│ Where:
+//│   "later" <: 'state
+//│   1 <: 'state
+//│ Simplified signature of current: 'state
+//│ Where:
+//│   "later" <: 'state
+//│   1 <: 'state
+//│ Type: "later" | 1
+//│ Raw type: 'state
+//│ Where:
+//│   "later" <: 'state
+//│   1 <: 'state
+//│ Simplified type: "later" | 1

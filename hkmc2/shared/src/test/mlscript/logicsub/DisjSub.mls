@@ -293,4 +293,4 @@ private fun selfApply(f) = (let g = x => f(x(x)) in g) as [A] -> A -> A
 //│ ╟── because: cannot constrain  [A]  <:  ['x]
 //│ ╟── because: cannot constrain  A  <:  'x
 //│ ╙── because: cannot constrain  A  <:  ('x) ->{'eff} 'app1
-//│ Signature of selfApply: ((⊥) -> ⊥) -> [outer, 'A1] -> ('A1) -> 'A1
+//│ Signature of selfApply: ((⊥) -> ⊥) -> [outer, 'A] -> ('A) -> 'A

@@ -10,11 +10,13 @@ class Swap(val x) {
 //│ Where:
 //│   'y <: ⊥ ∨ 'y <: 'app
 //│   'y <: 'x
+//│   'x <: 'x1
 //│ Signature of read: () -> 'x
 //│ Signature of from: ['y, 'app] -> ('y) ->{'eff} 'app
 //│ Where:
 //│   'y <: ⊥ ∨ 'y <: 'app
 //│   'y <: 'x
+//│   'x <: 'x1
 //│ Type: [Str, Int]
 
 :e

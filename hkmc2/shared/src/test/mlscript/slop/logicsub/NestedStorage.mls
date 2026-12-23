@@ -37,13 +37,6 @@ hidden.put('bad)
 hidden.get() as Int
 //│ = "bad"
 //│ hidden = Hidden()
-//│ Signature of put: ['y] -> ('y) -> ()
-//│ Where:
-//│   'xx <: ⊥ ∨ 'y <: 'xx
-//│   1 <: 'xx
-//│ Signature of get: () -> 'xx
-//│ Where:
-//│   1 <: 'xx
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+8: 	hidden.get() as Int
 //│ ║        	^^^^^^^^^^^^
@@ -51,6 +44,13 @@ hidden.get() as Int
 //│ ╟── because: cannot constrain  "bad"  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of put: ['y] -> ('y) -> ()
+//│ Where:
+//│   'xx <: ⊥ ∨ 'y <: 'xx
+//│   1 <: 'xx
+//│ Signature of get: () -> 'xx
+//│ Where:
+//│   1 <: 'xx
 //│ Type: Int
 
 // A location in a different instance has independent bounds.
@@ -125,6 +125,13 @@ via.put('bad)
 via.get() as Int
 //│ = "bad"
 //│ via = ViaCall()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+9: 	via.get() as Int
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxxx  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'xx  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of makeCell: ['xx] -> () -> Object & {mut x: 'xx}
 //│ Where:
 //│   1 <: 'xx
@@ -135,13 +142,6 @@ via.get() as Int
 //│ Signature of get: () -> 'xxx
 //│ Where:
 //│   1 <: 'xxx
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+9: 	via.get() as Int
-//│ ║        	^^^^^^^^^
-//│ ╟── because: cannot constrain  'xxxx  <:  ⊥
-//│ ╟── because: cannot constrain  "bad"  <:  ⊥
-//│ ╟── because: cannot constrain  'xx  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 :js
@@ -159,6 +159,13 @@ o.put('bad)
 o.get() as Int
 //│ = "bad"
 //│ o = WithObject { State: State }
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+10: 	o.get() as Int
+//│ ║         	^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   'x <: ⊥ ∨ 'x <: 'app
@@ -169,13 +176,6 @@ o.get() as Int
 //│       State {mut x: 'x} <: Object & {mut x: in 'y out ⊤}
 //│       () <: 'app
 //│   1 <: 'x
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+10: 	o.get() as Int
-//│ ║         	^^^^^^^
-//│ ╟── because: cannot constrain  'reach  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'app  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 :js
@@ -236,7 +236,13 @@ link.next().cell.x as 1
 //│ = 1
 //│ link = Linked()
 //│ Signature of self: () -> Linked {captures 'Linked}
+//│ Where:
+//│   Object & {captures 'xx} <: 'Linked
+//│   1 <: 'xx
 //│ Signature of next: () ->{'eff} Linked {captures 'Linked}
+//│ Where:
+//│   Object & {captures 'xxx} <: 'Linked
+//│   1 <: 'xxx
 //│ Signature of change: ['app, 'x, 'x1, 'reach, 'x2, 'tmp] -> () ->{'eff} 'app
 //│ Where:
 //│   'x1 <: ⊥ ∨
@@ -245,6 +251,8 @@ link.next().cell.x as 1
 //│       'Linked <: Object & {captures out 'x2}
 //│       "bad" <: 'x
 //│   'reach <: ⊥ ∨ 'x2 <: 'tmp
+//│   Object & {captures 'xxx} <: 'Linked
+//│   1 <: 'xxx
 //│   'Linked <: Object & {captures in 'x out 'x1}
 //│ Type: 1
 
@@ -284,11 +292,6 @@ changed.put('bad)
 changed.cell.x as Int
 //│ = "bad"
 //│ changed = WithValue(_)
-//│ Signature of put: ['z, 'app] -> ('z) -> 'app
-//│ Where:
-//│   'xx <: ⊥ ∨
-//│       'z <: 'xx
-//│       () <: 'app
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+7: 	changed.cell.x as Int
 //│ ║        	^^^^^^^^^^^^^^
@@ -298,6 +301,11 @@ changed.cell.x as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'tmp  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of put: ['z, 'app] -> ('z) -> 'app
+//│ Where:
+//│   'xx <: ⊥ ∨
+//│       'z <: 'xx
+//│       () <: 'app
 //│ Type: Int
 
 // Opening a class through a cousin method must also connect its writes
@@ -320,11 +328,28 @@ class Made() {
 }
 new Maker().make().get() as Int
 //│ = "bad"
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+14: 	new Maker().make().get() as Int
+//│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Made {captures 'Made}  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of make: ['app, 'eff, 'app1] -> () ->{'eff1 | 'eff} 'app
 //│ Where:
 //│   'app1 <: ⊥ ∨ Made {captures 'Made} <: 'app
+//│   Object & {captures 'xxx} <: 'Made
+//│   1 <: 'xxx
+//│   'xxx <: 'x
+//│   1 <: 'x
 //│   'Made <: 'Made1
+//│   Object & {captures 'xxx} <: 'Made1
+//│   'Made1 <: Object & {captures in 'x1 out 'x}
+//│   'x1 <: 'xxx
 //│   'put <: ("bad") ->{'eff} 'app1
+//│   ('y) -> () <: 'put
+//│   'y <: 'y1
+//│   'y1 <: 'x1
 //│ Signature of put: ['y] -> ('y) -> ()
 //│ Where:
 //│   'xx <: ⊥ ∨ 'y <: 'xx
@@ -333,13 +358,6 @@ new Maker().make().get() as Int
 //│ Where:
 //│   1 <: 'xx
 //│ Signature of aux: () ->{'eff} Maker
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+14: 	new Maker().make().get() as Int
-//│ ║         	^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'app  <:  ⊥
-//│ ╟── because: cannot constrain  Made {captures 'Made}  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 // The call precedes the definition of get. A nominal argument permits
@@ -362,6 +380,8 @@ c.ping().step(c)
 //│ Signature of step: ['app, 'eff] -> (Store) ->{'eff} 'app
 //│ Where:
 //│   'get <: () ->{'eff} 'app
+//│   () -> 'app1 <: 'get
+//│   ⊤ <: 'app1
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   'xx <: ⊥ ∨ 'xx <: 'app
@@ -398,6 +418,7 @@ constant.ping().step(constant) as 1
 //│ Signature of step: ['app, 'eff] -> (Constant) ->{'eff} 'app
 //│ Where:
 //│   'get <: () ->{'eff} 'app
+//│   () -> 1 <: 'get
 //│ Signature of get: () -> 1
 //│ Signature of ping: () ->{'eff} Reader
 //│ Type: 1
@@ -420,6 +441,8 @@ m.borrow().x as 1
 //│ Signature of borrow: ['x, 'x1] -> () ->{'eff} Object & {mut x: in 'x out 'x1}
 //│ Where:
 //│   'M <: Object & {captures in 'x out 'x1}
+//│   Object & {captures 'xxx} <: 'M
+//│   1 <: 'xxx
 //│ Type: 1
 
 
@@ -460,17 +483,16 @@ ledger.record('key, 'bad)
 ledger.find('key) as (Int | ())
 //│ = "bad"
 //│ ledger = Ledger()
-//│ Signature of record: ['value] -> (Str, 'value) -> Map['K, 'V]
-//│ Where:
-//│   'value <: 'V
-//│   'value <: ⊥ ∨ Str <: 'K
-//│ Signature of find: (Str) -> 'V | ()
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
 //│ ║  l.+8: 	ledger.find('key) as (Int | ())
 //│ ║        	^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'V | ()  <:  Int | ()
 //│ ╟── because: cannot constrain  'V  <:  Int | ()
 //│ ╙── because: cannot constrain  "bad"  <:  Int | ()
+//│ Signature of record: (Str, 'V) -> Map['K, 'V]
+//│ Where:
+//│   Str <: 'K
+//│ Signature of find: (Str) -> 'V | ()
 //│ Type: Int | ()
 
 :js
@@ -488,7 +510,6 @@ remote.ops.0('bad)
 remote.ops.1() as Int
 //│ = "bad"
 //│ remote = Remote()
-//│ Signature of accessors: ['y] -> () -> [('y) -> (), () -> 'y | 1]
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+10: 	remote.ops.1() as Int
 //│ ║         	^^^^^^^^^^^^^^
@@ -496,6 +517,7 @@ remote.ops.1() as Int
 //│ ╟── because: cannot constrain  ()  <:  ⊥
 //│ ╟── because: cannot constrain  'app1  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of accessors: ['y] -> () -> [('y) -> (), () -> 'y | 1]
 //│ Type: Int
 
 // An object has a single instance, whose members share those variables in the same way.
@@ -551,11 +573,6 @@ set child.cell.x = 'bad
 child.peek() as Int
 //│ = "bad"
 //│ child = ChildCell()
-//│ Signature of peek: ['app, 'x] -> () -> 'app
-//│ Where:
-//│   'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
-//│   'xxx <: ⊥ ∨ ChildCell {cell: Object & {mut x: 'xxx}, captures 'ChildCell} <: ParentCell {captures out 'x}
-//│   1 <: 'xxx
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+9: 	child.peek() as Int
 //│ ║        	^^^^^^^^^^^^
@@ -563,6 +580,12 @@ child.peek() as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'app  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of peek: ['app, 'x] -> () -> 'app
+//│ Where:
+//│   'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
+//│   'xxx <: ⊥ ∨ ChildCell {cell: Object & {mut x: 'xxx}, captures 'ChildCell} <: ParentCell {captures out 'x}
+//│   1 <: 'xxx
+//│   Object & {captures 'xxx} <: 'ChildCell
 //│ Type: Int
 
 :js
@@ -577,10 +600,6 @@ set kid.x = 'bad
 kid.peek() as Int
 //│ = "bad"
 //│ kid = ChildSlot()
-//│ Signature of peek: ['app] -> () -> 'app
-//│ Where:
-//│   'x <: ⊥ ∨ ChildSlot {mut x: 'x, captures 'ChildSlot} <: ParentSlot {x: 'app}
-//│   1 <: 'x
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+7: 	kid.peek() as Int
 //│ ║        	^^^^^^^^^^
@@ -588,6 +607,11 @@ kid.peek() as Int
 //│ ╟── because: cannot constrain  "bad"  <:  ⊥
 //│ ╟── because: cannot constrain  'app  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of peek: ['app] -> () -> 'app
+//│ Where:
+//│   'x <: ⊥ ∨ ChildSlot {mut x: 'x, captures 'ChildSlot} <: ParentSlot {x: 'app}
+//│   1 <: 'x
+//│   Object & {captures 'x} <: 'ChildSlot
 //│ Type: Int
 
 // The same private slot can sit behind methods or stored functions.
@@ -604,17 +628,17 @@ access.put('bad)
 access.get() as Int
 //│ = "bad"
 //│ access = StoredAccessors()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	access.get() as Int
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of put: ('A) -> ()
 //│ Where:
 //│   1 <: 'A
 //│ Signature of get: () -> 'A
 //│ Where:
 //│   1 <: 'A
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+8: 	access.get() as Int
-//│ ║        	^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'A  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 :js
@@ -630,17 +654,17 @@ methods.put('bad)
 methods.get() as Int
 //│ = "bad"
 //│ methods = SlotMethods()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	methods.get() as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of put: ('A) -> ()
 //│ Where:
 //│   1 <: 'A
 //│ Signature of get: () -> 'A
 //│ Where:
 //│   1 <: 'A
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+8: 	methods.get() as Int
-//│ ║        	^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'A  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 // An intervening function can forward the contents of a shared cell.
@@ -661,6 +685,13 @@ forward.put('bad)
 forward.read() as Int
 //│ = "bad"
 //│ forward = Forward()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+9: 	forward.read() as Int
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'xxx  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of put: ['y] -> ('y) -> ()
 //│ Where:
 //│   'xx <: ⊥ ∨ 'y <: 'xx
@@ -672,13 +703,6 @@ forward.read() as Int
 //│ Signature of read: () -> 'x
 //│ Where:
 //│   1 <: 'x
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+9: 	forward.read() as Int
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'xxx  <:  ⊥
-//│ ╟── because: cannot constrain  "bad"  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 // Both the field initializer and the method use the same allocator.
@@ -696,14 +720,14 @@ set alloc.stored.value = 'bad
 alloc.stored.value as Int
 //│ = "bad"
 //│ alloc = Alloc()
-//│ Signature of fresh: () -> Slot['A]
-//│ Where:
-//│   1 <: 'A
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+8: 	alloc.stored.value as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'A  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of fresh: () -> Slot['A]
+//│ Where:
+//│   1 <: 'A
 //│ Type: Int
 
 :js
@@ -731,6 +755,15 @@ set cycle.stored.value = 'bad
 cycle.stored.value as Int
 //│ = "bad"
 //│ cycle = Cycle()
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+7: 	cycle.stored.value as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'reach1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of make: ['res, 'A] -> (Bool) -> 'res
 //│ Where:
 //│   Slot['A] <: 'res
@@ -747,15 +780,6 @@ cycle.stored.value as Int
 //│   Slot[in 'A1 out 'A2] <: 'app
 //│   'app <: 'stored
 //│   'res <: 'res1
-//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
-//│ ║  l.+7: 	cycle.stored.value as Int
-//│ ║        	^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'reach  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'reach1  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'A  <:  Int
-//│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 
 :js
@@ -828,6 +852,7 @@ new Poly().one()
 //│ = 1
 //│ Signature of one: () -> 'x
 //│ Where:
+//│   "a" <: 'x
 //│   1 <: 'x
 //│ Signature of other: () -> 'x
 //│ Where:
@@ -1081,7 +1106,6 @@ set store.record.item = 'later
 (recordOf(store) as { item: Int }).item
 //│ = "later"
 //│ store = RecordStore()
-//│ Signature of recordOf: (RecordStore) -> Object & {mut item: in 1 out ⊤}
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Object & {item: Int}
 //│ ║  l.+7: 	(recordOf(store) as { item: Int }).item
 //│ ║        	 ^^^^^^^^^^^^^^^
@@ -1093,6 +1117,7 @@ set store.record.item = 'later
 //│ ╟── because: cannot constrain  "later"  <:  ⊥
 //│ ╟── because: cannot constrain  Object & {mut item: in 1 out ⊤}  <:  Object & {item: Int}
 //│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Signature of recordOf: (RecordStore) -> Object & {mut item: in 1 out ⊤}
 //│ Type: Int
 
 :js
@@ -1250,13 +1275,29 @@ received.Dispatch#read()
 //│ Signature of pass: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
 //│ Where:
 //│   'self <: () ->{'eff} 'app
+//│   () -> Dispatch {captures 'Dispatch} <: 'self
+//│   Object & {captures in 1} <: 'Dispatch
+//│   'Dispatch <: Object & {captures in 'value out 'value1}
+//│   'value <: 1
+//│   ⊤ <: 'value1
 //│ Signature of indirect: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
 //│ Where:
 //│   'alias <: () ->{'eff} 'app
+//│   () -> 'x <: 'alias
+//│   Dispatch {captures 'Dispatch} <: 'x
+//│   Object & {captures in 1} <: 'Dispatch
+//│   'Dispatch <: Object & {captures in 'value out 'value1}
+//│   'value <: 1
+//│   ⊤ <: 'value1
 //│ Signature of self: () -> Dispatch {captures 'Dispatch}
+//│ Where:
+//│   Object & {captures 'valuevalue} <: 'Dispatch
+//│   1 <: 'valuevalue
 //│ Signature of alias: () -> 'x
 //│ Where:
 //│   Dispatch {captures 'Dispatch} <: 'x
+//│   Object & {captures 'valuevalue} <: 'Dispatch
+//│   1 <: 'valuevalue
 //│ Signature of read: ['app] -> () -> 'app
 //│ Where:
 //│   'valuevalue <: ⊥ ∨ 'valuevalue <: 'app
@@ -1322,6 +1363,8 @@ counter.reader().read(counter)
 //│ Signature of read: ['app, 'eff] -> (Counter) ->{'eff} 'app
 //│ Where:
 //│   'read <: () ->{'eff} 'app
+//│   () -> 'n <: 'read
+//│   ⊤ <: 'n
 //│ Signature of read: () -> 'n
 //│ Where:
 //│   1 <: 'n
@@ -1360,6 +1403,10 @@ forwarded.Slot#value
 //│ forwarded = Slot("later")
 //│ stash = Stash()
 //│ Signature of get: (Stash) ->{'effboxeff} 'box
+//│ Where:
+//│   Slot[in 'A out 'A1] <: 'box
+//│   'A <: 1
+//│   ⊤ <: 'A1
 //│ Signature of box: Slot['A]
 //│ Where:
 //│   1 <: 'A

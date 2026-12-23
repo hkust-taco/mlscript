@@ -52,14 +52,14 @@ fun twoFields: (Int, Str) -> Int
 fun forwardFields(x, y) = twoFields(x, y)
 fun empty: Nothing
 forwardFields(empty, 0)
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+4: 	forwardFields(empty, 0)
+//│ ╙──      	                     ^
 //│ Signature of forwardFields: ['x, 'y] -> ('x, 'y) -> Int
 //│ Where:
 //│   'x <: ⊥ ∨ 'y <: ⊥ ∨
 //│       'x <: Int
 //│       'y <: Str
-//│ ╔══[WARNING] This expression is unreachable.
-//│ ║  l.+4: 	forwardFields(empty, 0)
-//│ ╙──      	                     ^
 //│ Type: ⊥
 
 forwardFields("s", empty)

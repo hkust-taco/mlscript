@@ -74,11 +74,11 @@ fun enclosing(text) = {
 }
 enclosing('text)
 //│ = "text1"
-//│ Signature of enclosing: (Int) -> Int
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+5: 	enclosing('text)
 //│ ║        	^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  "text"  <:  Int
+//│ Signature of enclosing: (Int) -> Int
 //│ Type: Int
 
 :js

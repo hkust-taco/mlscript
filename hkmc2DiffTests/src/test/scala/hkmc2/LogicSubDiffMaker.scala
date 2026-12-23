@@ -31,11 +31,22 @@ abstract class LogicSubDiffMaker extends WasmDiffMaker:
         given Elaborator.Ctx = curCtx
         given codegen.Erasure = codegen.Erasure(trm, summon[Raise]) // FIXME: don't rerun erasure!
         given logicsub.InfCtx = infctx
-        val printer = logicsub.PrettyPrinter(output(_))
+        // Keep references to the live schemes. The enclosing component
+        // can link recursive receivers and later statements in this
+        // block can constrain a captured variable. Each local class's
+        // member types are available in its defining context.
+        val signatures = List.newBuilder[(TermSymbol, logicsub.InferredSignature, Bool, logicsub.InfCtx)]
         val typer = new logicsub.Typer:
-          override protected def onInferredSignature(sym: Symbol, sig: logicsub.InferredSignature): Unit =
-            printer.printSignature(sym.nme, sig, showSimplificationStages.isSet)
+          override protected def onInferredSignature(sym: TermSymbol, sig: logicsub.InferredSignature, getter: Bool)
+              (using ctx: logicsub.InfCtx): Unit =
+            signatures += ((sym, sig, getter, ctx))
         val ty = typer.typePurely(trm)
+        // A diagnostic at a call site can reserve names for the call's
+        // instantiation. Give the declarations their own naming scope.
+        val names = Scope.empty(Scope.Cfg.default)
+        signatures.result().foreach: (sym, sig, getter, ctx) =>
+          logicsub.PrettyPrinter(output(_))(using names, ctx).printSignature(sym, sig, getter, showSimplificationStages.isSet)
+        val printer = logicsub.PrettyPrinter(output(_))
         if showSimplificationStages.isSet then printer.printStages(ty)
         else
           if debug.isSet then printer.printRaw(ty)

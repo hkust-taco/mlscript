@@ -9,7 +9,7 @@ fun constant[A](x: A): A = 1
 //│ ║  l.+1: 	fun constant[A](x: A): A = 1
 //│ ║        	                           ^
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of constant: [A1] -> (A1) -> A1
+//│ Signature of constant: [A] -> (A) -> A
 
 fun forward[A](x: A) = x
 //│ Signature of forward: [A] -> (A) -> A

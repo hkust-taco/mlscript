@@ -418,6 +418,14 @@ the raw signature. `underGuard` shows the corresponding result staying
 conditional when the call occurs inside another arm.
 [Generalization and calls](../hkmc2/shared/src/main/scala/hkmc2/typing/logicsub.scala) · [Scheme simplification](../hkmc2/shared/src/main/scala/hkmc2/typing/TypeSimplifier.scala) · [Signature examples](../hkmc2/shared/src/test/mlscript/logicsub/Simplify.mls)
 
+The diff-test runner prints inferred signatures after checking the whole
+block. During inference it keeps a reference to each scheme and its
+lexical context. A later call or write in the block can add bounds to
+a captured variable. The ordinary signature and both `:ns` views read
+those final bounds. The raw view uses the original binders and the
+simplified view uses the scheme prepared for calls.
+[Captured variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureLevels.mls)
+
 ## Generalizing recursive definitions across levels
 
 The resolver identifies the declarations that each reference or selection

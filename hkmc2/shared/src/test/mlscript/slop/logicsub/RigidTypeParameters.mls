@@ -244,6 +244,8 @@ fun attach(x) = {
 }
 [attach(1)(true), attach(1)('s)]
 //│ Signature of pair: ['y] -> ('y) -> ['x, 'y]
+//│ Where:
+//│   'x <: 1
 //│ Signature of attach: (1) -> [outer, 'A] -> ('A) -> [1, 'A]
 //│ Type: [[1, true], [1, "s"]]
 

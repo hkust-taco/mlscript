@@ -47,10 +47,10 @@ alias(1)
 private fun same(x) = x
 same(strs)('a, 'b)
 //│ = ["a", "b"]
-//│ Signature of same: ['x] -> ('x) -> 'x
 //│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot use a variadic function of type (...Array[Str]) -> Array[Str] without an expected variadic function type.
 //│ ║  l.+2: 	same(strs)('a, 'b)
 //│ ╙──      	     ^^^^
+//│ Signature of same: ['x] -> ('x) -> 'x
 //│ Type: ‹error›
 
 // Inferred callback types impose the same surplus-argument guarantee.
@@ -59,10 +59,10 @@ same(strs)('a, 'b)
 private fun applyTwo(f) = f('a, 'b)
 applyTwo(strs)
 //│ = ["a", "b"]
-//│ Signature of applyTwo: ['app, 'eff] -> (("a", "b") ->{'eff} 'app) ->{'eff} 'app
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Str]) -> Array[Str] as ("a", "b") ->{'eff} 'app. Its rest parameter would collect surplus arguments.
 //│ ║  l.+2: 	applyTwo(strs)
 //│ ╙──      	         ^^^^
+//│ Signature of applyTwo: ['app, 'eff] -> (("a", "b") ->{'eff} 'app) ->{'eff} 'app
 //│ Type: ‹error›
 
 :e
@@ -70,10 +70,10 @@ applyTwo(strs)
 private fun applyInts(f) = f(1, 2)
 applyInts(strs)
 //│ = [1, 2]
-//│ Signature of applyInts: ['app, 'eff] -> ((1, 2) ->{'eff} 'app) ->{'eff} 'app
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Str]) -> Array[Str] as (1, 2) ->{'eff} 'app. Its rest parameter would collect surplus arguments.
 //│ ║  l.+2: 	applyInts(strs)
 //│ ╙──      	          ^^^^
+//│ Signature of applyInts: ['app, 'eff] -> ((1, 2) ->{'eff} 'app) ->{'eff} 'app
 //│ Type: ‹error›
 
 // A parameter called at two arities has a type variable for its type.
@@ -83,14 +83,14 @@ applyInts(strs)
 private fun callBoth(f) = [f('a), f('a, 1)]
 callBoth(strs)
 //│ = [["a"], ["a", 1]]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot use a variadic function of type (...Array[Str]) -> Array[Str] without an expected variadic function type.
+//│ ║  l.+2: 	callBoth(strs)
+//│ ╙──      	         ^^^^
 //│ Signature of callBoth: ['f, 'app, 'eff, 'app1, 'app2, 'eff1] -> ('f) ->{'eff1 | 'eff} 'app2
 //│ Where:
 //│   'f <: ("a") ->{'eff1} 'app
 //│   'app <: ⊥ ∨ 'f <: ("a", 1) ->{'eff} 'app1
 //│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ ['app, 'app1] <: 'app2
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot use a variadic function of type (...Array[Str]) -> Array[Str] without an expected variadic function type.
-//│ ║  l.+2: 	callBoth(strs)
-//│ ╙──      	         ^^^^
 //│ Type: [‹error›, ‹error›]
 
 // A function with optional parameters ignores additional arguments.
@@ -121,10 +121,10 @@ fun opt(x: Int, y?: Str) = [x, y]
 fun callPair(f: (Int, Str) -> Object) = f(1, 'a)
 callPair(pair)
 //│ = [[1], "a"]
-//│ Signature of callPair: ((Int, Str) -> Object) -> Object
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Int], Str) -> [Array[Int], Str] as (Int, Str) -> Object. Its rest parameter would collect surplus arguments.
 //│ ║  l.+2: 	callPair(pair)
 //│ ╙──      	         ^^^^
+//│ Signature of callPair: ((Int, Str) -> Object) -> Object
 //│ Type: Object
 
 // Each lambda observes surplus arguments, whatever the position of the rest.
@@ -133,7 +133,6 @@ callPair(pair)
 fun two(f: (Int, Str) -> Object) = f(1, 'a)
 [two((...xs) => xs), two((a, ...xs) => [a, xs]), two((...xs, b) => [xs, b]), two((a?, ...xs, z) => [a, xs, z])]
 //│ = [[1, "a"], [1, ["a"]], [[1], "a"], [1, [], "a"]]
-//│ Signature of two: ((Int, Str) -> Object) -> Object
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array['xs]) -> Array['xs] as (Int, Str) -> Object. Its rest parameter would collect surplus arguments.
 //│ ║  l.+2: 	[two((...xs) => xs), two((a, ...xs) => [a, xs]), two((...xs, b) => [xs, b]), two((a?, ...xs, z) => [a, xs, z])]
 //│ ╙──      	     ^^^^^^^^^^^^^
@@ -146,6 +145,7 @@ fun two(f: (Int, Str) -> Object) = f(1, 'a)
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function ('a1?, ...Array['xs3], 'z) -> ['a1, Array['xs3], 'z] as (Int, Str) -> Object. Its rest parameter would collect surplus arguments.
 //│ ║  l.+2: 	[two((...xs) => xs), two((a, ...xs) => [a, xs]), two((...xs, b) => [xs, b]), two((a?, ...xs, z) => [a, xs, z])]
 //│ ╙──      	                                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of two: ((Int, Str) -> Object) -> Object
 //│ Type: [Object, Object, Object, Object]
 
 :e
@@ -153,10 +153,10 @@ fun two(f: (Int, Str) -> Object) = f(1, 'a)
 fun twoInt(f: (Int, Str) -> Int) = f(1, 'a)
 twoInt((...xs, b) => b)
 //│ = "a"
-//│ Signature of twoInt: ((Int, Str) -> Int) -> Int
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array['xs], 'b) -> 'b as (Int, Str) -> Int. Its rest parameter would collect surplus arguments.
 //│ ║  l.+2: 	twoInt((...xs, b) => b)
 //│ ╙──      	       ^^^^^^^^^^^^^^^
+//│ Signature of twoInt: ((Int, Str) -> Int) -> Int
 //│ Type: Int
 
 :js
@@ -172,11 +172,11 @@ fun many(f: (Int, ...Array[Str]) -> Object) = f(1, 'a)
 fun manyInt(f: (Int, ...Array[Str]) -> Int) = f(1)
 manyInt((...xs, z) => z)
 //│ = 1
-//│ Signature of manyInt: ((Int, ...Array[Str]) -> Int) -> Int
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
 //│ ║  l.+2: 	manyInt((...xs, z) => z)
 //│ ║        	                      ^
 //│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of manyInt: ((Int, ...Array[Str]) -> Int) -> Int
 //│ Type: Int
 
 // The rest parameter of the lambda also collects the leading argument.
@@ -185,12 +185,12 @@ manyInt((...xs, z) => z)
 fun manyStrs(f: (Int, ...Array[Str]) -> Array[Str]) = f(1, 'a)
 manyStrs((...xs) => xs)
 //│ = [1, "a"]
-//│ Signature of manyStrs: ((Int, ...Array[Str]) -> Array[Str]) -> Array[Str]
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Array[Str]
 //│ ║  l.+2: 	manyStrs((...xs) => xs)
 //│ ║        	                    ^^
 //│ ╟── because: cannot constrain  Array[Int | Str]  <:  Array[Str]
 //│ ╙── because: cannot constrain  Int | Str  <:  Str
+//│ Signature of manyStrs: ((Int, ...Array[Str]) -> Array[Str]) -> Array[Str]
 //│ Type: Array[Str]
 
 :js
@@ -395,11 +395,11 @@ fun callTwo(f: (Str, drop Int) -> Array[Str]) = f('a, 1)
 fun narrow(f: (Str) -> Array[Str]) = callTwo(f)
 narrow(strs)
 //│ = ["a", 1]
-//│ Signature of callTwo: ((Str, drop Int) -> Array[Str]) -> Array[Str]
-//│ Signature of narrow: ((Str) -> Array[Str]) -> Array[Str]
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Str]) -> Array[Str] as (Str) -> Array[Str]. Its rest parameter would collect surplus arguments.
 //│ ║  l.+3: 	narrow(strs)
 //│ ╙──      	       ^^^^
+//│ Signature of callTwo: ((Str, drop Int) -> Array[Str]) -> Array[Str]
+//│ Signature of narrow: ((Str) -> Array[Str]) -> Array[Str]
 //│ Type: Array[Str]
 
 :e
@@ -408,11 +408,11 @@ fun callTwoOpt(f: (Int, drop Int) -> Object) = f(1, 2)
 fun narrowOpt(f: (Int) -> Object) = callTwoOpt(f)
 narrowOpt(opt)
 //│ = [1, 2]
-//│ Signature of callTwoOpt: ((Int, drop Int) -> Object) -> Object
-//│ Signature of narrowOpt: ((Int) -> Object) -> Object
 //│ ╔══[COMPILATION ERROR] Cannot use (Int, Str?) -> [Int, Str | null] as (Int) -> Object. An optional parameter would receive a surplus argument.
 //│ ║  l.+3: 	narrowOpt(opt)
 //│ ╙──      	          ^^^
+//│ Signature of callTwoOpt: ((Int, drop Int) -> Object) -> Object
+//│ Signature of narrowOpt: ((Int) -> Object) -> Object
 //│ Type: Object
 
 // Invoke a callback with Array.map's element, index and array at index 1.

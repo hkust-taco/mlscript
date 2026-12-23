@@ -28,7 +28,6 @@ let old = (new Service with { override fun apply(n: Int) = 3 })
 class Narrow extends Service {
   override fun apply(n: 1) = n
 }
-//│ Signature of apply: (1) -> 1
 //│ ╔══[COMPILATION ERROR] Member 'apply' does not satisfy the inherited type.
 //│ ║  l.+2: 	  override fun apply(n: 1) = n
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -38,10 +37,10 @@ class Narrow extends Service {
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of apply: (1) -> 1
 
 :e
 new Service { override fun apply(n: 1) = n }
-//│ Signature of apply: (1) -> 1
 //│ ╔══[COMPILATION ERROR] Member 'apply' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Service { override fun apply(n: 1) = n }
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -51,11 +50,11 @@ new Service { override fun apply(n: 1) = n }
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of apply: (1) -> 1
 //│ Type: new Service
 
 :e
 new Service with { override fun apply(n: 1) = n }
-//│ Signature of apply: (1) -> 1
 //│ ╔══[COMPILATION ERROR] Member 'apply' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Service with { override fun apply(n: 1) = n }
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -65,13 +64,13 @@ new Service with { override fun apply(n: 1) = n }
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of apply: (1) -> 1
 //│ Type: new Service
 
 :e
 class Wide extends Service {
   override fun one(): Int = 1
 }
-//│ Signature of one: () -> Int
 //│ ╔══[COMPILATION ERROR] Member 'one' does not satisfy the inherited type.
 //│ ║  l.+2: 	  override fun one(): Int = 1
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^
@@ -81,10 +80,10 @@ class Wide extends Service {
 //│ ╟── because: cannot constrain  () -> Int  <:  () -> 1
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of one: () -> Int
 
 :e
 new Service { override fun one(): Int = 1 }
-//│ Signature of one: () -> Int
 //│ ╔══[COMPILATION ERROR] Member 'one' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Service { override fun one(): Int = 1 }
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^
@@ -94,6 +93,7 @@ new Service { override fun one(): Int = 1 }
 //│ ╟── because: cannot constrain  () -> Int  <:  () -> 1
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of one: () -> Int
 //│ Type: new Service
 
 fun tick: () ->{Str} Int
@@ -102,7 +102,6 @@ fun tick: () ->{Str} Int
 class Impure extends Service {
   override fun apply(n) = tick()
 }
-//│ Signature of apply: (⊤) ->{Str} Int
 //│ ╔══[COMPILATION ERROR] Member 'apply' does not satisfy the inherited type.
 //│ ║  l.+2: 	  override fun apply(n) = tick()
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^
@@ -112,10 +111,10 @@ class Impure extends Service {
 //│ ╟── because: cannot constrain  (⊤) ->{Str} Int  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of apply: (⊤) ->{Str} Int
 
 :e
 new Service { override fun apply(n) = tick() }
-//│ Signature of apply: (⊤) ->{Str} Int
 //│ ╔══[COMPILATION ERROR] Member 'apply' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Service { override fun apply(n) = tick() }
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^
@@ -125,6 +124,7 @@ new Service { override fun apply(n) = tick() }
 //│ ╟── because: cannot constrain  (⊤) ->{Str} Int  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of apply: (⊤) ->{Str} Int
 //│ Type: new Service
 
 abstract class Generic[A] {
@@ -144,8 +144,6 @@ class BadReader extends Generic[Int] {
   fun read(): Num = 1
   fun write(x) = x
 }
-//│ Signature of read: () -> Num
-//│ Signature of write: ['x] -> ('x) -> 'x
 //│ ╔══[COMPILATION ERROR] Member 'read' does not satisfy the inherited type.
 //│ ║  l.+2: 	  fun read(): Num = 1
 //│ ║        	  ^^^^^^^^^^^^^^^
@@ -155,14 +153,14 @@ class BadReader extends Generic[Int] {
 //│ ╟── because: cannot constrain  () -> Num  <:  () -> Int
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of read: () -> Num
+//│ Signature of write: ['x] -> ('x) -> 'x
 
 :e
 new Generic[Num] {
   fun read() = 1
   fun write(x) = x as Int
 }
-//│ Signature of read: () -> 1
-//│ Signature of write: (Int) -> Int
 //│ ╔══[COMPILATION ERROR] Member 'write' does not satisfy the inherited type.
 //│ ║  l.+3: 	  fun write(x) = x as Int
 //│ ║        	  ^^^^^^^^^^^^
@@ -172,6 +170,8 @@ new Generic[Num] {
 //│ ╟── because: cannot constrain  (Int) -> Int  <:  (Num) -> ⊤
 //│ ╟── because: cannot constrain  [Num]  <:  [Int]
 //│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of read: () -> 1
+//│ Signature of write: (Int) -> Int
 //│ Type: new Generic[Num]
 
 class Fields {
@@ -213,7 +213,6 @@ class Getter {
 
 :e
 new Getter { override fun number = tick() }
-//│ Signature of number: Int
 //│ ╔══[COMPILATION ERROR] Member 'number' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Getter { override fun number = tick() }
 //│ ║        	             ^^^^^^^^^^^^^^^^^^^
@@ -223,6 +222,7 @@ new Getter { override fun number = tick() }
 //│ ╟── because: cannot constrain  () ->{Str} Int  <:  () -> Num
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of number: Int
 //│ Type: new Getter
 
 // The inherited method keeps its own universal binder.
@@ -241,7 +241,6 @@ new Poly { fun echo(x) = x }.echo(1)
 class PolyBad extends Poly {
   fun echo(x) = 1
 }
-//│ Signature of echo: (⊤) -> 1
 //│ ╔══[COMPILATION ERROR] Member 'echo' does not satisfy the inherited type.
 //│ ║  l.+2: 	  fun echo(x) = 1
 //│ ║        	  ^^^^^^^^^^^
@@ -252,6 +251,7 @@ class PolyBad extends Poly {
 //│ ╟── because: cannot constrain  [A]  <:  ⊥
 //│ ╟── because: cannot constrain  A  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  A
+//│ Signature of echo: (⊤) -> 1
 
 // Keep type arguments through the intervening parent.
 abstract class Mid[B] extends Generic[B]
@@ -267,8 +267,6 @@ class BadEnd extends Mid[Int] {
   fun read(): Num = 1
   fun write(x) = x
 }
-//│ Signature of read: () -> Num
-//│ Signature of write: ['x] -> ('x) -> 'x
 //│ ╔══[COMPILATION ERROR] Member 'read' does not satisfy the inherited type.
 //│ ║  l.+2: 	  fun read(): Num = 1
 //│ ║        	  ^^^^^^^^^^^^^^^
@@ -278,6 +276,8 @@ class BadEnd extends Mid[Int] {
 //│ ╟── because: cannot constrain  () -> Num  <:  () -> Int
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of read: () -> Num
+//│ Signature of write: ['x] -> ('x) -> 'x
 
 // Both parameter lists and the latent effect belong to the function.
 class Curried {
@@ -289,7 +289,6 @@ new Curried { override fun pick(x)(y) = y }.pick(1)(2)
 
 :e
 new Curried { override fun pick(x)(y: 1) = y }
-//│ Signature of pick: (⊤) -> (1) -> 1
 //│ ╔══[COMPILATION ERROR] Member 'pick' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Curried { override fun pick(x)(y: 1) = y }
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -301,6 +300,7 @@ new Curried { override fun pick(x)(y: 1) = y }
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of pick: (⊤) -> (1) -> 1
 //│ Type: new Curried
 
 class Default {
@@ -315,7 +315,6 @@ fun callDefault() = new Default { override fun number() = tick() }.number()
 class BadDefault extends Getter {
   override fun number = tick()
 }
-//│ Signature of number: Int
 //│ ╔══[COMPILATION ERROR] Member 'number' does not satisfy the inherited type.
 //│ ║  l.+2: 	  override fun number = tick()
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^
@@ -325,6 +324,7 @@ class BadDefault extends Getter {
 //│ ╟── because: cannot constrain  () ->{Str} Int  <:  () -> Num
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of number: Int
 
 open object DefaultService {
   open fun one(): 1 = 1
@@ -334,7 +334,6 @@ open object DefaultService {
 object SubService extends DefaultService {
   override fun one(): Int = 1
 }
-//│ Signature of one: () -> Int
 //│ ╔══[COMPILATION ERROR] Member 'one' does not satisfy the inherited type.
 //│ ║  l.+2: 	  override fun one(): Int = 1
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^
@@ -344,6 +343,7 @@ object SubService extends DefaultService {
 //│ ╟── because: cannot constrain  () -> Int  <:  () -> 1
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of one: () -> Int
 
 // A constraint on an implementation supplied by a constructor field
 // must reach every constructor application.
@@ -387,7 +387,6 @@ class BrokenBase {
   open fun id[A](x: A): A = x
   fun child() = new BrokenChild
 }
-//│ Signature of id: (⊤) -> 1
 //│ ╔══[COMPILATION ERROR] Member 'id' does not satisfy the inherited type.
 //│ ║  l.+2: 	  override fun id(x) = 1
 //│ ║        	  ^^^^^^^^^^^^^^^^^^
@@ -398,6 +397,7 @@ class BrokenBase {
 //│ ╟── because: cannot constrain  [A]  <:  ⊥
 //│ ╟── because: cannot constrain  A  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  A
+//│ Signature of id: (⊤) -> 1
 //│ Signature of child: () ->{'eff} BrokenChild {captures 'BrokenChild}
 
 fun instance() = new Factory { override fun id(x) = x }
@@ -410,6 +410,7 @@ instance().id('ok) as Str
 //│ Signature of again: ['app, 'eff] -> () ->{'eff} 'app
 //│ Where:
 //│   'instance <: () ->{'eff} 'app
+//│   () ->{'eff1} new Factory <: 'instance
 //│ Signature of instance: () -> new Factory
 //│ Type: Str
 
@@ -423,6 +424,11 @@ class Product {
 }
 new Producer().build(1).keep(true)
 //│ Signature of keep: ['y] -> ('y) -> ['x, 'y]
+//│ Where:
+//│   'x <: ⊥ ∨ 'y1 <: ⊥ ∨
+//│       'x <: 1
+//│       'y1 <: Bool
+//│   Bool <: 'y1
 //│ Signature of build: ['x] -> ('x) ->{'eff} new Product {keep: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: ⊥ ∨ 'x <: 1
@@ -500,7 +506,6 @@ new Bounded[Int] { fun keep(x) = x }.keep(1) as Int
 
 :e
 new Bounded[Int] { fun keep(x): Num = 1 }
-//│ Signature of keep: (⊤) -> Num
 //│ ╔══[COMPILATION ERROR] Member 'keep' does not satisfy the inherited type.
 //│ ║  l.+1: 	new Bounded[Int] { fun keep(x): Num = 1 }
 //│ ║        	                   ^^^^^^^^^^^^^^^^
@@ -511,6 +516,7 @@ new Bounded[Int] { fun keep(x): Num = 1 }
 //│ ╟── because: cannot constrain  [B]  <:  ⊥
 //│ ╟── because: cannot constrain  B  <:  ⊥
 //│ ╙── because: cannot constrain  Num  <:  Int
+//│ Signature of keep: (⊤) -> Num
 //│ Type: new Bounded[Int]
 
 // The override result constrains the subclass's own inferred input.
@@ -519,6 +525,8 @@ class Fixed(val n) extends Service {
 }
 new Fixed(1).apply(2) as Int
 //│ Signature of apply: (⊤) -> 'n
+//│ Where:
+//│   'n <: Int
 //│ Type: Int
 
 :e
@@ -575,6 +583,8 @@ class Tagged {
 fun tagWith(x) = new Tagged { override fun tag(y) = [x, y] }
 [tagWith(1).tag(true), tagWith(1).tag('s)]
 //│ Signature of tag: ['y] -> ('y) -> ['x, 'y]
+//│ Where:
+//│   'x <: 1
 //│ Signature of tagWith: ['x] -> ('x) -> new Tagged {tag: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: 1
@@ -602,7 +612,6 @@ class Renamed extends Titled {
 }
 new Renamed().shout()
 //│ = "OTHER"
-//│ Signature of shout: () -> Str
 //│ ╔══[COMPILATION ERROR] Member 'title' does not satisfy the inherited type.
 //│ ║  l.+6: 	  override val title = 'other
 //│ ║        	  ^^^^^^^^^^^^^^^^^^
@@ -610,4 +619,5 @@ new Renamed().shout()
 //│ ║  l.+2: 	  open val title = 'base
 //│ ║        	  ^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  "other"  <:  "base"
+//│ Signature of shout: () -> Str
 //│ Type: Str

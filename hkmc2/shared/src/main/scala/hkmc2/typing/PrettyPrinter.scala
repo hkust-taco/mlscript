@@ -37,11 +37,16 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 
   /** Show a named function's simplified, formatted signature. When requested,
     * append its raw and simplified forms with their literal subtype bounds. */
-  def printSignature(name: Str, sig: InferredSignature, showStages: Bool)(using Raise): Unit =
-    val stored = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(sig.scheme))
+  def printSignature(sym: semantics.TermSymbol, sig: InferredSignature, getter: Bool, showStages: Bool)(using Raise): Unit =
+    val name = sym.nme
+    // The implicit call belongs to lookup. A caller sees the returned value.
+    def value(p: PolyType): PolyType = if !getter then p else p.body match
+      case PolyFunType(Nil, result, _, _) => p.copy(body = result)
+      case _ => die
+    val stored = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(value(sig.scheme)))
     printProjected(s"Signature of $name", stored, showUnit = false)
     if showStages then
-      renderStages(s"signature of $name", TypeSimplifier.snapshot(sig.raw), stored, sig.freshened)
+      renderStages(s"signature of $name", TypeSimplifier.snapshot(value(sig.raw)), stored, sig.freshened)
 
   private def renderStages(subject: Str, before: TypeSimplifier.Result, after: TypeSimplifier.DisplayResult,
       freshened: Map[InfVar, InfVar])(using Raise): Unit =

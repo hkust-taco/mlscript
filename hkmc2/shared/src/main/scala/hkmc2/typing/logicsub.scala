@@ -23,9 +23,10 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   import InfCtx.mono
   require(config.language.useNewResolution, "Logic subtyping requires the new resolver")
 
-  /** Observe an unannotated function at its definition site, while its original
-    * bounds are available and before subsequent statements can constrain captures. */
-  protected def onInferredSignature(sym: Symbol, signature: InferredSignature): Unit = ()
+  /** Observe an inferred definition in its lexical context. Its scheme
+    * shares variables with enclosing definitions. Consumers that need
+    * their final bounds must wait for inference of the block to finish. */
+  protected def onInferredSignature(sym: TermSymbol, signature: InferredSignature, getter: Bool)(using InfCtx): Unit = ()
 
   private def error(msg: Ls[Message -> Opt[Loc]], extraInfo: => Opt[Any])(using ctx: InfCtx): Type =
     raise(ErrorReport(msg, extraInfo = extraInfo))
@@ -507,13 +508,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     def publish(ty: InfType, outer: InfVar): Unit =
       val signature = generalize(ty, S(outer), explicit)
       enclosing.env.update(td.sym, binding(signature.scheme))
-      if lambda.isDefined then onInferredSignature(td.sym, signature)
-      else
-        // The implicit call belongs to lookup. A caller sees the returned value.
-        def value(p: PolyType): PolyType = p.body match
-          case PolyFunType(Nil, result, _, _) => p.copy(body = result)
-          case _ => die
-        onInferredSignature(td.sym, signature.copy(raw = value(signature.raw), scheme = value(signature.scheme)))
+      onInferredSignature(td.tsym, signature, getter = lambda.isEmpty)
   end PendingFunction
 
   /** Recursive calls in an inferred definition share a monomorphic recursion

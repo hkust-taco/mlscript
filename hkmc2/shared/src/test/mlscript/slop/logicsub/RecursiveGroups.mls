@@ -160,9 +160,35 @@ top(1, false)
 //│ Signature of nested: ['z, 'app, 'eff] -> ('z) ->{'eff} 'app
 //│ Where:
 //│   'top <: ('z, true) ->{'eff} 'app
+//│   ('x, Bool) ->{'eff1} 'res <: 'top
+//│   'x <: ⊥ ∨
+//│       'eff2 <: 'eff3
+//│       'app1 <: 'res
+//│   'eff3 <: 'eff1
+//│   Int <: 'res
+//│   'x <: 'y
+//│   'y <: ⊥ ∨
+//│       'res <: 'app1
+//│       'eff1 <: 'eff2
+//│   'y <: 'x
+//│   'x <: Int
+//│   'top <: ('y, true) ->{'eff2} 'app1
 //│ Signature of middle: ['y, 'app, 'eff] -> ('y) ->{'eff} 'app
 //│ Where:
 //│   'top <: ('y, true) ->{'eff} 'app
+//│   ('x, Bool) ->{'eff1} 'res <: 'top
+//│   'x <: ⊥ ∨
+//│       'eff2 <: 'eff3
+//│       'app1 <: 'res
+//│   'eff3 <: 'eff1
+//│   Int <: 'res
+//│   'x <: 'y1
+//│   'y1 <: ⊥ ∨
+//│       'res <: 'app1
+//│       'eff1 <: 'eff2
+//│   'y1 <: 'x
+//│   'x <: Int
+//│   'top <: ('y1, true) ->{'eff2} 'app1
 //│ Signature of top: (Int, Bool) -> Int
 //│ Type: Int
 

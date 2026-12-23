@@ -81,11 +81,11 @@ fun answer(...xs: Array[Int]) = 42
 fun two(f: (Int, Int) -> Int) = f(1, 2)
 two(answer)
 //│ = 42
-//│ Signature of answer: (...Array[Int]) -> 42
-//│ Signature of two: ((Int, Int) -> Int) -> Int
 //│ ╔══[COMPILATION ERROR] Cannot use variadic function (...Array[Int]) -> 42 as (Int, Int) -> Int. Its rest parameter would collect surplus arguments.
 //│ ║  l.+3: 	two(answer)
 //│ ╙──      	    ^^^^^^
+//│ Signature of answer: (...Array[Int]) -> 42
+//│ Signature of two: ((Int, Int) -> Int) -> Int
 //│ Type: Int
 
 // An explicit adapter forwards only the two promised arguments.

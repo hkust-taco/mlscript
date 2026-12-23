@@ -9,7 +9,6 @@ fun counted() =
   yield 0
   1
 counted() + 1
-//│ Signature of counted: () -> Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+5: 	counted() + 1
 //│ ║        	^^^^^^^^^^^^^
@@ -29,6 +28,7 @@ counted() + 1
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1) ->{'eff} 'app
 //│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}  <:  ⊥
+//│ Signature of counted: () -> Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}
 //│ Type: ⊥
 
 :e
@@ -36,7 +36,6 @@ counted() + 1
 fun later() = 1
 let pending = later()
 pending + 1
-//│ Signature of later: () -> Promise[out 1]
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+4: 	pending + 1
 //│ ║        	^^^^^^^^^^^
@@ -50,6 +49,7 @@ pending + 1
 //│ ╟── because: cannot constrain  [Promise[out 1], 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╟── because: cannot constrain  Promise[out 1]  <:  ⊥
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ Signature of later: () -> Promise[out 1]
 //│ Type: ⊥
 
 // A separate signature types the payload of the body, not the result of a call.
@@ -172,12 +172,12 @@ fun wrapped() = new Thenable()
 fun unwrapped() = handlers.await(wrapped()) as Thenable
 unwrapped()
 //│ = "adopted"
-//│ Signature of then: ((Str) -> (), (⊤) -> ()) -> ()
-//│ Signature of wrapped: () -> Promise
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Thenable
 //│ ║  l.+7: 	fun unwrapped() = handlers.await(wrapped()) as Thenable
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Thenable
+//│ Signature of then: ((Str) -> (), (⊤) -> ()) -> ()
+//│ Signature of wrapped: () -> Promise
 //│ Signature of unwrapped: () -> Promise
 //│ Type: Promise
 
@@ -191,11 +191,11 @@ fun deferred() = new Deferred((resolve, reject) => resolve(42))
 fun settled() = handlers.await(deferred()) as Deferred
 settled()
 //│ = 42
-//│ Signature of deferred: () -> Promise
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Deferred
 //│ ║  l.+5: 	fun settled() = handlers.await(deferred()) as Deferred
 //│ ║        	                ^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Deferred
+//│ Signature of deferred: () -> Promise
 //│ Signature of settled: () -> Promise
 //│ Type: Promise
 
@@ -211,12 +211,12 @@ fun single() = Single
 fun alone() = handlers.await(single()) as Single
 alone()
 //│ = 42
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
-//│ Signature of single: () -> Promise
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Single
 //│ ║  l.+7: 	fun alone() = handlers.await(single()) as Single
 //│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Single
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of single: () -> Promise
 //│ Signature of alone: () -> Promise
 //│ Type: Promise
 
@@ -247,13 +247,13 @@ open class Plain(val label: Str)
 class Adopting() extends Plain('plain) {
   fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42)
 }
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
 //│ ╔══[COMPILATION ERROR] Member 'then' cannot be added to the instances of 'Plain'.
 //│ ║  l.+2: 	  fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42)
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
 //│ ║  l.XX: 	open class Plain(val label: Str)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
 
 :e
 class Storing(val id"then": Int) extends Plain('plain)
@@ -266,13 +266,13 @@ class Storing(val id"then": Int) extends Plain('plain)
 
 :e
 let adopting = new Plain('plain) { fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42) }
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
 //│ ╔══[COMPILATION ERROR] Member 'then' cannot be added to the instances of 'Plain'.
 //│ ║  l.+1: 	let adopting = new Plain('plain) { fun id"then"(resolve: Int -> (), reject: Any -> ()) = resolve(42) }
 //│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Class 'Plain' declares no 'then' member, so awaiting any of its instances gives that instance.
 //│ ║  l.XX: 	open class Plain(val label: Str)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
 
 // A subclass can replace the `then` member that its parent declares.
 :js
@@ -290,11 +290,11 @@ fun rooted(root: Root) = root
 fun leaf() = handlers.await(rooted(new Leaf())) as Root
 leaf()
 //│ = 2
-//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
-//│ Signature of rooted: (Root) -> Promise
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Root
 //│ ║  l.+10: 	fun leaf() = handlers.await(rooted(new Leaf())) as Root
 //│ ║         	             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Root
+//│ Signature of then: ((Int) -> (), (⊤) -> ()) -> ()
+//│ Signature of rooted: (Root) -> Promise
 //│ Signature of leaf: () -> Promise
 //│ Type: Promise

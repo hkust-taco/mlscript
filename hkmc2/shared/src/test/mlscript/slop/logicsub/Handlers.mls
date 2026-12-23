@@ -166,7 +166,6 @@ fun deferredHelper() = {
     fun read(key)(resume) = resume(2)
   () => fetch(h)
 }
-//│ Signature of fetch: ['eff] -> (Ask | Object & {val read: ((Str) ->{'eff} Int)}) ->{'eff} Int
 //│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
 //│ ║  l.+3: 	  handle h = Ask with
 //│ ║        	             ^^^^^^^^
@@ -174,6 +173,7 @@ fun deferredHelper() = {
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ║  l.+5: 	  () => fetch(h)
 //│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of fetch: ['eff] -> (Ask | Object & {val read: ((Str) ->{'eff} Int)}) ->{'eff} Int
 //│ Signature of deferredHelper: () -> ‹error›
 
 

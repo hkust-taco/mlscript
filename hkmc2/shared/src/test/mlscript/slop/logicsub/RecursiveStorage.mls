@@ -11,10 +11,6 @@ class Cell() {
 }
 new Cell().next().item as Nothing
 //│ = 1
-//│ Signature of next: ['item] -> () ->{'eff} Cell {captures 'Cell, mut item: 'item}
-//│ Where:
-//│   'item1 <: 'item
-//│   'item <: 'item1
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type ⊥
 //│ ║  l.+5: 	new Cell().next().item as Nothing
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
@@ -22,6 +18,14 @@ new Cell().next().item as Nothing
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Signature of next: ['item] -> () ->{'eff} Cell {captures 'Cell, mut item: 'item}
+//│ Where:
+//│   'item1 <: 'item
+//│   1 <: 'item1
+//│   'item1 <: 'item2
+//│   1 <: 'item2
+//│   'item2 <: 'item1
+//│   'item <: 'item1
 //│ Type: ⊥
 
 :e
@@ -45,12 +49,6 @@ class Reset(mut val item) {
 }
 new Reset(0).next().item as Int
 //│ = "bad"
-//│ Signature of next: ['item] -> () ->{'eff} Reset {mut item: 'item}
-//│ Where:
-//│   1 <: 'item
-//│   'item1 <: 'item
-//│   1 <: 'item1
-//│   'item <: 'item1
 //│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
 //│ ║  l.+5: 	new Reset(0).next().item as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
@@ -58,6 +56,17 @@ new Reset(0).next().item as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of next: ['item] -> () ->{'eff} Reset {mut item: 'item}
+//│ Where:
+//│   1 <: 'item
+//│   'item1 <: 'item
+//│   1 <: 'item1
+//│   "bad" <: 'item1
+//│   'item1 <: 'item2
+//│   "bad" <: 'item2
+//│   1 <: 'item2
+//│   'item2 <: 'item1
+//│   'item <: 'item1
 //│ Type: Int
 
 :e
@@ -100,7 +109,6 @@ class Unsound() {
   mut val item = 1
   fun next() = new Unsound() as { item: Str }
 }
-//│ Signature of next: () ->{'eff} Object & {item: Str}
 //│ ╔══[COMPILATION ERROR] Type error in block
 //│ ║  l.+2: 	  mut val item = 1
 //│ ║        	                 ^
@@ -109,6 +117,7 @@ class Unsound() {
 //│ ╟── because: cannot constrain  'item  <:  'item1
 //│ ╟── because: cannot constrain  1  <:  'item1
 //│ ╙── because: cannot constrain  1  <:  Str
+//│ Signature of next: () ->{'eff} Object & {item: Str}
 
 // Parameters can refer to a written argument of the new instance.
 :js
@@ -122,6 +131,14 @@ new Filled[Str]('ok).next().item as Int
 //│ Signature of next: ['item] -> () ->{'eff} Filled[Int] {captures 'Filled, mut item: 'item}
 //│ Where:
 //│   'item1 <: 'item
+//│   Int <: 'item1
+//│   'item1 <: 'item2
+//│   Int <: 'item2
+//│   'A <: 'item2
+//│   Int <: 'A
+//│   'A <: 'item1
+//│   'A <: Int
+//│   'item2 <: 'item1
 //│   'item <: 'item1
 //│ Type: Int
 

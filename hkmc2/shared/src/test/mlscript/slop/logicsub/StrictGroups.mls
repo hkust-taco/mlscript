@@ -15,6 +15,7 @@ new Strict(1).choose()
 //│   'value <: 'res
 //│   'value <: 'retret
 //│   'res <: 'retret
+//│   'effeff <: 'eff
 //│ Type: null | 1
 
 :e
@@ -36,14 +37,19 @@ choose()
 //│ Where:
 //│   'x <: 'res
 //│   1 <: 'x
+//│   'x <: 'app
+//│   null <: 'app
+//│   1 <: 'app
 //│   'x <: 'retret
 //│   1 <: 'retret
 //│   null <: 'retret
 //│   'retret <: 'value
 //│   1 <: 'value
 //│   null <: 'value
+//│   'value <: 'app
 //│   'value <: 'retret
 //│   null <: 'res
 //│   'value <: 'res
 //│   'res <: 'retret
+//│   'effeff <: ⊥
 //│ Type: null | 1

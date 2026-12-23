@@ -254,12 +254,12 @@ fun fromEmpty(x: Nothing) = guardedIdentity(x)
 fun first: [A] -> (A, Any) -> A
 fun demand(gate, observed) = first(observed, gate) as Int
 demand(unreachableArgument, "s")
-//│ Signature of demand: ['gate, 'observed] -> ('gate, 'observed) -> Int
-//│ Where:
-//│   'gate <: ⊥ ∨ 'observed <: Int
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+3: 	demand(unreachableArgument, "s")
 //│ ╙──      	                            ^^^
+//│ Signature of demand: ['gate, 'observed] -> ('gate, 'observed) -> Int
+//│ Where:
+//│   'gate <: ⊥ ∨ 'observed <: Int
 //│ Type: ⊥
 
 demand(0, 1)
@@ -280,12 +280,12 @@ demand(0, "s")
 fun firstOfThree: [A] -> (A, Any, Any) -> A
 fun demandBoth(x, y, value) = firstOfThree(value, x, y) as Int
 demandBoth(1, unreachableArgument, "s")
-//│ Signature of demandBoth: ['x, 'y, 'value] -> ('x, 'y, 'value) -> Int
-//│ Where:
-//│   'x <: ⊥ ∨ 'y <: ⊥ ∨ 'value <: Int
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+3: 	demandBoth(1, unreachableArgument, "s")
 //│ ╙──      	                                   ^^^
+//│ Signature of demandBoth: ['x, 'y, 'value] -> ('x, 'y, 'value) -> Int
+//│ Where:
+//│   'x <: ⊥ ∨ 'y <: ⊥ ∨ 'value <: Int
 //│ Type: ⊥
 
 :w
@@ -684,7 +684,7 @@ fun badRec(f: [A] -> A -> A, ready: Bool) =
 //│ ║        	                                              ^
 //│ ╟── because: cannot constrain  Bool  <:  true
 //│ ╙── because: cannot constrain  2  <:  A
-//│ Signature of badRec: ([outer, 'A1] -> ('A1) -> 'A1, Bool) -> 1
+//│ Signature of badRec: ([outer, 'A] -> ('A) -> 'A, Bool) -> 1
 
 // A returned arrow can require a polymorphic argument. Recursive calls
 // can read the binder from the returned lambda's parameter annotation.

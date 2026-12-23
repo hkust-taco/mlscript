@@ -50,13 +50,13 @@ count(mut [1, 'one])
 fun countInts(values: Array[Int]) = values.length
 countInts(mut ['one])
 //│ = 1
-//│ Signature of countInts: (Array[Int]) -> Int
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+2: 	countInts(mut ['one])
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Array['element]  <:  Array[Int]
 //│ ╟── because: cannot constrain  'element  <:  Int
 //│ ╙── because: cannot constrain  "one"  <:  Int
+//│ Signature of countInts: (Array[Int]) -> Int
 //│ Type: Int
 
 // `pop` changes the length and `reverse` moves the elements.
@@ -71,12 +71,12 @@ let shrinking = mut [1, 2]
 secondPlusOne(shrinking, () => shrinking.pop())
 //│ = NaN
 //│ shrinking = [1]
-//│ Signature of secondPlusOne: ([Int, Int], () -> ⊤) -> Int
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+6: 	secondPlusOne(shrinking, () => shrinking.pop())
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  [Array['element], () -> 'T | ()]  <:  [[Int, Int], () -> ⊤]
 //│ ╙── because: cannot constrain  Array['element]  <:  [Int, Int]
+//│ Signature of secondPlusOne: ([Int, Int], () -> ⊤) -> Int
 //│ Type: Int
 
 :js
@@ -186,18 +186,18 @@ stack.push('top)
 stack.pop() as (Int | ())
 //│ = "top"
 //│ stack = Stack()
-//│ Signature of push: ('element) -> Int
-//│ Where:
-//│   1 <: 'element
-//│ Signature of pop: () -> 'element | ()
-//│ Where:
-//│   1 <: 'element
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
 //│ ║  l.+8: 	stack.pop() as (Int | ())
 //│ ║        	^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'element | ()  <:  Int | ()
 //│ ╟── because: cannot constrain  'element  <:  Int | ()
 //│ ╙── because: cannot constrain  "top"  <:  Int | ()
+//│ Signature of push: ('element) -> Int
+//│ Where:
+//│   1 <: 'element
+//│ Signature of pop: () -> 'element | ()
+//│ Where:
+//│   1 <: 'element
 //│ Type: Int | ()
 
 // Another instance has an array of its own.

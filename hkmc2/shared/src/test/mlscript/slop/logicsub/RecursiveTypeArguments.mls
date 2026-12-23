@@ -15,18 +15,6 @@ class Checked[A](val x) {
 }
 new Checked[Str]('ok).child('bad).checked
 //│ = "bad"
-//│ Signature of child: ['y] -> ('y) ->{'eff} Checked[Int] {captures 'Checked, x: 'y}
-//│ Where:
-//│   'y <: 'x
-//│ Signature of other: ['y] -> ('y) ->{'eff} Checked[Str] {captures 'Checked, x: 'y}
-//│ Where:
-//│   'y <: 'x
-//│ Signature of same: ['y] -> ('y) ->{'eff} Checked[A] {captures 'Checked, x: 'y}
-//│ Where:
-//│   'y <: 'x
-//│ Signature of aliased: ['y] -> ('y) ->{'eff} Checked[Count] {captures 'Checked, x: 'y}
-//│ Where:
-//│   'y <: 'x
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+9: 	new Checked[Str]('ok).child('bad).checked
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -37,6 +25,34 @@ new Checked[Str]('ok).child('bad).checked
 //│ ╟── because: cannot constrain  "bad"  <:  'x2
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of child: ['y] -> ('y) ->{'eff} Checked[Int] {captures 'Checked, x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A
+//│   Int <: 'A
+//│   'A <: Int
+//│ Signature of other: ['y] -> ('y) ->{'eff} Checked[Str] {captures 'Checked, x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A
+//│   Str <: 'A
+//│   'A <: Str
+//│ Signature of same: ['y] -> ('y) ->{'eff} Checked[A] {captures 'Checked, x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A1
+//│   A <: 'A1
+//│   'A1 <: A
+//│ Signature of aliased: ['y] -> ('y) ->{'eff} Checked[Count] {captures 'Checked, x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A
+//│   Int <: 'A
+//│   'A <: Int
 //│ Type: Int
 
 // Conversely, the inner argument can be an integer.
@@ -122,12 +138,6 @@ class Right() {
 }
 new Left[Str]('ok).child('bad).checked
 //│ = "bad"
-//│ Signature of child: ['y, 'app, 'eff] -> ('y) ->{'eff1 | 'eff} 'app
-//│ Where:
-//│   'make <: ('y) ->{'eff} 'app
-//│ Signature of make: ['y] -> ('y) ->{'eff} Left[Int] {captures 'Left, x: 'y}
-//│ Where:
-//│   'y <: 'x
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+8: 	new Left[Str]('ok).child('bad).checked
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -139,6 +149,23 @@ new Left[Str]('ok).child('bad).checked
 //│ ╟── because: cannot constrain  "bad"  <:  'x2
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of child: ['y, 'app, 'eff] -> ('y) ->{'eff1 | 'eff} 'app
+//│ Where:
+//│   'make <: ('y) ->{'eff} 'app
+//│   ('y1) ->{'eff2} Left[Int] {captures 'Left, x: 'y2} <: 'make
+//│   'y1 <: 'y2
+//│   'y1 <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A
+//│   Int <: 'A
+//│   'A <: Int
+//│ Signature of make: ['y] -> ('y) ->{'eff} Left[Int] {captures 'Left, x: 'y}
+//│ Where:
+//│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A
+//│   Int <: 'A
+//│   'A <: Int
 //│ Type: Int
 
 // With an omitted type argument, infer it from the recursive call.
@@ -152,6 +179,8 @@ class Unknown[A](val x) {
 //│   'A1 <: 'A
 //│   'A <: 'A1
 //│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: 'A1
 
 :js
 :expect 10

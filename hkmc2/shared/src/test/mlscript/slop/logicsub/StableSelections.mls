@@ -64,6 +64,7 @@ fromCopy(() => set source.value = 'later)
 //│ Signature of fromCopy: ['res] -> (() -> ()) -> 'res
 //│ Where:
 //│   'valuevalue <: Int ∨ 0 <: 'res
+//│   "later" <: 'valuevalue
 //│   Str <: 'valuevalue
 //│   Int <: 'valuevalue
 //│   'valuevalue >:< Int => Int <: 'res
@@ -279,6 +280,11 @@ private fun choose(x) = if x is Duo and
 else 0
 choose(new Duo('no, 'later)) as Int
 //│ = "later"
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+6: 	choose(new Duo('no, 'later)) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
 //│ Signature of choose: ['x, 'res, 'A, 'B, 'B1] -> ('x) -> 'res
 //│ Where:
 //│   'x <: Duo ∨ 0 <: 'res
@@ -292,9 +298,4 @@ choose(new Duo('no, 'later)) as Int
 //│           'B >:< Int => 0 <: 'res
 //│           'x & Duo & Object & {val left: Int} <: Duo[?, out 'B]
 //│       'x & Duo <: Duo[out 'A]
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
-//│ ║  l.+6: 	choose(new Duo('no, 'later)) as Int
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'res  <:  Int
-//│ ╙── because: cannot constrain  "later"  <:  Int
 //│ Type: Int

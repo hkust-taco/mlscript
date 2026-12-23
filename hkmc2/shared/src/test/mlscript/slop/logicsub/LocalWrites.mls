@@ -25,12 +25,12 @@ fun captured() = {
   set v = 'wrong
   read()
 }
-//│ Signature of read: () -> Int
 //│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'v
 //│ ║  l.+4: 	  set v = 'wrong
 //│ ║        	          ^^^^^^
 //│ ╟── because: cannot constrain  "wrong"  <:  'v
 //│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Signature of read: () -> Int
 //│ Signature of captured: () -> Int
 
 :e
@@ -161,7 +161,115 @@ summed()
 //│ Signature of add: ['amount, 'app, 'app1] -> ('amount) -> 'app
 //│ Where:
 //│   'amount <: Num | BigInt | Str
+//│   Int <: 'total
 //│   0 <: 'total
+//│   'total <: 'app2
+//│   0 <: 'app2
+//│   Int <: 'app2
+//│   'total <: ¬Num | Int ∨
+//│       Num & 'amount1 <: ⊥ ∨ Num <: 'app3
+//│       Num & 'amount2 <: ⊥ ∨ Num <: 'app4
+//│       Num & 'amount <: ⊥ ∨ Num <: 'app1
+//│   2 <: 'amount1
+//│   'amount1 <: ¬Num | Int ∨ Num <: 'app3
+//│   Int <: 'app3
+//│   'app3 <: 'total
+//│   'amount1 <: Num | BigInt | Str
+//│   'amount1 <: Int | BigInt | Str ∨ 'total <: Num | Int
+//│   'amount1 <: Num | Str ∨
+//│       'total <: BigInt
+//│       (¬Num | Int) & 'total <: BigInt
+//│       'total <: Int | BigInt
+//│   'amount1 <: Int | Str ∨ 'total <: Num | Int | BigInt
+//│   'amount1 <: Num | BigInt ∨
+//│       'total <: Str
+//│       (¬Num | Int) & 'total <: Str
+//│       'total <: Int | Str
+//│   'amount1 <: Int | BigInt ∨ 'total <: Num | Int | Str
+//│   'amount1 <: Num ∨
+//│       'total <: BigInt | Str
+//│       (¬Num | Int) & 'total <: BigInt | Str
+//│       'total <: Int | BigInt | Str
+//│   'amount1 <: Int ∨ 'total <: Num | Int | BigInt | Str
+//│   'total >:< BigInt =>
+//│       BigInt & 'amount1 <: ⊥ ∨ BigInt <: 'app3
+//│       BigInt & 'amount2 <: ⊥ ∨ BigInt <: 'app4
+//│       BigInt & 'amount <: ⊥ ∨ BigInt <: 'app1
+//│   'total >:< Str =>
+//│       Str & 'amount1 <: ⊥ ∨ Str <: 'app3
+//│       Str & 'amount2 <: ⊥ ∨ Str <: 'app4
+//│       Str & 'amount <: ⊥ ∨ Str <: 'app1
+//│   'total <: Int ∨
+//│       (¬Num | Int) & 'amount1 <: Num | BigInt | Str
+//│       'amount1 <: Num | BigInt | Str
+//│       (¬Num | Int) & 'amount2 <: Num | BigInt | Str
+//│       'amount2 <: Num | BigInt | Str
+//│       'amount <: Num | BigInt | Str
+//│       (¬Num | Int) & 'amount <: Num | BigInt | Str
+//│   'total <: Num ∨
+//│       (¬Num | Int) & 'amount1 <: BigInt | Str
+//│       'amount1 <: BigInt | Str
+//│       (¬Num | Int) & 'amount2 <: BigInt | Str
+//│       'amount2 <: BigInt | Str
+//│       'amount <: BigInt | Str
+//│       (¬Num | Int) & 'amount <: BigInt | Str
+//│   'total <: Int | BigInt ∨
+//│       (¬Num | Int) & 'amount1 <: Num | Str
+//│       'amount1 <: Num | Str
+//│       (¬Num | Int) & 'amount2 <: Num | Str
+//│       'amount2 <: Num | Str
+//│       'amount <: Num | Str
+//│       (¬Num | Int) & 'amount <: Num | Str
+//│   'total <: Num | BigInt ∨
+//│       (¬Num | Int) & 'amount1 <: Str
+//│       'amount1 <: Str
+//│       (¬Num | Int) & 'amount2 <: Str
+//│       'amount2 <: Str
+//│       'amount <: Str
+//│       (¬Num | Int) & 'amount <: Str
+//│   'total <: Int | Str ∨
+//│       (¬Num | Int) & 'amount1 <: Num | BigInt
+//│       'amount1 <: Num | BigInt
+//│       (¬Num | Int) & 'amount2 <: Num | BigInt
+//│       'amount2 <: Num | BigInt
+//│       'amount <: Num | BigInt
+//│       (¬Num | Int) & 'amount <: Num | BigInt
+//│   'total <: Num | Str ∨
+//│       (¬Num | Int) & 'amount1 <: BigInt
+//│       'amount1 <: BigInt
+//│       (¬Num | Int) & 'amount2 <: BigInt
+//│       'amount2 <: BigInt
+//│       'amount <: BigInt
+//│       (¬Num | Int) & 'amount <: BigInt
+//│   'total <: Int | BigInt | Str ∨
+//│       (¬Num | Int) & 'amount1 <: Num
+//│       'amount1 <: Num
+//│       (¬Num | Int) & 'amount2 <: Num
+//│       'amount2 <: Num
+//│       'amount <: Num
+//│       (¬Num | Int) & 'amount <: Num
+//│   'total <: Num | BigInt | Str
+//│   1 <: 'amount2
+//│   'amount2 <: ¬Num | Int ∨ Num <: 'app4
+//│   Int <: 'app4
+//│   'app4 <: 'total
+//│   'amount2 <: Num | BigInt | Str
+//│   'amount2 <: Int | BigInt | Str ∨ 'total <: Num | Int
+//│   'amount2 <: Num | Str ∨
+//│       'total <: BigInt
+//│       (¬Num | Int) & 'total <: BigInt
+//│       'total <: Int | BigInt
+//│   'amount2 <: Int | Str ∨ 'total <: Num | Int | BigInt
+//│   'amount2 <: Num | BigInt ∨
+//│       'total <: Str
+//│       (¬Num | Int) & 'total <: Str
+//│       'total <: Int | Str
+//│   'amount2 <: Int | BigInt ∨ 'total <: Num | Int | Str
+//│   'amount2 <: Num ∨
+//│       'total <: BigInt | Str
+//│       (¬Num | Int) & 'total <: BigInt | Str
+//│       'total <: Int | BigInt | Str
+//│   'amount2 <: Int ∨ 'total <: Num | Int | BigInt | Str
 //│   'amount <: Int | BigInt | Str ∨ 'total <: Num | Int
 //│   'amount <: Num | Str ∨
 //│       'total <: BigInt
@@ -180,36 +288,9 @@ summed()
 //│   'amount <: Int ∨ 'total <: Num | Int | BigInt | Str
 //│   'app1 <: ⊥ ∨ () <: 'app
 //│   'app1 <: 'total
-//│   'total <: Num | BigInt | Str ∨
-//│       'amount <: ⊥
-//│       (¬Num | Int) & 'amount <: ⊥
-//│   'total <: Int | BigInt | Str ∨
-//│       'amount <: Num
-//│       (¬Num | Int) & 'amount <: Num
-//│   'total <: Num | Str ∨
-//│       'amount <: BigInt
-//│       (¬Num | Int) & 'amount <: BigInt
-//│   'total <: Int | Str ∨
-//│       'amount <: Num | BigInt
-//│       (¬Num | Int) & 'amount <: Num | BigInt
-//│   'total <: Num | BigInt ∨
-//│       'amount <: Str
-//│       (¬Num | Int) & 'amount <: Str
-//│   'total <: Int | BigInt ∨
-//│       'amount <: Num | Str
-//│       (¬Num | Int) & 'amount <: Num | Str
-//│   'total <: Num ∨
-//│       'amount <: BigInt | Str
-//│       (¬Num | Int) & 'amount <: BigInt | Str
-//│   'total <: Int ∨
-//│       'amount <: Num | BigInt | Str
-//│       (¬Num | Int) & 'amount <: Num | BigInt | Str
-//│   'total >:< Str => Str & 'amount <: ⊥ ∨ Str <: 'app1
-//│   'total >:< BigInt => BigInt & 'amount <: ⊥ ∨ BigInt <: 'app1
 //│   'total >:< Int =>
 //│       Num & 'amount <: Int ∨ Num <: 'app1
 //│       Int & 'amount <: ⊥ ∨ Int <: 'app1
-//│   'total <: ¬Num | Int ∨ Num & 'amount <: ⊥ ∨ Num <: 'app1
 //│ Signature of summed: () -> Int
 //│ Type: Int
 
@@ -223,12 +304,6 @@ module Registry {
 Registry.record('text)
 Registry.read() + 1
 //│ = "text1"
-//│ Signature of record: ('latest) -> ()
-//│ Where:
-//│   0 <: 'latest
-//│ Signature of read: () -> 'latest
-//│ Where:
-//│   0 <: 'latest
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+7: 	Registry.read() + 1
 //│ ║        	^^^^^^^^^^^^^^^^^^^
@@ -254,6 +329,28 @@ Registry.read() + 1
 //│ ╟── because: cannot constrain  ¬Int & ¬Num & 'latest | Int & ¬Int & 'latest  <:  ⊥
 //│ ╟── because: cannot constrain  'latest  <:  Int | Num
 //│ ╙── because: cannot constrain  "text"  <:  Int | Num
+//│ Signature of record: ('latest) -> ()
+//│ Where:
+//│   "text" <: 'latest
+//│   0 <: 'latest
+//│   'latest <: ¬Num | Int ∨ Num <: 'app
+//│   Int <: 'app
+//│   'eff <: ⊥
+//│   'latest <: Num
+//│   'latest <: Num | BigInt
+//│   'latest <: Num | Str
+//│   'latest <: Num | BigInt | Str
+//│ Signature of read: () -> 'latest
+//│ Where:
+//│   "text" <: 'latest
+//│   0 <: 'latest
+//│   'latest <: ¬Num | Int ∨ Num <: 'app
+//│   Int <: 'app
+//│   'eff <: ⊥
+//│   'latest <: Num
+//│   'latest <: Num | BigInt
+//│   'latest <: Num | Str
+//│   'latest <: Num | BigInt | Str
 //│ Type: Int
 
 :js
@@ -297,7 +394,6 @@ fun repeatWrite() = {
 }
 repeatWrite()
 //│ = "later"
-//│ Signature of put: ('value) -> ()
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
 //│ ║  l.+7: 	    value as Int
 //│ ║        	    ^^^^^
@@ -305,6 +401,11 @@ repeatWrite()
 //│ ╟── because: cannot constrain  1  <:  ¬Int
 //│ ╟── because: cannot constrain  'value  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Signature of put: ('value) -> ()
+//│ Where:
+//│   "later" <: 'value
+//│   1 <: 'value
+//│   'value <: Int
 //│ Signature of repeatWrite: () -> Int
 //│ Type: Int
 
@@ -323,13 +424,13 @@ deferred.put('later)
 deferred.read() as Int
 //│ = "later"
 //│ deferred = Deferred()
-//│ Signature of put: ('value) -> ()
-//│ Signature of read: () -> 'value
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+8: 	deferred.read() as Int
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'value  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Signature of put: ('value) -> ()
+//│ Signature of read: () -> 'value
 //│ Type: Int
 
 :js

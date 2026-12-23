@@ -7,6 +7,8 @@ class Again(val x) {
 //│ Signature of fresh: () ->{'eff} Again {x: 1}
 //│ Where:
 //│   1 <: 'x
+//│   'x <: 'x1
+//│   1 <: 'x1
 //│ Type: [Str, Int]
 
 :e
@@ -29,6 +31,8 @@ new Bounded(1).replace(2).x as Int
 //│ Signature of replace: ['y] -> ('y) ->{'eff} Bounded {captures 'Bounded, x: 'y}
 //│ Where:
 //│   'y <: 'x
+//│   'x <: 'x1
+//│   'x1 <: Int
 //│ Type: Int
 
 :e
@@ -57,9 +61,6 @@ class Bad(val x) {
   fun wrong() = new Bad('bad)
   val checked: Int = x
 }
-//│ Signature of wrong: () ->{'eff} Bad {captures 'Bad, x: "bad"}
-//│ Where:
-//│   "bad" <: 'x
 //│ ╔══[COMPILATION ERROR] Type error in block
 //│ ║  l.+2: 	  fun wrong() = new Bad('bad)
 //│ ║        	                ^^^^^^^^^^^^^
@@ -68,3 +69,9 @@ class Bad(val x) {
 //│ ╟── because: cannot constrain  'x  <:  'x1
 //│ ╟── because: cannot constrain  "bad"  <:  'x1
 //│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of wrong: () ->{'eff} Bad {captures 'Bad, x: "bad"}
+//│ Where:
+//│   "bad" <: 'x
+//│   'x <: 'x1
+//│   "bad" <: 'x1
+//│   'x1 <: Int

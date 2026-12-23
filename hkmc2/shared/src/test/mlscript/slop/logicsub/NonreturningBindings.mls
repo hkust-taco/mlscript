@@ -142,10 +142,10 @@ fun read(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
   let x = getter
   after()
 }
-//│ Signature of getter: ⊥
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+4: 	  after()
 //│ ╙──      	  ^^^^^^^
+//│ Signature of getter: ⊥
 //│ Signature of read: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
 :w
@@ -172,13 +172,13 @@ fun testGetter(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
   fun getter = stop()
   if getter is true then after() else 2 as 1
 }
-//│ Signature of getter: ⊥
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+3: 	  if getter is true then after() else 2 as 1
 //│ ╙──      	                         ^^^^^^^
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+3: 	  if getter is true then after() else 2 as 1
 //│ ╙──      	                                      ^^^^^^
+//│ Signature of getter: ⊥
 //│ Signature of testGetter: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
 // The same guard protects a later argument and the call.
