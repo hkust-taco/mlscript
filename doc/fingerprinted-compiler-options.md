@@ -33,22 +33,35 @@ its libraries even when the alternatives could safely link together.
 
 | Fingerprinted option | Rule for source imports |
 | --- | --- |
-| Binary compatibility version | Check that the file's language supports the requested binary interface. |
+| Binary compatibility version | Target the binary interface selected by the root. |
 | Backend | Inherit JS or Wasm. An explicit target constrains the file to that backend. |
 | Instrumentation | Inherit the root's choice of ordinary compilation, effect handlers for all definitions, or handlers with stack safety. |
 | First-class function representation (`funcToCls`) | Use the same representation throughout the program. |
 | Optimization preset | Start each file with the root's preset. The file may override it locally. |
 
-### Language versions
+### Source and binary versions
 
-Each file's `#lang` determines how to interpret its source. During the 0.x
-series a patch release can play the role of a minor
-release. For example, [0.3.2 changes underscore and application syntax](../hkmc2/shared/src/main/scala/hkmc2/Config.scala)
-relative to 0.3.1. A 0.3.2 importer must preserve the meaning of a library
-written for 0.3.1. Keep the exact version for elaboration and validation,
-including the distinction between a numbered patch and `x`. Initially use
-major and minor for binary compatibility. Give a release a distinct
-compatibility version if it changes the binary interface.
+Each file's `#lang` determines how to interpret its source. Before 1.0 a
+patch can play the role of a minor release. For example,
+[0.3.2 changes underscore and application syntax](../hkmc2/shared/src/main/scala/hkmc2/Config.scala)
+relative to 0.3.1. Keep the exact source version for elaboration and
+diagnostics, including the distinction between a numbered patch, `x` and
+a missing `#lang`. An importer's version never changes those choices.
+
+Give the generated code an independent **binary compatibility version**
+(ABI version). Start with one ABI for all supported source versions,
+including files without `#lang`. For example,
+[Parser.mls](../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Parser.mls)
+(0.3.x) imports [Lexer.mls](../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Lexer.mls)
+(0.2.x). Both import the same `Predef.mls` (0.3.x). The three files can
+share an ABI and the program must load `Predef` only once.
+
+The root selects the target ABI, initially the compiler's sole supported
+version. Bump it when a change such as a new data layout or calling
+convention makes separately generated modules incompatible under otherwise
+identical profiles. If a compiler cannot emit a dependency for the requested
+ABI, diagnose the import. A source syntax change alone has no effect on
+the ABI.
 
 ### Calls across files
 
@@ -136,6 +149,7 @@ comes through an import. Put other variants in one tree per profile, shared
 by all roots using it. Suppose `lib/Counter.mls` defaults to JS and `Opt1`.
 The following paths show the two builds of `A` and the variants of
 `Counter` they use, alongside builds for JS with handlers and for Wasm.
+Here `abi1` denotes the initial binary compatibility version.
 
 ```text
 A.mls
@@ -143,15 +157,15 @@ A.mjs
 lib/Counter.mls
 lib/Counter.mjs
 .mls-build/
-  0.3_js_opt0/lib/Counter.mjs
-  0.3_js_opt1/A.mjs
-  0.3_js_handlers_opt1/lib/Counter.mjs
-  0.3_wasm_opt1/lib/Counter.mjs
-  0.3_wasm_opt1/lib/Counter.wat
+  abi1_js_opt0/lib/Counter.mjs
+  abi1_js_opt1/A.mjs
+  abi1_js_handlers_opt1/lib/Counter.mjs
+  abi1_wasm_opt1/lib/Counter.mjs
+  abi1_wasm_opt1/lib/Counter.wat
 ```
 
-The standalone `A.mjs` imports `./.mls-build/0.3_js_opt0/lib/Counter.mjs`.
-In the diamond, `.mls-build/0.3_js_opt1/A.mjs` imports `../../lib/Counter.mjs`.
+The standalone `A.mjs` imports `./.mls-build/abi1_js_opt0/lib/Counter.mjs`.
+In the diamond, `.mls-build/abi1_js_opt1/A.mjs` imports `../../lib/Counter.mjs`.
 The Wasm loader also uses the `.mjs` extension, so separating only the WAT
 files would let a Wasm build overwrite the JS implementation.
 
@@ -223,6 +237,9 @@ affected builds and their importers without creating a new profile directory.
 * Compile JS and Wasm roots against the same portable library in both orders.
   Run both outputs, rebuild the library standalone and verify that all
   callers continue to load the intended modules.
+* Compile `Parser.mls` and `Lexer.mls` in the same profile. Check that each
+  uses its own source language and that both share one `Predef`. Omitting
+  `#lang` must preserve the usual diagnostics without selecting another ABI.
 * Exercise the diamond above with mutable state and nominal class checks.
   Include a private reference exposed by cross-unit inlining.
 * Suspend and resume a callback across an unannotated library frame. Check
