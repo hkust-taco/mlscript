@@ -135,6 +135,7 @@ assert.match(files.get("/C.mjs"), /from "\.\/A\.mjs";/);
 // Only the notes on the signature mismatch have locations. The staging error has
 // none at all, so even the first analysis must obtain its origin from the build.
 setFile("/Origin.mls", "#lang(0.3.x)\nfun Origin: Int\nval Origin = 1\n");
+setFile("/Staged.mjs", "previous output");
 setFile("/Staged.mls", `#lang(0.3.x)
 class Box(mut val value)
 staged module Staged with
@@ -157,6 +158,8 @@ for (const request of ["analyze", "compile", "analyze"]) {
 }
 assert.equal(reads.filter(path => path === "/Origin.mls").length, 1);
 assert.equal(reads.filter(path => path === "/Staged.mls").length, 1);
+assert.equal(files.get("/Staged.mjs"), "previous output");
+assert.equal(files.has("/Origin.mjs"), false);
 
 // The assignment belongs to the caller. Its note navigates to the imported definition.
 setFile("/Box.mls", "#lang(0.3.x)\nclass Box(val value)\n");

@@ -624,6 +624,27 @@ object CompilerCache:
     val hasErrors: Bool,
     val lastChangedTimestamp: Long,
   ):
+    // A JS importer needs its dependencies on disk even when it reuses their frontend
+    // artifacts. Remember the version written and its diagnostics, without retaining
+    // another copy of the generated text for every module in the session.
+    private var emittedJs: Opt[(Long, Ls[Diagnostic])] = N
+
+    /** Write this artifact's JS module, restoring a deleted or modified output. Concurrent
+      * requests share one emission and each receives the code generator's diagnostics.
+      * Visit dependencies before entering this lock so no emission waits for another. */
+    def emitJs(report: Raise)(build: Raise => Str)(using cctx: CompilerCtx): Unit = synchronized:
+      val path = compilationUnit.outputPath
+      emittedJs match
+        case S((stamp, diagnostics)) if cctx.sourceTimestamp(path).contains(stamp) =>
+          diagnostics.foreach(report)
+        case _ =>
+          val diagnostics = collection.mutable.ListBuffer.empty[Diagnostic]
+          val js = build: diagnostic =>
+            diagnostics += diagnostic
+            report(diagnostic)
+          cctx.fs.write(path, js)
+          emittedJs = cctx.sourceTimestamp(path).map(_ -> diagnostics.toList)
+
     // Wasm importers need the backend interface, including symbols allocated during code generation.
     // Retain the module and its interface on the artifact so repeated requests share those identities
     // and avoid rebuilding shared dependencies. JS import names already live in the cached frontend

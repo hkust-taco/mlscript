@@ -112,6 +112,53 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.exists(Path("/Native.wat")) && fs.exists(Path("/Host.mjs")))
     assert(fs.readCount(paths.preludeFile) == 1 && fs.readCount(paths.runtimeSourceFile) == 1)
 
+  test("a JS request restores transitive and namespace outputs without replacing standalone Wasm files"):
+    // Only a host session can set a Wasm default, overwrite output files and request
+    // the same JS root twice with its original dependency cache.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val defaults = Config.default(Path("/")).copy(target = CompilationTarget.Wasm)
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, defaults)
+    val compiler = new Compiler
+    def compile(path: String): Unit =
+      val result = compiler.compile(path)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    fs.write("/Library.mls", "#lang(0.3.x)\nfun Library() = 42")
+    fs.write("/Bridge.mls", "#lang(0.3.x)\nimport \"./Library.mls\"\nfun Bridge() = Library()")
+    fs.write("/Main.mls", "#lang(0.3.x)\n#config(target: JS)\nimport \"./Bridge.mls/*\" as B\nfun Main() = B")
+    compile("/Library.mls")
+    val original = fs.read("/Library.mjs")
+    val wat = fs.read("/Library.wat")
+    val library = "/.mls-build/abi1_js/Library.mjs"
+    val bridge = "/.mls-build/abi1_js/Bridge.mjs"
+    compile("/Main.mls")
+    assert(fs.read("/Main.mjs").contains("./.mls-build/abi1_js/Bridge.mjs"))
+    assert(fs.read(bridge).contains("./Library.mjs"))
+    val jsLibrary = fs.read(library)
+    assert(jsLibrary.contains("export default Library"))
+    fs.write(library, "stale")
+    compile("/Main.mls")
+    assert(fs.read(library) == jsLibrary)
+    assert(fs.read("/Library.mjs") == original && fs.read("/Library.wat") == wat)
+    assert(!fs.exists(Path("/Bridge.mjs")))
+    assert(fs.readCount(Path("/Library.mls")) == 2)
+    assert(fs.readCount(Path("/Bridge.mls")) == 1)
+
+  test("a JS entry point cannot replace a dependency with the same deployed path"):
+    // Only a custom resolver can assign two distinct source files one output URL.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val out = Path("/dist/main.mjs")
+    val resolver = new ModuleResolver.StandardLibrary(Path("/lib")):
+      override def targetPathForSource(source: Path): Opt[Path] = source.toString match
+        case "/lib/Library.mls" | "/Main.mls" => S(out)
+        case _ => N
+    val compiler = compilerWithResolver(fs, resolver)
+    fs.write("/lib/Library.mls", "#lang(0.3.x)\nfun Library() = 42")
+    fs.write("/Main.mls", "#lang(0.3.x)\nimport \"std/Library.mls\"\nfun Main() = Library()")
+    fs.write(out, "previous output")
+    val result = compiler.compile("/Main.mls")
+    assert(!result.compiled && result.diagnostics.nonEmpty)
+    assert(fs.read(out) == "previous output")
+
   test("a JavaScript import can precede compilation of its relocated MLscript source"):
     // A worksheet cannot assign the generated helper a different deployment path.
     val fs = new CountingFileSystem(loadStandardLibrary())

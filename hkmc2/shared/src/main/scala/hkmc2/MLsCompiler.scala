@@ -64,7 +64,10 @@ class MLsCompiler
   
   
   /** Compiles `file` with its configured target, returning whether it emitted the requested module's code.
-    * A JavaScript module is written even if its source has errors. WASM code is not emitted if its source has errors or if compiling
+    * Both backends materialize the selected source dependencies, including on cache hits.
+    * A JS entry point is written even when it has errors, unless modules in its graph
+    * claim the same output. A dependency with frontend errors keeps its previous output.
+    * WASM code is not emitted if its source has errors or if compiling
     * it, its runtime, or one of its imports fails. A failed WASM compilation replaces the failed module's `.mjs`
     * with a diagnostic loader that throws on import, retaining existing WAT; the result remains `false`.
     * Dependencies compiled successfully during the request may already have been written.
@@ -84,9 +87,7 @@ class MLsCompiler
     
     val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, mkRaise(preludeFile)).ctx
     val artifact = cctx.requestArtifact(file, preludeCtx, cctx.rootConfig.target.backend.profile, mkRaise)(using compilerTL)
-    val exportedSymbol = artifact.compilationUnit.defaultExport
     
-    given Elaborator.State = artifact.state
     given Config = artifact.config
     if config.language.version.isEmpty then
       raise:
@@ -94,7 +95,44 @@ class MLsCompiler
         WarningReport(msg"Missing language version specification for file `${file.relativeToOrSame(config.baseDir).toString}`" -> artifact.tree.toLoc.map(_.left)
           :: msg"Specify a version with #lang; the latest available is #lang(${Config.Language.latestVersion.name})" -> N :: Nil)
     if artifact.config.target is CompilationTarget.Wasm then
-      return new codegen.wasm.WasmCompiler(using cctx, compilerTL).compile(file, artifact, mkRaise).isDefined
+      new codegen.wasm.WasmCompiler(using cctx, compilerTL).compile(file, artifact, mkRaise).isDefined
+    else emitJsGraph(file, artifact, compilerTL)
+
+  /** Emit the JS graph in dependency order. Check ownership of every deployment path
+    * before the first write so a resolver collision cannot overwrite an existing module. */
+  private def emitJsGraph(file: io.Path, root: CompilerCache.Artifact, compilerTL: TraceLogger): Bool =
+    import hkmc2.Message.MessageContext
+    val owners = collection.mutable.HashMap.empty[io.Path, io.Path]
+    val modules = collection.mutable.ListBuffer.empty[(io.Path, CompilerCache.Artifact)]
+    def visit(path: io.Path, artifact: CompilerCache.Artifact): Bool =
+      val out = artifact.compilationUnit.outputPath
+      owners.get(out) match
+        case S(owner) if owner == path => true
+        case S(owner) =>
+          mkRaise(path)(ErrorReport(
+            msg"The JavaScript output path '${out.toString}' is already in use by '${owner.toString}'" -> N :: Nil,
+            source = Diagnostic.Source.Compilation))
+          false
+        case N =>
+          owners(out) = path
+          // The importer reports conflicting targets. A failed JS build must never write
+          // JS code to the path of an explicitly Wasm dependency's loader.
+          val valid = artifact.sourceImports.forall: dep =>
+            dep.artifact.config.target.backend != Backend.JS || visit(dep.path, dep.artifact)
+          // The frontend has already reported a failed dependency. Emitting its incomplete
+          // IR can add spurious errors about missing symbols and replace a working output.
+          // An explicit request for the root retains the JS error-recovery contract.
+          if valid && ((artifact eq root) || !artifact.hasErrors) then modules += path -> artifact
+          valid
+    if !visit(file, root) then return false
+    modules.foreach: (path, artifact) =>
+      artifact.emitJs(mkRaise(path)): report =>
+        renderJs(artifact, compilerTL)(using report)
+    true
+
+  private def renderJs(artifact: CompilerCache.Artifact, compilerTL: TraceLogger)(using Raise): Str =
+    given Config = artifact.config
+    given Elaborator.State = artifact.state
     given Elaborator.Ctx = artifact.ctx
     val jsb = compilerTL.givenIn:
       codegen.js.JSBuilder(artifact.ir)
@@ -106,10 +144,8 @@ class MLsCompiler
     val nestedScp = baseScp.nest
     val out = artifact.compilationUnit.outputPath
     val je = nestedScp.givenIn:
-      jsb.program(exportedSymbol, out)
-    val jsStr = je.stripBreaks.mkString(100)
-    cctx.fs.write(out, jsStr)
-    true
+      jsb.program(artifact.compilationUnit.defaultExport, out)
+    je.stripBreaks.mkString(100)
   
   
 end MLsCompiler

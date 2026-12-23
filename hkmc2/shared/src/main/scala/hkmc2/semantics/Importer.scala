@@ -124,7 +124,10 @@ class Importer:
             val jsPath = artifact.compilationUnit.modulePath
             if namespace then
               // A JavaScript namespace is a dynamic object, including for .mls output.
+              // JS must emit the source even though the binding has no static members.
               // It cannot stand in for a source symbol in the WASM linker.
+              if cfg.target.backend == Backend.JS then
+                resolvedImports += CompilerCache.SourceImport(sym, file, artifact, loc)
               dynamicImport(file, jsPath)
             else
               // Only the lexical binding takes the resolver's name or alias. The file's
