@@ -267,9 +267,15 @@ private[logicsub] final class Receiver(
     require(parameters.lengthCompare(args) === 0)
     parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
 
-  /** Bounds shared by structural member reads on this view. An immutable
-    * input supplies only an upper bound. A writable input or a captured
-    * location supplies both endpoints of its stored variable. */
+  /** Substitute a receiver's constructor inputs into a member signature.
+    * An immutable input supplies only an upper bound. A writable input
+    * supplies both endpoints of its stored variable. */
+  def inputBindings(field: FieldLabel => Opt[FieldType]): Iterator[(InfVarSymbol, TypeArg)] =
+    inputs.iterator.flatMap: (label, v) =>
+      field(label).map(f => v.sym -> Wildcard(f.write.getOrElse(Bot), f.read))
+
+  /** Bounds shared by structural member reads on this view, including
+    * both endpoints of each captured location. */
   def memberBindings(view: ClassLikeType)(using KCtx): Map[InfVarSymbol, TypeArg] =
     val args = view.sym match
       case tag: NominalTag if tag.anonymous.isDefined => view.args.drop(tag.parentArity)
@@ -278,9 +284,7 @@ private[logicsub] final class Receiver(
     def field(label: FieldLabel) = view.fieldsByLabel.get(label).orElse(guarantee(label, args))
     val slots = captures.flatMap(c => field(c.result.sym)).collect:
       case CapturedLocations.Row(slots) => slots.toMap
-    val inputs = this.inputs.iterator.flatMap: (label, v) =>
-      field(label).map(f => v.sym -> Wildcard(f.write.getOrElse(Bot), f.read))
-    arguments ++ inputs ++ slots.getOrElse(Map.empty)
+    arguments ++ inputBindings(field) ++ slots.getOrElse(Map.empty)
 
   /** Variables projected in both directions when opening a member on this receiver. */
   def shared(v: InfVar): Bool = mutableInputs(v) || captures.exists(_.slots(v))

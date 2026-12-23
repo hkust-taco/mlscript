@@ -5,6 +5,16 @@ import scala.collection.mutable
 import hkmc2.utils.*, shorthands.*
 import semantics.{BaseTypeSymbol, InfVarSymbol}
 
+/** Type names and the path of receiver declarations being displayed.
+  * A method can return a further refined instance. Stop at a recursive
+  * reference to an enclosing receiver, keeping siblings independent. */
+private[logicsub] final class DisplayScope(val names: Scope, val expanding: Set[NominalTag]):
+  def nest: DisplayScope = new DisplayScope(names.nest, expanding)
+  def member(owner: NominalTag): DisplayScope = new DisplayScope(names.nest, expanding + owner)
+
+private[logicsub] object DisplayScope:
+  given root(using names: Scope): DisplayScope = new DisplayScope(names, Set.empty)
+
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
   def print(ty: InfType)(using Raise): Unit =
     printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)), showUnit = false)
@@ -47,32 +57,47 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 
   private def render(label: String, body: InfType, bounds: DisplayBounds, implications: Bool, showUnit: Bool)
       (using names: Scope)(using Raise): Unit =
+    val (rendered, residual) = PrettyPrinter.signatureText(body, bounds, getter = false)
+    rendered match
+      case "()" if !showUnit =>
+      case tyStr => output(s"$label: $tyStr")
+    if bounds.clauses.nonEmpty || residual.nonEmpty then
+      output("Where:")
+      PrettyPrinter.renderBounds(bounds.clauses, 2, bounds.head(_, implications), output)
+      residual.foreach(line => output(PrettyPrinter.indent(line, 2)))
+
+object PrettyPrinter:
+  def apply(output: String => Unit)(using Scope, InfCtx): PrettyPrinter = new PrettyPrinter(output)
+
+  private class ReserveNames(using scope: DisplayScope, ctx: InfCtx, raise: Raise) extends BoundTraverser:
+    override def visitVariable(v: InfVar): Unit = scope.names.allocateOrGetName(v.sym, v.sym.hint)
+
+  private[logicsub] def signatureText(body: InfType, bounds: DisplayBounds, getter: Bool)
+      (using DisplayScope, InfCtx, Raise): (Str, Ls[Str]) =
     var hasGuardedResult = false
-    object Names extends BoundTraverser:
+    object Names extends ReserveNames:
       override def visitType(t: InfType): Unit =
         if t.isInstanceOf[WhenInhabited[?]] then hasGuardedResult = true
         super.visitType(t)
       override def visitVariable(v: InfVar): Unit =
         // The body and its Where clause must use the same names across binders.
         bounds.joins.get(v) match
-          case None => names.allocateOrGetName(v.sym, v.sym.hint)
+          case None => super.visitVariable(v)
           case Some(paths) => for path <- paths; test <- path do
             visitType(test.x)
             visitType(test.y)
     Names.visitType(body)
     bounds.clauses.foreach(Names.visitBound)
-    val (rendered, residual) = if hasGuardedResult then PrettyPrinter.guardedText(body) else (body.show, Nil)
-    rendered match
-      case "()" if !showUnit =>
-      case tyStr => output(s"$label: $tyStr")
-    if bounds.clauses.nonEmpty || residual.nonEmpty then
-      output("Where:")
-      renderBounds(bounds.clauses, 2, bounds.head(_, implications))
-      residual.foreach(line => output("  " + line))
+    if hasGuardedResult || getter then guardedText(body, getter) else (body.show, Nil)
+
+  /** A type inside a bound can itself contain a multiline refinement. */
+  private[logicsub] def indent(text: Str, depth: Int): Str =
+    val prefix = " " * depth
+    prefix + text.replace("\n", "\n" + prefix)
 
   /** Each line at the same indentation is a conjunct. A disjunction can
     * continue on one line until its fallback has several conjuncts. */
-  private def renderBounds(bounds: Ls[SubOr], indent: Int, head: SubOr => DisplayBounds.Head): Unit =
+  private def renderBounds(bounds: Ls[SubOr], indent: Int, head: SubOr => DisplayBounds.Head, output: Str => Unit): Unit =
     bounds.foreach: bound =>
       val premises = new StringBuilder
       val alternatives = new StringBuilder
@@ -80,14 +105,14 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
         if alternatives.nonEmpty then alternatives ++= " ∨ "
         alternatives ++= text
       def emit(branching: Bool): Unit =
-        val line = new StringBuilder(" " * indent)
+        val line = new StringBuilder
         if premises.nonEmpty then
           line ++= premises
           line ++= " =>"
           if alternatives.nonEmpty then line += ' '
         line ++= alternatives
         if branching && alternatives.nonEmpty then line ++= " ∨"
-        output(line.result())
+        output(PrettyPrinter.indent(line.result(), indent))
       @scala.annotation.tailrec
       def disjunction(c: SubOr): Unit =
         // On a single disjunctive path, A ∨ (¬P ∨ B) is P => A ∨ B.
@@ -106,15 +131,12 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
           case Some(next :: Nil) => disjunction(next)
           case Some(cs) =>
             emit(branching = true)
-            renderBounds(cs, indent + 4, head)
+            renderBounds(cs, indent + 4, head, output)
       disjunction(bound)
-
-object PrettyPrinter:
-  def apply(output: String => Unit)(using Scope, InfCtx): PrettyPrinter = new PrettyPrinter(output)
 
   /** Display the refinements of an instance, including the variables shared
     * by its methods. The private witnesses have no source field names. */
-  private[logicsub] def refinements(instance: ClassLikeType)(using ctx: InfCtx, scope: Scope, raise: Raise): Iterator[Str] =
+  private[logicsub] def refinements(instance: ClassLikeType)(using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
     val fields = instance.refinement.iterator.flatMap:
       case (key: InfVarSymbol, field) => field match
         case CapturedLocations.Row(slots) => key.origin match
@@ -144,83 +166,128 @@ object PrettyPrinter:
   // Substitute into the published member types without opening their schemes.
   // Opening a scheme here would create fresh bounds merely by printing a type.
   private def capturedMembers(instance: ClassLikeType, tag: NominalTag, info: Opt[Receiver], slots: Ls[(InfVarSymbol, TypeArg)])
-      (using ctx: InfCtx, scope: Scope, raise: Raise): Iterator[Str] =
+      (using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
+    if scope.expanding(tag) then return slots.iterator.map((_, arg) => s"captures ${arg.show}")
     val shown = mutable.HashSet.empty[InfVarSymbol]
     val captures = slots.toMap
     val members = info.iterator.flatMap: receiver =>
-      val names = if tag.anonymous.isDefined || receiver.parameters.isEmpty then captures else
-        val args = instance.atAncestor(tag, checkingHeader = false).map(_.args).getOrElse(Nil)
-        receiver.bindings(args.padTo(receiver.parameters.length, Wildcard.empty)) ++ captures
+      val args = if tag.anonymous.isDefined || receiver.parameters.isEmpty then Map.empty else
+        val view = instance.atAncestor(tag, checkingHeader = false).map(_.args).getOrElse(Nil)
+        receiver.bindings(view.padTo(receiver.parameters.length, Wildcard.empty))
+      val names = args ++ receiver.inputBindings(instance.fieldsByLabel.get) ++ captures
+      // A diagnostic can print an instance directly, before printing any
+      // enclosing type. Reserve its free variables in the enclosing scope
+      // so that later bounds and sibling methods use the same names.
+      val outer = new ReserveNames
       receiver.members.iterator.toList.sortBy(_._1.nme).iterator.flatMap: (sym, member) =>
-        val (params, body) = member.scheme.body match
-          case PolyType(vars, _, Nil, result) if vars.forall(v => ctx.varSt.get(v.sym).forall(st =>
-              st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext)) => vars -> result
-          case t => Nil -> t
-        member.readType(body).flatMap: raw =>
-          val used = mutable.HashSet.empty[InfVarSymbol]
-          var closed = true
-          object Project extends VariableMap(polarized = false):
-            protected def variable(v: InfVar, pol: Bool): Type = names.get(v.sym) match
-              case S(a) if a.negPart === a.posPart =>
-                if captures.contains(v.sym) then used += v.sym
-                a.posPart
-              case _ if params.contains(v) => v
-              case _ =>
-                closed = false
-                v
-            override def apply(pol: Bool)(t: Type): Type = t match
-              // Do not recursively expand a member returning its own instance.
-              case c: ClassLikeType if c.refinement.exists(_._1.isInstanceOf[InfVarSymbol]) || (c.sym match
-                  case nominal: NominalTag => nominal.anonymous.isDefined
-                  case _ => false) =>
-                closed = false
-                t
-              case _ => super.apply(pol)(t)
-          val field = Readable(Project.apply(true)(raw.result), Project.apply(true)(raw.effect))
-          if !closed || used.isEmpty || params.nonEmpty && field.effect != Bot then N
-          else if sym.k.isInstanceOf[syntax.Val] || instance.fieldsByLabel.contains(sym.id) then
-            if instance.fieldsByLabel.get(FieldLabel.of(sym)).exists(_.read === field.result) then shown ++= used
-            N
-          else if sym.isPrivate || instance.sym != tag && !instance.member(sym.id).contains(sym) then N
-          else
-            shown ++= used
-            if params.isEmpty then S(field.showField(sym.id, declaration = false))
-            else S(s"${sym.nme}: ${PolyType(params, N, Nil, field.result).show}")
+        val stored = sym.k.isInstanceOf[syntax.Val] || instance.fieldsByLabel.contains(sym.id)
+        if !stored && (sym.isPrivate || instance.sym != tag && !instance.member(sym.id).contains(sym)) then N
+        else
+          // A selection freshens the remaining class-level variables
+          // together with the method's binders. A missing shared slot
+          // on a partial receiver must never become a method parameter.
+          val local = member.scheme.tvs.filterNot(v => receiver.shared(v) || receiver.inputSet(v))
+          val scheme = member.scheme.body match
+            case p: PolyType => p.copy(tvs = local ::: p.tvs)
+            case body => PolyType(local, N, Nil, body)
+          TypeSimplifier.memberSnapshot(scheme, captures.keySet).flatMap: snapshot =>
+            val (signature, bounds) = TypeSimplifier.forDisplay(snapshot).view(projectBounds = true)
+            val project = new MemberProjection(names, captures.keySet, outer)
+            val body = project.signature(signature, true)
+            val constraints = project.constraints(bounds)
+            if !project.closed || project.used.isEmpty then N
+            else if stored then
+              if instance.fieldsByLabel.get(FieldLabel.of(sym)).exists(_.read === body) then shown ++= project.used
+              N
+            else
+              shown ++= project.used
+              S(memberText(sym.nme, body, constraints, member.getter)(using scope.member(tag), ctx, raise))
     members ++ slots.iterator.collect { case (v, arg) if !shown(v) => s"captures ${arg.show}" }
+
+  /** Project a member and its constraints through the same receiver.
+    * A captured variable can occur solely in a guard or a fallback.
+    * Local binders retain their identities, so their occurrences in
+    * the signature and the nested where clause get the same names. */
+  private final class MemberProjection(names: Map[InfVarSymbol, TypeArg], captures: Set[InfVarSymbol], outer: ReserveNames)
+      extends VariableMap(polarized = true):
+    val used = mutable.HashSet.empty[InfVarSymbol]
+    private val local = mutable.HashSet.empty[InfVar]
+    var closed = true
+
+    protected def variable(v: InfVar, pol: Bool): Type = names.get(v.sym) match
+      case S(arg) =>
+        if captures(v.sym) then used += v.sym
+        val t = if pol then arg.posPart else arg.negPart
+        outer.visitType(t)
+        t
+      case N =>
+        if !local(v) then closed = false
+        v
+
+    def signature(t: InfType, pol: Bool): InfType = t match
+      case p: PolyType =>
+        local ++= p.tvs
+        local ++= p.outer
+        // The snapshot already includes the scheme's explicit bounds.
+        p.copy(xbds = Nil, body = signature(p.body, pol))
+      case f: PolyFunType =>
+        f.copy(args = f.args.map(signature(_, !pol)), ret = signature(f.ret, pol), eff = this.apply(pol)(f.eff))
+      case w: WhenInhabited[InfType] => WhenInhabited.mapped(w, this.apply(pol), signature(w.value, pol))
+      case ty: Type => this.apply(pol)(ty)
+
+    def constraints(bounds: DisplayBounds): DisplayBounds =
+      local ++= bounds.joins.keysIterator
+      DisplayBounds(bounds.clauses.map(this.apply), bounds.joins.view.mapValues(_.map(_.map(this.apply))).toMap)
+
+  private def memberText(name: Str, signature: InfType, bounds: DisplayBounds, getter: Bool)
+      (using DisplayScope, InfCtx, Raise): Str =
+    val (body, residual) = signatureText(signature, bounds, getter)
+    if bounds.clauses.isEmpty && residual.isEmpty then s"$name: $body"
+    else
+      val out = new StringBuilder(s"$name: $body where {\n")
+      renderBounds(bounds.clauses, 2, bounds.head(_, implications = true), line => out ++= line += '\n')
+      residual.foreach(line => out ++= indent(line, 2) += '\n')
+      (out += '}').result()
 
   /** Gives residual higher-rank results display names in their enclosing
     * quantifier. Their guarded lower bounds use the ordinary Where notation.
     * These names have no entries in the solver's variable state. */
-  private[logicsub] def guardedText(body: InfType)(using scope: Scope, ctx: InfCtx, raise: Raise): (Str, Ls[Str]) =
-    // Reserve the real binders first, including any that occur only in a
-    // residual. The same routine can render an individual diagnostic type.
-    object Names extends BoundTraverser:
-      override def visitVariable(v: InfVar): Unit = scope.allocateOrGetName(v.sym, v.sym.hint)
-    Names.visitType(body)
+  private def guardedText(body: InfType, getter: Bool)(using scope: DisplayScope, ctx: InfCtx, raise: Raise): (Str, Ls[Str]) =
     val clauses = List.newBuilder[Str]
     var counter = 0
     def fresh(): Str =
       var name = ""
-      while name.isEmpty || scope.inScope(name) do
+      while name.isEmpty || scope.names.inScope(name) do
         name = if counter == 0 then "res" else s"res$counter"
         counter += 1
       "'" + name
     type Aliases = mutable.LinkedHashMap[Identity[WhenInhabited[InfType]], Str]
-    def render(t: InfType, aliases: Aliases)(using Scope): Str = t match
+    def render(t: InfType, aliases: Aliases, read: Bool)(using DisplayScope): Str = t match
       case w: WhenInhabited[InfType] => aliases.getOrElseUpdate(new Identity(w), {
         val name = fresh()
-        val result = render(w.value, aliases)
+        val result = render(w.value, aliases, read)
         val arms = w.domain.types.map(t => s"${t.show} <: ⊥")
         clauses += (arms ++ Iterator.single(s"($result) <: $name")).mkString(" ∨ ")
         name
       })
       case p: PolyType => p.quantify:
         val local: Aliases = mutable.LinkedHashMap.empty
-        val result = render(p.body, local)
+        val result = render(p.body, local, read)
         (result, local.valuesIterator.toList)
-      case f: PolyFunType => showArrow(f.renderArgs(render(_, aliases)), render(f.ret, aliases), f.eff)
+      // The getter's implicit call carries the read effect. Keep its
+      // result and effect under the same method quantifier.
+      case PolyFunType(Nil, result, eff, _) if read => field(result, eff, aliases)
+      case ArrowType(Nil, result, eff, _) if read => field(result, eff, aliases)
+      case f: PolyFunType => showArrow(f.renderArgs(render(_, aliases, false)), render(f.ret, aliases, false), f.eff)
       case t: Type => t.show
-    val text = render(body, mutable.LinkedHashMap.empty)
+    def field(result: InfType, eff: Type, aliases: Aliases)(using DisplayScope): Str =
+      if eff === Bot then render(result, aliases, false)
+      else
+        val value = result match
+          case t: Type => t.showAt(TypePrecedence.Atom)
+          case _ => s"(${render(result, aliases, false)})"
+        s"$value ! ${eff.showAt(TypePrecedence.Atom)}"
+    val text = render(body, mutable.LinkedHashMap.empty, getter)
     (text, clauses.result())
 
   /** Moves exclusions from a lower intersection to the upper union, using

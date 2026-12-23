@@ -8,13 +8,12 @@ import semantics.*, semantics.Term.*
 import utils.*
 import scala.collection.mutable.{Set => MutSet}
 import scala.collection.immutable.BitSet
-import utils.Scope, Scope.scope
 import Elaborator.State
 
 
 sealed abstract class InfType:
   def lvl: Int
-  def show(using Scope, InfCtx, Raise): Str
+  def show(using DisplayScope, InfCtx, Raise): Str
   def showDbg: Str
 
 /** A synthesized value (or latent effect) available when its domain is
@@ -28,8 +27,8 @@ private[logicsub] final case class WhenInhabited[+A <: InfType](domain: CallDoma
     val ds = domain.types.map(showType).toList
     val inputs = if ds.lengthIs == 1 then ds.head else ds.mkString("(", ", ", ")")
     s"whenInhabited($inputs, $post)"
-  def show(using Scope, InfCtx, Raise): Str =
-    val (body, clauses) = PrettyPrinter.guardedText(this)
+  def show(using DisplayScope, InfCtx, Raise): Str =
+    val (body, clauses) = PrettyPrinter.signatureText(this, DisplayBounds(Nil, Map.empty), getter = false)
     s"$body where ${clauses.mkString(" ∧ ")}"
   def showDbg: Str = render(_.showDbg, value.showDbg)
 
@@ -57,7 +56,7 @@ private[logicsub] object WhenInhabited:
 
 sealed trait TypeArg:
   def lvl: Int
-  def show(using Scope, InfCtx, Raise): Str
+  def show(using DisplayScope, InfCtx, Raise): Str
   def showDbg: Str
   def & (that: TypeArg): TypeArg = (this, that) match
     case (Wildcard(in1, out1), Wildcard(in2, out2)) => Wildcard(in1 | in2, out1 & out2)
@@ -90,7 +89,7 @@ object TypeArg:
 
 case class Wildcard(in: Type, out: Type) extends TypeArg:
   lazy val lvl = in.lvl.max(out.lvl)
-  def show(using Scope, InfCtx, Raise): Str = in match
+  def show(using DisplayScope, InfCtx, Raise): Str = in match
     case `out` => in.show
     case Bot =>
       out match
@@ -113,9 +112,9 @@ private[hkmc2] final case class InferredSignature(raw: PolyType, scheme: PolyTyp
 
 case class PolyType(tvs: Ls[InfVar], outer: Opt[InfVar], xbds: Ls[SubOr], body: InfType) extends InfType:
   lazy val lvl = (body :: tvs).map(_.lvl).max
-  def show(using Scope, InfCtx, Raise) = quantify((body.show, Nil))
-  private[logicsub] def quantify(renderBody: Scope ?=> (Str, Ls[Str]))(using Scope, InfCtx, Raise): Str =
-    given Scope = scope.nest
+  def show(using DisplayScope, InfCtx, Raise) = quantify((body.show, Nil))
+  private[logicsub] def quantify(renderBody: DisplayScope ?=> (Str, Ls[Str]))(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Str =
+    given DisplayScope = scope.nest
     val lst = (outer match {
       case S(outer) =>
         val op = outer.show
@@ -217,11 +216,11 @@ case class PolyFunType(args: Ls[InfType], ret: InfType, eff: Type, params: Funct
               case _: InfVar | Top | Bot | ClassLikeType(args = Nil, refinement = Nil) => s"${render(base)}?"
               case _ => s"(${render(base)})?"
         params.render(i, text)
-  def show(using Scope, InfCtx, Raise) =
+  def show(using DisplayScope, InfCtx, Raise) =
     showArrow(renderArgs(_.show), ret.show, eff)
   def showDbg = s"(${renderArgs(_.showDbg).mkString(", ")}) ->{${eff.showDbg}} ${ret.showDbg}"
 
-private[logicsub] def showArrow(args: Iterator[Str], ret: => Str, eff: Type)(using Scope, InfCtx, Raise): Str =
+private[logicsub] def showArrow(args: Iterator[Str], ret: => Str, eff: Type)(using DisplayScope, InfCtx, Raise): Str =
   val params = args.mkString("(", ", ", ")")
   val effect = if eff.toBasic === Bot then "" else s"{${eff.show}}"
   s"$params ->$effect $ret"
@@ -240,8 +239,8 @@ sealed abstract class Type extends InfType with TypeArg:
     case Union(lhs, rhs) => lhs.lvl.max(rhs.lvl)
     case Inter(lhs, rhs) => lhs.lvl.max(rhs.lvl)
     case Neg(ty) => ty.lvl
-  def show(using Scope, InfCtx, Raise): Str = showAt(TypePrecedence.Arrow)
-  private[logicsub] def showAt(precedence: TypePrecedence)(using Scope, InfCtx, Raise): Str =
+  def show(using DisplayScope, InfCtx, Raise): Str = showAt(TypePrecedence.Arrow)
+  private[logicsub] def showAt(precedence: TypePrecedence)(using DisplayScope, InfCtx, Raise): Str =
     val out = new StringBuilder
     def append(t: Type, enclosing: TypePrecedence): Unit =
       def group(prec: TypePrecedence)(write: => Unit): Unit =
@@ -292,11 +291,16 @@ sealed abstract class Type extends InfType with TypeArg:
                   s"in out ${arg.posPart.show}"
                 else arg.show
               .addString(out, "[", ", ", "]")
-            if fields.nonEmpty then fields.addString(out, if structural then " & {" else " {", ", ", "}")
+            if fields.nonEmpty then
+              val members = fields.toList
+              out ++= (if structural then " & {" else " {")
+              if members.exists(_.contains('\n')) then
+                members.iterator.map(PrettyPrinter.indent(_, 2)).addString(out, "\n", ",\n", "\n}")
+              else members.iterator.addString(out, "", ", ", "}")
         case AliasName(name) => out ++= name.display(_.show)
         case v: InfVar =>
           if !v.isSkolem then out += '\''
-          out ++= scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.sym.hint))
+          out ++= summon[DisplayScope].names.allocateOrGetName(v.sym, v.sym.hint)
         case Top => out += '⊤'
         case Bot => out += '⊥'
     append(this, precedence)
@@ -486,7 +490,7 @@ extension (field: FieldType)
     case Readable(result, eff) => result.lvl.max(eff.lvl)
     case Writable(in, out) => in.lvl.max(out.lvl)
     case t: Type => t.lvl
-  def showField(label: FieldLabel, declaration: Bool)(using Scope, InfCtx, Raise): Str =
+  def showField(label: FieldLabel, declaration: Bool)(using DisplayScope, InfCtx, Raise): Str =
     field.render(label, (t, prec) => t.showAt(prec), declaration)
 
   private[logicsub] def render(label: FieldLabel, show: (Type, TypePrecedence) => Str, declaration: Bool): Str =

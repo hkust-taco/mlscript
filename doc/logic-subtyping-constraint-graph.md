@@ -686,7 +686,39 @@ requirement. The variable identifies a location shared by all reads
 on that instance. A second construction gets its own variable.
 The private row does not add a source type parameter or a runtime field.
 The printer uses the same variable names in projections and cyclic bounds.
-It displays a capture directly if no available member signature can show it.
+
+A receiver's type variable can appear in a method's constraints even
+when it is absent from the argument and result types. For example,
+`pick` returns the captured box under a guard.
+
+```mlscript
+class Cache(val fallback) {
+  let b = Box(1)
+  fun pick(flag) = if flag is true then b else fallback
+}
+new Cache('none)
+```
+
+The printer shows the guarded lower bound in a local `where` block.
+
+```
+Cache {
+  pick: ['flag, 'res] -> ('flag) -> 'res where {
+    'flag <: true ∨ "none" <: 'res
+    'flag >:< true => Box[in out 'A] <: 'res
+  },
+  fallback: "none"
+}
+Where:
+  1 <: 'A
+```
+
+Here each call chooses its own `'flag` and `'res`. All calls on the
+instance share `'A`. The printer takes a snapshot of the method's own
+bounds and substitutes the receiver's arguments in the signature and
+its bounds together. This keeps the storage bound on the receiver.
+The spelling `captures` remains available for witnesses with no public
+projection, including an unfinished recursive receiver.
 
 [Member refinements](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodRefinements.mls) · [Read effects](../hkmc2/shared/src/test/mlscript/slop/logicsub/EffectfulFields.mls) · [Shared variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls)
 

@@ -238,7 +238,32 @@ counted(0).left(true)
 //│       'eff <: 'eff1
 //│       'res <: 'res1
 //│       false <: 'y
-//│ Signature of counted: ['x] -> ('x) -> new Base {captures 'x}
+//│ Signature of counted: ['x] -> ('x) -> new Base {
+//│   left: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res where {
+//│     'y <: true ∨ 'x <: 'res
+//│     'y >:< true =>
+//│         'eff1 <: 'eff
+//│         'res1 <: 'res
+//│         false <: 'y1
+//│     'y1 <: true ∨ 'x <: 'res1
+//│     'y1 >:< true =>
+//│         'eff <: 'eff1
+//│         'res <: 'res1
+//│         false <: 'y
+//│   },
+//│   right: ['y, 'eff, 'res, 'y1, 'eff1, 'res1] -> ('y) ->{'eff} 'res where {
+//│     'y <: true ∨ 'x <: 'res
+//│     'y >:< true =>
+//│         'eff1 <: 'eff
+//│         'res1 <: 'res
+//│         false <: 'y1
+//│     'y1 <: true ∨ 'x <: 'res1
+//│     'y1 >:< true =>
+//│         'eff <: 'eff1
+//│         'res <: 'res1
+//│         false <: 'y
+//│   }
+//│ }
 //│ Type: 0
 
 :e
@@ -258,9 +283,19 @@ capture(1).pair(2)
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'A <: ⊥ ∨ ['A, A1] <: 'app
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A]
-//│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A] {captures A, captures 'this1}
+//│ Signature of capture: [A, 'this1] -> (A) -> new Generic[A] {
+//│   pair: ['app, 'A1] -> (A) -> 'app where {
+//│     'this1 <: ⊥ ∨ 'A1 <: ⊥ ∨ ['A1, A] <: 'app
+//│     'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A1]
+//│   }
+//│ }
 //│ Where:
-//│   new Generic[A] {captures A, captures 'this1} <: 'this1
+//│   new Generic[A] {
+//│     pair: ['app, 'A1] -> (A) -> 'app where {
+//│       'this1 <: ⊥ ∨ 'A1 <: ⊥ ∨ ['A1, A] <: 'app
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'A1]
+//│     }
+//│   } <: 'this1
 //│ Type: [2 | 1, 2 | 1]
 
 :e

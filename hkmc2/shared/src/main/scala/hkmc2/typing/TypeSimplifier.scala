@@ -698,14 +698,38 @@ private[logicsub] object TypeSimplifier:
       val body = binders.fold(result.body)((p, used) => bind(p, result, used -- bounds.joins.keys))
       body -> bounds
 
+  private class Snapshot(using InfCtx) extends BoundTraverser:
+    private val bounds = mutable.LinkedHashSet.empty[SubOr]
+    override def visitBound(c: SubOr): Unit = if bounds.add(c) then super.visitBound(c)
+    def collect(t: InfType): Result =
+      visitType(t)
+      Result(t, bounds.iterator.map(Bound(_, None)).toList)
+
   /** Collects the bounds of an inferred type without changing the live
     * constraint graph. The raw view also serves debug printing. */
-  def snapshot(t: InfType)(using InfCtx): Result =
-    val bounds = mutable.LinkedHashSet.empty[SubOr]
-    object Collect extends BoundTraverser:
-      override def visitBound(c: SubOr): Unit = if bounds.add(c) then super.visitBound(c)
-    Collect.visitType(t)
-    Result(t, bounds.iterator.map(Bound(_, None)).toList)
+  def snapshot(t: InfType)(using InfCtx): Result = new Snapshot().collect(t)
+
+  /** Collect a member's own obligations if it mentions a captured variable.
+    * Following free variables here would copy the receiver's bounds into
+    * every method and follow recursive receivers back into their signatures.
+    * Check for relevant captures during this walk so that unrelated methods
+    * need no simplification or projection. */
+  def memberSnapshot(t: PolyType, captures: Set[InfVarSymbol])(using InfCtx): Opt[Result] =
+    object Local extends Snapshot:
+      private val bound = mutable.HashSet.empty[InfVar]
+      var relevant = false
+      override def visitType(t: InfType): Unit =
+        t match
+          case p: PolyType =>
+            bound ++= p.tvs
+            bound ++= p.outer
+          case _ => ()
+        super.visitType(t)
+      override def visitVariable(v: InfVar): Unit =
+        if bound(v) then super.visitVariable(v)
+        else if captures(v.sym) then relevant = true
+    val snapshot = Local.collect(t)
+    Option.when(Local.relevant)(snapshot)
 
   /** Simplifies the outermost inferred type and retains variables observable
     * by nested quantifiers. */

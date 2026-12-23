@@ -92,3 +92,107 @@ extra(false)
 //│ Where:
 //│   false <: 'x
 //│   1 <: 'A
+
+// The storage bound belongs to the instance. Only the alternatives of
+// pick belong to the method, including its reference to the input field.
+class Cache(val fallback) {
+  let b = Box(1)
+  fun pick(flag) = if flag is true then b else fallback
+}
+new Cache('none)
+//│ Signature of pick: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: true ∨ 'fallback <: 'res
+//│   'flag >:< true => Box[in out 'A] <: 'res
+//│   1 <: 'A
+//│ Type: Cache {
+//│   pick: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ "none" <: 'res
+//│     'flag >:< true => Box[in out 'A] <: 'res
+//│   },
+//│   fallback: "none"
+//│ }
+//│ Where:
+//│   1 <: 'A
+
+// A getter can depend on a captured function through its call constraint.
+// Keep the result and effect of that call together.
+private fun delayed(thunk) = new Object() {
+  fun get = thunk()
+}
+delayed(() => 1)
+//│ Signature of get: ['app] -> 'app
+//│ Where:
+//│   'thunk <: () ->{⊤} 'app
+//│ Signature of delayed: ['thunk] -> ('thunk) -> new Object {
+//│   get: ['app, 'eff] -> 'app ! 'eff where {
+//│     'thunk <: () ->{'eff} 'app
+//│   }
+//│ }
+//│ Type: new Object {
+//│   get: ['app, 'eff] -> 'app ! 'eff where {
+//│     'thunk <: () ->{'eff} 'app
+//│   }
+//│ }
+//│ Where:
+//│   () -> 1 <: 'thunk
+
+// The method parameter and the captured parameter have the same spelling.
+// Each instance has its own value of the captured parameter.
+fun choose(x) = {
+  let saved = x
+  new Object() {
+    fun pick(x) = if x is true then saved else false
+  }
+}
+[choose(1), choose('two)]
+//│ Signature of pick: ['x, 'res] -> ('x) -> 'res
+//│ Where:
+//│   'x <: true ∨ false <: 'res
+//│   'x >:< true => 'x1 <: 'res
+//│ Signature of choose: ['x] -> ('x) -> new Object {
+//│   pick: ['x1, 'res] -> ('x1) -> 'res where {
+//│     'x1 <: true ∨ false <: 'res
+//│     'x1 >:< true => 'x <: 'res
+//│   }
+//│ }
+//│ Type: [new Object {
+//│   pick: ['x2, 'res] -> ('x2) -> 'res where {
+//│     'x2 <: true ∨ false <: 'res
+//│     'x2 >:< true => 'x <: 'res
+//│   }
+//│ }, new Object {
+//│   pick: ['x2, 'res] -> ('x2) -> 'res where {
+//│     'x2 <: true ∨ false <: 'res
+//│     'x2 >:< true => 'x1 <: 'res
+//│   }
+//│ }]
+//│ Where:
+//│   1 <: 'x
+//│   "two" <: 'x1
+
+// A method can return a second anonymous instance. Its signature must
+// keep the first instance's parameter in the guarded result.
+fun nested(x) = new Object() {
+  fun choose(flag) = if flag is true then new Object() { fun get = x } else false
+}
+nested(1)
+//│ Signature of get: 'x
+//│ Signature of choose: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: true ∨ false <: 'res
+//│   'flag >:< true => new Object {get: 'x} <: 'res
+//│ Signature of nested: ['x] -> ('x) -> new Object {
+//│   choose: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ false <: 'res
+//│     'flag >:< true => new Object {get: 'x} <: 'res
+//│   }
+//│ }
+//│ Type: new Object {
+//│   choose: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ false <: 'res
+//│     'flag >:< true => new Object {get: 'x} <: 'res
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'x
