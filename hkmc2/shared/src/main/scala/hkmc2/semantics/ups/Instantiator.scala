@@ -19,7 +19,7 @@ object Instantiator:
     lazy val value: Term = matcher
   type Subst = Map[VarSymbol, Argument]
 
-class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
+class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: Opt[SP])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import tl.*
   private val budget = new PatternCompilationBudget
   
@@ -41,10 +41,34 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
   // across specializations or every call will create another specialization.
   private val selectedBodies = MutMap.empty[(PatternSymbol, Term), SP]
 
-  private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(ClassSymbol, Term)] =
-    symbol.defn.flatMap(_.owner).collect:
-      case owner: ClassSymbol => owner
-    .flatMap: owner =>
+  // A specialization compares its receiver by identity, as terms compare. Each copy of a
+  // body has its own terms for the receivers that it names. A pattern that reaches itself
+  // through such a name, as in `object Tree { pattern Node = Leaf | Box(Tree.Node) }`,
+  // would get another specialization and another copy of its body at every round, until
+  // the specialization limit. One term therefore represents all the receivers that are
+  // the same path: the first one that this instantiator meets.
+  private val receivers = MutMap.empty[Ls[Symbol | Str], Term]
+
+  /** The references and selections that make up a receiver, from its last selection back
+    * to the reference that the path starts with. A selection contributes its name and the
+    * members that resolution found for it. A receiver of another form has no path.
+    */
+  private def receiverPath(receiver: Term): Opt[Ls[Symbol | Str]] = receiver.withoutCaptures match
+    case Term.SimpleRef(sym) => S(sym :: Nil)
+    case Term.MemberRef(sym) => S(sym :: Nil)
+    case Term.SelfRef(sym) => S(sym :: Nil)
+    case sel @ Term.NewSel(prefix, id, N) if sel.tupleIndex.isEmpty =>
+      receiverPath(prefix).map(id.name :: sel.resolvedMembers ::: _)
+    case _ => N
+
+  /** The class instance, object or module that a use selects a member pattern from, with
+    * the owner of the pattern. The definition can read the members of its owner, and the
+    * specialization reads them from this receiver. An object or a module needs it as much
+    * as a class instance: outside the body of its owner, the definition has no other way
+    * to name that owner. A use inside the owner that names no receiver has none.
+    */
+  private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(InnerSymbol, Term)] =
+    symbol.defn.flatMap(_.owner).filter(_.asClsOrMod.isDefined).flatMap: owner =>
       val prefix = target.classHead match
         case sel: Term.NewSel => S(sel.prefix)
         case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1)
@@ -52,7 +76,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
       prefix.map(_.withoutCaptures).flatMap:
         // An implicit self call shares the entry of the enclosing definition.
         case Term.SelfRef(self) if self is owner => N
-        case other => S(owner -> other)
+        case other => S(owner -> receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
 
   /** Close a term over the pattern parameters it reads, including references
     * inside local functions. The matcher compiler clones the block together
@@ -94,17 +118,72 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
     * bindings of `pattern`, and no other variable of `pattern`.
     */
   def apply(pattern: SP, exported: Iterator[SP.Binding]): (Pat, Context) = scoped("ucs:instantiation"):
-    if PatternAnalysis.hasGrowingRecursion(pattern, nonStringLeaf) then (Never, new Context(Map.empty))
+    if PatternAnalysis.hasGrowingRecursion(Iterator.single(pattern), skipSpecialization, pattern.toLoc) then (Never, new Context(Map.empty))
     else
       val entryPoint = inScope(pattern, exported)(using Map.empty)
       (entryPoint, runInstantiationLoop)
   
+  /** Expand calls inside one string sequence after substituting its pattern
+    * arguments. The automaton needs the definitions to choose a split.
+    * Other uses of the same name or parameter can keep calling its matcher.
+    */
+  def stringRegion(root: Pat)(using outer: Context): (Pat, Context) =
+    softAssert(stringPosition, "A string region needs string instantiation")
+    val calls = collection.mutable.ArrayBuffer.empty[SP.Constructor]
+    def visit(p: Pat): Pat = p.map:
+      case Concat(parts) => Concat(parts.map(visit))
+      case ref @ Synonym(inst) =>
+        // Mark the instance before visiting its body. Recursive sequences
+        // refer back to this same instance, including through arguments.
+        if !progress.contains(inst) then
+          budget.newSpecialization(progress.size)
+          progress(inst) = N
+          val body = outer.get(inst)
+          budget.visit(body)
+          progress(inst) = S(visit(body))
+        ref
+      case RuntimeCall(ctor: SP.Constructor) =>
+        // A call to unapply would commit to a single split. Only
+        // parameterless calls can be opaque, so no substitution is needed.
+        calls += ctor
+        inScope(ctor, Iterator.empty)(using Map.empty)
+      case other => other
+    budget.visit(root)
+    val sequence = visit(root)
+    // The enclosing matcher stopped at these calls. Check their shared
+    // graph once before instantiating any of the queued bodies.
+    if calls.nonEmpty && PatternAnalysis.hasGrowingRecursion(calls.iterator, nonStringLeaf, root.diagnosticLoc)
+    then (Never, new Context(Map.empty))
+    else (sequence, runInstantiationLoop)
+
+  /** Instantiate the steps and final alternatives of a fixed point under
+    * the same pattern arguments. Aliases do not escape these matches.
+    */
+  def fixedPoint(groups: Ls[Ls[SP]], arguments: Ls[(Param, SP)]): (Ls[Ls[Pat]], Context) =
+    val subst = arguments.iterator.map: (param, arg) =>
+      val p = inScope(arg, Iterator.empty)(using Map.empty)
+      param.sym -> new Instantiator.Argument(p, splitCompiler.compileAnonymousPattern(arg))
+    .toMap
+    val patterns = groups.map(_.map(p => inScope(p, Iterator.empty)(using subst)))
+    (patterns, runInstantiationLoop)
+
   /** Give a parameterless definition the same entry as its recursive
     * references, so one matcher can handle the root and its children.
     */
   def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
     val key = Instantiation(name, Nil, N)(name.toLoc)
     (Synonym(schedule(key, Nil)), runInstantiationLoop)
+
+  private def callMatcher(ctor: SP.Constructor, symbol: PatternSymbol): Bool =
+    !stringPosition && splitCompiler.newResolution && !expand.exists(_ is ctor) &&
+      PatternAnalysis.ordinaryCall(symbol, ctor.arguments, explicit = expand.isDefined)
+
+  // A separate matcher owns its own recursion. The growth check must
+  // follow exactly the definitions that this instantiation expands.
+  private def skipSpecialization(pattern: SP): Bool = pattern match
+    case ctor @ SP.Constructor(target, _) if !stringPosition =>
+      target.resolvedSym.flatMap(_.asPat).exists(callMatcher(ctor, _))
+    case _ => nonStringLeaf(pattern)
 
   /** Whether this leaf cannot match the input of a string region. */
   private def nonStringLeaf(pattern: SP): Bool = stringPosition && (pattern match
@@ -215,7 +294,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
       // Look up the corresponding pattern from the substitution.
       case S(symbol: VarSymbol) =>
         splitCompiler.validatePatternParameter[Pat](target, symbol, arguments, pattern.toLoc, Never):
-          subst.get(symbol).fold[Pat](Parameter(symbol))(_.pattern)
+          subst.get(symbol).fold[Pat](RuntimeCall(symbol))(_.pattern)
       // Recursively instantiate the arguments of constructor patterns.
       case S(symbol) => symbol.asClsLike match
         case S(symbol: ClassSymbol) =>
@@ -252,6 +331,8 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool)(using cod
             case S(arguments) => error(
               msg"`${symbol.nme}` is a module, thus it cannot have arguments." -> Loc(arguments))
           ClassLike(head, N, rebuild = false)
+        case S(symbol: PatternSymbol) if callMatcher(ctor, symbol) =>
+          RuntimeCall(ctor)
         case S(symbol: PatternSymbol) =>
           // TODO(after we defined the semantics of pattern parameters): We need
           // to partition the arguments into pattern arguments and extraction

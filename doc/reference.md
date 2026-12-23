@@ -1648,6 +1648,13 @@ fun foo(p) = p is
     a == 0
 ```
 
+A pattern guard must be **observationally pure**. For the same inputs
+and captured values it must give the same answer without observable
+side effects. For example, after rewriting the right child of a pair,
+a matcher may skip a guard it already tried on the unchanged left child.
+Do not rely on how often a guard runs. Put effects that must happen on
+success in the selected `then` branch.
+
 A guard on a disjunction checks the bindings of its first successful
 alternative. If the guard fails, the whole guarded pattern fails. To let
 the next alternative run when a condition fails, put the guard inside
@@ -2040,19 +2047,60 @@ a definition tries its alternatives one after the other. Where the
 definition uses another named pattern, it calls the matcher of that
 pattern.
 
-*Compiled matching* first replaces the named patterns that a definition
-uses with their own definitions. It then generates a matcher for the
-result as a whole. This matcher tests each part of the value once for all
-the alternatives that ask about it, and it turns a
-[fixed-point pattern](#fixed-point-patterns) into a loop.
+*Compiled matching* generates one matcher for a definition and the named
+patterns that it uses. Where it can, it replaces a named pattern with the
+definition of that pattern. The matcher then tests each part of the value
+once for all the alternatives that ask about it. Compiled matching also
+turns a [fixed-point pattern](#fixed-point-patterns) into a loop.
 
 With the new resolver, named patterns use compiled matching by default.
 The compiler keeps ordinary matching where compiled matching does not
-apply. Examples are a definition that uses `>>` outside of a fixed-point
-pattern, and one that refers to a pattern defined in a class or in
-another file. A [string sequence](#string-sequence-patterns) has a matcher
-of its own, which decides how to cut the string among all the parts of the
-sequence at once.
+apply. An example is a definition that uses `>>` outside of a fixed-point
+pattern.
+
+A compiled matcher calls the matchers of the named patterns that it does
+not replace, as ordinary matching does. These are the patterns defined
+as a `>>` chain, as alternatives that include a `>>` chain, or as a
+string sequence, the patterns marked `@naiveMatching`, and the patterns
+defined in a class or in another file. The matcher calls such a pattern
+where it is used without arguments.
+
+```mlscript
+pattern Word = "a" ~ "b"
+pattern Code = Word >> ("ab" => 1)
+pattern Parse = [Code] | Box(Parse)
+Parse.apply(Box(["ab"]))    // Box([1])
+```
+
+`Code` is a chain, so it uses ordinary matching. `Parse` uses compiled
+matching: its matcher handles the box and the tuple, and calls the
+matcher of `Code` on the element of the tuple. The same applies
+when the element pattern has its own loop. For example, given
+`pattern Peel = (Box(x) => x) >> Peel | _`, the matcher for `[Peel]`
+calls that loop, which strips zero or more boxes.
+
+A pattern defined in a class belongs to an object, and its definition
+can use the fields of that object. The matcher calls the pattern of the
+object that the use names.
+
+```mlscript
+class Offset(val n: Int) {
+  pattern Shift = (Int as x) => x + n
+}
+let low = Offset(2)
+let high = Offset(5)
+pattern Shifts = [low.Shift, high.Shift]
+Shifts.apply([7, 7])    // [9, 12]
+```
+
+`Shifts` uses compiled matching. Its matcher handles the tuple, and
+calls `low.Shift` on the first element and `high.Shift` on the second
+one.
+
+A [string sequence](#string-sequence-patterns) has a matcher of its own,
+which decides how to cut the string among all the parts of the sequence
+at once. For this reason, the compiler replaces every named pattern that
+is a part of a sequence with its definition.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
@@ -2062,11 +2110,16 @@ pattern Unbox = Box(x) => x
 @naiveMatching pattern Peel = Unbox >> Peel | _
 ```
 
-A match such as `x is P` calls the matcher of `P`. An explicit `@compile`
-expands `P` at that place instead and compiles it together with the
-pattern around it, even if `P` is marked `@naiveMatching`. Place
-`@compile` on a pattern in a match or on the right-hand side of a
-definition.
+A match such as `x is Peel` calls the ordinary matcher of `Peel` above.
+An explicit `x is @compile Peel` asks the compiler to turn that definition
+into a loop at this use. In `x is @compile [Peel]`, the compiler generates
+a matcher for the tuple, which calls the ordinary matcher of `Peel` on
+its element, because `Peel` has a chain among its alternatives. An
+explicit `@compile` replaces the other patterns marked `@naiveMatching`
+with their definitions.
+
+Place `@compile` on a pattern in a match or on the right-hand side of a
+definition to ensure that it is compiled.
 
 ```mlscript
 open annotations.{ compile }
@@ -2252,7 +2305,10 @@ matching. The compiler warns about this when the step searches, unless
 `S` is marked `@unfocused`. It also warns when the body of `S` is marked
 `@compile`, with or without `@unfocused`.
 
-* `S` has no parameters and is not a member of a class.
+* `S` is not a member of a class and has no extraction parameters. If
+  `S` has pattern parameters, each use of `S` after `>>` passes exactly
+  these parameters, in the same order, as in
+  `pattern S(pattern P) = Step(P) >> S(P) | _`.
 * No final alternative contains `>>`, and `_` can only be the last one.
 * The final alternatives accept every value, or reject every value that
   the step matches. A loop keeps only the latest value, so it cannot go
@@ -2262,10 +2318,11 @@ matching. The compiler warns about this when the step searches, unless
   qualifies, since no step applies to a `Lit`.
 * If the final alternatives can fail and there are several steps, no
   two steps match the same value.
-* The step and the final alternatives contain nothing that needs
-  ordinary matching: no nested `>>`, no annotation, no pattern marked
-  `@naiveMatching`, and no pattern defined in a class or in another
-  file.
+* The step and the final alternatives contain no `>>` and no annotation.
+  A [pattern that the matcher calls](#ordinary-and-compiled-matching)
+  can appear inside them, as `Word` does in a rule
+  `Wrap(Word as w) => w`. It cannot be the whole step or a whole final
+  alternative.
 * Where a pattern with pattern parameters uses itself, it passes its
   parameters on unchanged, or passes arguments that do not mention them.
   `pattern Growing(pattern P) = P | Box(Growing([P]))` does not qualify,
@@ -2281,25 +2338,39 @@ the root.
   alternatives. The *rules* come first and do not use the step. The
   *recursive alternatives* come after them and apply the step to one
   field, as `Add(Step, _)` does.
-* A recursive alternative is a class pattern in which exactly one
-  argument is the step itself, written directly: `Add(Step, _)` qualifies
-  and `Add([Step], _)` does not. The other arguments only test their
-  fields. They contain no `=>` and no use of the step.
+* A recursive alternative is a class pattern, or a tuple pattern without
+  a spread, in which exactly one argument contains the step. This
+  argument is the step itself, as in `Add(Step, _)`, or again a class or
+  tuple pattern of this kind, as in `Add([Step], _)`. That alternative
+  matches an `Add` whose left operand is a tuple of one element. It
+  applies the step to the element, and never to the tuple. The other
+  arguments only test their values. They contain no `=>` and no use of
+  the step. What the conditions below say about a class and its fields
+  also holds for the tuples of a given length and their elements.
+* Two recursive alternatives that go into the same field of the same
+  class use the same pattern for that field.
+  `Add([Step], 1) | Add([Step], 2)` qualifies, and
+  `Add([Step], _) | Add([Step, _], _)` does not.
 * No rule matches a value in which a recursive alternative can still
   find a step. In `Counting`, `Box(1) => "won"` matches `Box(1)` while
   `Box(Count)` can still change the `1`. In `Simplify`, the rule needs
   both operands to be `Lit`, and no step applies to a `Lit`.
 * When two recursive alternatives on the same class go into different
   fields, the earlier one does not depend on the field that the later one
-  changes. Its pattern for that field is `_`, or rejects every value that
-  the step matches. `Add(Step, _) | Add(_, Step)` is fine, since its
-  first alternative accepts any right operand. With the rules `0 => 1`
-  and `1 => 2`, `Pair(Step, 1) | Pair(_, Step)` is not: once the right
-  field becomes `1`, a search from the root goes back to the left field,
+  changes. Its pattern for that field is `_`. Where the later alternative
+  applies the step to the field itself, as `Add(_, Step)` does, this
+  pattern can also be one that rejects every value that the step
+  matches. `Add(Step, _) | Add(_, Step)` is fine, since its first
+  alternative accepts any right operand. With the rules `0 => 1` and
+  `1 => 2`, `Pair(Step, 1) | Pair(_, Step)` is not: once the right field
+  becomes `1`, a search from the root goes back to the left field,
   although the right field can still change.
 * Recursive alternatives on different classes never match the same
   object. Those on a class and its subclass can, since an instance of the
-  subclass is also an instance of the class.
+  subclass is also an instance of the class. A tuple pattern and a class
+  pattern never match the same object when the class is a data class
+  that extends no other class. The compiler assumes that they can for
+  any other class.
 
 The search can be written once and take the rules as a pattern parameter.
 `Step` is then a name for the recursive pattern `Inside(Sum)`, which
@@ -2313,14 +2384,57 @@ pattern Inside(pattern Rule) =
 pattern Step = Inside(Sum)
 ```
 
-To decide that two patterns never match the same value, the compiler
-compares only their outermost form: which classes, literals and number
-ranges they accept. It looks through named patterns, takes every
-alternative of `|` into account, and ignores `where` guards. It looks at
-class arguments in one case only: a rule and a recursive alternative on
-the same class never match the same value when their patterns for one of
-the fields never do. When the compiler cannot tell, as with tuple and
-record patterns, it assumes that both can match.
+A fixed-point pattern can have pattern parameters of its own. The
+compiler does not know which patterns its uses will pass. It checks the
+conditions with each parameter standing for a pattern that could match
+any value.
+
+```mlscript
+data class Wrap(value)
+pattern Unwrap(pattern P) = Wrap(P as v) => v | Box(Unwrap(P))
+@refocus pattern Run(pattern P) = Unwrap(P) >> Run(P) | _
+```
+
+`Run` refocuses. In its step, the rule only matches a `Wrap` and the
+recursive alternative only matches a `Box`, whatever `P` is. The
+definition below does not refocus, and the compiler warns about it. The
+rule of its step is `P` itself, and `P` could match a value in which the
+search can still go on, as `Box(1) => "won"` does in `Counting`.
+
+```mlscript
+pattern Normalize(pattern P) = Inside(P) >> Normalize(P) | _
+```
+
+At a use marked `@compile`, the compiler knows the arguments and checks
+the conditions for them. `x is @compile Normalize(Sum)` refocuses, as
+`Simplify` does. A use without `@compile` calls the matcher of
+`Normalize`, which searches from the root for each step.
+
+Several of these conditions ask whether two patterns can match the same
+value. The compiler answers that they cannot when it finds a place where
+the two patterns disagree:
+
+* They accept different classes, literals or number ranges. A class and
+  its subclass do not count as different.
+* Both are patterns on the same class, and their patterns for one of the
+  fields disagree.
+* Both are tuple patterns without a spread, and they have different
+  lengths or their patterns for one of the elements disagree. So
+  `Node([0])` and `Node([_, _])` never match the same value.
+* Both are record patterns, and their patterns for a field that both
+  name disagree.
+
+The compiler looks through named patterns, takes every alternative of
+`|` into account, and ignores `where` guards. It does not look into a
+pattern parameter, or into a
+[pattern that the matcher calls](#ordinary-and-compiled-matching). Each
+of these counts as a pattern that could match any value. A rule
+`Wrap(Word as w) => w` and a recursive alternative `Box(Step)` still
+never match the same value, whatever `Word` is.
+
+When the compiler finds no such place, it assumes that both patterns can
+match. It also stops looking after a bounded amount of work, with the
+same assumption, which can happen on recursive or very large patterns.
 
 `@refocus` is an error on every definition that does not refocus. This
 includes a definition whose step does not search, such as `Peel`.
@@ -2329,7 +2443,9 @@ An explicit `@compile` at a use of a fixed-point pattern goes through the
 same checks. It can give the same warnings at the use, unless the
 definition is marked `@unfocused`. If the step or a final alternative is
 a definition marked `@naiveMatching`, the fixed-point pattern uses
-ordinary matching even under `@compile`.
+ordinary matching even under `@compile`. A fixed-point pattern defined
+in a class or in another file keeps its own matcher, and the compiler
+does not check it again at the use.
 
 Refocusing removes the repeated walks from the root. It does not change
 the number of steps or the cost of each rule.

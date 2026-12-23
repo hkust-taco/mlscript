@@ -42,15 +42,14 @@ if Box(Lit(7)) is @compile PeelOnce(r) then r else "<no match>"
 
 // ————— An unsupported context alternative —————
 //
-// The recursive context must occur as exactly one direct constructor
-// argument, so a two-hole alternative is rejected with a warning.
+// The recursive context must occur exactly once in each descent, so a two-hole alternative is rejected with a warning.
 :w
 pattern TwoHoles(pattern H) = H | Pair(TwoHoles(H), TwoHoles(H))
 pattern SumLits = TwoHoles(Pair(Lit(a), Lit(b)) => Lit(a + b)) >> SumLits | _
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+2: 	pattern SumLits = TwoHoles(Pair(Lit(a), Lit(b)) => Lit(a + b)) >> SumLits | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── The recursive context must occur as exactly one direct constructor argument.
+//│ ╟── Each descent must contain exactly one recursive occurrence of the step.
 //│ ╙── Annotate `SumLits` with `@unfocused` to accept restarting at the root.
 
 let nested = Pair(Pair(Lit(1), Lit(2)), Pair(Lit(3), Lit(4)))
@@ -66,7 +65,7 @@ if nested is @compile SumLits(r) then r else "<no match>"
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	if nested is @compile SumLits(r) then r else "<no match>"
 //│ ║        	                      ^^^^^^^^^^
-//│ ╟── The recursive context must occur as exactly one direct constructor argument.
+//│ ╟── Each descent must contain exactly one recursive occurrence of the step.
 //│ ╙── Annotate `SumLits` with `@unfocused` to accept restarting at the root.
 //│ = Lit(10)
 
@@ -241,23 +240,15 @@ fun sideGo(x) = if x is @compile SideGo(r) then r else "<no match>"
 //│ ╙── Annotate `SideGo` with `@unfocused` to accept restarting at the root.
 
 
-// An alternative that is not a class pattern, so there is no constructor to
-// descend through and put back together.
-:w
+// A fixed-length tuple exposes every field needed for reconstruction.
 pattern TupleSum = Pair(Lit(a), Lit(b)) => Lit(a + b)
 pattern TupleCtx(pattern H) = H | [TupleCtx(H), _]
-pattern TupleGo = TupleCtx(TupleSum) >> TupleGo | _
+@annotations.refocus pattern TupleGo = TupleCtx(TupleSum) >> TupleGo | _
 fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
-//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+4: 	fun tupleGo(x) = if x is @compile TupleGo(r) then r else "<no match>"
-//│ ║        	                                  ^^^^^^^^^^
-//│ ╟── This alternative is not supported by fixed-point pattern compilation.
-//│ ╙── Annotate `TupleGo` with `@unfocused` to accept restarting at the root.
-//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
-//│ ║  l.+3: 	pattern TupleGo = TupleCtx(TupleSum) >> TupleGo | _
-//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── This alternative is not supported by fixed-point pattern compilation.
-//│ ╙── Annotate `TupleGo` with `@unfocused` to accept restarting at the root.
+
+:expect [Lit(3), 0]
+tupleGo([Pair(Lit(1), Lit(2)), 0])
+//│ = [Lit(3), 0]
 
 
 // Not every argument of the constructor is given, so the value could not be

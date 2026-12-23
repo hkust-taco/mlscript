@@ -207,7 +207,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       case Not(p) => stringPositions(p)(f)
       case Rename(p, _) => stringPositions(p)(f)
       case Extract(p, _, _) => stringPositions(p)(f)
-      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | ClassLike | MatchedClassLike | Record | Tuple | Synonym) => ()
+      case _: (Literal | Range | Guarded | Test | RuntimeCall | CharClass | ClassLike | MatchedClassLike | Record | Tuple | Synonym) => ()
 
   private def collectBodies(pattern: Pat): Unit =
     stringPositions(pattern):
@@ -295,7 +295,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       case Extract(p, _, _) => check(owner, p, tail)
       case And(ps) => ps.foreach(check(owner, _, false))
       case Not(p) => check(owner, p, false)
-      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => ()
+      case _: (Literal | Range | Guarded | Test | RuntimeCall | CharClass | ClassLike | MatchedClassLike | Record | Tuple) => ()
     bodies.foreach: (inst, body) =>
       if sccOf.get(inst).exists(recursiveSccs.contains) then
         check(inst, body, true)
@@ -316,7 +316,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
       case And(ps) => ps.forall(isPureDeep)
       case Not(p) => isPureDeep(p)
       case Synonym(inst) => !impureSccs.contains(sccOf(inst))
-      case _: (Literal | Range | Guarded | Test | Parameter | CharClass | MatchedClassLike | ClassLike | Record | Tuple) => true
+      case _: (Literal | Range | Guarded | Test | RuntimeCall | CharClass | MatchedClassLike | ClassLike | Record | Tuple) => true
 
   private def canReuseSlice(pattern: Pat): Bool =
     isPureDeep(pattern) && pattern.preservesOriginalScrutinee(budget)
@@ -717,7 +717,7 @@ class StringCompiler(budget: PatternCompilationBudget)(using context: Context)(u
           else addEps(gotoState, entry, Op.Defer(pending, slotsReadBy(pending)) :: Nil)
           gotoState
         case _ => buildReference(inst, cont, needValue, exitOps, bindings.live)
-      case _: (Guarded | Test | Parameter) =>
+      case _: (Guarded | Test | RuntimeCall) =>
         fail(msg"This test is not supported within string patterns." -> pattern.diagnosticLoc)
         newState()
       case _: (Range | Literal | ClassLike | MatchedClassLike | Record | Tuple) =>

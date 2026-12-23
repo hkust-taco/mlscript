@@ -1,0 +1,106 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+import "../../mlscript-compile/Char.mls"
+
+data class Box(value)
+data class Wrap(value)
+
+@naiveMatching pattern Leaf = 0 => 1
+pattern Word = ("a" ~ "b") => "word"
+pattern Chain = Leaf >> (1 => 2)
+
+class Offset(val k: Int) {
+  pattern Shift = (Int as n) => n + k
+}
+let low = Offset(2)
+let high = Offset(5)
+//│ high = Offset(5)
+//│ low = Offset(2)
+
+// Each named call returns one result. The traversal only needs to know
+// that these rules apply to Wrap and the descent applies to Box.
+pattern Step =
+  | Wrap(Leaf as v) => v
+  | Wrap(Word as v) => v
+  | Wrap(Char.Digit as v) => v
+  | Wrap([low.Shift, high.Shift, Chain] as vs) => vs
+  | Box(Step)
+@refocus pattern Run = Step >> Run | _
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+
+fun both(x) = [Ordinary.apply(x), Run.apply(x), if x is @compile Run as y then y]
+
+:expect [Box(1), Box(1), Box(1)]
+both(Box(Wrap(0)))
+//│ = [Box(1), Box(1), Box(1)]
+
+:expect [Box("word"), Box("word"), Box("word")]
+both(Box(Wrap("ab")))
+//│ = [Box("word"), Box("word"), Box("word")]
+
+:expect [Box("7"), Box("7"), Box("7")]
+both(Box(Wrap("7")))
+//│ = [Box("7"), Box("7"), Box("7")]
+
+:expect [Box([9, 12, 2]), Box([9, 12, 2]), Box([9, 12, 2])]
+both(Box(Wrap([7, 7, 0])))
+//│ = [Box([9, 12, 2]), Box([9, 12, 2]), Box([9, 12, 2])]
+
+:expect [Box(Wrap("abc")), Box(Wrap("abc")), Box(Wrap("abc"))]
+both(Box(Wrap("abc")))
+//│ = [Box(Wrap("abc")), Box(Wrap("abc")), Box(Wrap("abc"))]
+
+// An opaque call could accept a value that the child can rewrite.
+@naiveMatching pattern One = 1
+pattern Count = 0 => 1 | 1 => 2 | Box(One) => 'won | Box(Count)
+
+:e
+@refocus pattern Unsafe = Count >> Unsafe | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Unsafe = Count >> Unsafe | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+:w
+pattern Root = Count >> Root | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Root = Count >> Root | _
+//│ ║        	               ^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Root` with `@unfocused` to accept restarting at the root.
+
+:expect "won"
+Root.apply(Box(0))
+//│ = "won"
+
+// A failed field discards the leaf output. Two reads of the winning
+// field share a single evaluation.
+let calls = 0
+fun bump() =
+  set calls += 1
+  calls
+@naiveMatching pattern Tick = 0 => bump()
+pattern Read = Wrap([Tick as n, 1]) => [n, n] | Box(Read)
+@refocus pattern Reads = Read >> Reads | _
+//│ calls = 0
+
+:expect [Box(Wrap([0, 0])), 0]
+[Reads.apply(Box(Wrap([0, 0]))), calls]
+//│ = [Box(Wrap([0, 0])), 0]
+
+:expect [Box([1, 1]), 1]
+[Reads.apply(Box(Wrap([0, 1]))), calls]
+//│ = [Box([1, 1]), 1]
+
+// A known argument can itself be an ordinary matcher.
+pattern Apply(pattern P) = Wrap(P as v) => v | Box(Apply(P))
+@refocus pattern Again(pattern P) = Apply(P) >> Again(P) | _
+@refocus pattern Given = Apply(Leaf) >> Given | _
+
+:expect [Box(1), Box(1), Box(1)]
+let x = Box(Wrap(0))
+[Given.apply(x), Again.apply(Leaf, x), if x is @compile Again(Leaf) as y then y]
+//│ = [Box(1), Box(1), Box(1)]
+//│ x = Box(Wrap(0))

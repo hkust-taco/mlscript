@@ -253,7 +253,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
   private def deferredBindings(slots: Ls[(VarSymbol, LazyScrut)]): BindingMap =
     SeqMap.from(slots.iterator.map((v, slot) => v -> Deferred(slot)))
 
-  private def suspend(output: Output, reusable: Bool): Term = output match
+  private[ups] def suspend(output: Output, reusable: Bool): Term = output match
     case value: Deferred => value.ref(openFallbacks, reusable)
     case input: Scrut => thunk(input())
 
@@ -1562,7 +1562,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     */
   private def stringProgram(pattern: SP, mode: StringCompiler.Mode)(using Raise): Opt[StringCompiler.Compiled] =
     try
-      val instantiator = new Instantiator(this, stringPosition = true)
+      val instantiator = new Instantiator(this, stringPosition = true, expand = N)
       val (instantiated, context) = instantiator(pattern, pattern.variables.varMap.valuesIterator)
       new StringCompiler(new PatternCompilationBudget)(using context).compile(instantiated, mode, pattern.toLoc)
     catch case limit: PatternCompilationLimit =>
@@ -1853,6 +1853,16 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
+    // An imported pattern or a member can refer to private names and
+    // instance fields. Keep even a fixed-point machine on its receiver.
+    // A parametric string site needs its arguments here. Sending it back
+    // to matchDefinition would request the same specialization again.
+    pattern match
+      case Constructor(target, args) if newResolution && request == Request.Explicit &&
+          target.resolvedSym.flatMap(_.asPat).exists(name =>
+            !PatternAnalysis.localPattern(name) && !isParametricStringSite(name, args)) =>
+        return makeMatchSplit(scrutinee, pattern, outputNeeded)
+      case _ => ()
     val compiler = FixedPointCompiler(this, request, budget)
     val outcome = compiler.compile(pattern)
     // Check the plan selected for this body. A specialization at another
@@ -1939,7 +1949,10 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         case ((symbol, value), tail) => value.toLet(entry(bindingsSymbol.safeRef, symbol.nme), tail)
     val used = bindings.iterator.collect { case (symbol, value) if !value.isPending => symbol }.toSet
     // Instantiate the pattern and all patterns used in it.
-    val instantiator = new Instantiator(this, stringPosition = false)
+    // An explicit request can combine local patterns that opted out
+    // separately, e.g. two recursive checks on the same list. Keep the
+    // root so an unsupported construct there gets its own diagnostic.
+    val instantiator = new Instantiator(this, stringPosition = false, expand = Option.when(owner.isEmpty)(pattern))
     val (synonym, context) = owner match
       case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
       case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
@@ -2087,8 +2100,8 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
             case S(annotation) if waiver.isDefined =>
               error(msg"`@refocus` and `@unfocused` cannot be used together." -> annotation.toLoc)
               RejectSplit
-            case S(annotation) if parameters.nonEmpty || extractions.nonEmpty =>
-              error(msg"`@refocus` requires a definition without pattern or extraction parameters." -> annotation.toLoc)
+            case S(annotation) if extractions.nonEmpty =>
+              error(msg"`@refocus` requires a definition without extraction parameters." -> annotation.toLoc)
               RejectSplit
             case S(annotation) if !PatternAnalysis.localPattern(name) =>
               // The machine specializes the definitions that the step refers to. A member
@@ -2123,7 +2136,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
                   catch case limit: PatternCompilationLimit =>
                     limit.report(pattern.toLoc)
                     failure
-            case N if parameters.isEmpty && extractions.isEmpty => pattern match
+            case N if extractions.isEmpty => pattern match
               case _: (Chain | Composition) => compilePattern(input, pattern, needed, Request.Automatic)
               case _ => direct
             case N => direct

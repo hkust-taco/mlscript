@@ -62,7 +62,7 @@ private[ups] class PatternCompilationWorkBudget(field: Str, limit: Int):
         (_, middle, trailing) => middle :: trailing
       case g: Guarded => g.pattern :: Nil
       case Test(p) => p :: Nil
-      case _: (Literal | CharClass | Range | Parameter) => Nil
+      case _: (Literal | CharClass | Range | RuntimeCall) => Nil
     children.foldLeft(1L): (size, child) =>
       (size + treeSize(child)) min (limit.toLong + 1)
   })

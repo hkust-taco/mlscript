@@ -13,7 +13,12 @@ import Message.MessageContext, ucs.error
   * The caller can avoid rebuilding a structure with unchanged fields.
   */
 private[hkmc2] object PatternAnalysis:
-  /** Check finite specialization before constructing any instantiated keys.
+  private def children(pattern: SP): Ls[SP] = pattern match
+    case SP.Record(fields) => fields.map(_._2)
+    case SP.Guarded(inner, _) => inner :: Nil
+    case _ => pattern.children.collect { case child: SP => child }.toList
+
+  /** Check finite specialization before expanding the requested definitions.
     * Ignore subtrees that the caller will discard before instantiation.
     * An edge records a parameter passed to another definition's parameter;
     * it grows when the actual argument wraps that parameter in a pattern.
@@ -28,14 +33,11 @@ private[hkmc2] object PatternAnalysis:
     * disjunction stabilizes under `Pattern.or` despite wrapping the parameter
     * in the source syntax.
     */
-  private[ups] def hasGrowingRecursion(root: SP, skip: SP => Bool)(using codegen.Erasure, Raise): Bool =
+  private[ups] def hasGrowingRecursion(roots: Iterator[SP], skip: SP => Bool, site: => Opt[Loc])
+      (using codegen.Erasure, Raise): Bool =
     case class Edge(from: VarSymbol, to: VarSymbol, grows: Bool, callee: PatternSymbol, site: SP)
     val edges = collection.mutable.ArrayBuffer.empty[Edge]
     val visited = collection.mutable.Set.empty[PatternSymbol]
-    def children(pattern: SP): Ls[SP] = pattern match
-      case SP.Record(fields) => fields.map(_._2)
-      case SP.Guarded(inner, _) => inner :: Nil
-      case _ => pattern.children.collect { case child: SP => child }.toList
     def dependencies(pattern: SP, wrapped: Bool): Ls[(VarSymbol, Bool)] =
       if skip(pattern) then Nil else pattern match
         case SP.Constructor(target, N) => target.resolvedSym match
@@ -58,7 +60,7 @@ private[hkmc2] object PatternAnalysis:
                 visit(definition.pattern, definition.patternParams.iterator.map(_.sym).toSet)
         case _ => ()
       children(pattern).foreach(visit(_, parameters))
-    visit(root, Set.empty)
+    roots.foreach(visit(_, Set.empty))
     val outgoing = edges.groupMap(_.from)(_.to)
     def reaches(start: VarSymbol, target: VarSymbol): Bool =
       val seen = collection.mutable.Set.empty[VarSymbol]
@@ -73,7 +75,7 @@ private[hkmc2] object PatternAnalysis:
         error(
           msg"Recursive specialization grows the arguments of pattern `${edge.callee.nme}`." -> edge.site.toLoc,
           msg"Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation." -> N,
-          msg"Requested by this compiled pattern." -> root.toLoc)
+          msg"Requested by this compiled pattern." -> site)
         true
       case N => false
 
@@ -94,7 +96,30 @@ private[hkmc2] object PatternAnalysis:
   def requiresDirectMatch(using codegen.Erasure, Ctx, State): PatternSymbol => Bool =
     reachable[PatternSymbol]: (symbol, visit) =>
       symbol.defn.forall: d =>
-        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams)
+        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams, allowRootCall = true)
+
+  /** A named matcher returns one result even when it uses a chain or a
+    * prefix internally. Call it through its original receiver, preserving
+    * the scope of private names and the choice of matching strategy.
+    */
+  private[ups] def ordinaryCall(name: PatternSymbol, args: Opt[Ls[SP]], explicit: Bool)(using Ctx, State): Bool =
+    // Both Step >> (Repeat | Last) and Step >> Repeat | Last can
+    // run in their own loop. A chain in either alternative needs its
+    // enclosing matcher to choose the next alternative on failure.
+    def separate(p: SP, alternative: Bool): Bool = p match
+      case _: SP.Chain => true
+      case SP.Composition(true, left, right) => separate(left, true) || separate(right, true)
+      case _: (SP.Concatenation | SP.Annotated | SP.Negation) => !alternative
+      // A transformation or a guard reads the result of a chain through an
+      // alias, as in ((Step >> Last) as result) => f(result).
+      case SP.Alias(inner, _) => separate(inner, alternative)
+      case SP.Transform(inner, _, _) => separate(inner, alternative)
+      case SP.Guarded(inner, _) => separate(inner, alternative)
+      case _ => false
+    // No pattern arguments to close over and no extraction arguments
+    // whose bindings would have to escape the ordinary matcher.
+    args.isEmpty && name.defn.exists: d =>
+      d.patternParams.isEmpty && (!localPattern(name) || (!explicit && d.naiveMatching) || separate(d.pattern, alternative = false))
 
   // The direct matcher calls a definition without a selected receiver.
   // Two receivers can give the same declaration different captured values.
@@ -105,8 +130,11 @@ private[hkmc2] object PatternAnalysis:
   /** The multi-matcher specializes each named reference it encounters.
     * Keep calls that need prefix, extraction or chaining semantics in
     * the ordinary splitter, which already handles these constructs.
+    * A whole step or final alternative must itself qualify. Its arguments
+    * and the bodies of named patterns can contain independent calls.
     */
-  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, parameters: Ls[Param])(using codegen.Erasure, State): Bool =
+  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, parameters: Ls[Param],
+      allowRootCall: Bool)(using codegen.Erasure, Ctx, State): Bool =
     import SP.*
     def argument(p: SP): Bool = p match
       // Forwarded parameters and fixed arguments such as Step(1 => 2)
@@ -117,12 +145,13 @@ private[hkmc2] object PatternAnalysis:
       case _ if parameters.isEmpty => loop(p)
       case _ =>
         val references = SplitCompiler.referencedSymbols(p.subTerms)
-        parameters.exists(param => references.contains(param.sym)) || needsDirect(p, visit, Nil)
+        parameters.exists(param => references.contains(param.sym)) || needsDirect(p, visit, Nil, allowRootCall = true)
     def loop(p: SP): Bool = p match
       case ctor @ Constructor(_, args) =>
         ctor.isErroneous || (ctor.classOperand.resolvedSym match
           case S(sym: VarSymbol) => args.isDefined
           case S(sym) => sym.asClsLike match
+            case S(name: PatternSymbol) if (allowRootCall || (p isnt pattern)) && ordinaryCall(name, args, explicit = false) => false
             case S(name: PatternSymbol) =>
               !localPattern(name) || visit(name) || name.defn.forall: d =>
                 d.useArguments(args) match

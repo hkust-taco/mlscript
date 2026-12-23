@@ -84,9 +84,10 @@ fun misplaced(x) = x is @refocus Plus
 
 :e
 @refocus pattern WithArg(pattern P) = Context(P) >> WithArg(P) | _
-//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition without pattern or extraction parameters.
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern WithArg(pattern P) = Context(P) >> WithArg(P) | _
-//│ ╙──      	^^^^^^^^
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
 
 // A nested opt-out requires an ordinary call, even at an explicit use.
 @naiveMatching pattern SlowStep = Context(Change)

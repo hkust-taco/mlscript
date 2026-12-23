@@ -1,0 +1,130 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching }
+
+object Offset {
+  val n = 2
+  pattern Shift = (Int as x) => x + n
+}
+
+pattern Code = (0 => 1) >> 1
+
+@naiveMatching pattern Ordinary = [Offset.Shift, Code]
+
+:expect [9, 1]
+Ordinary.apply([7, 0])
+//│ = [9, 1]
+
+// The call to Code lets the enclosing tuple compile. Offset.Shift needs
+// the same receiver here as in the ordinary match above.
+:expect [9, 1]
+pattern Read = [Offset.Shift, Code]
+Read.apply([7, 0])
+//│ = [9, 1]
+
+:expect [9, 1]
+if [7, 0] is @compile [Offset.Shift, Code] as result then result
+//│ = [9, 1]
+
+:expect 9
+if 7 is @compile Offset.Shift as result then result
+//│ = 9
+
+
+data class Box(value)
+
+// A pattern can reach itself, or a pattern of another object, through the
+// name of an object. Every such use names the same object, so the
+// specializations of these patterns are finitely many.
+object Tree {
+  val leaf = 1
+  pattern Leaf = 0 => leaf
+  pattern Node = Leaf | Box(Tree.Node)
+}
+
+object Even {
+  val name = 'even
+  pattern Depth = (0 => name) | Box(Odd.Depth)
+}
+object Odd {
+  val name = 'odd
+  pattern Depth = (0 => name) | Box(Even.Depth)
+}
+
+pattern Trees = [Tree.Node, Even.Depth]
+
+:expect [Box(Box(1)), Box("odd")]
+Trees.apply([Box(Box(0)), Box(0)])
+//│ = [Box(Box(1)), Box("odd")]
+
+:expect [Box(1), Box(Box("even"))]
+if [Box(0), Box(Box(0))] is @compile [Tree.Node, Even.Depth] as result then result
+//│ = [Box(1), Box(Box("even"))]
+
+
+// Outside the body of a module, a member pattern reads the other members
+// through the module that the use names, as for an object.
+module Scale {
+  val factor = 3
+  pattern Times = (Int as x) => x * factor
+  pattern Deep = Times | Box(Scale.Deep)
+  pattern Word = ("a" ~ "b") => factor
+}
+
+@naiveMatching pattern OrdinaryScale = [Scale.Times, Scale.Deep, Scale.Word]
+pattern Scaled = [Scale.Times, Scale.Deep, Scale.Word]
+
+:expect [[6, Box(9), 3], [6, Box(9), 3], [6, Box(9), 3]]
+let input = [2, Box(3), "ab"]
+[OrdinaryScale.apply(input), Scaled.apply(input), if input is @compile [Scale.Times, Scale.Deep, Scale.Word] as result then result]
+//│ = [[6, Box(9), 3], [6, Box(9), 3], [6, Box(9), 3]]
+//│ input = [2, Box(3), "ab"]
+
+:expect ["x3", 3]
+if ["xab", "ab"] is @compile ["x" ~ Scale.Word, Scale.Word] as result then result
+//│ = ["x3", 3]
+
+
+// TODO: A definition can also read the members of an owner around its own
+// owner. The use names the inner module or object only, so the
+// specialization has no way to name the outer one.
+module Outer {
+  val base = 100
+  module Inner {
+    pattern Shift = (Int as x) => x + base
+  }
+}
+
+:expect 107
+if 7 is Outer.Inner.Shift as result then result
+//│ = 107
+
+:fixme
+:expect [107]
+if [7] is @compile [Outer.Inner.Shift] as result then result
+//│ ═══[RUNTIME ERROR] ReferenceError: Outer is not defined
+//│ ═══[RUNTIME ERROR] Expected: '[107]', got: 'undefined'
+
+class Holder(val base: Int) {
+  object Inner {
+    pattern Shift = (Int as x) => x + base
+  }
+}
+
+let holder = new Holder(100)
+//│ holder = Holder(100)
+
+:expect 107
+if 7 is holder.Inner.Shift as result then result
+//│ = 107
+
+:fixme
+:expect [107]
+if [7] is @compile [holder.Inner.Shift] as result then result
+//│ ╔══[INTERNAL ERROR] Receiver for 'Holder' is not in scope
+//│ ║  l.XX: 	class Holder(val base: Int) {
+//│ ╙──      	      ^^^^^^
+//│ > let scrut4, matched16, suspendPatternInput14, suspendPatternInput15, inlinedVal6, element10, output1$5, matched17;try { suspendPatternInput15 = function suspendPatternInput(input3) {   runtime.checkArgs("suspendPatternInput", 1, arguments.length);   let lambda5;   lambda5 = (undefined, function () {     runtime.checkArgs("", 0, arguments.length);     return input3   });   return lambda5 }; suspendPatternInput14 = suspendPatternInput15; scrut4 = globalThis.Object.freeze([   7 ]); if (runtime.Tuple.isArrayLike(scrut4) && scrut4.length === 1) {   let input3, inlinedVal7, transform1;   element10 = runtime.Tuple.get(scrut4, 0);   input3 = element10;   if (globalThis.Number.isInteger(input3)) {     let lambda5, lambda6;     lambda5 = (undefined, function (args) {       runtime.checkArgs("", 1, arguments.length);       return args + ‹MISSING_THIS›.base     });     transform1 = lambda5;     lambda6 = (undefined, function () {       runtime.checkArgs("", 0, arguments.length);       let tmp18, tmp19;       tmp18 = suspendPatternInput14(input3);       tmp19 = tmp18();       return transform1(tmp19)     });     inlinedVal7 = lambda6;   } else {     inlinedVal7 = false;   }   if (true === true) {     matched17 = inlinedVal7 !== false;     if (matched17 === true) {       let lambda5;       output1$5 = inlinedVal7;       lambda5 = (undefined, function () {         runtime.checkArgs("", 0, arguments.length);         let tmp18;         tmp18 = output1$5();         return globalThis.Object.freeze([           tmp18         ])       });       inlinedVal6 = lambda5;     } else {       inlinedVal6 = false;     }   } else {     inlinedVal6 = false;   } } else {   inlinedVal6 = false; } matched16 = inlinedVal6 !== false; if (matched16 === true) {   block$res26 = inlinedVal6() /* as! Array */; } else { throw globalThis.Object.freeze(new globalThis.Error("match error")) }; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
+//│ ═══[RUNTIME ERROR] Expected: '[107]', got: 'undefined'

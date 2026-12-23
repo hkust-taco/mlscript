@@ -1,0 +1,211 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching }
+import "../../mlscript-compile/Char.mls"
+
+data class Box(value)
+class Offset(val n: Int) {
+  pattern Shift = (Int as x) => x + n
+}
+let low = Offset(2)
+let high = Offset(5)
+//│ high = Offset(5)
+//│ low = Offset(2)
+
+pattern Word = "a" ~ "b"
+pattern Code = Word >> ("ab" => 1)
+
+// The enclosing matcher shares structural tests and recurses directly.
+// Calls to the same declaration must retain their respective receivers.
+pattern Parse = [low.Shift, high.Shift, Code, Char.Digit] | Box(Parse)
+@naiveMatching pattern Ordinary = [low.Shift, high.Shift, Code, Char.Digit] | Box(Ordinary)
+
+fun parse(x) = if x is @compile Parse as y then y else false
+
+:expect [Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"])]
+let input = Box([7, 7, "ab", "7"])
+[Ordinary.apply(input), Parse.apply(input), parse(input)]
+//│ = [Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"]), Box([9, 12, 1, "7"])]
+//│ input = Box([7, 7, "ab", "7"])
+
+:expect [false, false, false]
+let bad = Box([7, 7, "abc", "7"])
+[bad is Parse, parse(bad), bad is @compile Parse]
+//│ = [false, false, false]
+//│ bad = Box([7, 7, "abc", "7"])
+
+:expect [9, 12]
+if [7, 7] is @compile [low.Shift, high.Shift] as pair then pair
+//│ = [9, 12]
+
+// An explicit request on Code itself asks to compile its chain. Inside
+// a larger pattern, as in Parse, the matcher calls Code.
+:e
+fun code(x) = if x is @compile Code as y then y else false
+//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
+//│ ║  l.XX: 	pattern Code = Word >> ("ab" => 1)
+//│ ╙──      	               ^^^^^^^^^^^^^^^^^^
+
+// Rejecting the first field must skip the call. Rejecting a later
+// field must discard its transformation. Two reads share one result.
+let tests = 0
+let outputs = 0
+fun test() =
+  set tests += 1
+  true
+fun produce() =
+  set outputs += 1
+  outputs
+@naiveMatching pattern Leaf = (0 where test()) => produce()
+pattern Read = [1, Leaf as x, 2] => [x, x] | Box(Read)
+//│ outputs = 0
+//│ tests = 0
+
+:expect [false, 0, 0]
+[Box([0, 0, 2]) is Read, tests, outputs]
+//│ = [false, 0, 0]
+
+:expect [false, 1, 0]
+[Box([1, 0, 0]) is Read, tests, outputs]
+//│ = [false, 1, 0]
+
+:expect [Box([1, 1]), 2, 1]
+[Read.apply(Box([1, 0, 2])), tests, outputs]
+//│ = [Box([1, 1]), 2, 1]
+
+:expect [[2, 2], 3, 2]
+[if [1, 0, 2] is @compile Read as y then y, tests, outputs]
+//│ = [[2, 2], 3, 2]
+
+
+// The head test specializes Str away. A subsequent call can still reject
+// a string, both when collecting the outputs and when only testing them.
+pattern Both = Str & Word
+pattern OrElse = Both | (_ => "other")
+
+:expect [true, false, false]
+["ab" is Both, "(" is Both, 0 is Both]
+//│ = [true, false, false]
+
+:expect [true, false, false]
+["ab" is @compile Both, "(" is @compile Both, 0 is @compile Both]
+//│ = [true, false, false]
+
+:expect [["ab", "ab"], "other", "other"]
+[OrElse.apply("ab"), OrElse.apply("("), OrElse.apply(0)]
+//│ = [["ab", "ab"], "other", "other"]
+
+
+// The matcher of Tagged handles the sequence of its definition, which
+// uses a chain. The compiled pattern also calls that chain where it uses
+// it directly.
+pattern Letter = ("a" | "b") >> ("a" => "A" | "b" => "B")
+
+:w
+pattern Tagged = Letter ~ "1"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Tagged = Letter ~ "1"
+//│ ║        	                 ^^^^^^^^^^^^
+//│ ╟── Chained patterns are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern Letter = ("a" | "b") >> ("a" => "A" | "b" => "B")
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fun tagged(x) = if x is @compile [Tagged, Box(Letter)] as y then y else false
+
+:expect [["A1", Box("B")], false]
+[tagged(["a1", Box("b")]), tagged(["a1", Box("c")])]
+//│ = [["A1", Box("B")], false]
+
+// A sequence written in the compiled pattern needs the definitions of the
+// patterns that it uses, here through Tagged.
+:e
+fun prefixed(x) = if x is @compile [Letter, "x" ~ Tagged] as y then y else false
+//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
+//│ ║  l.XX: 	pattern Letter = ("a" | "b") >> ("a" => "A" | "b" => "B")
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// Each use of a parametric pattern is compiled with its own argument. The
+// use in the chain Loud belongs to the matcher of Loud, so the sequence of
+// Either needs the definition of Char.Digit and not the one of Letter.
+pattern Either(pattern P) = (P ~ "!") | [P]
+pattern Loud = Either(Letter) >> ((_ as x) => [x])
+fun either(x) = if x is @compile [Either(Char.Digit), Loud, Letter] as y then y else false
+
+:expect [["7!", [["B"]], "A"], [["7"], ["A!"], "B"], false]
+[either(["7!", ["b"], "a"]), either([["7"], "a!", "b"]), either([["7"], "c!", "b"])]
+//│ = [["7!", [["B"]], "A"], [["7"], ["A!"], "B"], false]
+
+:e
+fun eitherLetter(x) = if x is @compile [Either(Letter), Letter] as y then y else false
+//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
+//│ ║  l.XX: 	pattern Letter = ("a" | "b") >> ("a" => "A" | "b" => "B")
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+// Each element calls its own loop. Only Peel can succeed without
+// first taking a step.
+pattern PeelSome = (Box(x) => x) >> (PeelSome | _)
+pattern Peel = (Box(x) => x) >> Peel | _
+pattern Wrapped = [Peel]
+
+:expect [[3], 3, 3]
+[if [Box(Box(3))] is @compile [PeelSome] as y then y, Peel.apply(Box(Box(3))), if Box(3) is @compile Peel as y then y]
+//│ = [[3], 3, 3]
+
+fun peel(x) = if x is @compile [Peel] as y then y else false
+
+:expect [[3], [3], [3], false, false]
+[Wrapped.apply([Box(Box(3))]), peel([Box(Box(3))]), peel([3]), peel(3), [3] is @compile [PeelSome]]
+//│ = [[3], [3], [3], false, false]
+
+// The chain can also be a later alternative of a non-recursive pattern.
+pattern MaybeCode = 0 | (Word >> ("ab" => 1))
+
+:expect [[0, 1], false]
+[if [0, "ab"] is @compile [MaybeCode, MaybeCode] as y then y, ["a"] is @compile [MaybeCode]]
+//│ = [[0, 1], false]
+
+// A transformation or a guard reads the result of a chain through an alias.
+pattern Count = (((Box(x) => x) >> Count) as n) => n + 1 | (_ => 0)
+pattern Small = (((Box(x) => x) >> Int) as n where n < 10) | (_ => 'big)
+pattern Measured = [Count, Small]
+fun measured(x) = if x is @compile [Count, Small] as y then y else false
+
+:expect [[2, 7], [2, 7], [0, "big"]]
+[Measured.apply([Box(Box(0)), Box(7)]), measured([Box(Box(0)), Box(7)]), measured([0, Box(11)])]
+//│ = [[2, 7], [2, 7], [0, "big"]]
+
+
+// Only the second use of Pass belongs to the sequence. Its argument is
+// Char.Digit. The first use can call Letter on the whole first field.
+pattern Pass(pattern P) = P
+
+:expect ["A", "x7"]
+if ["a", "x7"] is @compile [Pass(Letter), "x" ~ Char.Digit] as y then y
+//│ = ["A", "x7"]
+
+fun through(x) = if x is @compile [Pass(Letter), "x" ~ Pass(Char.Digit)] as y then y else false
+
+:expect [["A", "x7"], false, false]
+[through(["a", "x7"]), through(["c", "x7"]), through(["b", "xx"])]
+//│ = [["A", "x7"], false, false]
+
+// Forwarding the parameter and swapping the fields must preserve the
+// distinction. The chosen split must leave the last digit for the suffix.
+pattern Forward(pattern P) = Pass(P)
+pattern Digits = Char.Digit ~ (Digits | "")
+fun forwarded(x) = if x is @compile ["x" ~ Forward(Digits) ~ "7", Forward(Letter)] as y then y else false
+
+:expect [["x127", "B"], false]
+[forwarded(["x127", "b"]), forwarded(["x7", "a"])]
+//│ = [["x127", "B"], false]
+
+// The second alternative only tests a whole string. Combining it with
+// the first would put two transformed operands in one automaton.
+pattern Label = ("a" ~ "b") => 1
+fun both(x) = if x is @compile ("x" ~ "y" | (Label & Label)) as y then y else false
+
+:expect ["xy", [1, 1], false]
+[both("xy"), both("ab"), both("cd")]
+//│ = ["xy", [1, 1], false]
