@@ -35,21 +35,29 @@ object CandidateKey:
   * deduplication; the append-only buffer permits bounded replay during callbacks.
   */
 final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
-  // Most inference hosts retain zero or one candidate. Reserve enough space
-  // for two in both collections, accounting for the hash table's load factor.
-  private val keys = new mutable.HashSet[Any](4, 0.75)
-  private val ordered = new ArrayBuffer[A](2)
-  def add(candidate: A)(using ResolutionContext): Bool =
-    val added = keys.add(key(candidate))
-    if added then ordered += candidate
+  // Many syntax hosts never publish. Allocate the index and replay buffer
+  // together on the first insertion. Reserve space for two candidates,
+  // accounting for the hash table's load factor.
+  private var keys: mutable.HashSet[Any] | Null = null
+  private var ordered: ArrayBuffer[A] | Null = null
+  private def allocate(): Unit =
+    keys = new mutable.HashSet[Any](4, 0.75)
+    ordered = new ArrayBuffer[A](2)
+  private def insert(candidate: A, id: Any): Bool =
+    if ordered == null then allocate()
+    val added = keys.nn.add(id)
+    if added then ordered.nn += candidate
     added
+  def add(candidate: A)(using ResolutionContext): Bool = insert(candidate, key(candidate))
   /** Copy a host's existing candidates with their portable semantic keys. This
     * also serves post-resolution syntax cloning, which has no inference context.
     */
   def copyFrom(other: Candidates[A]): Unit =
     assert(isEmpty, "Candidate copies must start with an empty host")
-    keys ++= other.keys
-    ordered ++= other.ordered
+    if other.nonEmpty then
+      allocate()
+      keys.nn ++= other.keys.nn
+      ordered.nn ++= other.ordered.nn
   /** A completed graph may be renamed without an inference context. The caller
     * supplies portable keys for the rewritten values, as in `copyFrom` above.
     */
@@ -57,20 +65,21 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
     assert(isEmpty, "Candidate copies must start with an empty host")
     other.foreach: candidate =>
       val value = f(candidate)
-      if keys.add(portableKey(value)) then ordered += value
-  override def size: Int = ordered.size
-  override def knownSize: Int = ordered.size
+      insert(value, portableKey(value))
+  override def size: Int = if ordered == null then 0 else ordered.nn.size
+  override def knownSize: Int = size
   /** The sole candidate, if there is exactly one at the time of the query. */
-  private[hkmc2] def single: Opt[A] = if ordered.size == 1 then S(ordered(0)) else N
+  private[hkmc2] def single: Opt[A] = if size == 1 then S(ordered.nn(0)) else N
   /** The candidates present when iteration starts. */
   def snapshot: Iterator[A] =
-    val limit = ordered.size
+    val limit = size
+    if limit == 0 then return Iterator.empty
     new Iterator[A]:
       private var index = 0
       def hasNext: Bool = index < limit
       def next(): A =
         if !hasNext then throw new NoSuchElementException("next on empty candidate iterator")
-        val value = ordered(index)
+        val value = ordered.nn(index)
         index += 1
         value
   def iterator: Iterator[A] = snapshot
@@ -78,25 +87,25 @@ final class Candidates[A](key: CandidateKey[A]) extends Iterable[A]:
   // ordinary traversal, so publication delivers new candidates only once.
   override def foreach[U](f: A => U): Unit = foreachInitial(f)
   private[utils] inline def foreachInitial[U](inline f: A => U): Unit =
-    val limit = ordered.size
+    val limit = size
     var index = 0
     while index < limit do
-      f(ordered(index))
+      f(ordered.nn(index))
       index += 1
   override def exists(p: A => Bool): Bool =
-    val limit = ordered.size
+    val limit = size
     var index = 0
     while index < limit do
-      if p(ordered(index)) then return true
+      if p(ordered.nn(index)) then return true
       index += 1
     false
   /** Also visits candidates appended by `f`. */
   def foreachGrowing[U](f: A => U): Unit =
     var i = 0
-    while i < ordered.size do
-      f(ordered(i))
+    while i < size do
+      f(ordered.nn(i))
       i += 1
-  override def toString: Str = ordered.mkString("{", ", ", "}")
+  override def toString: Str = mkString("{", ", ", "}")
 
 object Publisher:
   import ShapeListener.{Direct, direct}
@@ -107,7 +116,12 @@ object Publisher:
     // Even unused syntax owns a host. Reserving the default 16 slots in each
     // buffer wastes space across a cached unit. Most hosts have at most two
     // listeners, and interface exposure usually needs at most one observer.
-    val listeners = new ArrayBuffer[Direct[A]](2)
+    private var registered: ArrayBuffer[Direct[A]] | Null = null
+    def listeners: collection.IndexedSeq[Direct[A]] =
+      if registered == null then Vector.empty else registered.nn
+    private[Publisher] def append(listener: Direct[A]): Unit =
+      if registered == null then registered = new ArrayBuffer[Direct[A]](2)
+      registered.nn += listener
     val shapes: Candidates[A] = Candidates(key)
     // Observers belong to this pass and never travel to a copied graph. An
     // immutable snapshot lets a callback detach while others are being notified.
@@ -135,7 +149,7 @@ object Publisher:
       // listener's original registration graph when this host is re-exported.
       val origin = owner
       listeners.foreach: listener =>
-        result.listeners += ((shape, current) =>
+        result.append((shape, current) =>
           listener(shape, if origin == null then current else current.inGraph(origin.context)))
       result.shapes.copyFrom(shapes)
       result
@@ -145,11 +159,12 @@ object Publisher:
       if data.shapes.add(shape) then data.notify(shape)
     def notify(shape: A)(using current: ResolutionContext): Unit =
       // Appended listeners receive this candidate through replay.
-      val count = listeners.size
+      val active = listeners
+      val count = active.size
       val observed = observers
       var i = 0
       while i < count do
-        listeners(i)(shape, current)
+        active(i)(shape, current)
         i += 1
       i = 0
       while i < observed.size do
@@ -169,7 +184,7 @@ object Publisher:
     // Bind the graph at registration. Each publication supplies its own
     // activation, including when the listener runs in an importing unit.
     val bound: Direct[A] = (shape, current) => listener(shape, current.inGraph(origin))
-    data.listeners += bound
+    data.append(bound)
     // Install before replay so a reentrant publication reaches the listener.
     // The graph adapter is the identity in the registration context.
     if replay then data.shapes.foreachInitial(shape => bound(shape, origin))
@@ -185,7 +200,7 @@ trait Publisher[A](using key: CandidateKey[A]):
     if originalData.owner == null && !foreignSymbol then originalData.owner = state
     originalData
 
-  private[hkmc2] def shapeListeners: ArrayBuffer[ShapeListener.Direct[A]] = originalData.listeners
+  private[hkmc2] def shapeListeners: collection.IndexedSeq[ShapeListener.Direct[A]] = originalData.listeners
   private[hkmc2] def inferenceHost(using state: ResolutionContext): Publisher.Data[A] = state.data(this)
   private[hkmc2] def addShapeListener(listener: ShapeListener[A])(using origin: ResolutionContext): Unit =
     Publisher.register(inferenceHost, ShapeListener.direct(listener), replay = false)

@@ -52,6 +52,20 @@ class PublisherTest extends AnyFunSuite:
     assert(first.currentShapes(using consumer).toList == List(1))
     assert(second.currentShapes(using consumer).toList == List(2, 4))
 
+  test("empty copies accept independent publications and replay a reentrant subscription once"):
+    given owner: ResolutionContext = new Elaborator.State().newResolverState.context
+    val host = new IntHost
+    val consumer = new Elaborator.State().newResolverState.context
+    val received = ArrayBuffer.empty[Int]
+    host.inferenceHost.observe: _ =>
+      host.subscribeToShapes(received += _)
+    val copy = host.inferenceHost(using consumer)
+    host.publish(1)
+    copy.publish(2)(using consumer)
+    assert(received.toList == List(1))
+    assert(host.shapes.toList == List(1))
+    assert(copy.shapes.toList == List(2))
+
   test("candidate iteration distinguishes a snapshot from draining appended values"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
     val candidates = Candidates[Int](summon)
