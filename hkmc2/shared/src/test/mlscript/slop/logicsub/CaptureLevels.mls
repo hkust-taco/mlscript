@@ -63,3 +63,40 @@ current
 //│   "later" <: 'state
 //│   1 <: 'state
 //│ Simplified type: "later" | 1
+
+// The call introduces a result variable connected to the captured
+// location. Only the declaration's own result belongs in its signature.
+:ns
+let cell = 1
+fun choose(y) = if y is Int then cell else y
+set cell = 'later
+choose(1)
+//│ Signature of choose: ['y, 'res] -> ('y) -> 'res
+//│ Where:
+//│   'y <: Int ∨ 'y <: 'res | Int
+//│   'y >:< Int => 'cell <: 'res
+//│   "later" <: 'cell
+//│   1 <: 'cell
+//│ Raw signature of choose: [outer, 'y, 'eff, 'res] -> ('y) ->{'eff} 'res
+//│ Where:
+//│   'y <: Int ∨ ⊥ <: 'eff
+//│   'y <: Int ∨ 'y & ¬Int <: 'res
+//│   'y <: ¬Int ∨ ⊥ <: 'eff
+//│   'y <: ¬Int ∨ 'cell <: 'res
+//│   "later" <: 'cell
+//│   1 <: 'cell
+//│   'cell <: 'res1
+//│   1 <: 'res1
+//│   "later" <: 'res1
+//│ Simplified signature of choose: ['y, 'res] -> ('y) -> 'res
+//│ Where:
+//│   'y <: Int ∨ 'y & ¬Int <: 'res
+//│   'y <: ¬Int ∨ 'cell <: 'res
+//│   "later" <: 'cell
+//│   1 <: 'cell
+//│ Type: 1 | "later"
+//│ Raw type: 'res
+//│ Where:
+//│   1 <: 'res
+//│   "later" <: 'res
+//│ Simplified type: 1 | "later"

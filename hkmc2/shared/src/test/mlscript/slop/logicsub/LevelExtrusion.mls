@@ -241,8 +241,6 @@ fun enclosing(x) = {
 enclosing(1)
 //│ Signature of get: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} 'x | 'app
 //│ Where:
-//│   'x <: 'app2
-//│   Int <: 'app2
 //│   'x <: Int
 //│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
 //│   Int <: 'app1
@@ -250,8 +248,6 @@ enclosing(1)
 //│ Signature of fetch: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} Int | 'app
 //│ Where:
 //│   (Bool) ->{'eff1} 'x | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│   'x <: 'app2
-//│   Int <: 'app2
 //│   'x <: Int
 //│   'x <: 'app1
 //│   Int <: 'app1
@@ -395,55 +391,25 @@ new Deep().call(1, false) as Int
 //│ Signature of inner: ['z, 'app, 'eff] -> ('z) ->{'eff1 | 'eff} 'app
 //│ Where:
 //│   'use <: ('z, true) ->{'eff} 'app
-//│   ('x, Bool) ->{'eff2 | 'eff3} Int | 'app1 <: 'use
+//│   ('x, Bool) ->{'eff2} Int | 'app1 <: 'use
 //│   'x <: Int
-//│   'x <: 'x1
-//│   'x1 <: ⊥ ∨
-//│       'res <: 'app2
-//│       'eff4 <: 'eff5
-//│   'app2 <: 'app1
-//│   'eff5 <: 'eff3
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       'app3 <: 'res1
-//│       'eff1 | 'eff6 <: 'eff7
-//│   'res1 <: 'res
-//│   'eff7 <: 'eff4
-//│   'x2 <: 'res
-//│   'x2 <: 'x3
-//│   'x3 <: ⊥ ∨
-//│       Int | 'app1 <: 'app4
-//│       'eff2 | 'eff3 <: 'eff8
-//│   'app4 <: 'app3
-//│   'eff8 <: 'eff6
-//│   'x3 <: 'x
-//│   'use <: ('x3, true) ->{'eff8} 'app4
+//│   'x <: ⊥ ∨
+//│       'app2 | 'x <: 'app1
+//│       'eff1 | 'eff3 <: 'eff2
+//│       Int | 'app1 <: 'app2
+//│       'eff2 <: 'eff3
+//│   'use <: ('x, true) ->{'eff3} 'app2
 //│ Signature of relay: ['y, 'app, 'eff] -> ('y) ->{'eff1 | 'eff} 'app
 //│ Where:
 //│   'use <: ('y, true) ->{'eff} 'app
-//│   ('x, Bool) ->{'eff2 | 'eff3} Int | 'app1 <: 'use
+//│   ('x, Bool) ->{'eff2} Int | 'app1 <: 'use
 //│   'x <: Int
-//│   'x <: 'x1
-//│   'x1 <: ⊥ ∨
-//│       'res <: 'app2
-//│       'eff4 <: 'eff5
-//│   'app2 <: 'app1
-//│   'eff5 <: 'eff3
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       'app3 <: 'res1
-//│       'eff1 | 'eff6 <: 'eff7
-//│   'res1 <: 'res
-//│   'eff7 <: 'eff4
-//│   'x2 <: 'res
-//│   'x2 <: 'x3
-//│   'x3 <: ⊥ ∨
-//│       Int | 'app1 <: 'app4
-//│       'eff2 | 'eff3 <: 'eff8
-//│   'app4 <: 'app3
-//│   'eff8 <: 'eff6
-//│   'x3 <: 'x
-//│   'use <: ('x3, true) ->{'eff8} 'app4
+//│   'x <: ⊥ ∨
+//│       'app2 | 'x <: 'app1
+//│       'eff1 | 'eff3 <: 'eff2
+//│       Int | 'app1 <: 'app2
+//│       'eff2 <: 'eff3
+//│   'use <: ('x, true) ->{'eff3} 'app2
 //│ Signature of call: ['x, 'eff, 'eff1, 'app, 'res, 'app1, 'eff2, 'x1, 'app2, 'eff3] -> ('x, Bool) ->{'eff1} 'res
 //│ Where:
 //│   'x <: ⊥ ∨

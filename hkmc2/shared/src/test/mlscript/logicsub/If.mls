@@ -366,7 +366,6 @@ fun capture(x) =
 //│ Where:
 //│   'y <: Int ∨ 'y <: 'res | Int
 //│   'y >:< Int => 'x <: 'res
-//│   'x <: 'res1
 //│ Signature of capture: ['x] -> ('x) -> 'x
 
 capture("s") as "s"

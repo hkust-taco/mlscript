@@ -20,49 +20,41 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   new Base {
-//│     value: 'value,
+//│     value: 2,
 //│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
 //│           Int <: 'app1
 //│     }
 //│   } <: 'this1
-//│   2 <: 'value
-//│   'value <: Int
-//│   'this1 <: 'this2
 //│   new Base {
-//│     value: 'value,
+//│     value: 2,
 //│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
 //│           Int <: 'app1
 //│     }
-//│   } <: 'this2
-//│   'this2 <: Base {value: ⊤}
+//│   } <: Base {value: ⊤}
 //│   'this1 <: Base {value: ⊤}
 //│   'this1 <: ⊥ ∨ Int <: 'app
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   new Base {
-//│     value: 'value,
+//│     value: 3,
 //│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
 //│           Int <: 'app1
 //│     }
 //│   } <: 'this1
-//│   3 <: 'value
-//│   'value <: Int
-//│   'this1 <: 'this2
 //│   new Base {
-//│     value: 'value,
+//│     value: 3,
 //│     get: ['app1] -> () -> 'app1 where {
 //│       'this1 <: ⊥ ∨
 //│           'this1 <: Base {value: ⊤}
 //│           Int <: 'app1
 //│     }
-//│   } <: 'this2
-//│   'this2 <: Base {value: ⊤}
+//│   } <: Base {value: ⊤}
 //│   'this1 <: Base {value: ⊤}
 //│   'this1 <: ⊥ ∨ Int <: 'app
 //│ Type: [Int, Int, Int]
@@ -75,22 +67,16 @@ new Generic[Int](1) { override fun read() = super.read() }.read() as Int
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
 //│   new Generic[Int] {
-//│     read: ['app3] -> () -> 'app3 where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app3]
+//│     read: ['app1] -> () -> 'app1 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app1]
 //│     }
 //│   } <: 'this1
-//│   'this1 <: 'this2
 //│   new Generic[Int] {
-//│     read: ['app3] -> () -> 'app3 where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app3]
+//│     read: ['app1] -> () -> 'app1 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app1]
 //│     }
-//│   } <: 'this2
-//│   'this2 <: Generic[out 'app1]
-//│   Int <: 'app1
-//│   'app1 <: Int
-//│   'this1 <: Generic[out 'app2]
-//│   Int <: 'app2
-//│   'app2 <: Int
+//│   } <: Generic[out Int]
+//│   'this1 <: Generic[out Int]
 //│ Type: Int
 
 :e
@@ -134,12 +120,6 @@ new WithGetter { override fun current = super.current }.current as Int
 //│       'this1 <: ⊥ ∨ Int <: 'app1
 //│     }
 //│   } <: 'this1
-//│   'this1 <: 'this2
-//│   new WithGetter {
-//│     current: ['app1] -> 'app1 where {
-//│       'this1 <: ⊥ ∨ Int <: 'app1
-//│     }
-//│   } <: 'this2
 //│   'this1 <: WithGetter
 //│ Type: Int
 
@@ -161,14 +141,6 @@ fun read() = new Effect { override fun get() = super.get() }.get()
 //│           Str <: 'eff1
 //│     }
 //│   } <: 'this1
-//│   'this1 <: 'this2
-//│   new Effect {
-//│     get: ['app1, 'eff1] -> () ->{'eff1} 'app1 where {
-//│       'this1 <: ⊥ ∨
-//│           Int <: 'app1
-//│           Str <: 'eff1
-//│     }
-//│   } <: 'this2
 //│   'this1 <: Effect
 //│ Signature of read: () ->{Str} Int
 
@@ -192,14 +164,6 @@ fun pure() = new Effect { override fun get() = super.get() }.get()
 //│           Str <: 'eff1
 //│     }
 //│   } <: 'this1
-//│   'this1 <: 'this2
-//│   new Effect {
-//│     get: ['app1, 'eff1] -> () ->{'eff1} 'app1 where {
-//│       'this1 <: ⊥ ∨
-//│           Int <: 'app1
-//│           Str <: 'eff1
-//│     }
-//│   } <: 'this2
 //│   'this1 <: Effect
 
 // A super reference can precede the parent body in a recursive group.

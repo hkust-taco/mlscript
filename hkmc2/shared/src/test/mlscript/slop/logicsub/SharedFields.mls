@@ -112,13 +112,9 @@ perEnclosingArgument()
 //│ = [1, "a"]
 //│ Signature of read: ['tmp] -> () -> 'tmp
 //│ Where:
-//│   'v >:< Wide =>
-//│       Str <: 'tmp
-//│       Str <: 'tmp1
-//│   'v >:< Left =>
-//│       Int <: 'tmp1
-//│       Int <: 'tmp
+//│   'v >:< Wide => Str <: 'tmp
 //│   'v <: Wide | Left
+//│   'v >:< Left => Int <: 'tmp
 //│ Signature of enclosing: ['v, 'tmp] -> ('v) -> 'tmp
 //│ Where:
 //│   'v >:< Left => Int <: 'tmp

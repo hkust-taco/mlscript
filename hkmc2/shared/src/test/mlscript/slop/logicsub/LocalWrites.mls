@@ -163,113 +163,39 @@ summed()
 //│   'amount <: Num | BigInt | Str
 //│   Int <: 'total
 //│   0 <: 'total
-//│   'total <: 'app2
-//│   0 <: 'app2
-//│   Int <: 'app2
 //│   'total <: ¬Num | Int ∨
-//│       Num & 'amount1 <: ⊥ ∨ Num <: 'app3
-//│       Num & 'amount2 <: ⊥ ∨ Num <: 'app4
+//│       Num <: 'total
 //│       Num & 'amount <: ⊥ ∨ Num <: 'app1
-//│   2 <: 'amount1
-//│   'amount1 <: ¬Num | Int ∨ Num <: 'app3
-//│   Int <: 'app3
-//│   'app3 <: 'total
-//│   'amount1 <: Num | BigInt | Str
-//│   'amount1 <: Int | BigInt | Str ∨ 'total <: Num | Int
-//│   'amount1 <: Num | Str ∨
+//│   2 <: ¬Num | Int ∨ Num <: 'total
+//│   2 <: Num | BigInt | Str
+//│   2 <: Int | BigInt | Str ∨ 'total <: Num | Int
+//│   2 <: Num | Str ∨
 //│       'total <: BigInt
 //│       (¬Num | Int) & 'total <: BigInt
 //│       'total <: Int | BigInt
-//│   'amount1 <: Int | Str ∨ 'total <: Num | Int | BigInt
-//│   'amount1 <: Num | BigInt ∨
+//│   2 <: Int | Str ∨ 'total <: Num | Int | BigInt
+//│   2 <: Num | BigInt ∨
 //│       'total <: Str
 //│       (¬Num | Int) & 'total <: Str
 //│       'total <: Int | Str
-//│   'amount1 <: Int | BigInt ∨ 'total <: Num | Int | Str
-//│   'amount1 <: Num ∨
-//│       'total <: BigInt | Str
-//│       (¬Num | Int) & 'total <: BigInt | Str
-//│       'total <: Int | BigInt | Str
-//│   'amount1 <: Int ∨ 'total <: Num | Int | BigInt | Str
-//│   'total >:< BigInt =>
-//│       BigInt & 'amount1 <: ⊥ ∨ BigInt <: 'app3
-//│       BigInt & 'amount2 <: ⊥ ∨ BigInt <: 'app4
-//│       BigInt & 'amount <: ⊥ ∨ BigInt <: 'app1
-//│   'total >:< Str =>
-//│       Str & 'amount1 <: ⊥ ∨ Str <: 'app3
-//│       Str & 'amount2 <: ⊥ ∨ Str <: 'app4
-//│       Str & 'amount <: ⊥ ∨ Str <: 'app1
-//│   'total <: Int ∨
-//│       (¬Num | Int) & 'amount1 <: Num | BigInt | Str
-//│       'amount1 <: Num | BigInt | Str
-//│       (¬Num | Int) & 'amount2 <: Num | BigInt | Str
-//│       'amount2 <: Num | BigInt | Str
-//│       'amount <: Num | BigInt | Str
-//│       (¬Num | Int) & 'amount <: Num | BigInt | Str
-//│   'total <: Num ∨
-//│       (¬Num | Int) & 'amount1 <: BigInt | Str
-//│       'amount1 <: BigInt | Str
-//│       (¬Num | Int) & 'amount2 <: BigInt | Str
-//│       'amount2 <: BigInt | Str
-//│       'amount <: BigInt | Str
-//│       (¬Num | Int) & 'amount <: BigInt | Str
-//│   'total <: Int | BigInt ∨
-//│       (¬Num | Int) & 'amount1 <: Num | Str
-//│       'amount1 <: Num | Str
-//│       (¬Num | Int) & 'amount2 <: Num | Str
-//│       'amount2 <: Num | Str
-//│       'amount <: Num | Str
-//│       (¬Num | Int) & 'amount <: Num | Str
-//│   'total <: Num | BigInt ∨
-//│       (¬Num | Int) & 'amount1 <: Str
-//│       'amount1 <: Str
-//│       (¬Num | Int) & 'amount2 <: Str
-//│       'amount2 <: Str
-//│       'amount <: Str
-//│       (¬Num | Int) & 'amount <: Str
-//│   'total <: Int | Str ∨
-//│       (¬Num | Int) & 'amount1 <: Num | BigInt
-//│       'amount1 <: Num | BigInt
-//│       (¬Num | Int) & 'amount2 <: Num | BigInt
-//│       'amount2 <: Num | BigInt
-//│       'amount <: Num | BigInt
-//│       (¬Num | Int) & 'amount <: Num | BigInt
-//│   'total <: Num | Str ∨
-//│       (¬Num | Int) & 'amount1 <: BigInt
-//│       'amount1 <: BigInt
-//│       (¬Num | Int) & 'amount2 <: BigInt
-//│       'amount2 <: BigInt
-//│       'amount <: BigInt
-//│       (¬Num | Int) & 'amount <: BigInt
-//│   'total <: Int | BigInt | Str ∨
-//│       (¬Num | Int) & 'amount1 <: Num
-//│       'amount1 <: Num
-//│       (¬Num | Int) & 'amount2 <: Num
-//│       'amount2 <: Num
-//│       'amount <: Num
-//│       (¬Num | Int) & 'amount <: Num
+//│   2 <: Int | BigInt ∨ 'total <: Num | Int | Str
+//│   'total <: Num
+//│   'total <: Num | BigInt
+//│   'total <: Num | Str
 //│   'total <: Num | BigInt | Str
-//│   1 <: 'amount2
-//│   'amount2 <: ¬Num | Int ∨ Num <: 'app4
-//│   Int <: 'app4
-//│   'app4 <: 'total
-//│   'amount2 <: Num | BigInt | Str
-//│   'amount2 <: Int | BigInt | Str ∨ 'total <: Num | Int
-//│   'amount2 <: Num | Str ∨
+//│   1 <: ¬Num | Int ∨ Num <: 'total
+//│   1 <: Num | BigInt | Str
+//│   1 <: Int | BigInt | Str ∨ 'total <: Num | Int
+//│   1 <: Num | Str ∨
 //│       'total <: BigInt
 //│       (¬Num | Int) & 'total <: BigInt
 //│       'total <: Int | BigInt
-//│   'amount2 <: Int | Str ∨ 'total <: Num | Int | BigInt
-//│   'amount2 <: Num | BigInt ∨
+//│   1 <: Int | Str ∨ 'total <: Num | Int | BigInt
+//│   1 <: Num | BigInt ∨
 //│       'total <: Str
 //│       (¬Num | Int) & 'total <: Str
 //│       'total <: Int | Str
-//│   'amount2 <: Int | BigInt ∨ 'total <: Num | Int | Str
-//│   'amount2 <: Num ∨
-//│       'total <: BigInt | Str
-//│       (¬Num | Int) & 'total <: BigInt | Str
-//│       'total <: Int | BigInt | Str
-//│   'amount2 <: Int ∨ 'total <: Num | Int | BigInt | Str
+//│   1 <: Int | BigInt ∨ 'total <: Num | Int | Str
 //│   'amount <: Int | BigInt | Str ∨ 'total <: Num | Int
 //│   'amount <: Num | Str ∨
 //│       'total <: BigInt
@@ -288,6 +214,18 @@ summed()
 //│   'amount <: Int ∨ 'total <: Num | Int | BigInt | Str
 //│   'app1 <: ⊥ ∨ () <: 'app
 //│   'app1 <: 'total
+//│   'total <: Int | BigInt | Str ∨
+//│       'amount <: Num
+//│       (¬Num | Int) & 'amount <: Num
+//│   'total <: Int | Str ∨
+//│       'amount <: Num | BigInt
+//│       (¬Num | Int) & 'amount <: Num | BigInt
+//│   'total <: Int | BigInt ∨
+//│       'amount <: Num | Str
+//│       (¬Num | Int) & 'amount <: Num | Str
+//│   'total <: Int ∨
+//│       'amount <: Num | BigInt | Str
+//│       (¬Num | Int) & 'amount <: Num | BigInt | Str
 //│   'total >:< Int =>
 //│       Num & 'amount <: Int ∨ Num <: 'app1
 //│       Int & 'amount <: ⊥ ∨ Int <: 'app1
@@ -333,9 +271,6 @@ Registry.read() + 1
 //│ Where:
 //│   "text" <: 'latest
 //│   0 <: 'latest
-//│   'latest <: ¬Num | Int ∨ Num <: 'app
-//│   Int <: 'app
-//│   'eff <: ⊥
 //│   'latest <: Num
 //│   'latest <: Num | BigInt
 //│   'latest <: Num | Str
@@ -344,9 +279,6 @@ Registry.read() + 1
 //│ Where:
 //│   "text" <: 'latest
 //│   0 <: 'latest
-//│   'latest <: ¬Num | Int ∨ Num <: 'app
-//│   Int <: 'app
-//│   'eff <: ⊥
 //│   'latest <: Num
 //│   'latest <: Num | BigInt
 //│   'latest <: Num | Str

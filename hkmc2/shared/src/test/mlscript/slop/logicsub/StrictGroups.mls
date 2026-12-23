@@ -31,16 +31,12 @@ choose()
 //│ Where:
 //│   'x <: 'res
 //│   1 <: 'x
-//│   'x <: 'app
-//│   null <: 'app
-//│   1 <: 'app
 //│   'x <: 'retret
 //│   1 <: 'retret
 //│   null <: 'retret
 //│   'retret <: 'value
 //│   1 <: 'value
 //│   null <: 'value
-//│   'value <: 'app
 //│   'value <: 'retret
 //│   null <: 'res
 //│   'value <: 'res

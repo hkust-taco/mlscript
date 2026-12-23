@@ -690,12 +690,12 @@ private[logicsub] object TypeSimplifier:
     * displays. Projection can inline joins and remove their quantifiers. */
   final class DisplayResult private[TypeSimplifier](result: Result, binders: Opt[(PolyType, Set[InfVar])],
       possibleJoins: Set[InfVar]):
-    private[TypeSimplifier] def projectStorage(using InfCtx): DisplayResult =
+    private[TypeSimplifier] def projectStorage(ambient: Set[InfVar])(using InfCtx): DisplayResult =
       if !DisplayStorage.needed(result) then this else
         // Keep even an empty binder. Otherwise the second simplification
         // could eliminate free variables supplied by the enclosing class.
         val body = binders.fold(result.body)((p, _) => p.copy(xbds = Nil, body = result.body))
-        simplifyDisplay(DisplayStorage.project(result.copy(body = body)))
+        simplifyDisplay(DisplayStorage.project(result.copy(body = body)), ambient)
 
     def view(projectBounds: Bool): (InfType, DisplayBounds) =
       val bounds = if projectBounds then
@@ -792,13 +792,30 @@ private[logicsub] object TypeSimplifier:
 
   /** Simplifies the outermost inferred type and retains variables observable
     * by nested quantifiers. */
-  def forDisplay(raw: Result)(using InfCtx): DisplayResult =
+  def forDisplay(raw: Result, receiver: Opt[Receiver])(using InfCtx): DisplayResult =
+    // Following a capture's bounds can reach unrelated calls. For example,
+    // a call returning a captured x leaves x <: result in the graph. That
+    // result is local to the call and can be projected out of the display.
+    val ambient = raw.body match
+      case p: PolyType if raw.bounds.nonEmpty =>
+        val free = mutable.HashSet.empty[InfVar]
+        val bound = p.tvs.toSet
+        object Captures extends BoundTraverser:
+          override def visitVariable(v: InfVar): Unit =
+            if bound(v) then super.visitVariable(v) else free += v
+        Captures.visitType(p)
+        // An input can constrain a method through an edge stored on
+        // the input alone. Preserve the receiver's bindings even when
+        // the method's own graph does not mention them directly.
+        variables(scan => raw.bounds.foreach(b => scan(b.c))).filterNot: v =>
+          bound(v) || free(v) || receiver.exists(r => r.inputSet(v) || r.explicit(v) || r.shared(v))
+      case _ => Set.empty[InfVar]
     // First eliminate whole rows. This preserves the exact argument of
     // a construction when its row has only one use. Shared rows can leave
     // constraints on individual locations that simplify independently.
-    simplifyDisplay(raw).projectStorage
+    simplifyDisplay(raw, ambient).projectStorage(ambient)
 
-  private def simplifyDisplay(raw: Result)(using InfCtx): DisplayResult =
+  private def simplifyDisplay(raw: Result, ambient: Set[InfVar])(using InfCtx): DisplayResult =
     val (body, quantified, outerBinder) = raw.body match
       case p: PolyType => (p.body, Some(p.tvs.toSet), p.outer)
       case t => (t, None, None)
@@ -820,7 +837,7 @@ private[logicsub] object TypeSimplifier:
         nested(ret)
       case _: Type => ()
     nested(body)
-    val eligible = quantified.getOrElse(live(view)).filterNot(v => v.isSkolem || protectedVars(v))
+    val eligible = quantified.fold(live(view))(_ ++ ambient).filterNot(v => v.isSkolem || protectedVars(v))
     // A nested forall's bounds cannot justify erasing guards outside its binder.
     val (inner, outer) = raw.bounds.partition(b => innerBounds(b.c))
     val scoped = simplify(view.copy(bounds = outer), eligible)

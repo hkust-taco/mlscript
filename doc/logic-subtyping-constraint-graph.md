@@ -424,6 +424,14 @@ lexical context. A later call or write in the block can add bounds to
 a captured variable. The ordinary signature and both `:ns` views read
 those final bounds. The raw view uses the original binders and the
 simplified view uses the scheme prepared for calls.
+
+Following a captured variable can also reach a caller's private
+variables. For example, a call to `choose(1)` can leave a bound
+`cell <: result` on the captured `cell`. The raw view shows this edge.
+The simplifier can eliminate the call result when it has no other
+observable use. It keeps the free variables of the declaration and
+the receiver's inputs and shared locations, including inputs whose
+only edge points into a method's result.
 [Captured variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureLevels.mls)
 
 ## Generalizing recursive definitions across levels

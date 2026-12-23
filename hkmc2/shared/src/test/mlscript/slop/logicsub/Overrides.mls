@@ -424,10 +424,7 @@ class Product {
 new Producer().build(1).keep(true)
 //│ Signature of keep: ['y] -> ('y) -> ['x, 'y]
 //│ Where:
-//│   'x <: ⊥ ∨ 'y1 <: ⊥ ∨
-//│       'x <: 1
-//│       'y1 <: Bool
-//│   Bool <: 'y1
+//│   'x <: ⊥ ∨ 'x <: 1
 //│ Signature of build: ['x] -> ('x) -> new Product {keep: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: ⊥ ∨ 'x <: 1

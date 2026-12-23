@@ -31,62 +31,32 @@ let pair = new Pair(1)('b) {
 //│ Where:
 //│   'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
 //│   "b" <: 'b
-//│   'b <: 'b1
-//│   "b" <: 'b1
-//│   'b <: 'b2
-//│   "b" <: 'b2
 //│   'this1 <: ⊥ ∨
 //│       'this1 <: Pair {a: 'a}
 //│       'a <: ⊥ ∨ ⊤ <: 'reach
 //│   new Pair {
-//│     a: 'a1,
-//│     b: 'b3,
+//│     a: 1,
+//│     b: "b",
 //│     copy: 'b,
-//│     values: ['x1, 'app1, 'a4, 'reach4] -> ('x1) -> 'app1 where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach4 <: ⊥ ∨ ['a4, 'b, 'x1] <: 'app1
+//│     values: ['x1, 'app1, 'a1, 'reach2] -> ('x1) -> 'app1 where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ['a1, 'b, 'x1] <: 'app1
 //│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a4}
-//│           'a4 <: ⊥ ∨ ⊤ <: 'reach4
+//│           'this1 <: Pair {a: 'a1}
+//│           'a1 <: ⊥ ∨ ⊤ <: 'reach2
 //│     }
 //│   } <: 'this1
 //│   ⊤ <: 'reach1
-//│   'reach1 <: 'reach2
-//│   ⊤ <: 'reach2
-//│   'reach1 <: 'reach3
-//│   ⊤ <: 'reach3
-//│   1 <: 'a1
-//│   'a1 <: 'a2
-//│   1 <: 'a2
-//│   'a1 <: 'a3
-//│   1 <: 'a3
-//│   "b" <: 'b3
-//│   'b3 <: 'b
-//│   'this1 <: 'this2
-//│   new Pair {
-//│     a: 'a1,
-//│     b: 'b3,
+//│   'this1 | new Pair {
+//│     a: 1,
+//│     b: "b",
 //│     copy: 'b,
-//│     values: ['x1, 'app1, 'a4, 'reach4] -> ('x1) -> 'app1 where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach4 <: ⊥ ∨ ['a4, 'b, 'x1] <: 'app1
+//│     values: ['x1, 'app1, 'a1, 'reach2] -> ('x1) -> 'app1 where {
+//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach2 <: ⊥ ∨ ['a1, 'b, 'x1] <: 'app1
 //│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a4}
-//│           'a4 <: ⊥ ∨ ⊤ <: 'reach4
+//│           'this1 <: Pair {a: 'a1}
+//│           'a1 <: ⊥ ∨ ⊤ <: 'reach2
 //│     }
-//│   } <: 'this2
-//│   'this2 <: Pair {a: 'a2}
-//│   'this1 <: 'this3
-//│   new Pair {
-//│     a: 'a1,
-//│     b: 'b3,
-//│     copy: 'b,
-//│     values: ['x1, 'app1, 'a4, 'reach4] -> ('x1) -> 'app1 where {
-//│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach4 <: ⊥ ∨ ['a4, 'b, 'x1] <: 'app1
-//│       'this1 <: ⊥ ∨
-//│           'this1 <: Pair {a: 'a4}
-//│           'a4 <: ⊥ ∨ ⊤ <: 'reach4
-//│     }
-//│   } <: 'this3
-//│   'this3 <: Pair {a: 'a3}
+//│   } <: Pair {a: ⊤}
 //│   'this1 <: Pair {b: 'b}
 //│ Type: [[1, "b", true], [1, "b", 2]]
 
@@ -163,19 +133,15 @@ new Generic[Int](1) { fun read() = this.value }.read() as Int
 //│ Where:
 //│   'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app]
 //│   new Generic[Int] {
-//│     read: ['app2] -> () -> 'app2 where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app2]
+//│     read: ['app1] -> () -> 'app1 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app1]
 //│     }
 //│   } <: 'this1
-//│   'this1 <: 'this2
-//│   new Generic[Int] {
-//│     read: ['app2] -> () -> 'app2 where {
-//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app2]
+//│   'this1 | new Generic[Int] {
+//│     read: ['app1] -> () -> 'app1 where {
+//│       'this1 <: ⊥ ∨ 'this1 <: Generic[out 'app1]
 //│     }
-//│   } <: 'this2
-//│   'this2 <: Generic[out 'app1]
-//│   Int <: 'app1
-//│   'app1 <: Int
+//│   } <: Generic[out Int]
 //│ Type: Int
 
 :e
@@ -273,12 +239,6 @@ new Parent(1) { override fun value() = [this.a, true] }.value()
 //│       'this1 <: ⊥ ∨ [Int, true] <: 'app1
 //│     }
 //│   } <: 'this1
-//│   'this1 <: 'this2
-//│   new Parent {
-//│     value: ['app1] -> () -> 'app1 where {
-//│       'this1 <: ⊥ ∨ [Int, true] <: 'app1
-//│     }
-//│   } <: 'this2
 //│   'this1 <: Parent
 //│ Type: [Int, true]
 

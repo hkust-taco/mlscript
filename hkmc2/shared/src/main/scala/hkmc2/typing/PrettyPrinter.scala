@@ -18,7 +18,7 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     if DisplayStorage.needed(view) then DisplayStorage.project(view) else view
 
   def print(ty: InfType)(using Raise): Unit =
-    printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)), showUnit = false)
+    printProjected("Type", TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty), N), showUnit = false)
 
   private def printProjected(label: Str, ty: TypeSimplifier.DisplayResult, showUnit: Bool)(using Raise): Unit =
     val (body, bounds) = ty.view(projectBounds = true)
@@ -32,7 +32,7 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     * with literal subtype bounds and shared names for surviving variables. */
   def printStages(ty: InfType)(using Raise): Unit =
     val raw = TypeSimplifier.snapshot(ty)
-    val simplified = TypeSimplifier.forDisplay(raw)
+    val simplified = TypeSimplifier.forDisplay(raw, N)
     printProjected("Type", simplified, showUnit = true)
     renderStages("type", raw, simplified, Map.empty)
 
@@ -52,7 +52,7 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     def bounds(p: PolyType) = method match
       case S((receiver, member)) => TypeSimplifier.methodBounds(value(p), receiver, member)
       case N => TypeSimplifier.snapshot(value(p))
-    val stored = TypeSimplifier.forDisplay(bounds(sig.scheme))
+    val stored = TypeSimplifier.forDisplay(bounds(sig.scheme), method.map(_._1))
     printProjected(s"Signature of $name", stored, showUnit = false)
     if showStages then
       renderStages(s"signature of $name", bounds(sig.raw), stored, sig.freshened)
@@ -350,7 +350,7 @@ object PrettyPrinter:
             case p: PolyType => p.copy(tvs = local ::: p.tvs)
             case body => PolyType(local, N, Nil, body)
           TypeSimplifier.memberSnapshot(scheme, captures.keySet).flatMap: snapshot =>
-            val (signature, bounds) = TypeSimplifier.forDisplay(snapshot).view(projectBounds = true)
+            val (signature, bounds) = TypeSimplifier.forDisplay(snapshot, S(receiver)).view(projectBounds = true)
             val project = new MemberProjection(names, captures.keySet, outer, if revisiting then path else Nil)
             val body = project.signature(signature, true)
             val constraints = project.constraints(bounds)
