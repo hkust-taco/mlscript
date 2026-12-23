@@ -131,3 +131,19 @@ new Filled[Str]('ok).next().item as Str
 //│ ╟── because: cannot constrain  'item  <:  Str
 //│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: Str
+
+// A recursive structural check can reuse the comparison when next
+// returns a new instance with the same field type.
+type Steps = { next: () -> Steps }
+class Copy(val x) {
+  fun next() = new Copy(x)
+}
+new Copy(1) as Steps
+//│ Signature of next: () -> Copy {x: 'x}
+//│ Type: Steps
+
+// Each structural read of Cell.next opens a fresh item variable. The
+// receiver changes at every step, so the solver misses the cycle.
+:fixme
+new Cell() as Steps
+//│ /!!!\ Uncaught error: java.lang.StackOverflowError
