@@ -629,7 +629,10 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         copy.resolvedTargets = term.resolvedTargets.map:
           case flow.SelectionTarget.CompanionMember(comp, sym) => flow.SelectionTarget.CompanionMember(comp.cloned, sym.subst)
         copyResolution(term, copy)
-      case DynSel(prefix, fld, arrayIdx, checked) => DynSel(prefix.cloned, fld.cloned, arrayIdx, checked)
+      case term @ DynSel(prefix, fld, arrayIdx, checked) =>
+        val copy = DynSel(prefix.cloned, fld.cloned, arrayIdx, checked)
+        copy.isErroneous = term.isErroneous
+        copy
       case term @ Tup(fields) =>
         Tup(fields.map(element))(term.tree)
       case Mut(underlying) => underlying.cloned match

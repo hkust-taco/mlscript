@@ -1,0 +1,12 @@
+:.
+import "../../mlscript-compile/BufferedLibrary.mls"
+
+// First lookup in the consumer must leave the compiled class untouched.
+:expect 13
+BufferedLibrary.Fresh.read(null, 0)()
+//│ = 13
+
+// The exporter looked up size but never invoked the generated method.
+:expect 17
+BufferedLibrary.Used.read(null, 0)()
+//│ = 17

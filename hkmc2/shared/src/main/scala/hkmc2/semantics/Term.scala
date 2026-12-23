@@ -394,7 +394,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   /** `checked` asks resolution to validate the receiver and determine the element
     * interface (`obj.[idx]`); it does not require a compile-time index value.
     * `arrayIdx` independently selects array indexing in the generated code. */
-  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool)
+  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool) extends Term, PossiblyErroneous
   case Tup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
   case Mut(underlying: Tup | Rcd | New | DynNew)
   case CtxTup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
