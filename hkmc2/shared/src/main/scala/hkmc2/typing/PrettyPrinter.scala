@@ -3,17 +3,15 @@ package typing
 package logicsub
 import scala.collection.mutable
 import hkmc2.utils.*, shorthands.*
-import semantics.{BaseTypeSymbol, InfVarSymbol, TermSymbol}
+import semantics.{BaseTypeSymbol, Elaborator, InfVarSymbol, TermSymbol}
 
-/** Type names and the path of receiver declarations being displayed.
-  * A method can return a further refined instance. Stop at a recursive
-  * reference to an enclosing receiver, keeping siblings independent. */
-private[logicsub] final class DisplayScope(val names: Scope, val expanding: Set[NominalTag]):
-  def nest: DisplayScope = new DisplayScope(names.nest, expanding)
-  def member(owner: NominalTag): DisplayScope = new DisplayScope(names.nest, expanding + owner)
+/** A signature and its bounds share names and receiver projections. Each
+  * member has its own binders but can refer to an enclosing receiver. */
+private[logicsub] final class DisplayScope(val names: Scope, val receivers: PrettyPrinter.Receivers):
+  def nest: DisplayScope = new DisplayScope(names.nest, receivers)
 
 private[logicsub] object DisplayScope:
-  given root(using names: Scope): DisplayScope = new DisplayScope(names, Set.empty)
+  given root(using names: Scope): DisplayScope = new DisplayScope(names, new PrettyPrinter.Receivers(Nil))
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
   def print(ty: InfType)(using Raise): Unit =
@@ -68,9 +66,10 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     val (body, bounds) = after.view(projectBounds = false)
     render(s"Simplified $subject", body, bounds, implications = false, showUnit = true)(using schemeNames)
 
-  private def render(label: String, body: InfType, bounds: DisplayBounds, implications: Bool, showUnit: Bool)
+  private def render(label: String, body: InfType, original: DisplayBounds, implications: Bool, showUnit: Bool)
       (using names: Scope)(using Raise): Unit =
-    val (rendered, residual) = PrettyPrinter.signatureText(body, bounds, getter = false)
+    given DisplayScope = DisplayScope.root
+    val (rendered, bounds, residual) = PrettyPrinter.signatureText(body, original, getter = false)
     rendered match
       case "()" if !showUnit =>
       case tyStr => output(s"$label: $tyStr")
@@ -82,13 +81,91 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 object PrettyPrinter:
   def apply(output: String => Unit)(using Scope, InfCtx): PrettyPrinter = new PrettyPrinter(output)
 
+  /** Expanding a public member can reveal a cycle absent from the original
+    * graph. Tie it at the receiver whose projection introduced the cycle.
+    * Two instances of one declaration can have unrelated storage. */
+  private[logicsub] final class Expansion(val instance: ClassLikeType, val tag: NominalTag, scope: DisplayScope):
+    // A completed construction includes its inferred vals. An early
+    // reference to this can expose the very same vals through the row.
+    // Disregard only fields whose entire type the projection reproduces.
+    val redundant = mutable.HashSet.empty[FieldLabel]
+    def matches(other: ClassLikeType): Bool =
+      instance === other || (redundant.nonEmpty && instance.sym === other.sym && instance.args === other.args &&
+        instance.fieldsByLabel.removedAll(redundant) === other.fieldsByLabel)
+
+    var reference: Opt[InfVar] = N
+    def variable(using raise: Raise): InfVar = reference.getOrElse:
+      val v = InfVar(instance.lvl, new InfVarSymbol(tag.sym, "")(using scope.receivers.symbols), false)
+      scope.names.allocateOrGetName(v.sym)
+      reference = S(v)
+      v
+
+  /** The public views needed by one signature. Cache the projected
+    * members during name reservation, before the quantifiers and Where
+    * clauses are printed. Only a back edge requires an extra variable. */
+  private[logicsub] final class Receivers(path: Ls[Expansion]):
+    // Display variables must not consume compiler symbol IDs or acquire
+    // entries in the solver's bound store.
+    private[PrettyPrinter] lazy val symbols = new Elaborator.State
+    private val references = new java.util.IdentityHashMap[ClassLikeType, InfVar](0)
+    private val fields = new java.util.IdentityHashMap[ClassLikeType, Ls[Str]](0)
+    private val cycles = mutable.LinkedHashMap.empty[ClassLikeType, InfVar]
+
+    def resolve(t: BasicType): BasicType = t match
+      case c: ClassLikeType => Option(references.get(c)).getOrElse(c)
+      case _ => t
+
+    def members(instance: ClassLikeType)(using DisplayScope, InfCtx, Raise): Iterator[Str] =
+      Option(fields.get(instance)) match
+        case S(members) => members.iterator
+        // A diagnostic can print a type outside a signature.
+        case N => refinements(instance, Nil)
+
+    def project(instance: ClassLikeType, tag: NominalTag)(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Unit =
+      if !fields.containsKey(instance) && !references.containsKey(instance) then
+        cycles.get(instance).orElse(path.find(_.matches(instance)).map(_.variable)) match
+          case S(v) => references.put(instance, v)
+          case N =>
+            val node = new Expansion(instance, tag, scope)
+            val members = refinements(instance, node :: path).toList
+            node.reference match
+              case N => fields.put(instance, members)
+              case S(v) =>
+                // Only the defining occurrence unfolds the receiver. All
+                // other occurrences, including those in guards, use v.
+                val definition = instance.copy()
+                fields.put(definition, members)
+                references.put(instance, v)
+                cycles(definition) = v
+
+    def complete(body: InfType, bounds: DisplayBounds): (InfType, DisplayBounds) =
+      if cycles.isEmpty then body -> bounds else
+        val result = body match
+          case p: PolyType => p.copy(tvs = p.tvs ::: cycles.valuesIterator.toList)
+          case _ => body
+        val definitions = cycles.iterator.map((instance, v) => SubOr(instance, v, N))
+        result -> bounds.copy(clauses = bounds.clauses ::: definitions.toList)
+
   private class ReserveNames(using scope: DisplayScope, ctx: InfCtx, raise: Raise) extends BoundTraverser:
     override def visitVariable(v: InfVar): Unit = scope.names.allocateOrGetName(v.sym, v.sym.hint)
 
-  private[logicsub] def signatureText(body: InfType, bounds: DisplayBounds, getter: Bool)
-      (using DisplayScope, InfCtx, Raise): (Str, Ls[Str]) =
+  private[logicsub] def guardedResult(result: WhenInhabited[InfType])(using DisplayScope, InfCtx, Raise): Str =
+    val (body, bounds, clauses) = signatureText(result, DisplayBounds(Nil, Map.empty), getter = false)
+    val lines = List.newBuilder[Str]
+    renderBounds(bounds.clauses, 0, bounds.head(_, implications = true), lines += _)
+    s"$body where ${(lines.result() ::: clauses).mkString(" ∧ ")}"
+
+  private def signatureText(body: InfType, bounds: DisplayBounds, getter: Bool)
+      (using scope: DisplayScope, ctx: InfCtx, raise: Raise): (Str, DisplayBounds, Ls[Str]) =
     var hasGuardedResult = false
     object Names extends ReserveNames:
+      val instances = mutable.LinkedHashMap.empty[Identity[ClassLikeType], NominalTag]
+      override protected def visitInstance(pol: Bool, instance: ClassLikeType): Unit =
+        super.visitInstance(pol, instance)
+        instance.sym match
+          case tag: NominalTag if tag.anonymous.isDefined || instance.refinement.exists(_._1.isInstanceOf[InfVarSymbol]) =>
+            instances(new Identity(instance)) = tag
+          case _ => ()
       override def visitType(t: InfType): Unit =
         if t.isInstanceOf[WhenInhabited[?]] then hasGuardedResult = true
         super.visitType(t)
@@ -101,7 +178,12 @@ object PrettyPrinter:
             visitType(test.y)
     Names.visitType(body)
     bounds.clauses.foreach(Names.visitBound)
-    if hasGuardedResult || getter then guardedText(body, getter) else (body.show, Nil)
+    // Project after reserving names so nested binders cannot shadow a
+    // variable that first appears in a later clause of the same signature.
+    Names.instances.foreach((key, tag) => scope.receivers.project(key.value, tag))
+    val (signature, clauses) = scope.receivers.complete(body, bounds)
+    val (text, residual) = if hasGuardedResult || getter then guardedText(signature, getter) else (signature.show, Nil)
+    (text, clauses, residual)
 
   /** A type inside a bound can itself contain a multiline refinement. */
   private[logicsub] def indent(text: Str, depth: Int): Str =
@@ -149,12 +231,13 @@ object PrettyPrinter:
 
   /** Display the refinements of an instance, including the variables shared
     * by its methods. The private witnesses have no source field names. */
-  private[logicsub] def refinements(instance: ClassLikeType)(using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
+  private def refinements(instance: ClassLikeType, path: Ls[Expansion])
+      (using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
     val fields = instance.refinement.iterator.flatMap:
       case (key: InfVarSymbol, _) if CapturedLocations.emptyWitness(key) => Iterator.empty
       case (key: InfVarSymbol, field) => field match
         case CapturedLocations.Row(slots) => key.origin match
-          case owner: BaseTypeSymbol => capturedMembers(instance, ctx.prim.classTag(owner), ctx.receiver(owner), slots)
+          case owner: BaseTypeSymbol => capturedMembers(instance, ctx.prim.classTag(owner), ctx.receiver(owner), slots, path)
           case _ => slots.iterator.map((_, arg) => s"captures ${arg.show}")
         case CapturedLocations.Slot(arg) => Iterator.single(s"captures ${arg.show}")
         case ArrowType(Nil, pending, Bot, _) => Iterator.single(s"captures ${pending.show}")
@@ -174,14 +257,14 @@ object PrettyPrinter:
         if args.isEmpty then fields else
           val slots = receiver.parameters.lazyZip(args.padTo(receiver.parameters.length, Wildcard.empty))
             .map((v, arg) => v.sym -> arg)
-          fields ++ capturedMembers(instance, tag, S(receiver), slots)
+          fields ++ capturedMembers(instance, tag, S(receiver), slots, path)
       case _ => fields
 
   // Substitute into the published member types without opening their schemes.
   // Opening a scheme here would create fresh bounds merely by printing a type.
-  private def capturedMembers(instance: ClassLikeType, tag: NominalTag, info: Opt[Receiver], slots: Ls[(InfVarSymbol, TypeArg)])
+  private def capturedMembers(instance: ClassLikeType, tag: NominalTag, info: Opt[Receiver], slots: Ls[(InfVarSymbol, TypeArg)], path: Ls[Expansion])
       (using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
-    if scope.expanding(tag) then return slots.iterator.map((_, arg) => s"captures ${arg.show}")
+    if path.drop(1).exists(_.tag === instance.sym) then return slots.iterator.map((_, arg) => s"captures ${arg.show}")
     val shown = mutable.HashSet.empty[InfVarSymbol]
     val captures = slots.toMap
     val members = info.iterator.flatMap: receiver =>
@@ -210,12 +293,19 @@ object PrettyPrinter:
             val constraints = project.constraints(bounds)
             if !project.closed || project.used.isEmpty then N
             else if stored then
-              if instance.fieldsByLabel.get(FieldLabel.of(sym)).exists(_.read === body) then shown ++= project.used
+              val label = FieldLabel.of(sym)
+              val field = instance.fieldsByLabel(label)
+              if field.read === body then shown ++= project.used
+              if field === body && !sym.isPrivate && sym.k.isInstanceOf[syntax.Val] then
+                path.headOption.foreach(_.redundant += label)
               N
             else
               shown ++= project.used
-              S(memberText(sym.nme, body, constraints, member.getter)(using scope.member(tag), ctx, raise))
-    members ++ slots.iterator.collect { case (v, arg) if !shown(v) => s"captures ${arg.show}" }
+              S(() =>
+                val inner = new DisplayScope(scope.names.nest, new Receivers(path))
+                memberText(sym.nme, body, constraints, member.getter)(using inner, ctx, raise))
+    // Compare the complete field view before following any method result.
+    members.toList.iterator.map(_()) ++ slots.iterator.collect { case (v, arg) if !shown(v) => s"captures ${arg.show}" }
 
   /** Project a member and its constraints through the same receiver.
     * A captured variable can occur solely in a guard or a fallback.
@@ -252,9 +342,9 @@ object PrettyPrinter:
       local ++= bounds.joins.keysIterator
       DisplayBounds(bounds.clauses.map(this.apply), bounds.joins.view.mapValues(_.map(_.map(this.apply))).toMap)
 
-  private def memberText(name: Str, signature: InfType, bounds: DisplayBounds, getter: Bool)
+  private def memberText(name: Str, signature: InfType, original: DisplayBounds, getter: Bool)
       (using DisplayScope, InfCtx, Raise): Str =
-    val (body, residual) = signatureText(signature, bounds, getter)
+    val (body, bounds, residual) = signatureText(signature, original, getter)
     if bounds.clauses.isEmpty && residual.isEmpty then s"$name: $body"
     else
       val out = new StringBuilder(s"$name: $body where {\n")

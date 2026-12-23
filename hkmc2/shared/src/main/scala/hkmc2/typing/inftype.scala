@@ -28,8 +28,7 @@ private[logicsub] final case class WhenInhabited[+A <: InfType](domain: CallDoma
     val inputs = if ds.lengthIs == 1 then ds.head else ds.mkString("(", ", ", ")")
     s"whenInhabited($inputs, $post)"
   def show(using DisplayScope, InfCtx, Raise): Str =
-    val (body, clauses) = PrettyPrinter.signatureText(this, DisplayBounds(Nil, Map.empty), getter = false)
-    s"$body where ${clauses.mkString(" ∧ ")}"
+    PrettyPrinter.guardedResult(this)
   def showDbg: Str = render(_.showDbg, value.showDbg)
 
   def assuming(live: CallDomain): WhenInhabited[A] =
@@ -252,7 +251,7 @@ sealed abstract class Type extends InfType with TypeArg:
         append(l, prec)
         out ++= op
         append(r, prec)
-      t.toBasic match
+      summon[DisplayScope].receivers.resolve(t.toBasic) match
         case Union(l, r) => infix(l, " | ", r, TypePrecedence.Union)
         case Inter(l, r) => infix(l, " & ", r, TypePrecedence.Inter)
         case Neg(n) =>
@@ -267,7 +266,7 @@ sealed abstract class Type extends InfType with TypeArg:
         case TupleType(fields) =>
           fields.iterator.map(_._2.show).addString(out, "[", ", ", "]")
         case instance @ ClassLikeType(sym = name, args = slots) =>
-          val fields = PrettyPrinter.refinements(instance)
+          val fields = summon[DisplayScope].receivers.members(instance)
           // Structural records print as intersections. A refinement of a
           // nominal class binds directly to its application.
           val structural = name === summon[InfCtx].prim.objSym

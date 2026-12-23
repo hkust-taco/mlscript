@@ -748,10 +748,21 @@ Where:
 An early reference reserves space for private storage. The printer
 omits that space when the completed class needs no extra storage. When
 a public field or method exposes a stored variable, its type shows the
-variable. The raw `:ns` view can show the intervening `captures` bounds.
-The ordinary view also uses `captures` for private rows without a public
-projection and to stop recursive expansion. For example, expanding
-`Linked.self` reveals a second `Linked` with the same `self` method.
+variable. Projecting public methods can reveal a recursive type, even
+when the graph of the underlying storage has no cycle. For example,
+`Linked.self()` returns the receiver with its own `self` method.
+
+```
+Signature of self: () -> 'Linked
+Where:
+  1 <: 'xx
+  Linked {cell: Object & {mut x: 'xx}, self: () -> 'Linked} <: 'Linked
+```
+
+The printer adds the recursive bound to the displayed signature only.
+The class name alone cannot identify the cycle. In
+`[link, new Linked(), link]` the first and last elements share a bound.
+The middle element has its own bound and an independent mutable cell.
 
 [Recursive constructions](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Recursive receivers](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 

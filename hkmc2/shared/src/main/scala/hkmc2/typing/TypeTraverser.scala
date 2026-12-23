@@ -22,6 +22,15 @@ class TypeTraverser:
     apply(pol)(field.read)
     if !field.strict then apply(pol)(field.readEffect)
 
+  protected def visitInstance(pol: Bool, instance: ClassLikeType): Unit =
+    instance.args.foreach:
+      case Wildcard(in, out) if in eq out => invariant(!pol, in)
+      case Wildcard(in, out) =>
+        apply(!pol)(in)
+        apply(pol)(out)
+      case ty: Type => invariant(pol, ty)
+    instance.refinement.foreach((label, field) => visitField(pol, label, field))
+
   def apply(pol: Bool)(ty: Type): Unit = ty.toBasic match
     case AliasName(name) =>
       name.bindings.foreach: (_, arg) =>
@@ -36,14 +45,7 @@ class TypeTraverser:
       apply(pol)(x)
       apply(pol)(y)
     case Neg(ty) => apply(!pol)(ty)
-    case ClassLikeType(name, targs, refine, _, _) =>
-      targs.foreach:
-        case Wildcard(in, out) if in eq out => invariant(!pol, in)
-        case Wildcard(in, out) =>
-          apply(!pol)(in)
-          apply(pol)(out)
-        case ty: Type => invariant(pol, ty)
-      refine.foreach((label, field) => visitField(pol, label, field))
+    case instance: ClassLikeType => visitInstance(pol, instance)
     case _ =>
 
 /** Visits the inference variables reachable from a type, including variables

@@ -211,6 +211,32 @@ new Reload().next()
 //│ Where:
 //│   1 <: 'A
 
+// A method returning this keeps the written argument and the private
+// box parameter of the same construction, including through a getter.
+class Mirror[T](val key: T) {
+  let box = Box(1)
+  fun get = box
+  fun self = this
+}
+fun mirror(x) = new Mirror(x)
+mirror(true)
+//│ Signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of self: 'Mirror
+//│ Where:
+//│   1 <: 'A
+//│   Mirror[T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+//│ Signature of mirror: ['T, 'A, 'Mirror] -> ('T) -> 'Mirror
+//│ Where:
+//│   1 <: 'A
+//│   Mirror['T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+//│ Type: 'Mirror
+//│ Where:
+//│   true <: 'T
+//│   1 <: 'A
+//│   Mirror['T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+
 // A method can return a second anonymous instance. Its signature must
 // keep the first instance's parameter in the guarded result.
 fun nested(x) = new Object() {
