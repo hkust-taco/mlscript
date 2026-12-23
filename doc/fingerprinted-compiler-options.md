@@ -199,10 +199,13 @@ one common profile, for example through a root that imports both.
 
 ## Output paths and loading
 
-Reserve the usual output beside each source for its standalone profile.
-Any request with that profile uses the same path, even if the first request
-comes through an import. Put other variants in one tree per profile, shared
-by all roots using it. Suppose `lib/Counter.mls` defaults to JS and `FastOpt`.
+Reserve each file's usual output path for its standalone profile. By default
+this is beside the source. Any request with that profile uses the same path,
+even if the first request comes through an import. Put other variants under
+`.mls-build/<profile>/` in the package's output directory.
+
+Suppose this package builds in place and `lib/Counter.mls` defaults to JS
+and `FastOpt`.
 The following paths show the two builds of `A` and the variants of
 `Counter` they use, alongside builds for JS with handlers and for Wasm.
 Here `abi1` denotes the initial binary compatibility version.
@@ -225,18 +228,36 @@ In the diamond, `.mls-build/abi1_js_fastopt/A.mjs` imports `../../lib/Counter.mj
 The Wasm loader also uses the `.mjs` extension, so separating only the WAT
 files would let a Wasm build overwrite the JS implementation.
 
-Let the [module resolver](../hkmc2/shared/src/main/scala/hkmc2/ModuleResolver.scala)
-choose deployment paths, including for relocated or read-only sources.
-The layout above illustrates the default. Encode the complete profile
-deterministically in the directory name, using a readable prefix and a
-stable digest if necessary. Check for collisions, including sources with
-the same relative path in different packages and reserved runtime outputs.
+Have the [module resolver](../hkmc2/shared/src/main/scala/hkmc2/ModuleResolver.scala)
+assign each normalized source a stable output directory and a standalone
+path relative to that directory. Mirror that relative path under each
+profile. The directory is the package root for in-place builds, a writable
+deployment root for relocated packages and the source's parent for a
+loose file. A shared deployment root needs a distinct subdirectory for each
+package.
+
+Determine this mapping from the resolved file independently of the entry
+point. For example, the six `..` segments in
+[BaseEffects.mls](../hkmc2/shared/src/test/mlscript-compile/handlers-bench/BaseEffects.mls)
+help locate `Predef.mls`. They never enter the mirrored path. A library
+outside the application's source tree uses its own output directory.
+
+Encode the complete profile deterministically in the directory name, using
+a readable prefix and a stable digest if necessary. Check for collisions
+with other profiles, standalone files and reserved runtime outputs.
 
 Give each variant one canonical module URL. Record the chosen path on the
 compilation unit so ordinary imports, private imports introduced by inlining,
 Wasm loaders and output writers all agree. Compute emitted relative URLs
-from the deployed module's directory. Cross-file quotations also need this
-mapping when they resolve a reference relative to `import.meta.url`.
+from the deployed module's directory.
+
+Quotations also need the reverse mapping. Today
+[lowering](../hkmc2/shared/src/main/scala/hkmc2/codegen/Lowering.scala)
+uses `import.meta.url` and [`Term.genImport`](../hkmc2/shared/src/test/mlscript-compile/Term.mls)
+changes the extension to `.mls`. In the diamond that would invent a source
+file inside `.mls-build`. Carry the originating source URL in the quotation
+or recover it from the deployment map. Resolve same-file and cross-file
+references in the source tree before emitting imports in generated MLscript.
 
 Make a JS request emit its required source dependencies, as
 [Wasm compilation](wasm-modules.md) already does. Include namespace imports
@@ -353,6 +374,9 @@ affected builds and their importers without creating a new profile directory.
 * Exercise a local handler opt-in and a conflicting file-wide opt-out. Check
   incompatible directives at the import and verify that an explicit JS host
   import keeps its deployed path.
+* Relocate a dependency outside the application's tree. Round-trip a
+  quotation with both same-file and cross-file references through a
+  non-standalone build and check the regenerated source imports.
 * Exercise concurrent requests for equal and unequal profiles in the cache
   tests. Check symbol sharing within a profile, isolation across profiles,
   invalidation after dependency changes and restoration of deleted outputs.
