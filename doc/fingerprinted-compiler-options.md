@@ -35,7 +35,7 @@ its libraries even when the alternatives could safely link together.
 | --- | --- |
 | Binary compatibility version | Target the binary interface selected by the root. |
 | Backend | Inherit JS or Wasm. An explicit target constrains the file to that backend. |
-| Instrumentation | Inherit the root's choice of ordinary compilation, effect handlers for all definitions, or handlers with stack safety. |
+| Instrumentation | Inherit the root's requirements for ordinary definitions. The three levels are ordinary compilation, effect handlers, and handlers with stack safety. |
 | First-class function representation (`funcToCls`) | Use the same representation throughout the program. |
 | Optimization preset | Start each file with the root's preset. The file may override it locally. |
 
@@ -73,18 +73,62 @@ The [function-to-class transformation](../hkmc2/shared/src/main/scala/hkmc2/code
 also changes how a library invokes a callback, from a direct call to a call
 through a member of the function object.
 
-The stack limit can stay outside the profile if the entry point supplies it
-at runtime. [Handler lowering](../hkmc2/shared/src/main/scala/hkmc2/codegen/HandlerLowering.scala)
-currently embeds the limit in calls to `runStackSafe`. If a root supplies a
-limit that changes generated dependency code, include it in the fingerprint
-for as long as that code embeds it.
+A file may enable additional instrumentation locally, as
+[WithHandlerDebug.mls](../hkmc2/shared/src/test/mlscript-compile/slop/WithHandlerDebug.mls)
+does when [ImportedCaptures.mls](../hkmc2/shared/src/test/mlscript/slop/ImportedCaptures.mls)
+imports it. This gives no guarantee that a suspension can cross callers
+outside the file. Only the root can require instrumentation along the
+whole call chain. A file-wide directive disabling required instrumentation
+conflicts with that requirement.
+
+The numeric stack limit belongs to the file starting a stack-safe computation.
+[Handler lowering](../hkmc2/shared/src/main/scala/hkmc2/codegen/HandlerLowering.scala)
+passes it to `runStackSafe` at top level. Functions along the way call
+`checkDepth()` and use the active limit. Two roots with different limits can
+therefore share the same instrumented library.
+
+### Opting out in a definition
+
+[Runtime.mls](../hkmc2/shared/src/test/mlscript-compile/Runtime.mls) itself
+implements the suspension protocol. For example, `runStackSafe` uses
+`set … in` to install and restore the stack limit and depth while it runs
+and resumes a callback. The [elaborator](../hkmc2/shared/src/main/scala/hkmc2/semantics/Elaborator.scala)
+[rejects backtracking assignments](../hkmc2/shared/src/test/mlscript/handlers/SetInHandlers.mls)
+in bodies that may receive automatic handler instrumentation.
+
+Allow a definition to opt out of automatic instrumentation in its own body.
+An annotation or a `sync` keyword could express this. The spelling is open.
+Elaboration and handler lowering must agree on the exemption. Preserve it
+through lifting and inlining, and check nested definitions independently,
+including any that require `async` lowering. Other definitions and imports
+keep their profile.
+
+An exempt frame cannot rely on the compiler to save its locals or resume
+it. Ordinary code must prevent suspension across that frame, including a
+suspension triggered by a stack depth check. Runtime primitives that invoke
+suspending callbacks must handle the protocol themselves. The `f() + 1`
+example above would lose the addition if it opted out and `f` suspended.
+How to enforce this boundary for arbitrary callbacks remains open.
 
 ### Local choices
 
 Keep individual optimization settings, `noFreeze`, `checkCasts`,
 `sanityChecks` and language checking options local to each file. Tracing
-and compiler dumps stay outside the profile too. Distinguish these from
-instrumentation that emits runtime debugging information.
+and compiler dumps stay outside the profile too.
+
+Keep `EffectHandlers.debug`, `optTailResumptiveHandlers` and
+`checkInstantiateEffect` local while they preserve the shared calling
+convention. Skipping module constructor instrumentation
+(`doNotInstrumentTopLevelModCtor`) requires the same care as an exempt
+body. `softLifterError` is a debugging aid and cannot establish that a
+build is safe.
+
+Each file can turn off definition lifting with `liftDefns: None`. The
+[pipeline](../hkmc2/shared/src/main/scala/hkmc2/codegen/CompilationPipeline.scala)
+currently relies on lifted nested definitions to compute saved locals and
+resumption calls. Handler lowering needs to support the remaining nested
+definitions or diagnose the specific unsupported code locally. Disabling
+the lifter alone is no reason to reject an import.
 
 Linking and [cross-unit inlining](cross-unit-inlining.md) have different
 requirements. A library can return mutable objects to a caller that normally
@@ -104,7 +148,7 @@ meaning, so keep the inliner's `noFreeze` check.
    source, then request the resolved source under that profile. Aliases,
    selected imports and namespace imports all use the same artifact.
 3. Check explicit constraints before using the dependency. A Wasm request
-   for a JS-only file, or an explicit opt-out from required handler
+   for a JS-only file, or a file-wide opt-out from required handler
    instrumentation, should produce a diagnostic at the import pointing to
    the conflicting directive. Report conflicts even for unused imports.
    Never silently fall back to another build.
@@ -242,7 +286,11 @@ affected builds and their importers without creating a new profile directory.
   `#lang` must preserve the usual diagnostics without selecting another ABI.
 * Exercise the diamond above with mutable state and nominal class checks.
   Include a private reference exposed by cross-unit inlining.
-* Suspend and resume a callback across an unannotated library frame. Check
+* Suspend and resume a callback across an unannotated library frame with
+  lifting disabled locally. Check that an exempt runtime primitive restores
+  the stack limit and that ordinary instrumented bodies retain the diagnostic
+  for `set … in`.
+* Exercise a local handler opt-in and a conflicting file-wide opt-out. Check
   incompatible directives at the import and verify that an explicit JS host
   import keeps its deployed path.
 * Exercise concurrent requests for equal and unequal profiles in the cache
