@@ -210,18 +210,19 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     (owners.result(), foreign)
 
   /** A reference in the body of `defn` to a variable of a run that the use does not share
-    * with the definition, if there is one. `foreign` tells these runs (see
-    * `surroundings`). A copy of the body at the use would read the variable of the same
-    * name that the use can see, or none.
+    * with the definition, if there is one. `foreign` tells these runs and `owners` the
+    * classes, objects and modules around the definition (see `surroundings`). A copy of
+    * the body at the use would read the variable of the same name that the use can see,
+    * or none.
     */
-  private def foreignRead(defn: PatternDef, foreign: BitSet): Opt[Term] =
-    // The members of a class, object or module are read through its instance, which
-    // `copiedBody` handles.
-    def ownerRead(term: Term): Bool = term match
-      case _: Term.SelfRef => true
-      case sel: Term.NewSel => ownerRead(sel.prefix)
-      case Term.Capture(base, _) => ownerRead(base)
-      case _ => false
+  private def foreignRead(defn: PatternDef, owners: Ls[(InnerSymbol, Instantiator.Enclosing)], foreign: BitSet)
+      : Opt[Term] =
+    // The owner whose member a reference reads through `this`, if it reads one.
+    def instanceOf(term: Term): Opt[ThisSymbol] = term match
+      case Term.SelfRef(owner) => S(owner)
+      case sel: Term.NewSel => instanceOf(sel.prefix)
+      case Term.Capture(base, _) => instanceOf(base)
+      case _ => N
     // Elaboration wraps a reference in one `Capture` per resolution boundary between the
     // reference and its binding, with the boundary nearest to the reference outermost.
     // The pattern is such a boundary. The wrappers inside the one of the pattern count
@@ -235,8 +236,19 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     def find(statement: Statement): Opt[Term] = statement match
       case capture: Term.Capture =>
         val (base, left) = binding(capture, N)
-        if left.exists(foreign) && !ownerRead(base) then S(base)
-        else base.subStatements.iterator.map(find).collectFirst { case S(read) => read }
+        val read = left.flatMap: count =>
+          instanceOf(base) match
+            case S(owner) =>
+              // `copiedBody` finds the instance of this owner by its symbol. The scopes
+              // give the symbols of the owners that lie beyond a run, and a copy of a
+              // definition keeps the scopes of its source (see `Cloner`). An owner that
+              // the body names by another symbol would keep its `this` at the use.
+              softAssert(foreign.headOption.forall(count < _) || splitCompiler.ownerPath(owner).isDefined ||
+                  owners.exists(_._1 is owner),
+                s"The scopes around pattern '${defn.sym.nme}' do not list its enclosing '${owner.nme}'")
+              N
+            case N => if foreign(count) then S(base) else N
+        read.orElse(base.subStatements.iterator.map(find).collectFirst { case S(read) => read })
       case _ => statement.subStatements.iterator.map(find).collectFirst { case S(read) => read }
     defn.pattern.subTerms.iterator.map(find).collectFirst { case S(read) => read }
 
@@ -250,7 +262,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
   private def copiedBody(defn: PatternDef, start: Instantiator.Enclosing): Instantiator.Missing \/ SP =
     import Instantiator.Enclosing.*
     val (owners, foreign) = surroundings(defn, start)
-    (if foreign.isEmpty then N else foreignRead(defn, foreign)) match
+    (if foreign.isEmpty then N else foreignRead(defn, owners, foreign)) match
       case S(variable) => L(Instantiator.Missing.Variable(variable))
       case N if owners.isEmpty => R(splitCompiler.portableBody(defn))
       case N =>

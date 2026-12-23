@@ -496,6 +496,51 @@ fun localSum(x, k) =
 //│ ║        	                                                 ^
 //│ ╙── The use does not tell which of these calls the pattern comes from.
 
+// An object that a method defines can read the members of the instance that
+// the method runs for. A variable that holds the object tells neither the
+// call nor this instance.
+class Maker(val base: Int) {
+  fun make(k) =
+    object Made {
+      pattern Based(pattern P) = (P as x) => x + base
+      pattern Keyed(pattern P) = (P as x) => x + k
+      pattern Plain(pattern P) = [P, P]
+    }
+    Made
+}
+
+let made = new Maker(5).make(1)
+//│ made = Made { Based: pattern Based, Keyed: pattern Keyed, Plain: pattern Plain }
+
+:e
+if [7] is @compile [made.Based(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Based` to this use.
+//│ ║  l.+1: 	if [7] is @compile [made.Based(Int)] as result then result
+//│ ║        	                    ^^^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Maker`, and the use does not tell which instance of `Maker` the pattern belongs to.
+//│ ║  l.XX: 	class Maker(val base: Int) {
+//│ ╙──      	      ^^^^^
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:e
+if [7] is @compile [made.Keyed(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Keyed` to this use.
+//│ ║  l.+1: 	if [7] is @compile [made.Keyed(Int)] as result then result
+//│ ║        	                    ^^^^^^^^^^^^^^^
+//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
+//│ ║  l.XX: 	      pattern Keyed(pattern P) = (P as x) => x + k
+//│ ║        	                                                 ^
+//│ ╙── The use does not tell which of these calls the pattern comes from.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:expect [[[7, 7]], [12], [8]]
+[
+  if [[7, 7]] is @compile [made.Plain(Int)] as result then result,
+  if [7] is [made.Based(Int)] as result then result,
+  if [7] is [made.Keyed(Int)] as result then result
+]
+//│ = [[[7, 7]], [12], [8]]
+
 // A variable that holds a pattern of the function does not tell the call
 // either. Ordinary matching calls the pattern that the variable holds.
 :e
