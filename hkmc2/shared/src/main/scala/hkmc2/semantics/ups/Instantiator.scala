@@ -127,6 +127,12 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     case Term.SelfRef(sym) => S(sym :: Nil)
     case sel @ Term.NewSel(prefix, id, N) if sel.tupleIndex.isEmpty =>
       receiverPath(prefix).map(id.name :: sel.resolvedMembers ::: _)
+    // A wildcard import such as `open M.{ * }` resolves `X` to the
+    // same path as `M.X`. Only a unique, static selection identifies it.
+    case ref: Term.UnresolvedRef if ref.dynamicPrefixes.isEmpty =>
+      ref.resolvedMembers.distinct match
+        case (prefix, member) :: Nil => receiverPath(prefix).map(ref.id.name :: member :: _)
+        case _ => N
     case _ => N
 
   // A selection such as other.Inner names both Inner and the instance
