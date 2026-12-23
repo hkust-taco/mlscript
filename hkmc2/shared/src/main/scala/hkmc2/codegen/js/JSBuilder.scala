@@ -36,6 +36,95 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   private val objectsWithClassUses = collection.mutable.Set.empty[InnerSymbol]
   private val privateAccessorSymbols = LinkedHashMap.empty[DefinitionSymbol[?], semantics.TempSymbol]
   
+  /** Collects string operations in this module and chooses direct JavaScript
+    * or a shared, lazily decoded table for each group of call sites.
+    */
+  private object StringPatterns:
+    // The same packed machine can occur after inlining or with different
+    // transformation closures. Only its decoded graph belongs to the module.
+    private val sites = LinkedHashMap.empty[BuiltinSymbol.StringPattern, Site]
+    final class Runner(name: Str) extends TempSymbol(N, initErasedType = N, name)
+    private final class Site(val program: ups.StringCompiler.Program):
+      val body = StringPatternJS.emit(program)
+      var uses = 0
+      var runner: Opt[Runner] = N
+
+      // The emitter embeds machine integers and escaped string literals.
+      // Evaluate actions and input once, outside its private variable scope.
+      def direct(code: Document, actuals: Document)(using Raise, Scope): Document = program match
+        case _: ups.StringCompiler.Matcher => doc"((s) => $code)($actuals)"
+        case p: ups.StringCompiler.Parser =>
+          if p.slots > 0 then doc"((a,s,R,U) => $code)($actuals, $runtimeVar.StrPat, $unitValue)"
+          else doc"((a,s,R) => $code)($actuals, $runtimeVar.StrPat)"
+
+      // Pass the mode at each call. The graph alone determines the
+      // decoding, even if whole and prefix callers share a program.
+      def packed(name: Str, actuals: Document): Document = program match
+        case _: ups.StringCompiler.Matcher => doc"$name($actuals)"
+        case p: ups.StringCompiler.Parser => doc"$name($actuals,${(p.mode == ups.StringCompiler.Mode.Prefix).toString})"
+
+      def emit(actuals: Document, loc: Opt[Loc])(using Raise, Scope): Document = runner match
+        case S(sym) => packed(scope.lookup_!(sym, loc), actuals)
+        case N =>
+          val source = body.getOrElse(lastWords("Missing packed string runner"))
+          direct(braced(Document.text(source)), actuals)
+
+      // Count the wrappers exactly and omit the identical arguments. Use
+      // the unindented body as a lower bound so close decisions favor JS.
+      def savings(name: Str)(using Raise, Scope): Long =
+        val wrapper = direct(doc"{}", Document.empty).mkString().length
+        val call = packed(name, Document.empty).mkString().length
+        (body.fold(0L)(_.length.toLong) + wrapper - call) * uses
+
+    def record(op: BuiltinSymbol.StringPattern): Unit =
+      sites.getOrElseUpdate(op, new Site(op.program)).uses += 1
+
+    def emit(op: BuiltinSymbol.StringPattern, actuals: Document, loc: Opt[Loc])(using Raise, Scope): Document =
+      sites(op).emit(actuals, loc)
+
+    def declarations()(using Raise, Scope): Document =
+      if sites.isEmpty then return Document.empty
+      // The packed formats have different section counts (four for
+      // recognition, six for parsing). A table uniquely selects its decoder.
+      val groups = LinkedHashMap.empty[Str, Ls[Site]]
+      sites.valuesIterator.foreach: call =>
+        if config.optimizer.compactStringAutomata || call.body.isEmpty then
+          val table = call.program.table
+          groups(table) = call :: groups.getOrElse(table, Nil)
+
+      val decls = List.newBuilder[Document]
+      groups.iterator.zipWithIndex.foreach:
+        case ((table, calls), index) =>
+          val field = TempSymbol(N, initErasedType = N, s"strTable$index")
+          val runner = new Runner(s"strRun$index")
+          // Measure with the names the module would allocate, without
+          // reserving names when the direct code wins.
+          val trial = scope.nest
+          val slot = trial.allocateName(field)
+          val name = trial.allocateName(runner)
+          val literal = makeStringLiteral(table)
+          val engine = doc"$runtimeVar.StrPat"
+          val run = calls.head.program match
+            case _: ups.StringCompiler.Matcher =>
+              doc"(s)=>$engine.matchDecoded($slot??=$engine.decodeMatcher($literal),s)"
+            case _: ups.StringCompiler.Parser =>
+              doc"(a,s,p)=>$engine.parseDecoded($slot??=$engine.decodeProgram($literal),a,s,p)"
+          val decl = doc"let $slot;const $name=$run;"
+          // A shared table pays for one declaration regardless of the
+          // number of inlined sites or distinct transformation closures.
+          if calls.exists(_.body.isEmpty) || calls.iterator.map(_.savings(name)).sum > decl.mkString().length + 1L then
+            scope.addToBindings(field, slot, shadow = false)
+            scope.addToBindings(runner, name, shadow = false)
+            calls.foreach(_.runner = S(runner))
+            decls += decl
+          else calls.foreach(_.runner = N)
+      decls.result().mkDocument(doc" # ")
+
+  private def withModuleDecls(imports: Document)(using Raise, Scope): Document =
+    val prelude = withPrivateAccessorDecls(imports)
+    val machines = StringPatterns.declarations()
+    if machines.isEmpty then prelude else prelude :/: machines
+
   // TODO use this to avoid parens when we generate recomposed expressions later
   enum Context:
     case TopLevel
@@ -129,6 +218,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case _ =>
     new BlockTraverser:
       applyBlock(p.main)
+      override def applyResult(r: Result): Unit =
+        r match
+          case Call(Value.SimpleRef(op: BuiltinSymbol.StringPattern), _) =>
+            StringPatterns.record(op)
+          case _ => ()
+        super.applyResult(r)
       override def applyPath(p: Path): Unit = p match
         case sel @ Select(qual, _) =>
           p match
@@ -368,6 +463,8 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
           val name = escapeStringCharacters(target.describe).replace("*/", "* /")
           doc"${valueDoc} /* as${if check then "!" else "!!"} $name */"
         case _ => valueDoc
+    case Call(Value.SimpleRef(op: BuiltinSymbol.StringPattern), args :: Nil) =>
+      StringPatterns.emit(op, args.map(argument).mkDocument(", "), r.toLoc)
     case Call(Value.SimpleRef(l: BuiltinSymbol), (lhs :: rhs :: Nil) :: Nil) if !l.functionLike =>
       if l.binary then
         val res = doc"${operand(lhs)} ${l.nme} ${operand(rhs)}"
@@ -607,7 +704,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
               scope.reverseLookup(sym.nme) match
               // * Maybe the function's internal name was already bound in scope;
               // * in that case, we can't really use it as an inner name, as this would result in unintended capture.
-              case S(otherSym: FreeSymbol) if (otherSym isnt sym) && bod.freeVars.contains(otherSym) =>
+              // A packed call refers to the runner only after JS emission,
+              // so its name cannot appear among the IR free variables.
+              case S(otherSym: FreeSymbol) if (otherSym isnt sym) &&
+                  (bod.freeVars.contains(otherSym) || otherSym.isInstanceOf[StringPatterns.Runner]) =>
                 doc"${varName} = $functionKeyword ($params) ${ braced(bodyDoc) };"
               case _ =>
                 doc"${varName} = $functionKeyword ${sym.nme}($params) ${ braced(bodyDoc) };"
@@ -1075,10 +1175,11 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       case ImportKind.Namespace | ImportKind.DefaultOrNamespace => doc"import * as $name from $path;"
     val privateImps = imports.privates.map: (sym, path) =>
       doc"""import { ${modulePrivateExportName(sym)} as ${scope.lookup_!(sym, N)} } from ${importLiteral(path, S(wd))};"""
+    val prelude = withModuleDecls((imps ::: privateImps).mkDocument(doc" # "))
     val bodyDoc = nonNestedScoped(main)(block(_, endSemi = false)).stripBreaks
     val privateExports = (if exportPrivates then ownCompilationUnitSymbols else Nil).map: sym =>
       doc"""export { ${scope.lookup_!(sym, sym.toLoc)} as ${modulePrivateExportName(sym)} };"""
-    withPrivateAccessorDecls((imps ::: privateImps).mkDocument(doc" # "))
+    prelude
     :/: bodyDoc
     :: (if privateExports.isEmpty then doc"" else doc" # " :: privateExports.mkDocument(doc" # "))
     :: locally:
@@ -1104,6 +1205,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         case ImportKind.Namespace | ImportKind.DefaultOrNamespace => doc"$name = $load;"
       ::: imports.privates.map: (sym, path) =>
         doc"""${scope.lookup_!(sym, N)} = (await import(${importLiteral(path, N)})).${modulePrivateExportName(sym)};"""
+    val prelude = withModuleDecls(imps.mkDocument(doc" # "))
     p.main match
     case Scoped(syms, body) =>
       val fvs = body.freeVars
@@ -1112,10 +1214,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
           // ^ VarSymbols and TermSymbols should be kept as their value will be acessed and printed by the worksheet
           || fvs(s)))
       genLetDecls(importBindings.iterator ++ allocateScopedBindings(localSymbols)) ->
-        (withPrivateAccessorDecls(imps.mkDocument(doc" # ")) :/: block(body, endSemi = false).stripBreaks)
+        (prelude :/: block(body, endSemi = false).stripBreaks)
     case body =>
       genLetDecls(importBindings.iterator) ->
-        (withPrivateAccessorDecls(imps.mkDocument(doc" # ")) :/: returningTerm(body, endSemi = false).stripBreaks)
+        (prelude :/: returningTerm(body, endSemi = false).stripBreaks)
   
   def genLetDecls(vars: Iterator[(Symbol, Str)]): Document =
     if vars.isEmpty then doc"" else

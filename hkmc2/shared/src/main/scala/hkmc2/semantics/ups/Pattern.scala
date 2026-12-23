@@ -54,6 +54,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Record(entries = entries) => entries.values.toVector
     case Tuple(leading, spread, _) => leading.toVector ++ spread.fold(Vector.empty):
       case (_, middle, trailing) => middle +: trailing.toVector
+    case Concat(patterns) => patterns.toVector
+    case CharClass(_, _) => Vector.empty
     case And(patterns) => patterns.toVector
     case Or(patterns) => patterns.toVector
     case Not(pattern) => Vector.single(pattern)
@@ -64,6 +66,25 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Test(pattern) => Vector.single(pattern)
     case Synonym(pattern) => pattern.symbol +: pattern.arguments.toVector
   
+  /** A best-effort location for diagnostics on instantiated patterns. Their
+    * nodes aggregate pieces of unrelated source blocks — a `Synonym`'s
+    * children locate the referenced *definition*, and the compilation
+    * pipeline's `map` rebuilds compositional nodes without their pinned
+    * locations — so the inherited `toLoc`, which asserts a single-origin
+    * span, cannot be used on arbitrary nodes. This merges the sub-locations
+    * when they share an origin and otherwise pins the first piece. */
+  def diagnosticLoc: Opt[Loc] =
+    val locs = children.iterator.flatMap:
+      case p: Pattern[?] => p.diagnosticLoc.iterator
+      case located => located.toLoc.iterator
+    .toList
+    locs match
+      case Nil => N
+      case first :: rest =>
+        if rest.forall(_.origin === first.origin)
+        then S(rest.foldLeft(first)(_ ++ _))
+        else S(first) // Mixed origins: pin the first piece.
+  
   lazy val symbols: Ls[VarSymbol] = this match
     case Literal(_) | _: Range => Nil
     case ClassLike(arguments = arguments) =>
@@ -72,6 +93,8 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     case Record(entries = entries) => entries.values.flatMap(_.symbols).toList
     case Tuple(leading, spread, _) => leading.flatMap(_.symbols) ::: spread.fold(Nil):
       case (_, middle, trailing) => middle.symbols ::: trailing.flatMap(_.symbols)
+    case Concat(patterns) => patterns.flatMap(_.symbols)
+    case CharClass(_, _) => Nil
     case RuntimeCall(_) | Synonym(_) => Nil
     case And(patterns) => patterns.flatMap(_.symbols)
     case Or(patterns) =>
@@ -91,13 +114,16 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     * through instantiated pattern definitions. Cycles are treated as
     * preserving so the traversal stays well-founded on recursive patterns.
     */
-  def preservesOriginalScrutinee(using Context, Raise): Bool =
+  def preservesOriginalScrutinee(budget: PatternCompilationWorkBudget)(using Context, Raise): Bool =
     // Each argument is part of the instantiation key. A transformation
     // anywhere in this graph fails the entire query, so siblings can share
     // visits even when they lead back to a recursive definition.
     lazy val seen = collection.mutable.HashSet.empty[Instantiation]
-    def loop(pattern: Pat): Bool = pattern match
-      case Literal(_) | _: Range => true
+    def loop(pattern: Pat): Bool =
+      budget.visit(pattern)
+      pattern match
+      case Literal(_) | _: Range | _: CharClass => true
+      case Concat(ps) => ps.forall(loop)
       case structure: Structured[?] => !structure.rebuild
       case And(patterns) => patterns.isEmpty
       case Or(patterns) =>
@@ -118,8 +144,10 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     * The dual of `matchableHeads`: total patterns are exactly those it can say
     * the least about.
     */
-  def isTotal(using Context, Raise): Bool =
-    def loop(pattern: Pat, visiting: Set[Instantiation]): Bool = pattern match
+  def isTotal(budget: PatternCompilationWorkBudget)(using Context, Raise): Bool =
+    def loop(pattern: Pat, visiting: Set[Instantiation]): Bool =
+      budget.visit(pattern)
+      pattern match
       // The units need no case of their own: `Wildcard` is `And(Nil)`, which
       // requires nothing of a value, and `Never` is `Or(Nil)`, which offers it
       // no alternative. Spelling them out separately is how they came to be
@@ -136,6 +164,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
         // A pattern that is total only through a cycle matches nothing.
         !visiting.contains(instantiation) &&
           loop(instantiation.body, visiting + instantiation)
+      case _: (Concat | CharClass) => false
       case Literal(_) | _: Range | _: Structured[?] | Not(_) | RuntimeCall(_) => false
     loop(this, Set.empty)
 
@@ -161,14 +190,16 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     * A cycle contributes no head: matching through it would take an infinite
     * derivation, so a value matching the pattern matches it some other way.
     */
-  def matchableHeads(using Context, Raise): Opt[Set[Head | Range]] =
-    def loop(pattern: Pat, visiting: Set[Instantiation]): Opt[Set[Head | Range]] = pattern match
+  def matchableHeads(budget: PatternCompilationWorkBudget)(using Context, Raise): Opt[Set[Head | Range]] =
+    def loop(pattern: Pat, visiting: Set[Instantiation]): Opt[Set[Head | Range]] =
+      budget.visit(pattern)
+      pattern match
       case Literal(lit) => S(Set(lit))
       // The range covers its values more precisely than its domain does.
       case range: Range => S(Set.single(range))
       case ClassLike(head = sym) => S(Set(sym))
       case MatchedClassLike(head = sym) => S(Set(sym))
-      case _: Record => N
+      case _: (Concat | CharClass | Record) => N
       case _: Tuple => N
       case Synonym(instantiation) =>
         if visiting contains instantiation then S(Set.empty)
@@ -215,7 +246,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
     * record and tuple children test other scrutinees; synonyms must be
     * expanded before their bodies can be traversed here.
     */
-  private def components: Iterator[NonCompositional[? <: K]] = this match
+  private[ups] def components: Iterator[NonCompositional[? <: K]] = this match
     case p: NonCompositional[? <: K] => Iterator.single(p)
     case And(patterns) => patterns.iterator.flatMap(_.components)
     case Or(patterns) => patterns.iterator.flatMap(_.components)
@@ -265,7 +296,7 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(_.needsControl(named))
       case Record(entries = entries) => entries.valuesIterator.exists(_.needsControl(named))
       case Tuple(leading, spread, _) => spread.nonEmpty || leading.exists(_.needsControl(named))
-      case _: (Literal | Range) => false
+      case _: (Literal | Range | CharClass | Concat) => false
   
   /** Simplify the pattern by removing `Never` patterns. */
   def simplify: Pattern[K] = this match
@@ -290,6 +321,16 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       if leading2.contains(Never) || middle2 === Never ||
         trailing2.contains(Never) then Never
       else Tuple(leading2, S((spreadKind, middle2, trailing2)), rebuild).withLocOf(this)
+    case Concat(patterns) =>
+      // Note that empty string literals must NOT be dropped, even though
+      // they consume nothing: the output of a sequence is the left fold of
+      // its elements' outputs under JS `+`, so a leading `""` coerces a
+      // non-string element output to a string (`"" + 1` is `"1"`), and this
+      // simplification only runs on the `@compile` path — dropping the
+      // literal made `@compile` change the output's type.
+      val simplified = patterns.map(_.simplify)
+      if simplified contains Never then Never else Concat(simplified)
+    case CharClass(_, _) => this
     case And(patterns) =>
       // `Wildcard` conjuncts cannot be dropped, even though
       // they impose no requirement: the output of a conjunction is the tuple
@@ -325,26 +366,28 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
   
   /** Expand the pattern by replacing any top-level synonym with its body.
    *  @return the expanded pattern named "ExPat" in the paper. */
-  def expand(alreadyExpanded: Set[Instantiation])(using Context, Raise): ExPat = map:
-    case Synonym(instantiation) =>
-      if alreadyExpanded contains instantiation then
-        error(msg"Expanding this pattern leads to an infinite loop." -> instantiation.toLoc)
-        Never // Infinite recursive patterns are considered as never patterns.
-      else
-        // Otherwise, we expand the instantiated pattern definition's body.
-        instantiation.body.expand(alreadyExpanded + instantiation)
-    // I don't know how to make the GADT type checking work here.
-    // case pattern: NonCompositional[K] => pattern // Noop.
-    // case pattern: ExPat => pattern // Noop.
-    // A guard tests the same input. Keep the expansion path through it
-    // so an unproductive cycle cannot become a call to the same matcher.
-    case guarded: Guarded => guarded.copy(pattern = guarded.pattern.expand(alreadyExpanded))
-    case Test(pattern) => Test(pattern.expand(alreadyExpanded))
-    case pattern: ClassLike => pattern
-    case pattern: Record => pattern
-    case pattern: Tuple => pattern
-    case pattern: (Literal | Range | RuntimeCall) => pattern
-    case _: MatchedClassLike => lastWords("MatchedClassLike encountered during expansion")
+  def expand(alreadyExpanded: Set[Instantiation], budget: PatternCompilationWorkBudget)(using Context, Raise): ExPat =
+    budget.visit(this)
+    map:
+      case Synonym(instantiation) =>
+        if alreadyExpanded contains instantiation then
+          error(msg"Expanding this pattern leads to an infinite loop." -> instantiation.toLoc)
+          Never // Infinite recursive patterns are considered as never patterns.
+        else
+          // Otherwise, we expand the instantiated pattern definition's body.
+          instantiation.body.expand(alreadyExpanded + instantiation, budget)
+      // I don't know how to make the GADT type checking work here.
+      // case pattern: NonCompositional[K] => pattern // Noop.
+      // case pattern: ExPat => pattern // Noop.
+      // A guard tests the same input. Keep the expansion path through it
+      // so an unproductive cycle cannot become a call to the same matcher.
+      case guarded: Guarded => guarded.copy(pattern = guarded.pattern.expand(alreadyExpanded, budget))
+      case Test(pattern) => Test(pattern.expand(alreadyExpanded, budget))
+      case pattern: ClassLike => pattern
+      case pattern: Record => pattern
+      case pattern: Tuple => pattern
+      case pattern: (Literal | Range | RuntimeCall | Concat | CharClass) => pattern
+      case _: MatchedClassLike => lastWords("MatchedClassLike encountered during expansion")
   
   /** Unwrap `Rename` patterns until we reach a non-`Rename` pattern. Collect
    *  the symbols on the way. Maybe we can make `Rename` a property of each
@@ -378,6 +421,10 @@ sealed abstract class Pattern[+K <: Kind.Complete] extends AutoLocated:
       val spreadItem = Iterator.single(spreadKind.str + spread.showDbg)
       val trailingItems = trailing.iterator.map(_.showDbg)
       (leadingItems ++ spreadItem ++ trailingItems).mkString("[", ", ", "]")
+    case Concat(patterns) =>
+      patterns.iterator.map(_.showDbg).mkString("(", " ~ ", ")")
+    case CharClass(lo, hi) =>
+      s"[${StrLit(lo.toChar.toString).idStr}..${StrLit(hi.toChar.toString).idStr}]"
     case And(Nil) => "⊤"
     case And(pattern :: Nil) => pattern.showDbg
     case And(patterns) =>
@@ -538,6 +585,64 @@ object Pattern:
     */
   final case class RuntimeCall(target: VarSymbol | SP.Constructor) extends NonCompositional[Kind.Specialized]
 
+  /** A sequential composition of string patterns: the scrutinee is split into
+    * consecutive segments, one per element. Unlike the other composite nodes,
+    * how the scrutinee is split cannot be decided locally, so this node (and
+    * everything nested in it, including recursive `Synonym` references) is
+    * compiled as a whole to a finite automaton by `StringCompiler`. It is kept
+    * opaque (non-compositional) during expansion and specialization: expanding
+    * synonyms nested under it would diverge on recursive string patterns.
+    */
+  final case class Concat(patterns: Ls[Pat]) extends NonCompositional[Kind.Specialized]
+
+  /** Compile a character range to a pattern over UTF-16 code units.
+    * Two BMP bounds describe one code unit. A supplementary bound makes
+    * the range match one Unicode scalar, excluding isolated surrogates.
+    * A range of astral code points becomes high-surrogate/
+    * low-surrogate pairs, split into at most three alternatives (a partial
+    * first high surrogate, the full middle high surrogates, and a partial
+    * last high surrogate) — the standard decomposition used by regular
+    * expression engines. A range spanning both planes is the disjunction of
+    * its two halves.
+    */
+  private[ups] def codePointRange(lo: Int, upper: Int, rightInclusive: Bool): Pat =
+    val hi = if rightInclusive then upper else upper - 1
+    def surrogates(cp: Int): (Int, Int) =
+      (0xD800 + ((cp - 0x10000) >> 10), 0xDC00 + ((cp - 0x10000) & 0x3FF))
+    def pairRange(highLo: Int, highHi: Int, lowLo: Int, lowHi: Int): Pat =
+      Concat(CharClass(highLo, highHi) :: CharClass(lowLo, lowHi) :: Nil)
+    // An empty range matches nothing. This must be a fresh node (not the
+    // shared `Never` singleton) because the caller attaches a location to it.
+    if hi < lo then Or(Nil)
+    // Inspect the written bound even when excluding U+10000 leaves U+FFFF.
+    else if upper <= 0xFFFF then CharClass(lo, hi)
+    else if lo <= 0xFFFF then
+      // A one-unit alternative containing a high surrogate could accept
+      // half of a pair, even when the full code point exceeds the bound.
+      val after = CharClass(lo.max(0xE000), 0xFFFF)
+      val bmp = if lo < 0xD800 then CharClass(lo, 0xD7FF) or after else after
+      if hi == 0xFFFF then bmp else bmp or codePointRange(0x10000, upper, rightInclusive)
+    else
+      val (loHigh, loLow) = surrogates(lo)
+      val (hiHigh, hiLow) = surrogates(hi)
+      if loHigh == hiHigh then pairRange(loHigh, loHigh, loLow, hiLow)
+      else
+        val first = pairRange(loHigh, loHigh, loLow, 0xDFFF)
+        val middle =
+          if hiHigh > loHigh + 1
+          then pairRange(loHigh + 1, hiHigh - 1, 0xDC00, 0xDFFF) :: Nil
+          else Nil
+        val last = pairRange(hiHigh, hiHigh, 0xDC00, hiLow)
+        Or(first :: middle ::: last :: Nil)
+
+  /** Matches a single-character string whose sole UTF-16 code unit lies in the
+    * inclusive range `lo` to `hi`. This is the compiled form of string range
+    * patterns such as `"a" ..= "z"`; keeping the range symbolic (instead of
+    * expanding it to a disjunction of character literals) lets the string
+    * pattern compiler build compact character-class transitions.
+    */
+  final case class CharClass(lo: Int, hi: Int) extends NonCompositional[Kind.Specialized]
+  
   /** Represents a pattern synonym.
     * @param sym the pattern symbol corresponding
     */
@@ -585,10 +690,14 @@ object Pattern:
   
   type Head = syntax.Literal | ClassLikeHead
   
-  /** A representation of fully instantiated first-order patterns. */
+  /** A specialization includes what its use tells about the class instance, object or module
+    * that the pattern belongs to (see `Instantiator.Enclosing`). Two uses of the same
+    * declaration can then close over different fields.
+    */
   final case class Instantiation(
       symbol: PatternSymbol,
-      arguments: Ls[Pat]
+      arguments: Ls[Pat],
+      enclosing: Instantiator.Enclosing
   )(val toLoc: Opt[Loc]) extends Located:
     def showDbg(using DebugPrinter): Str =
       val argumentsText = if arguments.isEmpty then "" else
@@ -627,5 +736,5 @@ extension (pattern: ExPat)
     case ClassLike(cls, arguments, rebuild) if matchedClasses.contains(cls) =>
       arguments.fold(Wildcard)(MatchedClassLike(cls, _, rebuild))
     case _: ClassLike => Never
-    case pattern: (Record | Tuple | Guarded | Test | RuntimeCall) => pattern
+    case pattern: (Record | Tuple | Guarded | Test | RuntimeCall | Concat | CharClass) => pattern
     case _: (MatchedClassLike | Synonym) => lastWords("unexpected specialized/complete node in specialize")

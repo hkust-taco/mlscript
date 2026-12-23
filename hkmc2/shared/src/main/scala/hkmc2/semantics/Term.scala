@@ -1200,7 +1200,13 @@ case class PatternDef(
      *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
     matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
-)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
+)(
+    /** The enclosing instances and local bindings that a copy of this pattern needs,
+      * innermost first. See `PatternDef.Enclosing`. */
+    val enclosing: Ls[PatternDef.Enclosing],
+    val toLoc: Opt[Loc],
+    val headerLoc: Opt[Loc],
+) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
   private def naive(annot: Annot)(using Ctx): Bool =
@@ -1255,6 +1261,12 @@ case class PatternDef(
       case S(_) => MismatchedExtractionArguments
 
 object PatternDef:
+  /** An instance on the path to the declaring scope, or a reference to a binding
+    * of an enclosing function, block or pattern. One such reference per scope
+    * suffices to explain why a copy needs the same activation.
+    */
+  type Enclosing = ClassSymbol | ModuleOrObjectSymbol | Term.SimpleRef | Term.MemberRef
+
   /** The interface of a whole-value match. The output includes any transformations
     * or extraction parameters. The name of the pattern as a type remains independent. */
   final case class Signature(input: Term, output: Term)
