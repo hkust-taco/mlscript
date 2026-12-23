@@ -98,6 +98,20 @@ class CompilerTest extends AnyFunSuite:
     assert(main.contains("from \"./vendor%231/data%3F.js\""), main)
     assert(main.linesIterator.exists(line => line.contains("modulePrivate") && line.contains("./vendor%231/lib%25.mjs")), main)
 
+  test("a Wasm session default preserves the shared JS host declarations"):
+    // Worksheets set a target per block and cannot change the session defaults
+    // that the compiler uses when it first elaborates the prelude.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    given CompilerCtx = CompilerCtx.fresh(fs, paths, Config.default(Path("/")).copy(target = CompilationTarget.Wasm))
+    val compiler = new Compiler
+    fs.write("/Native.mls", "#lang(0.3.x)\nfun Native() = 42")
+    fs.write("/Host.mls", "#lang(0.3.x)\n#config(target: JS)\nfun Host() = 42")
+    for path <- "/Native.mls" :: "/Host.mls" :: Nil do
+      val result = compiler.compile(path)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.exists(Path("/Native.wat")) && fs.exists(Path("/Host.mjs")))
+    assert(fs.readCount(paths.preludeFile) == 1 && fs.readCount(paths.runtimeSourceFile) == 1)
+
   test("a JavaScript import can precede compilation of its relocated MLscript source"):
     // A worksheet cannot assign the generated helper a different deployment path.
     val fs = new CountingFileSystem(loadStandardLibrary())
