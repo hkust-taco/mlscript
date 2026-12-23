@@ -135,7 +135,9 @@ private[hkmc2] final class ResolvedValues:
   private[semantics] def completeBlock(): Unit = block = new Object
 
   /** Collect the possible values of the block's declarations and lambda results while resolution
-    * finishes. These include values admitted by the public interface and declarations discovered on demand. */
+    * finishes. These include values admitted by the public interface and declarations discovered on demand.
+    * A declared result fixes its representation. The resolver checks the body and explicit returns
+    * against that type in registerDefinitionSignature or checkDeclaredResult. */
   private[semantics] def observeBlock(root: Blk, resolver: NewResolver)(resolve: => Unit)(using ResolutionContext): Unit =
     val declarations = new SourceDeclarations(root)
     def variable(sym: LocalVarSymbol): Unit =
@@ -153,7 +155,8 @@ private[hkmc2] final class ResolvedValues:
       case td: TermDefinition => observeDefinition(td, resolver)
       // The function that a split definition returns for the parameter lists written after those of its
       // signature has that definition's body, including its explicit returns (see Elaborator).
-      case lam: Lam => observeViews(lam.resultSlot, resolver)(resolver.listenResult(lam.body))
+      case lam: Lam if lam.declaredResult.isEmpty =>
+        observeViews(lam.resultSlot, resolver)(resolver.listenResult(lam.body))
       case _ => ()
 
     // Interface exposure can discover new fields, and observing a field can in turn expose a value.
@@ -180,6 +183,7 @@ private[hkmc2] final class ResolvedValues:
       case _ => resolver.listenInstanceViews(shape)(record))
 
   private def observeDefinition(td: TermDefinition, resolver: NewResolver)(using ResolutionContext): Unit =
+    if td.sign.isDefined then return
     observeSymbol(td.tsym, resolver): publish =>
       // An async function's body produces the payload of the promise its callers receive.
       td.body.foreach(body => resolver.listenResult(body)(publish))

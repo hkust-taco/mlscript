@@ -104,6 +104,14 @@ without a new source value. Only the workspace holds the collected candidates.
 inputs through the exposed interface before completion.
 `ResolvedValuesTest` checks this isolation.
 
+Erasure takes annotated member and lambda results from the signature.
+`registerDefinitionSignature` and `checkDeclaredResult` already constrain the
+body, including explicit returns, so these results need no erasure subscription.
+Parameters differ. A separate signature supplies the incoming representation,
+and expanding an unused inline parameter's type can diagnose an invalid
+tuple spread, including through a forward or generic alias
+([examples](../hkmc2/shared/src/test/mlscript/slop/SpreadTupleAnnotations.mls)).
+
 [`PublisherTest`](../hkmc2/jvm/src/test/scala/hkmc2/PublisherTest.scala)
 checks independent consumers and unchanged source candidates and listeners,
 cycles, reentrant replay, transitive private inference, and bounded copying
