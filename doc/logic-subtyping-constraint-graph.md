@@ -760,6 +760,20 @@ Where:
 ```
 
 The printer adds the recursive bound to the displayed signature only.
+The bound follows the position of the receiver. A method returning
+`this` supplies a lower bound as in `Linked.self`. A function such as
+`fun readMirror(m) = m.Mirror#get` requires an argument with the
+corresponding members, so the bound goes the other way.
+
+```
+Signature of readMirror: ['A, 'A1, 'Mirror] -> ('Mirror) -> Box[in 'A out 'A1]
+Where:
+  'Mirror <: Mirror {get: Box[in 'A out 'A1], self: 'Mirror}
+```
+
+When the same receiver occurs as both argument and result, the
+printer shows both bounds.
+
 The class name alone cannot identify the cycle. In
 `[link, new Linked(), link]` the first and last elements share a bound.
 The middle element has its own bound and an independent mutable cell.

@@ -93,6 +93,12 @@ object PrettyPrinter:
     * graph. Tie it at the receiver whose projection introduced the cycle.
     * Two instances of one declaration can have unrelated storage. */
   private[logicsub] final class Expansion(val instance: ClassLikeType, val tag: NominalTag, val scope: DisplayScope):
+    // Replacing a result with a variable requires a lower bound. Replacing
+    // an argument requires an upper bound, including when the same receiver
+    // also appears in the result.
+    var lower = false
+    var upper = false
+
     // A completed construction includes its inferred vals. An early
     // reference to this can expose the very same vals through the row.
     // Disregard only fields whose entire type the projection reproduces.
@@ -122,7 +128,7 @@ object PrettyPrinter:
       path.headOption.fold(new Elaborator.State)(_.scope.receivers.symbols)
     private val references = new java.util.IdentityHashMap[ClassLikeType, InfVar](0)
     private val fields = new java.util.IdentityHashMap[ClassLikeType, Ls[Str]](0)
-    private val cycles = mutable.LinkedHashMap.empty[ClassLikeType, InfVar]
+    private val cycles = mutable.LinkedHashMap.empty[ClassLikeType, (InfVar, Expansion)]
 
     def resolve(t: BasicType): BasicType = t match
       case c: ClassLikeType => Option(references.get(c)).getOrElse(c)
@@ -134,12 +140,23 @@ object PrettyPrinter:
         // A diagnostic can print a type outside a signature.
         case N => refinements(instance, Nil)
 
-    def project(instance: ClassLikeType, tag: NominalTag)(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Unit =
-      if !fields.containsKey(instance) && !references.containsKey(instance) then
-        cycles.get(instance).orElse(path.find(_.matches(instance)).map(_.variable)) match
-          case S(v) => references.put(instance, v)
+    def project(node: Expansion)(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Unit =
+      val instance = node.instance
+      cycles.get(instance) match
+        case S((v, prior)) =>
+          prior.lower ||= node.lower
+          prior.upper ||= node.upper
+          references.put(instance, v)
+        case N => path.find(_.matches(instance)) match
+          case S(ancestor) =>
+            // Member signatures give polarities relative to their receiver.
+            // A self result preserves the outer polarity. Keep both bounds
+            // when the cycle passes through a contravariant use.
+            if node.upper || path.iterator.takeWhile(_ ne ancestor).exists(_.upper) then
+              ancestor.lower = true
+              ancestor.upper = true
+            references.put(instance, ancestor.variable)
           case N =>
-            val node = new Expansion(instance, tag, scope)
             val members = refinements(instance, node :: path).toList
             node.reference match
               case N => fields.put(instance, members)
@@ -149,15 +166,19 @@ object PrettyPrinter:
                 val definition = instance.copy()
                 fields.put(definition, members)
                 references.put(instance, v)
-                cycles(definition) = v
+                cycles(definition) = v -> node
 
     def complete(body: InfType, bounds: DisplayBounds): (InfType, DisplayBounds) =
       if cycles.isEmpty then body -> bounds else
         val result = body match
-          case p: PolyType => p.copy(tvs = p.tvs ::: cycles.valuesIterator.toList)
+          case p: PolyType => p.copy(tvs = p.tvs ::: cycles.valuesIterator.map(_._1).toList)
           case _ => body
-        val definitions = cycles.iterator.map((instance, v) => SubOr(instance, v, N))
-        result -> bounds.copy(clauses = bounds.clauses ::: definitions.toList)
+        val definitions = List.newBuilder[SubOr]
+        cycles.foreach: (instance, cycle) =>
+          val (v, node) = cycle
+          if node.lower then definitions += SubOr(instance, v, N)
+          if node.upper then definitions += SubOr(v, instance, N)
+        result -> bounds.copy(clauses = bounds.clauses ::: definitions.result())
 
   private class ReserveNames(using scope: DisplayScope, ctx: InfCtx, raise: Raise) extends BoundTraverser:
     override def visitVariable(v: InfVar): Unit = scope.names.allocateOrGetName(v.sym, v.sym.hint)
@@ -172,28 +193,49 @@ object PrettyPrinter:
       (using scope: DisplayScope, ctx: InfCtx, raise: Raise): (Str, DisplayBounds, Ls[Str]) =
     var hasGuardedResult = false
     object Names extends ReserveNames:
-      val instances = mutable.LinkedHashMap.empty[Identity[ClassLikeType], NominalTag]
+      val instances = mutable.LinkedHashMap.empty[Identity[ClassLikeType], Expansion]
+      private var exact = false
+      override protected def invariant(pol: Bool, ty: Type): Unit =
+        // BoundTraverser visits a shared invariant argument only once.
+        val previous = exact
+        exact = true
+        super.invariant(pol, ty)
+        exact = previous
       override protected def visitInstance(pol: Bool, instance: ClassLikeType): Unit =
         super.visitInstance(pol, instance)
         instance.sym match
           case tag: NominalTag if projects(instance, tag) =>
-            instances(new Identity(instance)) = tag
+            val node = instances.getOrElseUpdate(new Identity(instance), new Expansion(instance, tag, scope))
+            node.lower ||= pol || exact
+            node.upper ||= !pol || exact
           case _ => ()
-      override def visitType(t: InfType): Unit =
-        if t.isInstanceOf[WhenInhabited[?]] then hasGuardedResult = true
-        super.visitType(t)
+      def visitSignature(t: InfType, pol: Bool): Unit = t match
+        case w: WhenInhabited[InfType] =>
+          hasGuardedResult = true
+          w.domain.types.foreach(this.apply(true))
+          visitSignature(w.value, pol)
+        case f: PolyFunType =>
+          f.args.foreach(visitSignature(_, !pol))
+          visitSignature(f.ret, pol)
+          this.apply(pol)(f.eff)
+        case p: PolyType =>
+          p.outer.foreach(visitType)
+          p.tvs.foreach(visitType)
+          visitSignature(p.body, pol)
+          p.xbds.foreach(visitBound)
+        case ty: Type => this.apply(pol)(ty)
       override def visitVariable(v: InfVar): Unit =
         // The body and its Where clause must use the same names across binders.
         bounds.joins.get(v) match
           case None => super.visitVariable(v)
           case Some(paths) => for path <- paths; test <- path do
-            visitType(test.x)
-            visitType(test.y)
-    Names.visitType(body)
+            this.apply(true)(test.x)
+            this.apply(false)(test.y)
+    Names.visitSignature(body, true)
     bounds.clauses.foreach(Names.visitBound)
     // Project after reserving names so nested binders cannot shadow a
     // variable that first appears in a later clause of the same signature.
-    Names.instances.foreach((key, tag) => scope.receivers.project(key.value, tag))
+    Names.instances.valuesIterator.foreach(scope.receivers.project)
     val (signature, clauses) = scope.receivers.complete(body, bounds)
     val (text, residual) = if hasGuardedResult || getter then guardedText(signature, getter) else (signature.show, Nil)
     (text, clauses, residual)

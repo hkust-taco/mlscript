@@ -240,6 +240,18 @@ mirror(true)
 //│   1 <: 'A
 //│   Mirror['T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
 
+// A recursive receiver in an argument requires an upper bound.
+fun readMirror(m) = m.Mirror#get
+//│ Signature of readMirror: ['A, 'A1, 'Mirror] -> ('Mirror) -> Box[in 'A out 'A1]
+//│ Where:
+//│   'Mirror <: Mirror {get: Box[in 'A out 'A1], self: 'Mirror}
+
+fun returnMirror(m) = m.Mirror#self
+//│ Signature of returnMirror: ['T, 'T1, 'A, 'A1, 'Mirror] -> ('Mirror) -> 'Mirror
+//│ Where:
+//│   Mirror[in 'T out 'T1] {get: Box[in 'A out 'A1], self: 'Mirror} <: 'Mirror
+//│   'Mirror <: Mirror[in 'T out 'T1] {get: Box[in 'A out 'A1], self: 'Mirror}
+
 // When only a private method exposes a location, qualify that declaration
 // so the instance refinement cannot be mistaken for a public getter.
 class HiddenBox() {
