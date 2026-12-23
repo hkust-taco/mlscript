@@ -234,19 +234,61 @@ Explicit `.mjs` and `.js` imports continue to name host modules. They do
 not request a variant of a similarly named MLscript source.
 
 
+### Dynamic bindings to MLscript sources
+
+The JS runtime needs to load some MLscript libraries without first
+elaborating them. For example, `Runtime.mls` imports `LazyArray.mjs`,
+but [LazyArray.mls](../hkmc2/shared/src/test/mlscript-compile/LazyArray.mls)
+needs the runtime's symbols. A literal `.mjs` path can load the standalone
+library even when the application imports a variant. The two copies then
+disagree on the identity of classes used in lazy spread patterns.
+
+Give a dynamic binding a source path. One possible spelling in `Runtime.mls`
+is `import dyn "./LazyArray.mls"`. The binding has the same dynamic lookup
+and static ES module import as today's `.mjs` binding. It does not
+introduce a promise or defer module initialization.
+
+1. Resolve the source and select its URL under the importing profile, even
+   when a standalone `.mjs` already exists. Record the source, profile and
+   deployment path without requesting the target's symbols or inline bodies.
+2. Queue the target for emission. Finish the importing unit without waiting
+   for that queue. Visit each source and profile once per build, including
+   on cache hits that need to restore outputs. Check conflicts and report
+   any errors before declaring the whole build successful.
+3. Keep the existing cycle diagnostic for imports that need each other's
+   symbols. A cycle through a dynamic binding can finish elaboration, but
+   module initializers must still avoid reading uninitialized exports.
+   For example, a helper that initializes before `Runtime` is ready cannot
+   call `Runtime.checkDepth` during initialization.
+
+Use this form for the MLscript helpers that `Runtime.mls` and
+[Predef.mls](../hkmc2/shared/src/test/mlscript-compile/Predef.mls) import
+through `.mjs` today, including `Predef`'s reference to `Term`, which imports
+`Predef` back. Keep the host module `RuntimeJS.mjs` a literal JS import.
+
+
 ## Compiler support files
 
 All units linked together must agree on the identity of Prelude and runtime
 symbols. In particular, an inlined body must refer to the same builtins as
-its caller. Keep compiler-supplied dependencies separate from ordinary
-source imports when selecting their builds.
+its caller.
+
+For JS, compile `Runtime.mls` under the program's profile, with the local
+exemptions described above. Resolve the compiler's implicit imports of
+`Runtime` and `Term` to the same URLs as explicit source imports. Obtain
+symbols, inline bodies and private export names from the exact build that
+will supply those bindings at runtime.
+
+Wasm uses a separate JS host and a generated system module.
 
 * Build [`RuntimeWasm.mls`](../hkmc2/shared/src/test/mlscript-compile/RuntimeWasm.mls)
   once with its own JS configuration. Every generated Wasm loader imports
   that same default `RuntimeWasm.mjs`. Application authors need no explicit
-  import. The loader passes the runtime and module paths, entry points,
-  dependencies and export descriptors as data. None of the proposed profile
-  options requires a different JS host library.
+  import. The host's JS dependencies follow its own profile. Elaborating
+  `Runtime.mls` for the Wasm system module does not require deploying the
+  JS runtime's helpers as Wasm modules. The loader passes the runtime and
+  module paths, entry points, dependencies and export descriptors as data.
+  None of the proposed profile options requires a different JS host library.
 * [`WatBuilder`](../hkmc2/shared/src/main/scala/hkmc2/codegen/wasm/text/WatBuilder.scala)
   generates the system module `RuntimeWasm.wat`. It provides intrinsics, the Unit
   singleton and the exception tag. The JS host caches its initialization
@@ -290,6 +332,11 @@ affected builds and their importers without creating a new profile directory.
   lifting disabled locally. Check that an exempt runtime primitive restores
   the stack limit and that ordinary instrumented bodies retain the diagnostic
   for `set … in`.
+* Under a non-default JS profile, import `LazyArray.mls` directly and use
+  it on the rest of a [lazy spread pattern](../hkmc2/shared/src/test/mlscript/basics/LazySpreads.mls)
+  produced by `Runtime.Tuple.lazySlice`. Check that the runtime and the
+  application reach the same library with and without standalone outputs
+  present. Include the cycle between `Predef` and `Term`.
 * Exercise a local handler opt-in and a conflicting file-wide opt-out. Check
   incompatible directives at the import and verify that an explicit JS host
   import keeps its deployed path.
