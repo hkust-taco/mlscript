@@ -90,7 +90,7 @@ passes it to `runStackSafe` at top level. Functions along the way call
 `checkDepth()` and use the active limit. Two roots with different limits can
 therefore share the same instrumented library.
 
-### Opting out in a definition
+### Opting out with `sync`
 
 [Runtime.mls](../hkmc2/shared/src/test/mlscript-compile/Runtime.mls) itself
 implements the suspension protocol. For example, `runStackSafe` uses
@@ -99,14 +99,15 @@ and resumes a callback. The [elaborator](../hkmc2/shared/src/main/scala/hkmc2/se
 [rejects backtracking assignments](../hkmc2/shared/src/test/mlscript/handlers/SetInHandlers.mls)
 in bodies that may receive automatic handler instrumentation.
 
-Allow a definition to opt out of automatic instrumentation in its own body.
-An annotation or a `sync` keyword could express this. The spelling is open.
+Use the `sync` keyword on a definition to opt its body out of automatic
+handler instrumentation. For example, the runtime would declare
+`sync fun runStackSafe(limit: Int, f: () -> Any) = …`.
 Elaboration and handler lowering must agree on the exemption. Preserve it
 through lifting and inlining, and check nested definitions independently,
 including any that require `async` lowering. Other definitions and imports
 keep their profile.
 
-An exempt frame cannot rely on the compiler to save its locals or resume
+A `sync` frame cannot rely on the compiler to save its locals or resume
 it. Ordinary code must prevent suspension across that frame, including a
 suspension triggered by a stack depth check. Runtime primitives that invoke
 suspending callbacks must handle the protocol themselves. The `f() + 1`
@@ -370,7 +371,7 @@ affected builds and their importers without creating a new profile directory.
   that an imported allocation keeps the defining file's freezing policy
   with cross-unit inlining enabled.
 * Suspend and resume a callback across an unannotated library frame with
-  lifting disabled locally. Check that an exempt runtime primitive restores
+  lifting disabled locally. Check that a `sync` runtime primitive restores
   the stack limit and that ordinary instrumented bodies retain the diagnostic
   for `set … in`.
 * Under a non-default JS profile, import `LazyArray.mls` directly and use
