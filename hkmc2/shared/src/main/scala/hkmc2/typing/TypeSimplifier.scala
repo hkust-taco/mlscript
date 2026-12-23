@@ -699,15 +699,67 @@ private[logicsub] object TypeSimplifier:
       body -> bounds
 
   private class Snapshot(using InfCtx) extends BoundTraverser:
-    private val bounds = mutable.LinkedHashSet.empty[SubOr]
+    protected val bounds = mutable.LinkedHashSet.empty[SubOr]
     override def visitBound(c: SubOr): Unit = if bounds.add(c) then super.visitBound(c)
     def collect(t: InfType): Result =
       visitType(t)
+      result(t)
+    protected def result(t: InfType): Result =
       Result(t, bounds.iterator.map(Bound(_, None)).toList)
 
   /** Collects the bounds of an inferred type without changing the live
     * constraint graph. The raw view also serves debug printing. */
   def snapshot(t: InfType)(using InfCtx): Result = new Snapshot().collect(t)
+
+  /** Read a method's final bounds, including the class-level variables
+    * freshened on each selection. Constructor inputs and stored variables
+    * belong to the receiver and remain free in the displayed signature. */
+  def methodBounds(t: PolyType, receiver: Receiver, member: MemberType)(using InfCtx): Result =
+    val local = member.localVariables(receiver)
+    if local.isEmpty then return snapshot(t)
+    object Read extends Snapshot:
+      private val reached = mutable.HashSet.empty[InfVar]
+      override def visitVariable(v: InfVar): Unit =
+        reached += v
+        super.visitVariable(v)
+
+      // A sealed empty row contributes neither a field nor a binder,
+      // including when an error prevents further simplification.
+      override protected def visitField(pol: Bool, label: FieldLabel, field: FieldType): Unit =
+        if !CapturedLocations.emptyWitness(label) then super.visitField(pol, label, field)
+
+      def method(): Result =
+        visitType(t)
+        val used = local.filter(reached)
+        val parameters = if used.isEmpty || receiver.roots.forall(reached) then used else
+          // A method can return copy with the only edge seed <: copy
+          // stored on the constructor input seed. Include the input
+          // clauses connected to the method, even through other inputs.
+          val size = bounds.size
+          receiver.roots.foreach(visitType)
+          if bounds.size == size then used else
+            val extra = bounds.iterator.drop(size).toList
+            val connected = mutable.HashSet.from(used)
+            val keep = connectedBounds(extra, connected)
+            extra.foreach(c => if !keep(c) then bounds -= c)
+            local.filter(connected)
+        result(if parameters.isEmpty then t else t.copy(tvs = t.tvs ::: parameters))
+    Read.method()
+
+  // A clause connects all its variables, including those in a fallback.
+  // Index each occurrence once so joins and cycles require no rescanning.
+  private def connectedBounds(clauses: Ls[SubOr], reached: mutable.HashSet[InfVar]): collection.Set[SubOr] =
+    val edges = mutable.HashMap.empty[InfVar, Ls[(SubOr, Set[InfVar])]]
+    clauses.foreach: c =>
+      val vs = variables(_(c)).filterNot(_.isSkolem)
+      val edge = c -> vs
+      vs.foreach(v => edges(v) = edge :: edges.getOrElse(v, Nil))
+    val pending = mutable.ArrayDeque.from(reached)
+    val keep = mutable.HashSet.empty[SubOr]
+    while pending.nonEmpty do
+      edges.remove(pending.removeHead()).foreach(_.foreach: (c, vs) =>
+        if keep.add(c) then vs.foreach(v => if reached.add(v) then pending.append(v)))
+    keep
 
   /** Collect a member's own obligations if it mentions a captured variable.
     * Following free variables here would copy the receiver's bounds into

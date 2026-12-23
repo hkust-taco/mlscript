@@ -228,7 +228,7 @@ fun invoked() = new Invoke()
 class Wrap[T](val x: T) {
   fun fresh() = new Wrap(1)
 }
-//│ Signature of fresh: ['T] -> () ->{'eff} Wrap['T]
+//│ Signature of fresh: ['T] -> () -> Wrap['T]
 //│ Where:
 //│   1 <: 'T
 
@@ -237,13 +237,9 @@ class Nested[T](val input: () ->{T} Int) {
   fun again() = new Nested(input)
 }
 fun specific(input: () ->{Str} Int) = new Nested(input)
-//│ Signature of again: ['T] -> () ->{'eff} Nested['T] {captures 'Nested}
+//│ Signature of again: ['T] -> () ->{T1} Nested['T]
 //│ Where:
 //│   T1 <: 'T
-//│   'T2 <: 'T
-//│   T1 <: 'T2
-//│   'T <: 'T2
-//│   T1 <: 'eff
 //│ Signature of specific: ['T] -> (() ->{Str} Int) ->{'T} Nested['T]
 //│ Where:
 //│   Str <: 'T

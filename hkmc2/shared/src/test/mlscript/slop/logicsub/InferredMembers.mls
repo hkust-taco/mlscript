@@ -279,7 +279,7 @@ class Forward(val seed) {
 }
 new Forward(1).read()
 //│ Signature of keep: ['x] -> ('x) -> 'x
-//│ Signature of read: () -> 'x
+//│ Signature of read: () -> 'seed
 //│ Type: 1
 
 :e

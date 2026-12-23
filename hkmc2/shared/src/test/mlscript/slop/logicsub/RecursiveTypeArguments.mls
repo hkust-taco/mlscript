@@ -25,34 +25,18 @@ new Checked[Str]('ok).child('bad).checked
 //│ ╟── because: cannot constrain  "bad"  <:  'x2
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of child: ['y] -> ('y) ->{'eff} Checked[Int] {captures 'Checked, x: 'y}
+//│ Signature of child: ['y] -> ('y) -> Checked[Int] {x: 'y}
 //│ Where:
-//│   'y <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A
-//│   Int <: 'A
-//│   'A <: Int
-//│ Signature of other: ['y] -> ('y) ->{'eff} Checked[Str] {captures 'Checked, x: 'y}
+//│   'y <: Int
+//│ Signature of other: ['y] -> ('y) -> Checked[Str] {x: 'y}
 //│ Where:
-//│   'y <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A
-//│   Str <: 'A
-//│   'A <: Str
-//│ Signature of same: ['y] -> ('y) ->{'eff} Checked[A] {captures 'Checked, x: 'y}
+//│   'y <: Str
+//│ Signature of same: ['y] -> ('y) -> Checked[A] {x: 'y}
 //│ Where:
-//│   'y <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A1
-//│   A <: 'A1
-//│   'A1 <: A
-//│ Signature of aliased: ['y] -> ('y) ->{'eff} Checked[Count] {captures 'Checked, x: 'y}
+//│   'y <: A
+//│ Signature of aliased: ['y] -> ('y) -> Checked[Count] {x: 'y}
 //│ Where:
-//│   'y <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A
-//│   Int <: 'A
-//│   'A <: Int
+//│   'y <: Int
 //│ Type: Int
 
 // Conversely, the inner argument can be an integer.
@@ -149,23 +133,13 @@ new Left[Str]('ok).child('bad).checked
 //│ ╟── because: cannot constrain  "bad"  <:  'x2
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of child: ['y, 'app, 'eff] -> ('y) ->{'eff1 | 'eff} 'app
+//│ Signature of child: ['y, 'app, 'eff, 'y1] -> ('y) ->{'eff} 'app
 //│ Where:
-//│   'make <: ('y) ->{'eff} 'app
-//│   ('y1) ->{'eff2} Left[Int] {captures 'Left, x: 'y2} <: 'make
-//│   'y1 <: 'y2
-//│   'y1 <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A
-//│   Int <: 'A
-//│   'A <: Int
-//│ Signature of make: ['y] -> ('y) ->{'eff} Left[Int] {captures 'Left, x: 'y}
+//│   ('y1) -> Left[Int] {x: 'y1} <: ('y) ->{'eff} 'app
+//│   'y1 <: Int
+//│ Signature of make: ['y] -> ('y) -> Left[Int] {x: 'y}
 //│ Where:
-//│   'y <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A
-//│   Int <: 'A
-//│   'A <: Int
+//│   'y <: Int
 //│ Type: Int
 
 // With an omitted type argument, infer it from the recursive call.
@@ -174,13 +148,9 @@ class Unknown[A](val x) {
   val checked: A = x
   fun child(y) = new Unknown(y)
 }
-//│ Signature of child: ['y, 'A] -> ('y) ->{'eff} Unknown['A] {captures 'Unknown, x: 'y}
+//│ Signature of child: ['y, 'A] -> ('y) -> Unknown['A] {x: 'y}
 //│ Where:
-//│   'A1 <: 'A
-//│   'A <: 'A1
-//│   'y <: 'x
-//│   'x <: 'x1
-//│   'x1 <: 'A1
+//│   'y <: 'A
 
 :js
 :expect 10

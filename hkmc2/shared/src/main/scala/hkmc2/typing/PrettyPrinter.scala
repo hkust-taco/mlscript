@@ -3,7 +3,7 @@ package typing
 package logicsub
 import scala.collection.mutable
 import hkmc2.utils.*, shorthands.*
-import semantics.{BaseTypeSymbol, InfVarSymbol}
+import semantics.{BaseTypeSymbol, InfVarSymbol, TermSymbol}
 
 /** Type names and the path of receiver declarations being displayed.
   * A method can return a further refined instance. Stop at a recursive
@@ -37,16 +37,24 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
 
   /** Show a named function's simplified, formatted signature. When requested,
     * append its raw and simplified forms with their literal subtype bounds. */
-  def printSignature(sym: semantics.TermSymbol, sig: InferredSignature, getter: Bool, showStages: Bool)(using Raise): Unit =
+  def printSignature(sym: TermSymbol, sig: InferredSignature, getter: Bool, showStages: Bool)(using Raise): Unit =
     val name = sym.nme
+    val method = for
+      owner <- sym.owner.flatMap(_.asClsOrMod)
+      receiver <- ctx.receiver(owner)
+      member <- receiver.members.get(sym)
+    yield receiver -> member
     // The implicit call belongs to lookup. A caller sees the returned value.
     def value(p: PolyType): PolyType = if !getter then p else p.body match
       case PolyFunType(Nil, result, _, _) => p.copy(body = result)
       case _ => die
-    val stored = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(value(sig.scheme)))
+    def bounds(p: PolyType) = method match
+      case S((receiver, member)) => TypeSimplifier.methodBounds(value(p), receiver, member)
+      case N => TypeSimplifier.snapshot(value(p))
+    val stored = TypeSimplifier.forDisplay(bounds(sig.scheme))
     printProjected(s"Signature of $name", stored, showUnit = false)
     if showStages then
-      renderStages(s"signature of $name", TypeSimplifier.snapshot(value(sig.raw)), stored, sig.freshened)
+      renderStages(s"signature of $name", bounds(sig.raw), stored, sig.freshened)
 
   private def renderStages(subject: Str, before: TypeSimplifier.Result, after: TypeSimplifier.DisplayResult,
       freshened: Map[InfVar, InfVar])(using Raise): Unit =
@@ -143,6 +151,7 @@ object PrettyPrinter:
     * by its methods. The private witnesses have no source field names. */
   private[logicsub] def refinements(instance: ClassLikeType)(using ctx: InfCtx, scope: DisplayScope, raise: Raise): Iterator[Str] =
     val fields = instance.refinement.iterator.flatMap:
+      case (key: InfVarSymbol, _) if CapturedLocations.emptyWitness(key) => Iterator.empty
       case (key: InfVarSymbol, field) => field match
         case CapturedLocations.Row(slots) => key.origin match
           case owner: BaseTypeSymbol => capturedMembers(instance, ctx.prim.classTag(owner), ctx.receiver(owner), slots)
@@ -185,13 +194,12 @@ object PrettyPrinter:
       // so that later bounds and sibling methods use the same names.
       val outer = new ReserveNames
       receiver.members.iterator.toList.sortBy(_._1.nme).iterator.flatMap: (sym, member) =>
-        val stored = sym.k.isInstanceOf[syntax.Val] || instance.fieldsByLabel.contains(sym.id)
+        // A recursive instance can carry its storage only through the
+        // private row. Project a public val when its field is absent.
+        val stored = instance.fieldsByLabel.contains(FieldLabel.of(sym))
         if !stored && (sym.isPrivate || instance.sym != tag && !instance.member(sym.id).contains(sym)) then N
         else
-          // A selection freshens the remaining class-level variables
-          // together with the method's binders. A missing shared slot
-          // on a partial receiver must never become a method parameter.
-          val local = member.scheme.tvs.filterNot(v => receiver.shared(v) || receiver.inputSet(v))
+          val local = member.localVariables(receiver)
           val scheme = member.scheme.body match
             case p: PolyType => p.copy(tvs = local ::: p.tvs)
             case body => PolyType(local, N, Nil, body)

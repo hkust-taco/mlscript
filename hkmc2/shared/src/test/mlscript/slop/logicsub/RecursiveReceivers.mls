@@ -6,17 +6,13 @@ class Swap(val x) {
   fun from(y) = new Swap(y).read()
 }
 [new Swap(1).other('s) as Str, new Swap('s).from(1) as Int]
-//│ Signature of other: ['y, 'app] -> ('y) ->{'eff} 'app
+//│ Signature of other: ['y, 'app] -> ('y) -> 'app
 //│ Where:
 //│   'y <: ⊥ ∨ 'y <: 'app
-//│   'y <: 'x
-//│   'x <: 'x1
 //│ Signature of read: () -> 'x
-//│ Signature of from: ['y, 'app] -> ('y) ->{'eff} 'app
+//│ Signature of from: ['y, 'app] -> ('y) -> 'app
 //│ Where:
 //│   'y <: ⊥ ∨ 'y <: 'app
-//│   'y <: 'x
-//│   'x <: 'x1
 //│ Type: [Str, Int]
 
 :e
@@ -38,11 +34,5 @@ class Cell(val thunk) {
   val value = 42
 }
 new ValCycle().get() as Int
-//│ Signature of get: () -> 'app
-//│ Where:
-//│   42 <: 'app
-//│   'app <: 'app1
-//│   42 <: 'app1
-//│   'app1 <: 'app2
-//│   42 <: 'app2
+//│ Signature of get: () -> 42
 //│ Type: Int

@@ -16,9 +16,7 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ before = $anon { value: 2 }
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
-//│   'value <: ⊥ ∨ Int <: 'app
-//│   1 <: 'value
-//│   'value <: Int
+//│   Int <: 'app
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   new Base {
@@ -214,5 +212,5 @@ class Later {
 }
 new First().size as Int
 //│ Signature of size: Int
-//│ Signature of make: () ->{'eff} First {captures 'First}
+//│ Signature of make: () -> First
 //│ Type: Int

@@ -154,6 +154,12 @@ type Binding = WhenInhabited[InfType] | Getter
 /** A member's class-level quantifiers surround its method-level quantifiers.
   * A getter's scheme includes the implicit read and its latent effect. */
 private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool):
+  /** A selection freshens these variables together with the method's binders.
+    * The receiver supplies constructor inputs and shared storage, even
+    * when some of their refinements are absent from a partial view. */
+  def localVariables(receiver: Receiver): Ls[InfVar] =
+    scheme.tvs.filterNot(v => receiver.shared(v) || receiver.inputSet(v))
+
   /** Interpret a first-order member without running its getter. The implicit
     * arrow of a getter delays both its result and its effect. Explicit
     * parameter lists leave their effects on the returned function. */
@@ -225,6 +231,16 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
     if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
 
 private[logicsub] object CapturedLocations:
+  /** A recursive construction reserves a witness before the class body
+    * determines which locations it needs. An empty row has no information
+    * to display once the class has sealed it. */
+  def emptyWitness(label: FieldLabel)(using ctx: InfCtx): Bool = label match
+    case key: InfVarSymbol => key.origin match
+      case owner: BaseTypeSymbol =>
+        ctx.receiver(owner).flatMap(_.captures).exists(c => c.result.sym === key && c.complete && c.slots.isEmpty)
+      case _ => false
+    case _ => false
+
   /** Recover the input and output of a stored type variable. A partial
     * receiver can require different endpoints from the same instance. */
   object Slot:

@@ -376,7 +376,7 @@ class RecBase {
 }
 new RecBase().child().id(1) as Int
 //│ Signature of id: ['x] -> ('x) -> 'x
-//│ Signature of child: () ->{'eff} RecChild {captures 'RecChild}
+//│ Signature of child: () -> RecChild
 //│ Type: Int
 
 :e
@@ -398,7 +398,7 @@ class BrokenBase {
 //│ ╟── because: cannot constrain  A  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  A
 //│ Signature of id: (⊤) -> 1
-//│ Signature of child: () ->{'eff} BrokenChild {captures 'BrokenChild}
+//│ Signature of child: () -> BrokenChild
 
 fun instance() = new Factory { override fun id(x) = x }
 class Factory {
@@ -409,8 +409,7 @@ instance().id('ok) as Str
 //│ Signature of id: ['x] -> ('x) -> 'x
 //│ Signature of again: ['app, 'eff] -> () ->{'eff} 'app
 //│ Where:
-//│   'instance <: () ->{'eff} 'app
-//│   () ->{'eff1} new Factory <: 'instance
+//│   () -> new Factory <: () ->{'eff} 'app
 //│ Signature of instance: () -> new Factory
 //│ Type: Str
 
@@ -429,10 +428,10 @@ new Producer().build(1).keep(true)
 //│       'x <: 1
 //│       'y1 <: Bool
 //│   Bool <: 'y1
-//│ Signature of build: ['x] -> ('x) ->{'eff} new Product {keep: ['y] -> ('y) -> ['x, 'y]}
+//│ Signature of build: ['x] -> ('x) -> new Product {keep: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: ⊥ ∨ 'x <: 1
-//│ Signature of producer: () ->{'eff} Producer
+//│ Signature of producer: () -> Producer
 //│ Type: [1, true]
 
 :e

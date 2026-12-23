@@ -11,12 +11,10 @@ class Child(val n) extends Base(n) {
 //│ Signature of read: () -> 'x
 //│ Signature of see: ['app] -> () -> 'app
 //│ Where:
-//│   'x <: ⊥ ∨ Child {x: 'x, captures 'Child, n: 'n} <: Base {x: 'app}
-//│   'n <: 'x
+//│   'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
 //│ Signature of retrieve: ['app] -> () -> 'app
 //│ Where:
-//│   'x <: ⊥ ∨ Child {x: 'x, captures 'Child, n: 'n} <: Base {x: 'app}
-//│   'n <: 'x
+//│   'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
 //│ Type: [Int, Str]
 
 :e

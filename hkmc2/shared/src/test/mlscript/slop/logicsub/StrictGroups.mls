@@ -8,14 +8,8 @@ class Strict(val base) {
 new Strict(1).choose()
 //│ Signature of choose: ['res] -> ('res?, Bool?) -> 'res
 //│ Where:
-//│   'x <: 'res
-//│   'x <: 'retret
-//│   null <: 'retret
+//│   'base <: 'res
 //│   null <: 'res
-//│   'value <: 'res
-//│   'value <: 'retret
-//│   'res <: 'retret
-//│   'effeff <: 'eff
 //│ Type: null | 1
 
 :e

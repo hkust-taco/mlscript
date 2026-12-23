@@ -11,44 +11,22 @@ class Right() {
 }
 [new Left().run(1, false), new Right().run('s, false)]
 //│ = [1, "s"]
-//│ Signature of run: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff1 | 'eff} 'x | 'app
+//│ Signature of run: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app
 //│ Where:
-//│   'run <: ('x, true) ->{'eff} 'app
-//│   ('x1, Bool) ->{'eff2 | 'eff3} 'x2 | 'app1 <: 'run
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       'x3 | 'app2 <: 'app3
-//│       'eff1 | 'eff4 <: 'eff5
-//│   'x3 <: ⊥ ∨
-//│       'x2 | 'app1 <: 'app4
-//│       'eff2 | 'eff3 <: 'eff6
-//│   'app4 <: 'app2
-//│   'eff6 <: 'eff4
-//│   'x3 <: 'x1
-//│   'app3 <: 'app1
-//│   'eff5 <: 'eff3
-//│   'x2 <: 'x4
-//│   'x4 <: 'x3
-//│   'run <: ('x3, true) ->{'eff6} 'app4
-//│ Signature of run: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff1 | 'eff} 'x | 'app
+//│   ('x1, Bool) ->{'eff2} 'x1 | 'app2 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff1} 'app1)
+//│   'x1 <: ⊥ ∨
+//│       'x1 | 'app1 <: 'app2
+//│       'eff1 <: 'eff2
+//│       'x1 | 'app2 <: 'app1
+//│       'eff2 <: 'eff1
+//│ Signature of run: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app
 //│ Where:
-//│   'run <: ('x, true) ->{'eff} 'app
-//│   ('x1, Bool) ->{'eff2 | 'eff3} 'x2 | 'app1 <: 'run
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       'x3 | 'app2 <: 'app3
-//│       'eff1 | 'eff4 <: 'eff5
-//│   'x3 <: ⊥ ∨
-//│       'x2 | 'app1 <: 'app4
-//│       'eff2 | 'eff3 <: 'eff6
-//│   'app4 <: 'app2
-//│   'eff6 <: 'eff4
-//│   'x3 <: 'x1
-//│   'app3 <: 'app1
-//│   'eff5 <: 'eff3
-//│   'x2 <: 'x4
-//│   'x4 <: 'x3
-//│   'run <: ('x3, true) ->{'eff6} 'app4
+//│   ('x1, Bool) ->{'eff2} 'x1 | 'app2 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff1} 'app1)
+//│   'x1 <: ⊥ ∨
+//│       'x1 | 'app1 <: 'app2
+//│       'eff1 <: 'eff2
+//│       'x1 | 'app2 <: 'app1
+//│       'eff2 <: 'eff1
 //│ Type: [1, "s"]
 
 :e
@@ -78,47 +56,25 @@ object Pong {
   fun send(x, done: Bool) = if done then x else Ping.send(x, true)
 }
 Pong.send(42, false)
-//│ Signature of send: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff} Int | 'app
+//│ Signature of send: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} Int | 'app
 //│ Where:
 //│   'x <: Int
-//│   'send <: ('x, true) ->{'eff} 'app
-//│   ('x1, Bool) ->{'eff1} 'x2 | 'app1 <: 'send
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       Int | 'app2 <: 'app3
-//│       'eff2 <: 'eff3
-//│   'app3 <: 'app1
-//│   'eff3 <: 'eff1
-//│   'x2 <: 'x3
-//│   'x3 <: Int
-//│   'x3 <: 'x4
-//│   'x4 <: ⊥ ∨
-//│       'x2 | 'app1 <: 'app4
-//│       'eff1 <: 'eff4
-//│   'app4 <: 'app2
-//│   'eff4 <: 'eff2
-//│   'x4 <: 'x1
-//│   'send <: ('x4, true) ->{'eff4} 'app4
-//│ Signature of send: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff} 'x | 'app
-//│ Where:
-//│   'send <: ('x, true) ->{'eff} 'app
-//│   ('x1, Bool) ->{'eff1} Int | 'app1 <: 'send
+//│   ('x1, Bool) ->{'eff1} 'x1 | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
+//│   'x1 <: ⊥ ∨
+//│       Int | 'app2 <: 'app1
+//│       'eff2 <: 'eff1
+//│       'x1 | 'app1 <: 'app2
+//│       'eff1 <: 'eff2
 //│   'x1 <: Int
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       'x3 | 'app2 <: 'app3
-//│       'eff2 <: 'eff3
-//│   'x3 <: ⊥ ∨
-//│       Int | 'app1 <: 'app4
-//│       'eff1 <: 'eff4
-//│   'app4 <: 'app2
-//│   'eff4 <: 'eff2
-//│   'x3 <: 'x1
-//│   'app3 <: 'app1
-//│   'eff3 <: 'eff1
-//│   'x2 <: 'x4
-//│   'x4 <: 'x3
-//│   'send <: ('x3, true) ->{'eff4} 'app4
+//│ Signature of send: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app
+//│ Where:
+//│   ('x1, Bool) ->{'eff2} Int | 'app2 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff1} 'app1)
+//│   'x1 <: Int
+//│   'x1 <: ⊥ ∨
+//│       'x1 | 'app1 <: 'app2
+//│       'eff1 <: 'eff2
+//│       Int | 'app2 <: 'app1
+//│       'eff2 <: 'eff1
 //│ Type: Int
 
 :e
@@ -165,13 +121,9 @@ class Node(val x) {
   fun next(y) = make(y)
 }
 [new Node(1).next('s).x, make(2).x]
-//│ Signature of next: ['y, 'app, 'eff] -> ('y) ->{'eff} 'app
+//│ Signature of next: ['y, 'app, 'eff, 'x] -> ('y) ->{'eff} 'app
 //│ Where:
-//│   'make <: ('y) ->{'eff} 'app
-//│   ('x) ->{'eff1} Node {x: 'x1} <: 'make
-//│   'x <: 'x1
-//│   'x1 <: 'x2
-//│   'x2 <: 'x3
+//│   ('x) -> Node {x: 'x} <: ('y) ->{'eff} 'app
 //│ Signature of make: ['x] -> ('x) -> Node {x: 'x}
 //│ Type: ["s", 2]
 
@@ -217,46 +169,13 @@ class Peer() {
   fun ask(p: Part) = p.run(true)
 }
 new Peer().ask(new Part('s))
-//│ Signature of run: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} 'value | 'app
+//│ Signature of run: ['app, 'eff, 'eff1] -> (Bool) ->{'eff} 'value | 'app
 //│ Where:
 //│   ⊤ <: 'value
-//│   'value <: 'app1
-//│   ⊤ <: 'app1
-//│   'app1 <: 'app2
-//│   ⊤ <: 'app2
-//│   'app2 <: 'app3
-//│   ⊤ <: 'app3
-//│   'app3 <: 'app4
-//│   ⊤ <: 'app4
-//│   'app4 <: 'app1
-//│   'eff1 <: 'eff2
-//│   'eff2 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff2
-//│   'ask <: (Part {value: 'value}) ->{'eff} 'app
-//│   (Part) ->{'eff3} 'app2 <: 'ask
-//│   'ask <: (Part {value: 'value}) ->{'eff4} 'app3
-//│ Signature of ask: ['app, 'eff] -> (Part) ->{'eff} 'app
+//│   (Part) ->{'eff1} ⊤ <: ((Part {value: 'value}) ->{'eff} 'app) & ((Part {value: 'value}) ->{'eff1} ⊤)
+//│ Signature of ask: ['app, 'eff, 'eff1] -> (Part) ->{'eff} 'app
 //│ Where:
-//│   'run <: (true) ->{'eff} 'app
-//│   (Bool) ->{'eff1 | 'eff2} 'value | 'app1 <: 'run
-//│   ⊤ <: 'value
-//│   'value <: 'app2
-//│   ⊤ <: 'app2
-//│   'app2 <: 'app3
-//│   ⊤ <: 'app3
-//│   'app3 <: 'app4
-//│   ⊤ <: 'app4
-//│   'app4 <: 'app1
-//│   ⊤ <: 'app1
-//│   'app1 <: 'app2
-//│   'eff1 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff2
-//│   'eff2 <: 'eff3
-//│   'run <: (true) ->{'eff3} 'app2
+//│   (Bool) ->{'eff1} ⊤ <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} ⊤)
 //│ Type: ⊤
 
 :e
@@ -320,58 +239,22 @@ fun enclosing(x) = {
   new One().get(false)
 }
 enclosing(1)
-//│ Signature of get: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} 'x | 'app
+//│ Signature of get: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} 'x | 'app
 //│ Where:
-//│   'x <: 'app1
-//│   Int <: 'app1
-//│   'x <: Int
-//│   'eff1 <: 'eff2
-//│   'eff2 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff2
-//│   'fetch <: (true) ->{'eff} 'app
-//│   (Bool) ->{'eff6 | 'eff3} Int | 'app2 <: 'fetch
-//│   Int <: 'app2
 //│   'x <: 'app2
-//│   'app2 <: 'app3
-//│   'x <: 'app3
-//│   Int <: 'app3
-//│   'app3 <: 'app4
-//│   'x <: 'app4
-//│   Int <: 'app4
-//│   'app4 <: 'app5
-//│   Int <: 'app5
-//│   'x <: 'app5
-//│   'app5 <: 'app2
-//│   'eff6 <: 'eff4
-//│   'fetch <: (true) ->{'eff4} 'app3
-//│ Signature of fetch: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} Int | 'app
+//│   Int <: 'app2
+//│   'x <: Int
+//│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
+//│   Int <: 'app1
+//│   'x <: 'app1
+//│ Signature of fetch: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} Int | 'app
 //│ Where:
-//│   'eff1 <: 'eff2
-//│   'eff2 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff2
-//│   'get <: (true) ->{'eff} 'app
-//│   (Bool) ->{'eff6 | 'eff3} 'x | 'app1 <: 'get
+//│   (Bool) ->{'eff1} 'x | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
 //│   'x <: 'app2
 //│   Int <: 'app2
 //│   'x <: Int
 //│   'x <: 'app1
 //│   Int <: 'app1
-//│   'app1 <: 'app3
-//│   Int <: 'app3
-//│   'x <: 'app3
-//│   'app3 <: 'app4
-//│   Int <: 'app4
-//│   'x <: 'app4
-//│   'app4 <: 'app5
-//│   'x <: 'app5
-//│   Int <: 'app5
-//│   'app5 <: 'app1
-//│   'eff6 <: 'eff4
-//│   'get <: (true) ->{'eff4} 'app3
 //│ Signature of enclosing: ['x] -> ('x) -> 'x | Int
 //│ Where:
 //│   'x <: Int
@@ -397,57 +280,20 @@ class Target() {
   fun read(s: Source[Int]) = s.run(true)
 }
 new Target().read(new Source(1)) as Int
-//│ Signature of run: ['A, 'app, 'eff, 'eff1] -> (Bool) ->{'eff2 | 'eff | 'eff1} A1 | 'app
+//│ Signature of run: ['A, 'app, 'eff, 'eff1, 'eff2, 'read, 'app1, 'A1] -> (Bool) ->{'eff | 'eff1} A2 | 'app
 //│ Where:
-//│   'eff2 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff6
-//│   'eff6 <: 'eff3
-//│   'read <: ⊥ ∨
-//│       1 <: 'A
-//│       'eff7 <: 'eff1
-//│   (Source[Int]) ->{'eff4} 'app1 <: 'read
+//│   'read <: ⊥ ∨ 1 <: 'A
+//│   (Source[Int]) ->{'eff2} 'app1 <: 'read
 //│   Int <: 'app1
-//│   'app1 <: 'app2
-//│   Int <: 'app2
-//│   'app2 <: 'app3
-//│   Int <: 'app3
-//│   'app3 <: 'app4
-//│   Int <: 'app4
-//│   'app4 <: 'app1
-//│   'read <: (Source[in 'A2 out 'A3]) ->{'eff5} 'app2
-//│   1 <: 'A2
-//│   Int <: 'A2
-//│   'A2 <: 'A3
-//│   1 <: 'A3
-//│   Int <: 'A3
-//│   'A3 <: Int
+//│   'read <: (Source['A1]) ->{'eff2} 'app1
+//│   1 <: 'A1
+//│   Int <: 'A1
+//│   'A1 <: Int
 //│   'read <: (Source['A]) ->{'eff} 'app
-//│   'eff7 <: 'eff8
-//│   'eff8 <: 'eff9
-//│   'eff9 <: 'eff3
-//│ Signature of read: ['app, 'eff] -> (Source[Int]) ->{'eff} 'app
+//│ Signature of read: ['app, 'eff, 'app1, 'eff1] -> (Source[Int]) ->{'eff} 'app
 //│ Where:
-//│   'run <: (true) ->{'eff} 'app
-//│   (Bool) ->{'eff1 | 'eff2 | 'eff3} 'A | 'app1 <: 'run
-//│   Int <: 'A
-//│   'A <: 'app2
-//│   Int <: 'app2
-//│   'app2 <: 'app3
-//│   Int <: 'app3
-//│   'app3 <: 'app4
-//│   Int <: 'app4
-//│   'app4 <: 'app1
+//│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
 //│   Int <: 'app1
-//│   'app1 <: 'app2
-//│   'eff1 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff6
-//│   'eff6 <: 'eff2
-//│   'eff2 <: 'eff4
-//│   'eff3 <: 'eff4
-//│   'run <: (true) ->{'eff4} 'app2
 //│ Type: Int
 
 :e
@@ -523,44 +369,14 @@ class Restricted() {
 //│ ╟── because: cannot constrain  [Caller[A]]  <:  [Caller[Int]]
 //│ ╟── because: cannot constrain  Caller[A]  <:  Caller[Int]
 //│ ╙── because: cannot constrain  Int  <:  A
-//│ Signature of run: ['app, 'eff] -> (Bool) ->{'eff1 | 'eff} A | 'app
+//│ Signature of run: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} A | 'app
 //│ Where:
-//│   'eff1 <: 'eff2
-//│   'eff2 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff2
-//│   'read <: (Caller[A]) ->{'eff} 'app
-//│   (Caller[Int]) ->{'eff3} 'app1 <: 'read
+//│   (Caller[Int]) ->{'eff1} 'app1 <: ((Caller[A]) ->{'eff} 'app) & ((Caller[A]) ->{'eff1} 'app1)
 //│   Int <: 'app1
-//│   'app1 <: 'app2
-//│   Int <: 'app2
-//│   'app2 <: 'app3
-//│   Int <: 'app3
-//│   'app3 <: 'app4
-//│   Int <: 'app4
-//│   'app4 <: 'app1
-//│   'read <: (Caller[A]) ->{'eff4} 'app2
-//│ Signature of read: ['app, 'eff] -> (Caller[Int]) ->{'eff} 'app
+//│ Signature of read: ['app, 'eff, 'app1, 'eff1] -> (Caller[Int]) ->{'eff} 'app
 //│ Where:
-//│   'run <: (true) ->{'eff} 'app
-//│   (Bool) ->{'eff1 | 'eff2} 'A | 'app1 <: 'run
-//│   Int <: 'A
-//│   'A <: 'app2
-//│   Int <: 'app2
-//│   'app2 <: 'app3
-//│   Int <: 'app3
-//│   'app3 <: 'app4
-//│   Int <: 'app4
-//│   'app4 <: 'app1
+//│   (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
 //│   Int <: 'app1
-//│   'app1 <: 'app2
-//│   'eff1 <: 'eff3
-//│   'eff3 <: 'eff4
-//│   'eff4 <: 'eff5
-//│   'eff5 <: 'eff2
-//│   'eff2 <: 'eff3
-//│   'run <: (true) ->{'eff3} 'app2
 
 // A method call across the cycle can occur inside another nested definition.
 class Deep() {
@@ -628,63 +444,30 @@ new Deep().call(1, false) as Int
 //│   'eff8 <: 'eff6
 //│   'x3 <: 'x
 //│   'use <: ('x3, true) ->{'eff8} 'app4
-//│ Signature of call: ['x, 'eff, 'eff1, 'app, 'res] -> ('x, Bool) ->{'eff1} 'res
+//│ Signature of call: ['x, 'eff, 'eff1, 'app, 'res, 'app1, 'eff2, 'x1, 'app2, 'eff3] -> ('x, Bool) ->{'eff1} 'res
 //│ Where:
 //│   'x <: ⊥ ∨
-//│       'eff2 | 'eff <: 'eff1
+//│       'eff <: 'eff1
 //│       'app <: 'res
 //│   'x <: 'res
-//│   'use <: ('x, true) ->{'eff} 'app
-//│   ('x1, Bool) ->{'eff3 | 'eff4} Int | 'app1 <: 'use
+//│   ('x1, Bool) ->{'eff2} Int | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff3} 'app2)
 //│   'x1 <: Int
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       'res1 <: 'app2
-//│       'eff5 <: 'eff6
-//│   'app2 <: 'app1
-//│   'eff6 <: 'eff4
-//│   'x2 <: 'x3
-//│   'x3 <: ⊥ ∨
-//│       'app3 <: 'res2
-//│       'eff2 | 'eff7 <: 'eff8
-//│   'res2 <: 'res1
-//│   'eff8 <: 'eff5
-//│   'x3 <: 'res1
-//│   'x3 <: 'x4
-//│   'x4 <: ⊥ ∨
-//│       Int | 'app1 <: 'app4
-//│       'eff3 | 'eff4 <: 'eff9
-//│   'app4 <: 'app3
-//│   'eff9 <: 'eff7
-//│   'x4 <: 'x1
-//│   'use <: ('x4, true) ->{'eff9} 'app4
-//│ Signature of use: ['x, 'app, 'eff] -> ('x, Bool) ->{'eff1 | 'eff} Int | 'app
+//│   'x1 <: ⊥ ∨
+//│       'app2 | 'x1 <: 'app1
+//│       'eff3 <: 'eff2
+//│       Int | 'app1 <: 'app2
+//│       'eff2 <: 'eff3
+//│ Signature of use: ['x, 'app, 'eff, 'res, 'eff1, 'x1, 'app1, 'eff2] -> ('x, Bool) ->{'eff} Int | 'app
 //│ Where:
 //│   'x <: Int
-//│   'call <: ('x, true) ->{'eff} 'app
-//│   ('x1, Bool) ->{'eff2} 'res <: 'call
+//│   ('x1, Bool) ->{'eff1} 'res <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app1)
 //│   'x1 <: ⊥ ∨
-//│       'app1 <: 'res1
-//│       'eff3 | 'eff4 <: 'eff5
-//│   'res1 <: 'res
-//│   'eff5 <: 'eff2
+//│       Int | 'app1 <: 'res
+//│       'eff2 <: 'eff1
+//│       'res <: 'app1
+//│       'eff1 <: 'eff2
 //│   'x1 <: 'res
-//│   'x1 <: 'x2
-//│   'x2 <: ⊥ ∨
-//│       Int | 'app2 <: 'app3
-//│       'eff1 | 'eff6 <: 'eff7
-//│   'app3 <: 'app1
-//│   'eff7 <: 'eff4
-//│   'x2 <: 'x3
-//│   'x3 <: Int
-//│   'x3 <: 'x4
-//│   'x4 <: ⊥ ∨
-//│       'res <: 'app4
-//│       'eff2 <: 'eff8
-//│   'app4 <: 'app2
-//│   'eff8 <: 'eff6
-//│   'x4 <: 'x1
-//│   'call <: ('x4, true) ->{'eff8} 'app4
+//│   'x1 <: Int
 //│ Type: Int
 
 :e

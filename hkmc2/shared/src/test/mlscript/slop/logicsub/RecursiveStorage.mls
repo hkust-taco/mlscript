@@ -18,14 +18,9 @@ new Cell().next().item as Nothing
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  ⊥
-//│ Signature of next: ['item] -> () ->{'eff} Cell {captures 'Cell, mut item: 'item}
+//│ Signature of next: ['item] -> () -> Cell {mut item: 'item}
 //│ Where:
-//│   'item1 <: 'item
-//│   1 <: 'item1
-//│   'item1 <: 'item2
-//│   1 <: 'item2
-//│   'item2 <: 'item1
-//│   'item <: 'item1
+//│   1 <: 'item
 //│ Type: ⊥
 
 :e
@@ -56,17 +51,10 @@ new Reset(0).next().item as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of next: ['item] -> () ->{'eff} Reset {mut item: 'item}
+//│ Signature of next: ['item] -> () -> Reset {mut item: 'item}
 //│ Where:
 //│   1 <: 'item
-//│   'item1 <: 'item
-//│   1 <: 'item1
-//│   "bad" <: 'item1
-//│   'item1 <: 'item2
-//│   "bad" <: 'item2
-//│   1 <: 'item2
-//│   'item2 <: 'item1
-//│   'item <: 'item1
+//│   "bad" <: 'item
 //│ Type: Int
 
 :e
@@ -117,7 +105,7 @@ class Unsound() {
 //│ ╟── because: cannot constrain  'item  <:  'item1
 //│ ╟── because: cannot constrain  1  <:  'item1
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ Signature of next: () ->{'eff} Object & {item: Str}
+//│ Signature of next: () -> Object & {item: Str}
 
 // Parameters can refer to a written argument of the new instance.
 :js
@@ -128,18 +116,9 @@ class Filled[A](seed: A) {
 }
 new Filled[Str]('ok).next().item as Int
 //│ = 1
-//│ Signature of next: ['item] -> () ->{'eff} Filled[Int] {captures 'Filled, mut item: 'item}
+//│ Signature of next: ['item] -> () -> Filled[Int] {mut item: 'item}
 //│ Where:
-//│   'item1 <: 'item
-//│   Int <: 'item1
-//│   'item1 <: 'item2
-//│   Int <: 'item2
-//│   'A <: 'item2
-//│   Int <: 'A
-//│   'A <: 'item1
-//│   'A <: Int
-//│   'item2 <: 'item1
-//│   'item <: 'item1
+//│   Int <: 'item
 //│ Type: Int
 
 :e

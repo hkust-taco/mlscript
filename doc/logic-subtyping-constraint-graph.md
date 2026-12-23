@@ -722,11 +722,38 @@ Where:
 ```
 
 Here each call chooses its own `'flag` and `'res`. All calls on the
-instance share `'A`. The printer takes a snapshot of the method's own
-bounds and substitutes the receiver's arguments in the signature and
-its bounds together. This keeps the storage bound on the receiver.
-The spelling `captures` remains available for witnesses with no public
-projection, including an unfinished recursive receiver.
+instance share `'A`. The printer substitutes the receiver's arguments in
+the signature and its bounds together. This keeps the storage bound on
+the receiver.
+
+The signature of a recursive method can mention variables bound by its
+enclosing class. Once the block finishes, the printer can distinguish
+the variables shared by an instance from the ones freshened by each
+selection. In this class the result of `next` has a fresh location with
+the initializer's bound.
+
+```mlscript
+class Cell() {
+  mut val item = 1
+  fun next() = new Cell()
+}
+```
+
+```
+Signature of next: ['item] -> () -> Cell {mut item: 'item}
+Where:
+  1 <: 'item
+```
+
+An early reference reserves space for private storage. The printer
+omits that space when the completed class needs no extra storage. When
+a public field or method exposes a stored variable, its type shows the
+variable. The raw `:ns` view can show the intervening `captures` bounds.
+The ordinary view also uses `captures` for private rows without a public
+projection and to stop recursive expansion. For example, expanding
+`Linked.self` reveals a second `Linked` with the same `self` method.
+
+[Recursive constructions](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Recursive receivers](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 
 [Member refinements](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodRefinements.mls) · [Read effects](../hkmc2/shared/src/test/mlscript/slop/logicsub/EffectfulFields.mls) · [Shared variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls)
 

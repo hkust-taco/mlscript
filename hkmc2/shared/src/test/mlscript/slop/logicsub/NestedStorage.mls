@@ -235,15 +235,13 @@ set link.self().cell.x = 'bad
 link.next().cell.x as 1
 //│ = 1
 //│ link = Linked()
-//│ Signature of self: () -> Linked {captures 'Linked}
+//│ Signature of self: () -> Linked {cell: Object & {mut x: 'xx}, self: () -> Linked {captures 'xx}}
 //│ Where:
-//│   Object & {captures 'xx} <: 'Linked
 //│   1 <: 'xx
-//│ Signature of next: () ->{'eff} Linked {captures 'Linked}
+//│ Signature of next: ['xxx] -> () -> Linked {cell: Object & {mut x: 'xxx}, self: () -> Linked {captures 'xxx}}
 //│ Where:
-//│   Object & {captures 'xxx} <: 'Linked
 //│   1 <: 'xxx
-//│ Signature of change: ['app, 'x, 'x1, 'reach, 'x2, 'tmp] -> () ->{'eff} 'app
+//│ Signature of change: ['app, 'x, 'x1, 'reach, 'x2, 'tmp, 'Linked, 'xxx] -> () -> 'app
 //│ Where:
 //│   'x1 <: ⊥ ∨
 //│       'reach <: ⊥ ∨ 'tmp <: 'app
@@ -335,21 +333,18 @@ new Maker().make().get() as Int
 //│ ╟── because: cannot constrain  Made {captures 'Made}  <:  ⊥
 //│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of make: ['app, 'eff, 'app1] -> () ->{'eff1 | 'eff} 'app
+//│ Signature of make: ['app, 'eff, 'app1, 'xxx, 'y] -> () ->{'eff} 'app
 //│ Where:
-//│   'app1 <: ⊥ ∨ Made {captures 'Made} <: 'app
-//│   Object & {captures 'xxx} <: 'Made
+//│   'app1 <: ⊥ ∨ Made {
+//│     get: () -> 'xxx,
+//│     put: ['y1] -> ('y1) -> () where {
+//│       'xxx <: ⊥ ∨ 'y1 <: 'xxx
+//│     }
+//│   } <: 'app
 //│   1 <: 'xxx
-//│   'xxx <: 'x
-//│   1 <: 'x
-//│   'Made <: 'Made1
-//│   Object & {captures 'xxx} <: 'Made1
-//│   'Made1 <: Object & {captures in 'x1 out 'x}
-//│   'x1 <: 'xxx
-//│   'put <: ("bad") ->{'eff} 'app1
-//│   ('y) -> () <: 'put
-//│   'y <: 'y1
-//│   'y1 <: 'x1
+//│   Object & {captures 'xxx} <: Object & {captures in 'y}
+//│   'y <: 'xxx
+//│   ('y) -> () <: ("bad") ->{'eff} 'app1
 //│ Signature of put: ['y] -> ('y) -> ()
 //│ Where:
 //│   'xx <: ⊥ ∨ 'y <: 'xx
@@ -357,7 +352,7 @@ new Maker().make().get() as Int
 //│ Signature of get: () -> 'xx
 //│ Where:
 //│   1 <: 'xx
-//│ Signature of aux: () ->{'eff} Maker
+//│ Signature of aux: () -> Maker
 //│ Type: Int
 
 // The call precedes the definition of get. A nominal argument permits
@@ -379,14 +374,12 @@ c.ping().step(c)
 //│ c = Store()
 //│ Signature of step: ['app, 'eff] -> (Store) ->{'eff} 'app
 //│ Where:
-//│   'get <: () ->{'eff} 'app
-//│   () -> 'app1 <: 'get
-//│   ⊤ <: 'app1
+//│   () -> ⊤ <: () ->{'eff} 'app
 //│ Signature of get: ['app] -> () -> 'app
 //│ Where:
 //│   'xx <: ⊥ ∨ 'xx <: 'app
 //│   1 <: 'xx
-//│ Signature of ping: () ->{'eff} Client
+//│ Signature of ping: () -> Client
 //│ Type: ⊤
 
 :e
@@ -417,10 +410,9 @@ constant.ping().step(constant) as 1
 //│ constant = Constant()
 //│ Signature of step: ['app, 'eff] -> (Constant) ->{'eff} 'app
 //│ Where:
-//│   'get <: () ->{'eff} 'app
-//│   () -> 1 <: 'get
+//│   () -> 1 <: () ->{'eff} 'app
 //│ Signature of get: () -> 1
-//│ Signature of ping: () ->{'eff} Reader
+//│ Signature of ping: () -> Reader
 //│ Type: 1
 
 // Repeating a recursive allocation is independent, including when the
@@ -438,10 +430,9 @@ m.borrow().x as 1
 //│ = 1
 //│ b = {x: "bad"}
 //│ m = M()
-//│ Signature of borrow: ['x, 'x1] -> () ->{'eff} Object & {mut x: in 'x out 'x1}
+//│ Signature of borrow: ['x, 'x1, 'xxx] -> () -> Object & {mut x: in 'x out 'x1}
 //│ Where:
-//│   'M <: Object & {captures in 'x out 'x1}
-//│   Object & {captures 'xxx} <: 'M
+//│   Object & {captures 'xxx} <: Object & {captures in 'x out 'x1}
 //│   1 <: 'xxx
 //│ Type: 1
 
@@ -583,9 +574,14 @@ child.peek() as Int
 //│ Signature of peek: ['app, 'x] -> () -> 'app
 //│ Where:
 //│   'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
-//│   'xxx <: ⊥ ∨ ChildCell {cell: Object & {mut x: 'xxx}, captures 'ChildCell} <: ParentCell {captures out 'x}
+//│   'xxx <: ⊥ ∨ ChildCell {
+//│     cell: Object & {mut x: 'xxx},
+//│     peek: ['app, 'x] -> () -> 'app where {
+//│       'xxx <: ⊥ ∨ 'x <: ⊥ ∨ 'x <: 'app
+//│       'xxx <: ⊥ ∨ ChildCell {cell: Object & {mut x: 'xxx}, captures 'xxx} <: ParentCell {cell: Object & {mut x: in ⊥ out 'x}}
+//│     }
+//│   } <: ParentCell {cell: Object & {mut x: in ⊥ out 'x}}
 //│   1 <: 'xxx
-//│   Object & {captures 'xxx} <: 'ChildCell
 //│ Type: Int
 
 :js
@@ -609,9 +605,13 @@ kid.peek() as Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Signature of peek: ['app] -> () -> 'app
 //│ Where:
-//│   'x <: ⊥ ∨ ChildSlot {mut x: 'x, captures 'ChildSlot} <: ParentSlot {x: 'app}
+//│   'x <: ⊥ ∨ ChildSlot {
+//│     mut x: 'x,
+//│     peek: ['app] -> () -> 'app where {
+//│       'x <: ⊥ ∨ ChildSlot {mut x: 'x, captures 'x} <: ParentSlot {x: 'app}
+//│     }
+//│   } <: ParentSlot {x: 'app}
 //│   1 <: 'x
-//│   Object & {captures 'x} <: 'ChildSlot
 //│ Type: Int
 
 // The same private slot can sit behind methods or stored functions.
@@ -772,14 +772,7 @@ cycle.stored.value as Int
 //│   1 <: 'A2
 //│   1 <: 'A
 //│   'A <: 'A2
-//│   'stored <: 'res
-//│   Slot[in 'A1 out 'A2] <: 'stored
-//│   'stored <: 'res1
-//│   Slot[in 'A1 out 'A2] <: 'res1
-//│   'res1 <: 'app
-//│   Slot[in 'A1 out 'A2] <: 'app
-//│   'app <: 'stored
-//│   'res <: 'res1
+//│   Slot[in 'A1 out 'A2] <: 'res
 //│ Type: Int
 
 :js
@@ -810,7 +803,7 @@ let fns = new Functions()
 //│   'x <: Num | Str
 //│   'x <: Num | BigInt | Str
 //│ Signature of id: ['x] -> ('x) -> 'x
-//│ Signature of both: ['x, 'x1, 'x2, 'app] -> () ->{'eff | 'eff1} ['app1, 'x, 'x1]
+//│ Signature of both: ['x, 'x1, 'x2, 'app, 'app1, 'eff, 'eff1, 'app2] -> () ->{'eff | 'eff1} ['app1, 'x, 'x1]
 //│ Where:
 //│   'x2 >:< Int => Int <: 'app
 //│   'x2 <: ¬Num | Int ∨ Num <: 'app
@@ -818,10 +811,7 @@ let fns = new Functions()
 //│   'x2 <: Num | BigInt
 //│   'x2 <: Num | Str
 //│   'x2 <: Num | BigInt | Str
-//│   ('x2) -> 'app <: 'f
-//│   'f <: ('app2) ->{'eff1} 'app1
-//│   'f <: ('x3) ->{'eff} 'app2
-//│   1 <: 'x3
+//│   ('x2) -> 'app <: (('app2) ->{'eff1} 'app1) & ((1) ->{'eff} 'app2)
 //│   'app1 <: ⊥ ∨
 //│       "a" <: 'x
 //│       2 <: 'x1
@@ -850,14 +840,8 @@ class Poly() {
 }
 new Poly().one()
 //│ = 1
-//│ Signature of one: () -> 'x
-//│ Where:
-//│   "a" <: 'x
-//│   1 <: 'x
-//│ Signature of other: () -> 'x
-//│ Where:
-//│   "a" <: 'x
-//│   1 <: 'x
+//│ Signature of one: () -> "a" | 1
+//│ Signature of other: () -> "a" | 1
 //│ Type: "a" | 1
 
 // A strict read takes a snapshot. The flow-insensitive type of the
@@ -1272,31 +1256,45 @@ received.Dispatch#read()
 //│ = "later"
 //│ received = Dispatch()
 //│ sent = Dispatch()
-//│ Signature of pass: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
+//│ Signature of pass: ['app, 'eff, 'Dispatch] -> (Dispatch) ->{'eff} 'app
 //│ Where:
-//│   'self <: () ->{'eff} 'app
-//│   () -> Dispatch {captures 'Dispatch} <: 'self
+//│   () -> Dispatch {captures 'Dispatch} <: () ->{'eff} 'app
 //│   Object & {captures in 1} <: 'Dispatch
-//│   'Dispatch <: Object & {captures in 'value out 'value1}
-//│   'value <: 1
-//│   ⊤ <: 'value1
-//│ Signature of indirect: ['app, 'eff] -> (Dispatch) ->{'eff} 'app
+//│   'Dispatch <: Object & {captures ?}
+//│ Signature of indirect: ['app, 'eff, 'Dispatch] -> (Dispatch) ->{'eff} 'app
 //│ Where:
-//│   'alias <: () ->{'eff} 'app
-//│   () -> 'x <: 'alias
-//│   Dispatch {captures 'Dispatch} <: 'x
+//│   () -> Dispatch {captures 'Dispatch} <: () ->{'eff} 'app
 //│   Object & {captures in 1} <: 'Dispatch
-//│   'Dispatch <: Object & {captures in 'value out 'value1}
-//│   'value <: 1
-//│   ⊤ <: 'value1
-//│ Signature of self: () -> Dispatch {captures 'Dispatch}
+//│   'Dispatch <: Object & {captures ?}
+//│ Signature of self: () -> Dispatch {
+//│   alias: () -> Dispatch {captures 'valuevalue},
+//│   cell: Object & {mut value: 'valuevalue},
+//│   read: ['app] -> () -> 'app where {
+//│     'valuevalue <: ⊥ ∨ 'valuevalue <: 'app
+//│   },
+//│   self: () -> Dispatch {captures 'valuevalue},
+//│   write: ['value, 'app] -> ('value) -> 'app where {
+//│     'valuevalue <: ⊥ ∨
+//│         'value <: 'valuevalue
+//│         () <: 'app
+//│   }
+//│ }
 //│ Where:
-//│   Object & {captures 'valuevalue} <: 'Dispatch
 //│   1 <: 'valuevalue
-//│ Signature of alias: () -> 'x
+//│ Signature of alias: () -> Dispatch {
+//│   alias: () -> Dispatch {captures 'valuevalue},
+//│   cell: Object & {mut value: 'valuevalue},
+//│   read: ['app] -> () -> 'app where {
+//│     'valuevalue <: ⊥ ∨ 'valuevalue <: 'app
+//│   },
+//│   self: () -> Dispatch {captures 'valuevalue},
+//│   write: ['value, 'app] -> ('value) -> 'app where {
+//│     'valuevalue <: ⊥ ∨
+//│         'value <: 'valuevalue
+//│         () <: 'app
+//│   }
+//│ }
 //│ Where:
-//│   Dispatch {captures 'Dispatch} <: 'x
-//│   Object & {captures 'valuevalue} <: 'Dispatch
 //│   1 <: 'valuevalue
 //│ Signature of read: ['app] -> () -> 'app
 //│ Where:
@@ -1308,7 +1306,7 @@ received.Dispatch#read()
 //│       'value <: 'valuevalue
 //│       () <: 'app
 //│   1 <: 'valuevalue
-//│ Signature of courier: () ->{'eff} Courier
+//│ Signature of courier: () -> Courier
 //│ Type: ⊤
 
 :e
@@ -1362,13 +1360,11 @@ counter.reader().read(counter)
 //│ counter = Counter()
 //│ Signature of read: ['app, 'eff] -> (Counter) ->{'eff} 'app
 //│ Where:
-//│   'read <: () ->{'eff} 'app
-//│   () -> 'n <: 'read
-//│   ⊤ <: 'n
+//│   () -> ⊤ <: () ->{'eff} 'app
 //│ Signature of read: () -> 'n
 //│ Where:
 //│   1 <: 'n
-//│ Signature of reader: () ->{'eff} ReaderOfCounter
+//│ Signature of reader: () -> ReaderOfCounter
 //│ Type: ⊤
 
 :e
@@ -1402,15 +1398,11 @@ forwarded.Slot#value
 //│ = "later"
 //│ forwarded = Slot("later")
 //│ stash = Stash()
-//│ Signature of get: (Stash) ->{'effboxeff} 'box
-//│ Where:
-//│   Slot[in 'A out 'A1] <: 'box
-//│   'A <: 1
-//│   ⊤ <: 'A1
+//│ Signature of get: (Stash) -> Slot[in 1]
 //│ Signature of box: Slot['A]
 //│ Where:
 //│   1 <: 'A
-//│ Signature of forwarder: () ->{'eff} Forwarder
+//│ Signature of forwarder: () -> Forwarder
 //│ Type: ⊤
 
 :e

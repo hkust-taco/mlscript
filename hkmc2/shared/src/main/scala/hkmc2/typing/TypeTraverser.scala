@@ -17,6 +17,11 @@ class TypeTraverser:
     apply(pol)(ty)
     apply(!pol)(ty)
 
+  protected def visitField(pol: Bool, label: FieldLabel, field: FieldType): Unit =
+    field.write.foreach(apply(!pol))
+    apply(pol)(field.read)
+    if !field.strict then apply(pol)(field.readEffect)
+
   def apply(pol: Bool)(ty: Type): Unit = ty.toBasic match
     case AliasName(name) =>
       name.bindings.foreach: (_, arg) =>
@@ -38,10 +43,7 @@ class TypeTraverser:
           apply(!pol)(in)
           apply(pol)(out)
         case ty: Type => invariant(pol, ty)
-      refine.values.foreach: field =>
-        field.write.foreach(apply(!pol))
-        apply(pol)(field.read)
-        if !field.strict then apply(pol)(field.readEffect)
+      refine.foreach((label, field) => visitField(pol, label, field))
     case _ =>
 
 /** Visits the inference variables reachable from a type, including variables

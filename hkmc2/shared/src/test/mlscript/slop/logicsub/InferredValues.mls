@@ -58,17 +58,9 @@ class StrictCycle(val n) {
 }
 new StrictCycle(1).call()
 //│ Signature of keep: ['f] -> ('f) -> 'f
-//│ Signature of call: ['res] -> (⊤?, Bool?) ->{'eff} 'res
+//│ Signature of call: ['res, 'eff] -> (⊤?, Bool?) ->{'eff} 'res
 //│ Where:
-//│   1 <: 'x
-//│   'app <: 'res
-//│   'app <: 'retret
-//│   'retret <: 'app
 //│   'n <: 'res
-//│   'n <: 'retret
-//│   'res <: 'retret
-//│   'eff <: 'effeff
-//│   'effeff <: 'eff
 //│ Type: 1
 
 :e

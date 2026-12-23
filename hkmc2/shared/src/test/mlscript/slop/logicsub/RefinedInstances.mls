@@ -41,6 +41,7 @@ let pair = new Pair(1)('b) {
 //│   new Pair {
 //│     a: 'a1,
 //│     b: 'b3,
+//│     copy: 'b,
 //│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
 //│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
 //│       'this1 <: ⊥ ∨
@@ -64,6 +65,7 @@ let pair = new Pair(1)('b) {
 //│   new Pair {
 //│     a: 'a1,
 //│     b: 'b3,
+//│     copy: 'b,
 //│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
 //│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
 //│       'this1 <: ⊥ ∨
@@ -76,6 +78,7 @@ let pair = new Pair(1)('b) {
 //│   new Pair {
 //│     a: 'a1,
 //│     b: 'b3,
+//│     copy: 'b,
 //│     values: ['x, 'app, 'a, 'reach] -> ('x) -> 'app where {
 //│       'reach1 <: ⊥ ∨ 'b <: ⊥ ∨ 'reach <: ⊥ ∨ ['a, 'b, 'x] <: 'app
 //│       'this1 <: ⊥ ∨

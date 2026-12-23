@@ -171,6 +171,46 @@ fun choose(x) = {
 //│   1 <: 'x
 //│   "two" <: 'x1
 
+// The recursive call precedes the allocation that determines the
+// result's private storage. Its getter exposes the fresh box argument.
+:ns
+class Reload() {
+  fun next() = new Reload()
+  let box = Box(1)
+  fun get = box
+}
+new Reload().next()
+//│ Signature of next: ['A] -> () -> Reload {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+//│ Raw signature of next: [outer, 'Reload, 'Reload1, 'A, 'eff] -> () ->{'eff} Reload {captures 'Reload}
+//│ Where:
+//│   'Reload1 <: 'Reload
+//│   Object & {captures 'A} <: 'Reload1
+//│   1 <: 'A
+//│ Simplified signature of next: ['A] -> () -> Reload {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+//│ Signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Raw signature of get: [outer] -> Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Simplified signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Type: Reload {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+//│ Raw type: Reload {captures 'Reload}
+//│ Where:
+//│   Object & {captures 'A} <: 'Reload
+//│   1 <: 'A
+//│ Simplified type: Reload {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+
 // A method can return a second anonymous instance. Its signature must
 // keep the first instance's parameter in the guarded result.
 fun nested(x) = new Object() {
