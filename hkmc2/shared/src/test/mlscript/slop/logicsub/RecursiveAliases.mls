@@ -29,9 +29,6 @@ one('bad) as Items[Int]
 //│ ║  l.+1: 	one('bad) as Items[Int]
 //│ ║        	^^^^^^^^^
 //│ ╟── because: cannot constrain  null | Object & {head: 'A, tail: Items['A]}  <:  null | Object & {head: Int, tail: Items[Int]}
-//│ ╟── because: cannot constrain  'A  <:  ⊥
-//│ ╟── because: cannot constrain  "bad"  <:  ⊥
-//│ ╟── because: cannot constrain  null | Object & {head: 'A, tail: Items['A]}  <:  ⊥
 //│ ╟── because: cannot constrain  'A  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Items[Int]
@@ -45,7 +42,7 @@ type Invalid[A] = Null | { head: A, tail: Invalid[A] }
 //│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 class Cons
-type Tagged[A] = null | Cons { head: A, tail: Tagged[A] }
+type Tagged[A] = null | Cons { val head: A, val tail: Tagged[A] }
 
 type Left[A] = { value: A, next: Right[A] }
 type Right[A] = { value: A, next: Left[A] }

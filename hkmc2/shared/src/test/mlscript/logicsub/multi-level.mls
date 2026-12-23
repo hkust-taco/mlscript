@@ -147,27 +147,28 @@ bar(1, new C(2)) as [Int, Int]
 //│   'x <: Num | Str
 //│   'x <: Num | BigInt | Str
 //│   'bar <: ('app, C[A]) ->{'eff} 'app1
-//│ Signature of bar: ['x, 'app, 'eff, 'res, 'eff1, 'eff2, 'reach, 'eff3, 'reach1, 'tmp, 'app1, 'foo, 'x1, 'app2, 'app3, 'eff4, A, 'o, 'A1, 'app4] -> ('x, 'o) ->{'eff} 'res
+//│ Signature of bar: ['x, 'app, 'eff, 'res, 'eff1, 'eff2, 'reach, 'eff3, 'eff4, 'reach1, 'eff5, 'tmp, 'app1, 'foo, 'x1, 'app2, 'app3, 'eff6, A, 'o, 'A1, 'app4] -> ('x, 'o) ->{'eff} 'res
 //│ Where:
 //│   'x >:< Num => Bool <: 'app
 //│   'app <: true ∨ [0, 0] <: 'res
 //│   'app >:< true =>
-//│       'eff1 | 'eff2 <: 'eff
+//│       'eff1 | 'eff4 | 'eff2 <: 'eff
 //│       'reach <: ⊥ ∨
-//│           'eff3 <: 'eff1
-//│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) <: ('x, 2) ->{'eff3} 'app4
-//│       'reach1 <: ⊥ ∨
+//│           'eff3 <: 'eff2
 //│           'tmp <: 'res
-//│           'app1 <: Object & {0: 'tmp}
-//│       'app1 <: ⊥ ∨ ⊤ <: 'reach1
-//│       'foo <: ('app4) ->{'eff2} 'app1
-//│       'foo <: ⊥ ∨ ⊤ <: 'reach
+//│           'app1 <: Object & {0: 'tmp ! 'eff3}
+//│       'reach1 <: ⊥ ∨
+//│           'eff5 <: 'eff1
+//│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) <: ('x, 2) ->{'eff5} 'app4
+//│       'app1 <: ⊥ ∨ ⊤ <: 'reach
+//│       'foo <: ('app4) ->{'eff4} 'app1
+//│       'foo <: ⊥ ∨ ⊤ <: 'reach1
 //│       'o <: C[out 'A1]
-//│   ('x1) ->{'eff4} ['app3, 'A1] <: 'foo
+//│   ('x1) ->{'eff6} ['app3, 'A1] <: 'foo
 //│   'x1 <: ¬Num | Int ∨ Num <: 'app2
 //│   'app2 <: ⊥ ∨
 //│       'res <: 'app3
-//│       'eff <: 'eff4
+//│       'eff <: 'eff6
 //│       C[A] <: 'o
 //│   'app2 <: 'x
 //│   'x1 >:< Int => Int <: 'app2

@@ -138,7 +138,7 @@ fun foo(x) = if x is
 //│ Signature of foo: (⊤) -> ⊥
 
 {x: 1, y:true}
-//│ Type: Object & {x: 1, y: true}
+//│ Type: Object & {val x: 1, val y: true}
 
 private fun k(f) =
   a: f(0)
@@ -147,7 +147,7 @@ private fun k(f) =
 //│ Where:
 //│   'f <: (0) ->{'eff1} 'app
 //│   'app <: ⊥ ∨ 'f <: (true) ->{'eff} 'app1
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {a: 'app, b: 'app1} <: 'app2
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {val a: 'app, val b: 'app1} <: 'app2
 
 k(idIB) as {a: Int, b: Bool}
 //│ Type: Object & {a: Int, b: Bool}
@@ -159,7 +159,7 @@ private fun k(f) = (x, y) =>
 //│ Where:
 //│   'f <: ('x) ->{'eff1} 'app
 //│   'app <: ⊥ ∨ 'f <: ('y) ->{'eff} 'app1
-//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {a: 'app, b: 'app1} <: 'app2
+//│   'app <: ⊥ ∨ 'app1 <: ⊥ ∨ Object & {val a: 'app, val b: 'app1} <: 'app2
 
 k(idIB)(true, 1) as {a: Bool, b: Int}
 //│ Type: Object & {a: Bool, b: Int}
@@ -277,9 +277,10 @@ x => k(x, x)
 
 // Recursive functions and higher-rank ascription from the BbML worksheets.
 fun f(x) = f(x.'a)
-//│ Signature of f: ['x, 'tmp] -> ('x) -> ⊥
+//│ Signature of f: ['x, 'tmp, 'eff, 'eff1] -> ('x) ->{'eff | 'eff1} ⊥
 //│ Where:
-//│   'x <: Object & {a: 'tmp}
+//│   'x <: Object & {a: 'tmp ! 'eff}
+//│   'tmp <: ⊥ ∨ 'eff <: 'eff1
 //│   'tmp <: 'x
 
 // A caller can choose an A whose values cannot be applied to themselves.

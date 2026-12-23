@@ -11,7 +11,7 @@ read({a: 1})
 fun fallback(x) = if x is {a: 1} then true else false
 [fallback({a: 1}), fallback({a: 2})]
 //│ = [true, false]
-//│ Signature of fallback: ['field_a$, 'res] -> (Object & {a: 'field_a$}) -> 'res
+//│ Signature of fallback: ['field_a$, 'res, 'eff] -> (Object & {a: 'field_a$ ! 'eff}) ->{'eff} 'res
 //│ Where:
 //│   'field_a$ <: 1 ∨ false <: 'res
 //│   'field_a$ >:< 1 => true <: 'res
@@ -22,7 +22,7 @@ fallback({b: 2})
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	fallback({b: 2})
 //│ ║        	^^^^^^^^^^^^^^^^
-//│ ╙── because: cannot constrain  Object & {b: 2}  <:  Object & {a: 'field_a$}
+//│ ╙── because: cannot constrain  Object & {val b: 2}  <:  Object & {a: 'field_a$ ! 'eff}
 //│ Type: ⊥
 
 :e
@@ -30,7 +30,7 @@ fun missing(x: {b: Int}) = if x is {a: 1} then true else false
 //│ ╔══[COMPILATION ERROR] Type error in `if` expression
 //│ ║  l.+1: 	fun missing(x: {b: Int}) = if x is {a: 1} then true else false
 //│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── because: cannot constrain  Object & {b: Int}  <:  Object & {a: 'field_a$}
+//│ ╙── because: cannot constrain  Object & {b: Int}  <:  Object & {a: 'field_a$ ! 'eff}
 //│ Signature of missing: (Object & {b: Int}) -> ⊥
 
 :e
@@ -93,14 +93,14 @@ let item = new Item(2)
   check(new Item('two), 9), check({count: 2}, 9), pun(new Item('two))]
 //│ = [9, 2, 2, 2, 0, 0, "two"]
 //│ item = Item(2)
-//│ Signature of check: ['x, 'res, 'field_count$, 'count] -> ('x, 'count) -> 'res
+//│ Signature of check: ['x, 'res, 'field_count$, 'count, 'eff] -> ('x, 'count) ->{'eff} 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
 //│   'x >:< Item =>
 //│       'field_count$ <: Int ∨ 0 <: 'res
 //│       'field_count$ >:< Int => 'count <: 'res
-//│       'x & Item <: Object & {count: 'field_count$}
-//│ Signature of alias: ['x, 'eff, 'res, 'field_count$, 'eff1, 'app] -> ('x) ->{'eff} 'res
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff}
+//│ Signature of alias: ['x, 'eff, 'res, 'field_count$, 'eff1, 'app, 'eff2] -> ('x) ->{'eff2 | 'eff} 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
 //│   'x >:< Item =>
@@ -109,15 +109,15 @@ let item = new Item(2)
 //│           'eff1 <: 'eff
 //│           'app <: 'res
 //│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff1} 'app
-//│       'x & Item <: Object & {count: 'field_count$}
-//│ Signature of variable: ['x, 'res] -> ('x) -> 'res
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff2}
+//│ Signature of variable: ['x, 'res, 'eff] -> ('x) ->{'eff} 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
-//│   'x >:< Item => 'x & Item <: Object & {count: 'res}
-//│ Signature of pun: ['x, 'res] -> ('x) -> 'res
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res ! 'eff}
+//│ Signature of pun: ['x, 'res, 'eff] -> ('x) ->{'eff} 'res
 //│ Where:
 //│   'x <: Item ∨ 0 <: 'res
-//│   'x >:< Item => 'x & Item <: Object & {count: 'res}
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res ! 'eff}
 //│ Type: [9 | 0, Int, Str | Int, Str | Int, 9 | 0, 9 | 0, Str | Int]
 
 :js
@@ -201,13 +201,13 @@ class Other
 class Wrapped(val obj)
 fun nested(x) = if x is Wrapped {obj: {a: 1}} then true else false
 [nested(new Other), nested(new Wrapped({a: 2}))]
-//│ Signature of nested: ['x, 'res, 'field_a$] -> ('x) -> 'res
+//│ Signature of nested: ['x, 'res, 'field_a$, 'eff, 'eff1] -> ('x) ->{'eff1 | 'eff} 'res
 //│ Where:
 //│   'x <: Wrapped ∨ false <: 'res
 //│   'x >:< Wrapped =>
 //│       'field_a$ <: 1 ∨ false <: 'res
 //│       'field_a$ >:< 1 => true <: 'res
-//│       'x & Wrapped <: Object & {obj: Object & {a: 'field_a$}}
+//│       'x & Wrapped <: Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
 //│ Type: [false, false]
 
 :e
@@ -218,10 +218,10 @@ nested(new Wrapped({b: 2}))
 //│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  'x
 //│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped
 //│ ╟── because: cannot constrain  'obj  <:  ⊥
-//│ ╟── because: cannot constrain  Object & {b: 2}  <:  ⊥
-//│ ╟── because: cannot constrain  Wrapped & 'x  <:  Object & {obj: Object & {a: 'field_a$}}
-//│ ╟── because: cannot constrain  'x  <:  ¬Wrapped | Object & {obj: Object & {a: 'field_a$}}
-//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped | Object & {obj: Object & {a: 'field_a$}}
-//│ ╟── because: cannot constrain  'obj  <:  Object & {a: 'field_a$}
-//│ ╙── because: cannot constrain  Object & {b: 2}  <:  Object & {a: 'field_a$}
+//│ ╟── because: cannot constrain  Object & {val b: 2}  <:  ⊥
+//│ ╟── because: cannot constrain  Wrapped & 'x  <:  Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ ╟── because: cannot constrain  'x  <:  ¬Wrapped | Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped | Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ ╟── because: cannot constrain  'obj  <:  Object & {a: 'field_a$ ! 'eff}
+//│ ╙── because: cannot constrain  Object & {val b: 2}  <:  Object & {a: 'field_a$ ! 'eff}
 //│ Type: ⊥

@@ -226,7 +226,7 @@ private[logicsub] def showArrow(args: Iterator[Str], ret: => Str, eff: Type)(usi
   val effect = if eff.toBasic === Bot then "" else s"{${eff.show}}"
   s"$params ->$effect $ret"
 
-private enum TypePrecedence:
+private[logicsub] enum TypePrecedence:
   case Arrow, Union, Inter, Neg, Atom
 
 sealed abstract class Type extends InfType with TypeArg:
@@ -240,7 +240,8 @@ sealed abstract class Type extends InfType with TypeArg:
     case Union(lhs, rhs) => lhs.lvl.max(rhs.lvl)
     case Inter(lhs, rhs) => lhs.lvl.max(rhs.lvl)
     case Neg(ty) => ty.lvl
-  def show(using Scope, InfCtx, Raise): Str =
+  def show(using Scope, InfCtx, Raise): Str = showAt(TypePrecedence.Arrow)
+  private[logicsub] def showAt(precedence: TypePrecedence)(using Scope, InfCtx, Raise): Str =
     val out = new StringBuilder
     def append(t: Type, enclosing: TypePrecedence): Unit =
       def group(prec: TypePrecedence)(write: => Unit): Unit =
@@ -298,12 +299,12 @@ sealed abstract class Type extends InfType with TypeArg:
           out ++= scope.lookup(v.sym).getOrElse(scope.allocateName(v.sym, v.sym.hint))
         case Top => out += '⊤'
         case Bot => out += '⊥'
-    append(this, TypePrecedence.Arrow)
+    append(this, precedence)
     out.result()
   def showDbg: Str = toBasic match
     case ClassLikeType(name, targs, refinement, _,_) =>
       val cls = if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.showDbg).mkString(", ")}]"
-      val r = refinement.map((l, t) => t.render(l, _.showDbg)).mkString(", ")
+      val r = refinement.map((l, t) => t.render(l, (t, _) => t.showDbg, declaration = false)).mkString(", ")
       cls ++ (if refinement.isEmpty then "" else s" & {$r}")
     case v @ InfVar(lvl, sym, isSkolem) =>
       val name = if sym.hint.isEmpty then s"${sym.nme}" else s"${sym.nme}(${sym.hint})"
@@ -341,7 +342,7 @@ sealed abstract class Type extends InfType with TypeArg:
       val p = args.iterator.zip(congr).forall:
         case (t, true) => t.negPart === Bot && t.posPart.partialpattern
         case (t, false) => t === Wildcard.empty
-      p && refine.values.forall(f => f.write.isEmpty && f.read.partialpattern)
+      p && refine.values.forall(f => f.presence || f.strict && f.write.isEmpty && f.read.partialpattern)
     case Union(x,y) => x.partialpattern && y.partialpattern
     case Inter(x,y) => x.partialpattern && y.partialpattern
     case Neg(x) => x.partialpattern
@@ -442,51 +443,94 @@ object FieldLabel:
     case capture: InfVarSymbol => capture.nme
     case member: TermSymbol => member.owner.fold(member.nme)(owner => s"${owner.nme}#${member.nme}")
 
-/** A read-only refinement stores its output directly. A writable one also
+/** A stored immutable field carries its value type directly. A readable
+  * property promises a result only when selection returns. The receiver
+  * can exist even when the result is empty. A writable field also
   * requires a storage location that accepts every value of its input type.
   * Even a location with an empty input bound is distinct from a read-only
   * property, since a subsequent refinement may expose a larger input. */
-type FieldType = Type | Writable
+type FieldType = Type | Writable | Readable
+final case class Readable(result: Type, effect: Type)
 final case class Writable(input: Type, output: Type)
 
 object FieldType:
+  /** A property test observes the presence of a key before reading its value. */
+  val present = Readable(Top, Top)
   /** Interpret the types accepted and returned by the same location.
     * A projection through a wildcard can give even a plain field annotation
     * two distinct endpoints. */
   def declared(field: RcdField, positive: Bool)(interpret: (Term, Bool) => Type): FieldType =
-    if !field.tsym.mutable then interpret(field.rhs, positive)
-    else field.rhs match
-      case WildcardTy(in, out) =>
-        Writable(in.fold[Type](Bot)(interpret(_, !positive)), out.fold[Type](Top)(interpret(_, positive)))
-      case t => Writable(interpret(t, !positive), interpret(t, positive))
+    field.access match
+      case RcdField.Access.Read(effect, _) =>
+        Readable(interpret(field.rhs, positive), effect.fold[Type](Bot)(interpret(_, positive)))
+      case RcdField.Access.Stored if !field.tsym.mutable => interpret(field.rhs, positive)
+      case RcdField.Access.Stored => field.rhs match
+        case WildcardTy(in, out) =>
+          Writable(in.fold[Type](Bot)(interpret(_, !positive)), out.fold[Type](Top)(interpret(_, positive)))
+        case t => Writable(interpret(t, !positive), interpret(t, positive))
 
 extension (field: FieldType)
+  def strict: Bool = !field.isInstanceOf[Readable]
+  def presence: Bool = field === FieldType.present
+  def readEffect: Type = field match
+    case Readable(_, eff) => eff
+    case _ => Bot
   def read: Type = field match
+    case Readable(result, _) => result
     case Writable(_, output) => output
     case t: Type => t
   def write: Opt[Type] = field match
     case Writable(input, _) => S(input)
-    case _: Type => N
+    case _ => N
   def level: Int = field match
+    case Readable(result, eff) => result.lvl.max(eff.lvl)
     case Writable(in, out) => in.lvl.max(out.lvl)
     case t: Type => t.lvl
-  def render(label: FieldLabel, show: Type => Str): Str =
+  def showField(label: FieldLabel, declaration: Bool)(using Scope, InfCtx, Raise): Str =
+    field.render(label, (t, prec) => t.showAt(prec), declaration)
+
+  private[logicsub] def render(label: FieldLabel, show: (Type, TypePrecedence) => Str, declaration: Bool): Str =
+    import TypePrecedence.*
     val name = FieldLabel.display(label)
     field match
       case Writable(in, out) =>
-        val bounds = if in === out then show(in) else s"in ${show(in)} out ${show(out)}"
+        val bounds = if in === out then show(in, TypePrecedence.Union) else s"in ${show(in, Arrow)} out ${show(out, Arrow)}"
         s"mut $name: $bounds"
-      case t: Type => s"$name: ${show(t)}"
+      case Readable(result, eff) =>
+        val prefix = if declaration then "fun " else ""
+        // The infix ! binds tighter than arrows and Boolean connectives.
+        val ty = if eff === Bot then show(result, Arrow) else s"${show(result, Atom)} ! ${show(eff, Atom)}"
+        s"$prefix$name: $ty"
+      case t: Type =>
+        // A stored function must not acquire a method parameter list on reparse.
+        val ty = show(t, TypePrecedence.Union)
+        s"${if declaration then "val " else ""}$name: $ty"
   def meet(other: FieldType): FieldType =
     val out = field.read & other.read
     (field, other) match
+      case (Readable(_, e), Readable(_, f)) => Readable(out, e & f)
       case (Writable(x, _), Writable(y, _)) => Writable(x | y, out)
       case (Writable(in, _), _) => Writable(in, out)
       case (_, Writable(in, _)) => Writable(in, out)
       case _ => out
-  def provides(target: FieldType): Bool = target.write.isEmpty || field.write.isDefined
+  def provides(target: FieldType): Bool =
+    (!target.strict || field.strict) && (target.write.isEmpty || field.write.isDefined)
   def belowField(target: FieldType)(below: (Type, Type) => Bool): Bool =
-    below(field.read, target.read) && target.write.forall(in => field.write.exists(below(in, _)))
+    field.provides(target) && below(field.read, target.read) && below(field.readEffect, target.readEffect) &&
+      target.write.forall(in => field.write.exists(below(in, _)))
+
+object ClassLikeType:
+  /** Match a structural row against its nominal base, in either order.
+    * Both the checker and the interpreter of inherited types need the
+    * declaration of each property to determine whether it stores a value. */
+  private[logicsub] def intersection(prim: PrimCtx, left: Type, right: Type)
+      (refine: (ClassLikeType, ClassLikeType) => Type): Type =
+    (AliasName.head(left).toBasic, AliasName.head(right).toBasic) match
+      case (base: ClassLikeType, row: ClassLikeType) if row.sym === prim.objSym &&
+          base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
+      case (row: ClassLikeType, base: ClassLikeType) if row.sym === prim.objSym &&
+          base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
+      case _ => left & right
 
 case class ClassLikeType(
   sym: ClsTag, args: Ls[TypeArg],
@@ -495,23 +539,36 @@ case class ClassLikeType(
 ) extends BasicType:
   lazy val fieldsByLabel = refinement.toMap
 
+  def member(label: FieldLabel): Opt[TermSymbol] = sym match
+    case tag: NominalTag => tag.member(label).map(_._2)
+    case _ => N
+
   def declaration(label: FieldLabel): Opt[(TermSymbol, Opt[FieldType])] = sym match
-    case tag: NominalTag => tag.property(label, args)
+    case tag: NominalTag => tag.property(label, this)
     case _ => N
 
   /** A nominal annotation forgets the construction's field refinements.
     * Each instance satisfies the unconditional bounds of the declaration
     * that supplies the field, including a declaration on an ancestor. */
-  def field(label: FieldLabel)(using ctx: KCtx): Opt[FieldType] = fieldsByLabel.get(label).orElse:
+  def field(label: FieldLabel, required: FieldType)(using ctx: KCtx, cc: CCtx, tl: TL, raise: Raise): Opt[FieldType] =
+    fieldsByLabel.get(label).orElse(declaredField(label, required))
+
+  private def declaredField(label: FieldLabel, required: FieldType)(using ctx: KCtx, cc: CCtx, tl: TL, raise: Raise): Opt[FieldType] =
     val declared = declaration(label)
     declared.flatMap(_._2).orElse:
       // An ancestor's slots can permute, omit or combine the child's type
       // arguments. Project before substituting them into the guarantee.
       def from(tag: NominalTag): Opt[FieldType] = for
         owner <- tag.sym.asClsOrMod
-        receiver <- ctx.receiver(owner) if receiver.hasInput(label)
         view <- atAncestor(tag, checkingHeader = false)
-        bound <- receiver.guarantee(label, view.args)
+        bound <- declared match
+          case S((method, _)) if method.k === Fun && !required.strict => ctx match
+            // A guard can only inspect a pattern. Testing presence never
+            // needs to instantiate the scheme of a method.
+            case _ if required.presence => S(FieldType.present)
+            case call: InfCtx => cc.methods.read(view, owner, method)(using call, cc)
+            case _ => N
+          case _ => ctx.receiver(owner).filter(_.hasInput(label)).flatMap(_.guarantee(label, view.args))
       yield bound
       val member = label match
         case privateField: TermSymbol => S(privateField)
@@ -563,7 +620,7 @@ case class ClassLikeType(
     * not describe a value stored in the object. Only congruent slots count. */
   def strictComponents: Iterator[Type] =
     require(args.length === congr.length)
-    refinement.iterator.map(_._2.read) ++ args.iterator.zip(congr.iterator).collect:
+    refinement.iterator.collect { case (_, f) if f.strict => f.read } ++ args.iterator.zip(congr.iterator).collect:
       case (arg, true) => arg.posPart
 
   /** Intersects two views at the same declaration. Missing trailing slots are
@@ -614,6 +671,6 @@ private final class Discriminator extends TypeMap:
       val a = args.iterator.zip(congr).map:
         case (t, true) => Wildcard.out(apply(pol)(t.posPart)) // TODO
         case _ => Wildcard.empty
-      ClassLikeType(s, a.toList, refine.mapValues(f => apply(pol)(f.read)), congr,ov)
+      ClassLikeType(s, a.toList, refine.mapValues(f => if f.strict then apply(pol)(f.read) else FieldType.present), congr,ov)
     case t @ Neg(c: ClassLikeType) => if c.closedPattern then t else Top
     case t => super.apply(pol)(t)

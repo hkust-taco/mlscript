@@ -44,7 +44,7 @@ put(plain)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	put(plain)
 //│ ║        	^^^^^^^^^^
-//│ ╙── because: cannot constrain  Object & {x: 123}  <:  Object & {mut x: in Int out Int | Str}
+//│ ╙── because: cannot constrain  Object & {val x: 123}  <:  Object & {mut x: in Int out Int | Str}
 
 let other = { mut x: 0 }
 put(other)

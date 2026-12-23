@@ -107,37 +107,40 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
   // visits the declaration. Both must see the same rejected edge.
   private[logicsub] lazy val expansionError = prim.inheritance.check(this)
 
-  /** Find the nearest public declaration and interpret its storage type
-    * under this receiver's arguments. Moving to a superclass must project
-    * the arguments before the declaration's parameters can be read. */
-  private[logicsub] def property(label: FieldLabel, arguments: Ls[TypeArg]): Opt[(TermSymbol, Opt[FieldType])] =
+  /** Find the nearest public declaration without interpreting its signature.
+    * A field's own type can contain a refinement referring back to it. */
+  private[logicsub] def member(label: FieldLabel): Opt[(NominalTag, TermSymbol)] =
     val key = label match
       case name: syntax.Tree.Ident => name.name
       case k: SymbolKey => k
       case _: (TermSymbol | InfVarSymbol) => return N
     var current = this
-    var args = arguments
     var seen = Set.empty[NominalTag]
     while !seen(current) do
       seen += current
       val owner = current.definition
-      owner.flatMap(MemberKey.own(_, key)).flatMap(_.asTrm).filterNot(_.isPrivate) match
-        case S(member) =>
-          val sign = member.decl match
-            case S(Param(sign = t)) => t
-            case _ => member.defn.filter(_.k.isInstanceOf[syntax.Val]).flatMap(_.sign)
-          val field = sign.map: t =>
-            val params = owner.get.tparams
-            val slots = args.padTo(params.length, Wildcard.empty)
-            val env = params.lazyZip(slots).map((p, a) => p.sym -> a).toMap
-            new ParentArguments(prim, env, checkingHeader = false).property(t, member.k === syntax.MutVal)
-          return S(member -> field)
+      val declared = owner.flatMap(MemberKey.own(_, key)).flatMap(_.asTrm)
+      declared.orElse(current.anonymous.flatMap(_.members.keysIterator.find(_.nme === key))).filterNot(_.isPrivate) match
+        case S(member) => return S(current -> member)
         case N => current.parent match
           case N => return N
-          case S(base) =>
-            args = current.argumentsAtParent(args, base, checkingHeader = false)
-            current = base
+          case S(base) => current = base
     N
+
+  /** Interpret a public field's storage type under this receiver's arguments.
+    * Project to the declaring class before reading its parameters. */
+  private[logicsub] def property(label: FieldLabel, instance: ClassLikeType): Opt[(TermSymbol, Opt[FieldType])] =
+    member(label).map: (owner, symbol) =>
+      val sign = symbol.decl match
+        case S(Param(sign = t)) => t
+        case _ => symbol.defn.filter(_.k.isInstanceOf[syntax.Val]).flatMap(_.sign)
+      val field = sign.map: t =>
+        val params = owner.definition.get.tparams
+        val view = instance.atAncestor(owner, checkingHeader = false).get
+        val slots = view.args.padTo(params.length, Wildcard.empty)
+        val env = params.lazyZip(slots).map((p, a) => p.sym -> a).toMap
+        new ParentArguments(prim, env, checkingHeader = false).property(t, symbol.k === syntax.MutVal)
+      symbol -> field
 
   /** Interprets the arguments written on the direct parent under this instance's
     * parameter bounds. An unavailable argument leaves both endpoints unrestricted.
@@ -265,9 +268,16 @@ private[logicsub] final class ParentArguments(prim: PrimCtx, bindings: Map[VarSy
     case CompType(l, r, union) =>
       // A forward reference can inspect this header before its constructor
       // reports the error. Never reintroduce an invalid combination here.
+      def intersect(a: Type, b: Type): Type = ClassLikeType.intersection(prim, a, b): (base, row) =>
+        // Keep the nominal factor for its declared bounds. Expanding those
+        // bounds here would recurse on a self-referential field signature.
+        val fields = row.refinement.map: (label, field) =>
+          val stored = !field.strict && base.member(label).exists(_.k.isInstanceOf[syntax.Val])
+          label -> (if stored then field.read else field)
+        base & row.copy(refinement = fields)
       def combine(a: TypeArg, b: TypeArg, union: Bool): TypeArg =
         if union then interval(a.negPart | b.negPart, a.posPart | b.posPart)
-        else interval(a.negPart & b.negPart, a.posPart & b.posPart)
+        else interval(intersect(a.negPart, b.negPart), intersect(a.posPart, b.posPart))
       // When aligning slots to check this very header, re-entering the
       // same check would recurse on e.g. C[A] extends P[C[A] & P[Int]].
       if checkingHeader then combine(value(l), value(r), union)

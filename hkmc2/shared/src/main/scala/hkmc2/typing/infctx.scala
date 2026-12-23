@@ -153,7 +153,15 @@ type Binding = WhenInhabited[InfType] | Getter
 
 /** A member's class-level quantifiers surround its method-level quantifiers.
   * A getter's scheme includes the implicit read and its latent effect. */
-private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool)
+private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool):
+  /** Interpret a first-order member without running its getter. The implicit
+    * arrow of a getter delays both its result and its effect. Explicit
+    * parameter lists leave their effects on the returned function. */
+  def readType(body: InfType)(using KCtx): Opt[Readable] =
+    InfCtx.mono(body).flatMap:
+      case ArrowType(Nil, result, eff, _) if getter => S(Readable(result, eff))
+      case t if !getter => S(Readable(t, Bot))
+      case _ => N
 
 /** Monomorphic variables shared by the bodies of a recursive component.
   * A provisional constructor or member can depend on one of these variables
@@ -259,6 +267,21 @@ private[logicsub] final class Receiver(
     require(parameters.lengthCompare(args) === 0)
     parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
 
+  /** Bounds shared by structural member reads on this view. An immutable
+    * input supplies only an upper bound. A writable input or a captured
+    * location supplies both endpoints of its stored variable. */
+  def memberBindings(view: ClassLikeType)(using KCtx): Map[InfVarSymbol, TypeArg] =
+    val args = view.sym match
+      case tag: NominalTag if tag.anonymous.isDefined => view.args.drop(tag.parentArity)
+      case _ => view.args
+    val arguments = bindings(args.padTo(parameters.length, Wildcard.empty))
+    def field(label: FieldLabel) = view.fieldsByLabel.get(label).orElse(guarantee(label, args))
+    val slots = captures.flatMap(c => field(c.result.sym)).collect:
+      case CapturedLocations.Row(slots) => slots.toMap
+    val inputs = this.inputs.iterator.flatMap: (label, v) =>
+      field(label).map(f => v.sym -> Wildcard(f.write.getOrElse(Bot), f.read))
+    arguments ++ inputs ++ slots.getOrElse(Map.empty)
+
   /** Variables projected in both directions when opening a member on this receiver. */
   def shared(v: InfVar): Bool = mutableInputs(v) || captures.exists(_.slots(v))
 
@@ -346,6 +369,7 @@ private[logicsub] final class Receiver(
             if pol then argsByName(v.sym).posPart else argsByName(v.sym).negPart
         bound match
           case Writable(in, out) => Writable(Read.apply(false)(in), Read.apply(true)(out))
+          case Readable(result, eff) => Readable(Read.apply(true)(result), Read.apply(true)(eff))
           case t: Type => Read.apply(true)(t)
 
 /** The provisional type available while inferring a recursive component.
@@ -510,8 +534,33 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
       case _ => false
     def loop(t: Term, negated: Bool): Either[Term, Type] =
       def atom(ty: Type): Either[Term, Type] = Right(if negated then ~ty else ty)
+      def record(base: Type, row: Term.Rcd): Either[Term, Type] =
+        // A nominal val supplies storage even when the row omits 'val'.
+        // Visit the written types before simplification can erase a variable.
+        val nominal = AliasName.head(base).toBasic
+        def stored(label: FieldLabel): Bool = nominal match
+          case c: ClassLikeType => c.fieldsByLabel.get(label).exists(_.strict) ||
+            c.member(label).exists(_.k === ImmutVal)
+          case _ => false
+        val fields = List.newBuilder[(FieldLabel, Type)]
+        val entries = row.stats.iterator
+        while entries.hasNext do entries.next() match
+          case f: RcdField if f.key.isDefined && !f.tsym.mutable && f.readEffect.isEmpty =>
+            val label = FieldLabel.from(f.key.get)
+            if f.access != RcdField.Access.Stored && !stored(label) then return Left(t)
+            loop(f.rhs, false) match
+              case Right(ty) => fields += label -> ty
+              case Left(invalid) => return Left(invalid)
+          case _ => return Left(t)
+        // Complement the whole record. Complementing every field would
+        // require the field to exist even in the negative branch.
+        val shape = ClassLikeType(objSym, Nil, fields.result().reverse.distinctBy(_._1).reverse, Nil, N)
+        atom(ClassLikeType.intersection(this, base, shape): (c, row) =>
+          c.intersectView(row.copy(sym = c.sym)))
       t.withoutCaptures match
         case Term.Neg(inner) => loop(inner, !negated)
+        case Term.CompType(l, row: Term.Rcd, false) => loop(l, false).flatMap(record(_, row))
+        case Term.CompType(row: Term.Rcd, r, false) => loop(r, false).flatMap(record(_, row))
         case Term.CompType(l, r, union) =>
           for
             a <- loop(l, negated)
@@ -519,18 +568,7 @@ class PrimCtx(using st: Elaborator.State, ctx: Elaborator.Ctx, cfg: Config):
           yield if union != negated then a | b else a & b
         case Term.Lit(lit) => atom(InfCtx.mkTag(litTag(lit)))
         case Term.UnitVal() => atom(unitTy)
-        case Term.Rcd(_, stats) =>
-          // Complement the whole record. Complementing every field would
-          // require the field to exist even in the negative branch.
-          val fields = List.newBuilder[(FieldLabel, Type)]
-          val entries = stats.iterator
-          while entries.hasNext do entries.next() match
-            case f: RcdField if f.key.isDefined && !f.tsym.mutable =>
-              loop(f.rhs, false) match
-                case Right(ty) => fields += FieldLabel.from(f.key.get) -> ty
-                case Left(invalid) => return Left(invalid)
-            case _ => return Left(t)
-          atom(ClassLikeType(objSym, Nil, fields.result().reverse.distinctBy(_._1).reverse, Nil, N))
+        case row: Term.Rcd => record(InfCtx.mkTag(objSym), row)
         // The empty domain in ⊥ → ⊤ makes the result and effect constraints vacuous.
         case Term.FunTy(Term.Tup(Fld(flags, p, N) :: Nil), result, N)
             if flags === FldFlags.empty && names(p, builtins.Nothing) && names(result, builtins.Any) =>

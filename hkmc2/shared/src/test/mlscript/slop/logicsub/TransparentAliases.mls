@@ -140,7 +140,7 @@ type Word = Str
 fun exclude(x: Int) = x as ~Word
 //│ Signature of exclude: (Int) -> ¬Word
 
-type Reading = { n: Number }
-fun disjoint: (Reading -> Int) & (({ n: Str }) -> Str)
+type Reading = { val n: Number }
+fun disjoint: (Reading -> Int) & (({ val n: Str }) -> Str)
 [disjoint({ n: 1 }), disjoint({ n: 'yes })]
 //│ Type: [Int, Str]

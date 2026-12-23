@@ -9,7 +9,7 @@ pick(1)
 //│   'app <: MatchSuccess ∨ 'matched <: ⊥ ∨ "other" <: 'res
 //│   'app >:< MatchSuccess => 'matched <: ⊥ ∨
 //│       "one" <: 'res
-//│       'app & MatchSuccess <: Object & {output: ⊤, bindings: ⊤}
+//│       'app & MatchSuccess <: Object & {val output: ⊤, val bindings: ⊤}
 //│   'x <: 1 ∨ MatchFailure <: 'matched
 //│   'x >:< 1 =>
 //│       MatchSuccess[in out 'A, in out 'B] <: 'matched
@@ -45,7 +45,7 @@ Entry.apply({value: 42})
 One.unapply(0)
 //│ Type: MatchFailure
 //│ Where:
-//│   MatchFailure <: ¬MatchSuccess | Object & {output: ⊤}
+//│   MatchFailure <: ¬MatchSuccess | Object & {val output: ⊤}
 
 :e
 One.apply(1) as Str

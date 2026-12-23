@@ -718,7 +718,15 @@ final case class LetDecl(sym: LocalVarSymbol | TermSymbol, annotations: Ls[Annot
   * Resolution also creates the fields that a record or a record type derives from others
   * (see RecordFieldSymbol). Such a field is no statement of any record literal.
   */
-final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(val mut: Bool, val key: Opt[MemberKey]) extends Statement, AutoLocated:
+final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(
+  val mut: Bool, val key: Opt[MemberKey], val access: RcdField.Access
+) extends Statement, AutoLocated:
+  def readEffect: Opt[Term] = access match
+    case RcdField.Access.Read(effect, _) => effect
+    case RcdField.Access.Stored => N
+  def refinesMember: Bool = access match
+    case RcdField.Access.Read(_, refine) => refine
+    case RcdField.Access.Stored => false
   // Fresh fields have a completed member definition. Lowering clones reuse its symbols.
   val tsym: RecordFieldSymbol = sym.tsym match
     case S(tsym: RecordFieldSymbol) => tsym
@@ -729,27 +737,33 @@ final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(val mu
     case _ => ()
 
 object RcdField:
+  /** Stored fields contain a value before selection. A read requirement promises a result only
+    * when selection returns, and can have an effect. In a refinement, a bare name must refer
+    * to a member of the base, which can itself supply a stronger storage guarantee. */
+  enum Access:
+    case Stored
+    case Read(effect: Opt[Term], refine: Bool)
   /** Construct a generated value field of an immutable record, whose symbol does not participate in source erasure. */
   def apply(field: Term, rhs: Term)(using State): RcdField =
     make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = false, mut = false,
-      mutable = false, symbol = N)
+      mutable = false, symbol = N, access = Access.Stored)
   /** Construct a field that a record literal declares with the value `rhs`. It is written with `mut` if `mut`,
     * and its record is written with `mut` if `mutableRecord`. */
   def source(field: Term, rhs: Term, mut: Bool, mutableRecord: Bool)(using State): RcdField =
     make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = true, mut = mut,
-      mutable = mut || mutableRecord, symbol = N)
+      mutable = mut || mutableRecord, symbol = N, access = Access.Stored)
   /** Declare a structural field with the given type or bounds. Its term symbol carries the
     * read type for erasure. The field retains the written bounds for reads and assignments.
     * A method field has the parameter lists `signatureParams`, which its type spells out
     * (see TermDefinition). `mut` and `mutableRecord` are those of `source`. */
   def signature(field: Term, bounds: Term, signatureParams: Ls[ParamList], mut: Bool, mutableRecord: Bool,
-      symbol: Opt[SymbolKey])(using State, Ctx): RcdField =
+      symbol: Opt[SymbolKey], access: Access)(using State, Ctx): RcdField =
     val readType = bounds match
       case Term.WildcardTy(_, output) =>
         output.getOrElse(ctx.builtins.Any.ref(new Tree.Ident("Any").withLocOf(bounds)))
       case tpe => tpe
     make(field, bounds, signature = S(readType), signatureParams = signatureParams, initializer = N, source = true,
-      mut = mut, mutable = mut || mutableRecord, symbol = symbol)
+      mut = mut, mutable = mut || mutableRecord, symbol = symbol, access = access)
   /** Create the field that `spread` copies from `origin`. The field name retains its declaration site.
     * The spread identifies the copy in the receiving record, whose mutability determines whether it can be assigned.
     * Resolution reads its initial value through the field's `root`, so its definition has no body. */
@@ -757,7 +771,7 @@ object RcdField:
     val definition = origin.tsym.defn.get
     val tsym = derivedSymbol(origin.sym.nme, RecordFieldSymbol.Origin.Copied(origin.tsym)(spread.toLoc), mutableRecord,
       definition.sign, definition.annotations, origin.tsym.toLoc)
-    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key)
+    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key, Access.Stored)
   /** Create the shared property of record types that declare the same runtime key. Its bounds come from
     * all the declarations. A symbol key retains its runtime access path even if the source names differ. */
   def mergedSymbol(key: MemberKey, declarations: Ls[RecordFieldSymbol], source: Term)(using State): RecordFieldSymbol =
@@ -787,7 +801,7 @@ object RcdField:
     * `symbol` supplies the property key for an `@jsSymbol` field.
     */
   private def make(field: Term, rhs: Term, signature: Opt[Term], signatureParams: Ls[ParamList], initializer: Opt[Term],
-      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey])(using State): RcdField =
+      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey], access: Access)(using State): RcdField =
     // JavaScript converts integer property names to strings. Outside the
     // safe range rounding may change the key before conversion.
     val staticName = field match
@@ -808,7 +822,7 @@ object RcdField:
     tsym.defn = S(TermDefinition(RecordField, sym, tsym, Nil, signatureParams, N, signature, body, TermDefFlags.empty,
       Modulefulness.none, symbol.toList.map(Annot.JsSymbol(_)(field.toLoc)), N)(field.toLoc, field.toLoc, N))
     sym.complete()
-    RcdField(field, rhs, sym)(mut, symbol.orElse(staticName))
+    RcdField(field, rhs, sym)(mut, symbol.orElse(staticName), access)
 final case class RcdSpread(rcd: Term) extends Statement, AutoLocated
 
 final case class DefineVar(sym: LocalSymbol | TermSymbol, rhs: Term)(val toLoc: Opt[Loc]) extends Statement

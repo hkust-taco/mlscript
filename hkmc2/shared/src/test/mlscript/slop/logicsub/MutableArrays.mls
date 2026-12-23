@@ -89,7 +89,7 @@ mixed.0 as 1
 //│ ╔══[COMPILATION ERROR] Type error in selection
 //│ ║  l.+3: 	mixed.0 as 1
 //│ ║        	^^^^^^^
-//│ ╙── because: cannot constrain  Array['element]  <:  Object & {0: 'tmp}
+//│ ╙── because: cannot constrain  Array['element]  <:  Object & {0: 'tmp ! 'eff}
 //│ Type: 1
 
 :js

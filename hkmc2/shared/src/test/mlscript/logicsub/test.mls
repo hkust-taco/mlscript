@@ -85,11 +85,11 @@ fun t1(x, y) = if
 //│ Signature of t1: ['x, 'reach, 'y, 'tmp, 'reach1, 'res] -> ('x, 'y) -> 'res
 //│ Where:
 //│   'x <: true ∨
-//│       'reach <: ⊥ ∨ ['x & ¬true, 'y] <: Object & {0: 'tmp}
+//│       'reach <: ⊥ ∨ ['x & ¬true, 'y] <: Object & {val 0: 'tmp}
 //│       'y <: ⊥ ∨ ⊤ <: 'reach
 //│       ⊤ <: 'reach1
 //│   'x >:< true => 'y <: true ∨
-//│       'reach <: ⊥ ∨ ['x & true, 'y & ¬true] <: Object & {0: 'tmp}
+//│       'reach <: ⊥ ∨ ['x & true, 'y & ¬true] <: Object & {val 0: 'tmp}
 //│       ⊤ <: 'reach
 //│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
 //│   'x >:< true =>
@@ -105,10 +105,10 @@ y => t1(false,y) as false
 //│       'res <: false
 //│       false <: 'x
 //│   'x >:< true => 'y <: true ∨
-//│       'reach <: ⊥ ∨ ['x & true, 'y & ¬true] <: Object & {0: 'tmp}
+//│       'reach <: ⊥ ∨ ['x & true, 'y & ¬true] <: Object & {val 0: 'tmp}
 //│       ⊤ <: 'reach
 //│   'x <: true ∨
-//│       'reach <: ⊥ ∨ ['x & ¬true, 'y] <: Object & {0: 'tmp}
+//│       'reach <: ⊥ ∨ ['x & ¬true, 'y] <: Object & {val 0: 'tmp}
 //│       'y <: ⊥ ∨ ⊤ <: 'reach
 //│       ⊤ <: 'reach1
 //│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
@@ -119,8 +119,8 @@ y => t1(false,y) as false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
 //│   'y <: 'y1
-//│   'y1 <: true ∨ 'x <: ¬true ∨ 'reach <: ⊥ ∨ ['x & true, 'y1 & ¬true] <: Object & {0: 'tmp}
-//│   'x <: true ∨ 'reach <: ⊥ ∨ ['x & ¬true, 'y1] <: Object & {0: 'tmp}
+//│   'y1 <: true ∨ 'x <: ¬true ∨ 'reach <: ⊥ ∨ ['x & true, 'y1 & ¬true] <: Object & {val 0: 'tmp}
+//│   'x <: true ∨ 'reach <: ⊥ ∨ ['x & ¬true, 'y1] <: Object & {val 0: 'tmp}
 //│   'x <: true ∨ 'y1 <: ⊥ ∨ ⊤ <: 'reach
 //│   'x <: true ∨ ⊤ <: 'reach1
 //│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
@@ -131,8 +131,8 @@ y => t1(false,y) as false
 //│ Simplified type: ('y) -> false
 //│ Where:
 //│   'y <: ⊥ ∨ 'res <: false
-//│   'y <: true ∨ 'x <: ¬true ∨ 'reach <: ⊥ ∨ ['x & true, 'y & ¬true] <: Object & {0: 'tmp}
-//│   'x <: true ∨ 'reach <: ⊥ ∨ ['x & ¬true, 'y] <: Object & {0: 'tmp}
+//│   'y <: true ∨ 'x <: ¬true ∨ 'reach <: ⊥ ∨ ['x & true, 'y & ¬true] <: Object & {val 0: 'tmp}
+//│   'x <: true ∨ 'reach <: ⊥ ∨ ['x & ¬true, 'y] <: Object & {val 0: 'tmp}
 //│   'x <: true ∨ 'y <: ⊥ ∨ ⊤ <: 'reach
 //│   'x <: true ∨ ⊤ <: 'reach1
 //│   'reach1 <: ⊥ ∨ 'reach <: ⊥ ∨ 'tmp <: 'res
@@ -148,11 +148,11 @@ fun t2(x, y) = if
 //│ Where:
 //│   'x <: true ∨
 //│       'tmp <: 'res
-//│       ['x & ¬true] <: Object & {0: 'tmp}
+//│       ['x & ¬true] <: Object & {val 0: 'tmp}
 //│   'x >:< true ∧ 'y >:< true => true <: 'res
 //│   'x >:< true => 'y <: true ∨
 //│       'tmp <: 'res
-//│       ['x & true] <: Object & {0: 'tmp}
+//│       ['x & true] <: Object & {val 0: 'tmp}
 
 y => t2(false,y) as false
 //│ Type: ('y) -> false
@@ -162,8 +162,8 @@ y => t2(false,y) as false
 //│       false <: 'x
 //│   'x >:< true => 'y <: true ∨
 //│       'tmp <: 'res
-//│       ['x & true] <: Object & {0: 'tmp}
+//│       ['x & true] <: Object & {val 0: 'tmp}
 //│   'x <: true ∨
 //│       'tmp <: 'res
-//│       ['x & ¬true] <: Object & {0: 'tmp}
+//│       ['x & ¬true] <: Object & {val 0: 'tmp}
 //│   'x >:< true ∧ 'y >:< true => true <: 'res

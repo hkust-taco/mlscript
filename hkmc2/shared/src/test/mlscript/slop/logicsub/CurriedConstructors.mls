@@ -85,7 +85,7 @@ new Child('bad)(true)
 //│ ║        	          ^^^^
 //│ ╟── because: cannot constrain  "bad"  <:  'n
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Type: Child {right: 'right, n: 'n, Child#s: 's}
+//│ Type: Child {right: 'right, n: 'n, val Child#s: 's}
 //│ Where:
 //│   true <: 'right
 //│   "bad" <: 'n

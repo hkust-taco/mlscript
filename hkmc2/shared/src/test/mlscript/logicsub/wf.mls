@@ -77,19 +77,19 @@ fun ill: ((Int -> Int) & (Int -> Any)) -> Str
 
 // A negative union can combine record patterns with one general record.
 
-fun wf: {a: Int} | {a: Str}
+fun wf: {val a: Int} | {val a: Str}
 
 // The second record is a pattern, so only the first has a general field.
-fun wf: [A] -> (Int | Str, A) -> ({a: Int, b: A} | {a: Int, b: Str})
+fun wf: [A] -> (Int | Str, A) -> ({val a: Int, val b: A} | {val a: Int, val b: Str})
 fun wf(x, p) = if x is
   Int then { a: x, b: p }
   Str then { a: 0, b: x }
 
 // it is not required that all records shares the same discriminant field
 
-fun wf: (({a: Int, b:Int}) -> Int) & (({b: Bool, c: Bool}) -> Bool) & (({a: Str, c: Str}) -> Str)
+fun wf: (({val a: Int, val b:Int}) -> Int) & (({val b: Bool, val c: Bool}) -> Bool) & (({val a: Str, val c: Str}) -> Str)
 
-fun wf: (({tag: {a: Int, b:Int}}) -> Int) & (({tag: {b: Str, c: Bool}}) -> Bool) & (({tag: {a: Str, c: Str}}) -> Str)
+fun wf: (({val tag: {val a: Int, val b:Int}}) -> Int) & (({val tag: {val b: Str, val c: Bool}}) -> Bool) & (({val tag: {val a: Str, val c: Str}}) -> Str)
 
 // A written union cannot offer two general function components.
 
@@ -133,11 +133,11 @@ fun ill: ~(Int -> Int)
 //│ ║  l.+1: 	fun ill: ~(Int -> Int)
 //│ ╙──      	           ^^^^^^^^^^
 
-fun wf: ~{a: Int}
+fun wf: ~{val a: Int}
 
-fun wf: (({a: Int}) -> Int) & (~{a: Int} -> ~Int)
+fun wf: (({val a: Int}) -> Int) & (~{val a: Int} -> ~Int)
 
-fun wf: (({a: Int}) -> Int) & (({a: ~Int}) -> ~Int)
+fun wf: (({val a: Int}) -> Int) & (({val a: ~Int}) -> ~Int)
 
 // Check the class parameter at its declaration. Field selection uses the
 // recovery type without repeating that diagnostic.

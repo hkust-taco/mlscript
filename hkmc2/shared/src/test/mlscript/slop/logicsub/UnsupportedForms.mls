@@ -41,7 +41,7 @@ fun isZero(z) = if z is Zero then 1 else 2
 //│   'app <: MatchSuccess ∨ 'matched <: ⊥ ∨ 2 <: 'res
 //│   'app >:< MatchSuccess => 'matched <: ⊥ ∨
 //│       1 <: 'res
-//│       'app & MatchSuccess <: Object & {output: ⊤, bindings: ⊤}
+//│       'app & MatchSuccess <: Object & {val output: ⊤, val bindings: ⊤}
 //│   'z <: 0 ∨ MatchFailure <: 'matched
 //│   'z >:< 0 =>
 //│       MatchSuccess[in out 'A, in out 'B] <: 'matched

@@ -193,6 +193,6 @@ c map(x => x map(x => (a: x)))
 //│ Type: Cons['A, 'Tl]
 //│ Where:
 //│   Cons['A1, 'Tl1] <: 'A
-//│   Object & {a: Nil} <: 'A1
+//│   Object & {val a: Nil} <: 'A1
 //│   Nil <: 'Tl1
 //│   Nil <: 'Tl

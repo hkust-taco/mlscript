@@ -124,7 +124,13 @@ object PrettyPrinter:
         case ArrowType(Nil, pending, Bot, _) => Iterator.single(s"captures ${pending.show}")
         case Writable(in, out) => Iterator.single(s"captures ${Wildcard(in, out).show}")
         case other => Iterator.single(s"captures ${other.read.show}")
-      case (label, field) => Iterator.single(field.render(label, _.show))
+      case (label, field) =>
+        val explicit = instance.sym match
+          case tag: NominalTag if tag === ctx.prim.objSym => field.strict
+          case tag: NominalTag if tag.anonymous.isEmpty =>
+            !instance.member(label).exists(member => !field.strict || member.k.isInstanceOf[syntax.Val])
+          case _ => false
+        Iterator.single(field.showField(label, explicit))
     instance.sym match
       case tag: NominalTag if tag.anonymous.isDefined =>
         val receiver = tag.anonymous.get
@@ -150,10 +156,7 @@ object PrettyPrinter:
           case PolyType(vars, _, Nil, result) if vars.forall(v => ctx.varSt.get(v.sym).forall(st =>
               st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext)) => vars -> result
           case t => Nil -> t
-        val ty = InfCtx.mono(body)
-        val signature = if member.getter then ty.collect { case ArrowType(Nil, result, Bot, _) => result }
-          else ty
-        signature.flatMap: t =>
+        member.readType(body).flatMap: raw =>
           val used = mutable.HashSet.empty[InfVarSymbol]
           var closed = true
           object Project extends VariableMap(polarized = false):
@@ -173,16 +176,16 @@ object PrettyPrinter:
                 closed = false
                 t
               case _ => super.apply(pol)(t)
-          val projected = Project.apply(true)(t)
-          if !closed || used.isEmpty then N
-          else if sym.k.isInstanceOf[syntax.Val] then
-            if instance.fieldsByLabel.get(FieldLabel.of(sym)).exists(_.read === projected) then shown ++= used
+          val field = Readable(Project.apply(true)(raw.result), Project.apply(true)(raw.effect))
+          if !closed || used.isEmpty || params.nonEmpty && field.effect != Bot then N
+          else if sym.k.isInstanceOf[syntax.Val] || instance.fieldsByLabel.contains(sym.id) then
+            if instance.fieldsByLabel.get(FieldLabel.of(sym)).exists(_.read === field.result) then shown ++= used
             N
-          else if sym.isPrivate || instance.sym != tag && !instance.declaration(sym.id).exists(_._1 === sym) then N
+          else if sym.isPrivate || instance.sym != tag && !instance.member(sym.id).contains(sym) then N
           else
             shown ++= used
-            val result = if params.isEmpty then projected else PolyType(params, N, Nil, projected)
-            S(s"${sym.nme}: ${result.show}")
+            if params.isEmpty then S(field.showField(sym.id, declaration = false))
+            else S(s"${sym.nme}: ${PolyType(params, N, Nil, field.result).show}")
     members ++ slots.iterator.collect { case (v, arg) if !shown(v) => s"captures ${arg.show}" }
 
   /** Gives residual higher-rank results display names in their enclosing

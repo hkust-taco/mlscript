@@ -42,7 +42,8 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
     // A type declaration without a definition has no runtime tag. It
     // admits the same companions as an abstract type parameter.
     case ClassLikeType(sym = tag: NominalTag) if tag.sym.isInstanceOf[TypeAliasSymbol] => Vector(Variable)
-    case c: ClassLikeType if c.hasUnrestrictedArguments && c.refinement.forall((_, f) => f.write.isEmpty && f.read.closedPattern) =>
+    case c: ClassLikeType if c.hasUnrestrictedArguments && c.refinement.forall((_, f) =>
+        f.presence || f.strict && f.write.isEmpty && f.read.closedPattern) =>
       Vector.empty
     case c: ClassLikeType if c.sym === prim.fnSym && c.ov.isDefined &&
         c.args.head.negPart === emptyInput && c.args(1).posPart === Top && c.args(2).posPart === Bot =>
@@ -66,7 +67,17 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
           case S(reason) =>
             report(term, reason)
             prim.recovery -> Vector.empty
-          case N => combine(a, b, union) -> (left ++ right)
+          case N =>
+            val result = combine(a, b, union)
+            // A nominal refinement can turn a read into a strict field.
+            // Replace the summaries only for a newly combined row. When
+            // one operand wins by simplification, the other may hide a
+            // variable, as in (Any | A) & {val x: Int}.
+            val atoms = result.posPart match
+              case c: ClassLikeType if !union && c.refinement.nonEmpty &&
+                  (c ne a.posPart) && (c ne b.posPart) => summary(c)
+              case _ => left ++ right
+            result -> atoms
       case atom =>
         val t = leaf(term)
         // An inherited parameter is a variable in the declaration even if
@@ -134,12 +145,13 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
           conflict(summary(x.negPart), summary(y.negPart), true)
       val fields = a.refinement.iterator.flatMap: (l, x) =>
         b.fieldsByLabel.get(l).flatMap: y =>
-          conflict(summary(x.read), summary(y.read), false).orElse:
-            for
-              u <- x.write
-              v <- y.write
-              reason <- conflict(summary(u), summary(v), true)
-            yield reason
+          conflict(summary(x.read), summary(y.read), false)
+            .orElse(conflict(summary(x.readEffect), summary(y.readEffect), false)).orElse:
+              for
+                u <- x.write
+                v <- y.write
+                reason <- conflict(summary(u), summary(v), true)
+              yield reason
       (parameters ++ fields).nextOption()
 
     if left.isEmpty || right.isEmpty then N
@@ -149,7 +161,7 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
     facts.apart(a, b) || facts.below(a, Bot) || facts.below(b, Bot) ||
       ((a.toBasic, b.toBasic) match
         case (x: ClassLikeType, y: ClassLikeType) =>
-          x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(u => separateTags(t.read, u.read)))
+          x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(u => (t.strict || u.strict) && separateTags(t.read, u.read)))
         case _ => false)
 
   // Parameter discriminators are Boolean formulas over runtime tags. A

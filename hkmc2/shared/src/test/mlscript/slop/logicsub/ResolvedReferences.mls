@@ -28,7 +28,7 @@ fun inherited(packet: IntPacket) = packet.contents
 fun first(pair) = pair."0"
 first([42, 'other])
 //│ = 42
-//│ Signature of first: ['tmp] -> (Object & {0: 'tmp}) -> 'tmp
+//│ Signature of first: ['tmp, 'eff] -> (Object & {0: 'tmp ! 'eff}) ->{'eff} 'tmp
 //│ Type: 42
 
 // A quoted lookup bypasses member resolution. The checker must detect
@@ -38,7 +38,7 @@ fun missingField(f: () ->{Str} Int) = [f()].'a
 //│ ╔══[COMPILATION ERROR] Type error in dynamic selection
 //│ ║  l.+1: 	fun missingField(f: () ->{Str} Int) = [f()].'a
 //│ ║        	                                      ^^^^^^^^
-//│ ╙── because: cannot constrain  [Int]  <:  Object & {a: 'tmp}
+//│ ╙── because: cannot constrain  [Int]  <:  Object & {a: 'tmp ! 'eff}
 //│ Signature of missingField: (() ->{Str} Int) ->{Str} ⊥
 
 // A failed tuple projection evaluates its receiver before recovering.

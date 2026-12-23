@@ -264,19 +264,16 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
             if field.write.isDefined && member.k =/= MutVal then
               error(msg"Field '${FieldLabel.display(label)}' is not mutable." -> site.toLoc ::
                 msg"The member is declared here." -> member.toLoc :: Nil, N)
-            declared
+            // Even an unannotated val must contain a value. A method
+            // returning Nothing places no such condition on the receiver.
+            declared.orElse(Option.when(member.k.isInstanceOf[syntax.Val])(Top))
         val result = existing.fold(field): other =>
           other.write.foreach(checkStorage(site, _, field.read))
           field.write.foreach(checkStorage(site, _, other.read))
           other.meet(field)
         label -> result
       base.copy(refinement = instanceFields(base.refinement, fields))
-    (AliasName.head(left).toBasic, AliasName.head(right).toBasic) match
-      case (base: ClassLikeType, row: ClassLikeType) if row.sym === ctx.prim.objSym &&
-          base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
-      case (row: ClassLikeType, base: ClassLikeType) if row.sym === ctx.prim.objSym &&
-          base.sym.isSubtagOf(row.sym) && base.ov.isEmpty => refine(base, row)
-      case _ => left & right
+    ClassLikeType.intersection(ctx.prim, left, right)(refine)
 
   private def genPolyType(tvs: Ls[QuantVar], outer: InfVar, pol: Bool, body: => InfType)
       (using bindings: TypeBindings, ctx: InfCtx, cctx: CCtx) =
@@ -1133,6 +1130,35 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   private def importedType(td: TermDefinition, bindings: TypeBindings)(using InfCtx, CCtx): InfType =
     memberSignature(td).fold[InfType](new MissingType(td, N))(_.projected(bindings))
 
+  /** Structural checking uses the same member schemes as direct selection.
+    * Each proof can instantiate a method independently. Its result and
+    * effect must come from that single instantiation. */
+  private given MethodProjection with
+    def read(view: ClassLikeType, owner: BaseTypeSymbol, symbol: TermSymbol)
+        (using ctx: InfCtx, cc: CCtx): Opt[Readable] =
+      @tailrec def open(t: InfType): InfType = t match
+        case p: PolyType => open(instantiate(p))
+        case _ => t
+      symbol.defn match
+        case S(td) if foreign(td) =>
+          // An import contributes only its header, with arguments from
+          // the declaring class. No implementation scheme is available.
+          val args = view.args.padTo(owner.defn.get.tparams.length, Wildcard.empty)
+          mono(open(importedType(td, classBindings(owner, args)))).map(Readable(_, Bot))
+        case _ =>
+          for
+            receiver <- ctx.receiver(owner)
+            member <- receiver.members.get(symbol)
+            names = receiver.memberBindings(view)
+            locals = member.scheme.tvs.filterNot(v => names.contains(v.sym))
+            // A pending private row supplies no independent witnesses. Freshening
+            // a missing slot here would separate two views of the same location.
+            if !locals.exists(receiver.shared)
+            scheme = member.scheme.copy(tvs = locals)
+            value = openScheme(scheme, S(receiver -> names))._1
+            field <- member.readType(open(value))
+          yield field
+
   private def projectableField(declaration: DefinitionSymbol[?])(using ctx: InfCtx): Opt[Projection] =
     declaration match
       case member: TermSymbol => member.owner match
@@ -1457,14 +1483,15 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
 
     // A chained pattern can extract fields from a class matched by an
     // earlier test of this same scrutinee. Keep that view on the read.
-    def extract(s: Subject, path: MatchCtx, bindings: Ls[(FieldLabel, LocalVarSymbol)])(using lexical: InfCtx): InfCtx =
+    def extract(s: Subject, path: MatchCtx, bindings: Ls[(FieldLabel, LocalVarSymbol)],
+        structural: Bool)(using lexical: InfCtx): InfCtx =
       val nested = lexical.nest
       matching.under(path, nested).givenIn:
         val fields = bindings.map: (key, sym) =>
           val v = freshVar(sym, "")
           nested += sym -> v
           matching.rememberField(sym, s, key, path)
-          key -> v
+          key -> (if structural then readRequirement(s.ref, v) else v)
         val source = summon[InfCtx].arm.flatMap(_.binding(s.ref.sym)).flatMap(mono).getOrElse(s.tpe)
         constrain(source, InfCtx.refinedObj(fields))
       nested
@@ -1483,7 +1510,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         // Structural negation preserves the keys. Both outcomes of a
         // record pattern require its fields on every path reaching the
         // test. Only tests on the extracted values can choose the fallback.
-        val inside = extract(subject(ref, entry), entry, entries)
+        val inside = extract(subject(ref, entry), entry, entries, structural = true)
         val residual = visit(cons, entry)(using inside)
         residual.and(visit(alts, entry.and(residual)))
       case Split.Cons(Branch(ref, pat, cons), alts) =>
@@ -1512,7 +1539,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 cls.destructuredFields.getOrElse(Nil).lazyZip(args).map((field, arg) => FieldLabel.of(field) -> arg._1)
               case _ => Nil
             val accepted = entry.and(hit)
-            val inside = if bindings.isEmpty then lexical else extract(s, accepted, bindings)
+            val inside = if bindings.isEmpty then lexical else extract(s, accepted, bindings, structural = false)
             val residual = visit(cons, accepted)(using inside)
             // miss ∨ (hit ∧ residual) is equivalent to miss ∨ residual.
             val next = miss.or(residual)
@@ -2029,7 +2056,9 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
           term.withoutCaptures match
             case Term.Rcd(_, stats) if !stats.exists(_.isInstanceOf[RcdSpread]) => ()
             case _ => fields.clear()
-          row.refinement.foreach((l, f) => store(l, f.read, record.mut, term))
+          row.refinement.foreach: (l, f) =>
+            ctx.evaluation.emit(WhenInhabited.always(f.readEffect))
+            store(l, f.read, record.mut, term)
         case Bot => ()
         case ty if ty === ctx.prim.recovery => ()
         case _ =>
@@ -2139,7 +2168,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
   /** Whether the type of an instance shows a `then` member that promise resolution can call:
     * a field of its refinement, or a public member of its class or of an ancestor. */
   private def showsThen(value: ClassLikeType): Bool =
-    value.fieldsByLabel.contains(thenLabel) || value.declaration(thenLabel).nonEmpty
+    value.fieldsByLabel.contains(thenLabel) || value.member(thenLabel).nonEmpty
 
   /** Reports the public `then` member that `body` gives to instances of `parent`, when the type of
     * `parent` shows no such member. `awaited` keeps the type of an instance whose class shows no `then`
@@ -2720,7 +2749,7 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         val clause = local.nest
         val signature = for
           instance <- parent
-          (member, _) <- instance.declaration(td.tsym.id)
+          member <- instance.member(td.tsym.id)
           owner <- member.owner.collect { case cls: BaseTypeSymbol => cls }
           view <- instance.atAncestor(ctx.prim.classTag(owner), checkingHeader = false)
           method <- member.defn
@@ -2784,6 +2813,13 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
         error(msg"Cannot assign to '${sym.nme}'." -> rhs.toLoc :: Nil, N)
     ctx.prim.unitTy
 
+  /** Both selection and record pattern extraction evaluate the property.
+    * Keep the read effect in the same guarded obligation as its result. */
+  private def readRequirement(site: Term, result: Type)(using ctx: InfCtx): Readable =
+    val effect = freshVar(TempSymbol(S(site), N, "eff"), "")
+    ctx.evaluation.emit(WhenInhabited.always(effect))
+    Readable(result, effect)
+
   private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): InfType =
   trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
@@ -2797,7 +2833,11 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
       else select(receiver)
     def structural(prefix: Term, label: FieldLabel, receiver: Value): InfType =
       val result = freshVar(t, "")
-      constrain(tryMkMono(receiver.value, prefix, Top), InfCtx.refinedObj((label -> result) :: Nil))
+      val instance = tryMkMono(receiver.value, prefix, Top)
+      val required = AliasName.head(instance).toBasic match
+        case row: ClassLikeType if row.fieldsByLabel.get(label).exists(_.strict) => result
+        case _ => readRequirement(t, result)
+      constrain(instance, InfCtx.refinedObj((label -> required) :: Nil))
       result
     t match
       case Term.Error() => ctx.prim.recovery
@@ -2918,14 +2958,21 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
                 sel.resolvedTargets.exists(t => !t.isInstanceOf[RecordFieldSymbol]) =>
               // A handler's lexical receiver has method fields carrying the
               // scoped effect. Its parent only declares the response type.
-              row.fieldsByLabel.get(sel.id).map(_.read)
+              row.fieldsByLabel.get(sel.id).map: field =>
+                ctx.evaluation.emit(WhenInhabited.always(field.readEffect))
+                field.read
             case _ => N
           if previous.isDefined then previous.get
           else if receiver.value === ctx.prim.dynamic then ctx.prim.dynamic
           else if sel.keyAccess.nonEmpty then unsupportedSelection()
           else if sel.hasDynamicTarget then structural(sel.prefix, sel.id, receiver)
-          else if sel.cls.isEmpty && (sel.resolvedTargets.isEmpty ||
-              sel.resolvedTargets.exists(_.isInstanceOf[RecordFieldSymbol])) then
+          else if sel.resolvedTargets.exists(_.isInstanceOf[RecordFieldSymbol]) then
+            // A projection can also select a refined public property.
+            // Its receiver must satisfy the qualifier as well as the row.
+            sel.cls.flatMap(_.resolvedSym).flatMap(_.asClsOrMod).foreach: cls =>
+              constrain(tryMkMono(receiver.value, sel.prefix, Top), ctx.prim.classPattern(cls))
+            structural(sel.prefix, sel.id, receiver)
+          else if sel.cls.isEmpty && sel.resolvedTargets.isEmpty then
             // Tuple indices and structural selections have no nominal owner.
             // An uncalled function may have no receiver candidates at all.
             structural(sel.prefix, sel.id, receiver)

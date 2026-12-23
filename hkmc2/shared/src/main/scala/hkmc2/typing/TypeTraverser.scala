@@ -41,6 +41,7 @@ class TypeTraverser:
       refine.values.foreach: field =>
         field.write.foreach(apply(!pol))
         apply(pol)(field.read)
+        if !field.strict then apply(pol)(field.readEffect)
     case _ =>
 
 /** Visits the inference variables reachable from a type, including variables
@@ -96,6 +97,7 @@ class TypeMap:
     case ClassLikeType(n, args, refine, i,o) =>
       val fields = refine.mapValues:
         case Writable(in, out) => Writable(apply(!pol)(in), apply(pol)(out))
+        case Readable(result, eff) => Readable(apply(pol)(result), apply(pol)(eff))
         case ty: Type => apply(pol)(ty)
       ClassLikeType(n, args.map(applyArg(pol)), fields, i,o)
 

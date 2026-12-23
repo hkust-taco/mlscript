@@ -649,7 +649,54 @@ keeps the effects of evaluating the receiver, key and arguments in each case.
 
 [Imported members](../hkmc2/shared/src/test/mlscript/slop/logicsub/ImportedMembers.mls) · [Dynamic operations](../hkmc2/shared/src/test/mlscript/slop/logicsub/Dynamic.mls)
 
+### Stored fields and computed reads
+
+A standalone `{a: T}` requires a pure read. It means the same as
+`Object {fun a: T}`. Writing `{a: T ! E}` permits a read with effect `E`.
+Passing the receiver around performs no read. Selection, extraction by a
+record pattern and copying a field in a spread account for the effect.
+For `{run: () ->{E} T}`, selecting `run` is pure and calling it performs `E`.
+
+A bare key in a refinement refers to an existing public member.
+For `class C(val x) { fun y = throw 'missing }`, the type
+`C {x: Nothing}` is empty because construction would have to store a value
+of type `Nothing`. The type `C {y: Nothing}` admits instances whose getter
+never returns. A structural type can explicitly require storage with
+`{val x: T}`. Only stored components can witness that a receiver is empty.
+Two getters with disjoint result types can both describe a nonreturning
+getter, so their result types cannot distinguish overloads.
+
+A refinement can introduce a requirement with an explicit declaration.
+For example, `Object {val 0: Int}` requires a stored number at key `0`.
+Both `{0: Int}` and `Object & {0: Int}` require only a pure read, while
+`Object {0: Int}` tries to refine a missing member of `Object`.
+
+```mlscript
+class Box[out A](mut val value: A)
+class C {
+  let b = Box(1)
+  fun get = b
+}
+let c = new C
+```
+
+The printer shows `c` as `C {get: Box[in out 'A]}` with `1 <: 'A`. The
+expanded spelling `C & {fun get: Box[in out 'A]}` expresses the same
+requirement. The variable identifies a location shared by all reads
+on that instance. A second construction gets its own variable.
+The private row does not add a source type parameter or a runtime field.
+The printer uses the same variable names in projections and cyclic bounds.
+It displays a capture directly if no available member signature can show it.
+
+[Member refinements](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodRefinements.mls) · [Read effects](../hkmc2/shared/src/test/mlscript/slop/logicsub/EffectfulFields.mls) · [Shared variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls)
+
 ### Matching and stored values
+
+Both outcomes of a record pattern require the keys it inspects. For
+`if x is {a: 1} then true else false`, the fallback covers a different
+value of `a`. The type `{b: Int}` gives no evidence that `a` exists.
+In a chained test such as `x is Item {count: Int}`, only the branch
+matching `Item` needs to supply `count`.
 
 A test of `x.value` refines later reads along the same branch if the path
 denotes stable storage: an immutable field of a class, or a field of a

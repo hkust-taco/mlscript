@@ -17,7 +17,7 @@ let r = {}
 //│ Type: 2
 
 {foo: 1}
-//│ Type: Object & {foo: 1}
+//│ Type: Object & {val foo: 1}
 
 let rcd = { foo: 1, bar: "..." }
 
@@ -28,43 +28,43 @@ let rcd = { foo: 1, bar: "..." }
 // TODO: IntLit as label?
 "0": rcd.foo
 "1": rcd.bar
-//│ Type: Object & {0: 1, 1: "..."}
+//│ Type: Object & {val 0: 1, val 1: "..."}
 
 fun id(x) = x
 //│ Signature of id: ['x] -> ('x) -> 'x
 
 id of (x: 1)
-//│ Type: Object & {x: 1}
+//│ Type: Object & {val x: 1}
 
 id of { x: 1 }
-//│ Type: Object & {x: 1}
+//│ Type: Object & {val x: 1}
 
 id of ({ x: 1 })
-//│ Type: Object & {x: 1}
+//│ Type: Object & {val x: 1}
 
 id of ({ x: 1, y: 2 })
-//│ Type: Object & {x: 1, y: 2}
+//│ Type: Object & {val x: 1, val y: 2}
 
 id({x: 1, y: 2})
-//│ Type: Object & {x: 1, y: 2}
+//│ Type: Object & {val x: 1, val y: 2}
 
 id of { x: 1, y: 2 }
-//│ Type: Object & {x: 1, y: 2}
+//│ Type: Object & {val x: 1, val y: 2}
 
 private fun f(r) =
   x: r.a
   y: r.b
 f of {a: 1, b: true}
-//│ Signature of f: ['r, 'tmp, 'tmp1, 'app] -> ('r) -> 'app
+//│ Signature of f: ['r, 'tmp, 'eff, 'tmp1, 'app, 'eff1] -> ('r) ->{'eff1 | 'eff} 'app
 //│ Where:
-//│   'r <: Object & {a: 'tmp}
-//│   'tmp <: ⊥ ∨ 'r <: Object & {b: 'tmp1}
-//│   'tmp <: ⊥ ∨ 'tmp1 <: ⊥ ∨ Object & {x: 'tmp, y: 'tmp1} <: 'app
-//│ Type: Object & {x: 1, y: true}
+//│   'r <: Object & {a: 'tmp ! 'eff1}
+//│   'tmp <: ⊥ ∨ 'r <: Object & {b: 'tmp1 ! 'eff}
+//│   'tmp <: ⊥ ∨ 'tmp1 <: ⊥ ∨ Object & {val x: 'tmp, val y: 'tmp1} <: 'app
+//│ Type: Object & {val x: 1, val y: true}
 
 x: 1
 y: x
-//│ Type: Object & {x: 1, y: 1}
+//│ Type: Object & {val x: 1, val y: 1}
 
 (x => ({x: 1, y: x}))("")
-//│ Type: Object & {x: 1, y: 1}
+//│ Type: Object & {val x: 1, val y: 1}

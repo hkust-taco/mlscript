@@ -10,7 +10,7 @@ project({ other: 1 })
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	project({ other: 1 })
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^
-//│ ╙── because: cannot constrain  Object & {other: 1}  <:  Object & {item: 'A}
+//│ ╙── because: cannot constrain  Object & {val other: 1}  <:  Object & {item: 'A}
 //│ Type: ⊥
 
 :e
@@ -31,7 +31,7 @@ fun conflict[A, B](r: { x: A } & { x: B }) = r.x
 fun invalid[A](x: ~{ value: A }) = x
 //│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
 //│ ║  l.+1: 	fun invalid[A](x: ~{ value: A }) = x
-//│ ╙──      	                            ^
+//│ ╙──      	                     ^^^^^^^^
 //│ Signature of invalid: (‹error›) -> ‹error›
 
 let source = { a: 1, b: 'text }
@@ -61,6 +61,6 @@ let numbered = { 42: 42 }
 //│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {42: Int}
 //│ ║  l.+1: 	{ "42": true } as { 42: Int }
 //│ ║        	  ^^^^^^^^^^
-//│ ╟── because: cannot constrain  Object & {42: true}  <:  Object & {42: Int}
+//│ ╟── because: cannot constrain  Object & {val 42: true}  <:  Object & {42: Int}
 //│ ╙── because: cannot constrain  true  <:  Int
 //│ Type: Object & {42: Int}

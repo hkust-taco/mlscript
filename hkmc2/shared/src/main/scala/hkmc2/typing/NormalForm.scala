@@ -57,7 +57,8 @@ private[logicsub] final class StructuralFacts:
       case (Neg(t), _) => below(b, t)
       case (_, Neg(t)) => below(a, t)
       case (x: ClassLikeType, y: ClassLikeType) =>
-        x.sym.isDisjointFrom(y.sym) || x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(u => apart(t.read, u.read)))
+        x.sym.isDisjointFrom(y.sym) || x.refinement.exists((l, t) =>
+          y.fieldsByLabel.get(l).exists(u => (t.strict || u.strict) && apart(t.read, u.read)))
       case _ => false
 
 object NF:

@@ -14,9 +14,27 @@
 //│ = [1, 2, 3]
 //│ Type: Object & {0: Int, 1: Int, 2: Int}
 
-[1, 2, 3] as Object { 0: Int, 1: Int, 2: Int }
+[1, 2, 3] as (Object & { 0: Int, 1: Int, 2: Int })
 //│ = [1, 2, 3]
 //│ Type: Object & {0: Int, 1: Int, 2: Int}
+
+[1, 2, 3] as Object { val 0: Int, val 1: Int, val 2: Int }
+//│ = [1, 2, 3]
+//│ Type: Object & {val 0: Int, val 1: Int, val 2: Int}
+
+:e
+[1, 2, 3] as Object { 0: Int }
+//│ ╔══[COMPILATION ERROR] Resolution error in composition
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int }
+//│ ║        	             ^^^^^^^^^^^^^^^
+//│ ╟── Cannot refine '0' because the base type has no such public member.
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int }
+//│ ║        	                      ^
+//│ ╟── The base type is here.
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int }
+//│ ╙──      	             ^^^^^^
+//│ = [1, 2, 3]
+//│ Type: Object & {0: Int}
 
 [1, 2, 3].length
 //│ = 3

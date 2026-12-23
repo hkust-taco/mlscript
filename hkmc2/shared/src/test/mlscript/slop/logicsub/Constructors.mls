@@ -30,7 +30,7 @@ fun box() = new Box
 class Unannotated(x)
 
 fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
-//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated {Unannotated#x: Int}
+//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated {val Unannotated#x: Int}
 
 // The second argument list contributes its own evaluation effect.
 class Curried(val a: Int)(val b: Int)

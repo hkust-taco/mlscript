@@ -73,8 +73,8 @@ fun subtract(a, b) = if
 // type s = {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}
 // s = t
 // fun apply: (t -> t, s) -> s
-fun apply: (({a: Int | Str, b: Tru | Fls}) -> ({a: Int | Str, b: Tru | Fls}), {a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls}) ->
-  ({a: Int, b: Tru | Fls} | {a: Str, b: Tru | Fls})
+fun apply: (({val a: Int | Str, val b: Tru | Fls}) -> ({val a: Int | Str, val b: Tru | Fls}), {val a: Int, val b: Tru | Fls} | {val a: Str, val b: Tru | Fls}) ->
+  ({val a: Int, val b: Tru | Fls} | {val a: Str, val b: Tru | Fls})
 fun apply(f, x) = f(x)
 
 

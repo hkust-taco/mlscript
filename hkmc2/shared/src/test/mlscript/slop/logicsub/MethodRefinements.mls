@@ -1,0 +1,259 @@
+:.
+
+class Box[out A](mut val value: A)
+class C {
+  let b = Box(1)
+  fun get = b
+  fun read() = b.value
+}
+//│ Signature of get: Box[in out 'A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of read: () -> 'A
+//│ Where:
+//│   1 <: 'A
+
+fun compact(c: C { get: Box[in out Int] }) = c.get.value as Int
+compact(new C)
+//│ Signature of compact: (C {get: Box[in out Int]}) -> Int
+//│ Type: Int
+
+fun expanded(c: C & { fun get: Box[in out Int] }) = c.get.value as Int
+expanded(new C)
+//│ Signature of expanded: (C {get: Box[in out Int]}) -> Int
+//│ Type: Int
+
+fun use(c: C { read: () -> Int }) = c.read() as Int
+use(new C)
+//│ Signature of use: (C {read: () -> Int}) -> Int
+//│ Type: Int
+
+fun callable(c: C & { fun read: () -> Int }) = c.read() as Int
+callable(new C)
+//│ Signature of callable: (C {read: () -> Int}) -> Int
+//│ Type: Int
+
+:e
+fun simple(c: C) = c as C { get: Box[in out Int] }
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type C {get: Box[in out Int]}
+//│ ║  l.+1: 	fun simple(c: C) = c as C { get: Box[in out Int] }
+//│ ║        	                   ^
+//│ ╟── because: cannot constrain  C  <:  C {get: Box[in out Int]}
+//│ ╟── because: cannot constrain  Box[in 1]  <:  Box[in out Int]
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type C {get: Box[in out Int]}
+//│ ║  l.+1: 	fun simple(c: C) = c as C { get: Box[in out Int] }
+//│ ║        	                   ^
+//│ ╟── because: cannot constrain  C  <:  C {get: Box[in out Int]}
+//│ ╟── because: cannot constrain  Box[in 1]  <:  Box[in out Int]
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of simple: (C) -> C {get: Box[in out Int]}
+
+fun via(c: C { get: Box[in out Int] }) = c as (C & { fun get: Box[in out Int] })
+//│ Signature of via: (C {get: Box[in out Int]}) -> C {get: Box[in out Int]}
+
+:e
+fun impossible(c: C) = c as (C & { fun missing: Int })
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type C {fun missing: Int}
+//│ ║  l.+1: 	fun impossible(c: C) = c as (C & { fun missing: Int })
+//│ ║        	                       ^
+//│ ╙── because: cannot constrain  C  <:  C {fun missing: Int}
+//│ Signature of impossible: (C) -> C {fun missing: Int}
+
+fun higher[A](c: C { get: Box[in out A] }) = c.get.value as A
+higher(new C)
+//│ Signature of higher: [A] -> (C {get: Box[in out A]}) -> A
+//│ Type: 1
+
+// The getter retains the storage of this construction through either view.
+:js
+:expect 2
+class Cell[A](mut val value: A)
+open class Holder {
+  let b = Cell(1)
+  fun get = b
+}
+class Child extends Holder
+fun share(x: Holder { get: Cell[Int] }) = {
+  set x.get.value = 2
+  x.get.value
+}
+let h = new Child
+share(h)
+h.get.value as Int
+//│ = 2
+//│ h = Child
+//│ Signature of get: Cell['A]
+//│ Where:
+//│   1 <: 'A
+//│ Signature of share: (Holder {get: Cell[Int]}) -> Int
+//│ Type: Int
+
+:e
+set h.get.value = 'bad
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	set h.get.value = 'bad
+//│ ║        	    ^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Cell[in 'A out 'A1]  <:  Object & {mut value: in "bad" out ⊤}
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╟── because: cannot constrain  "bad"  <:  'A2
+//│ ╟── because: cannot constrain  "bad"  <:  'A3
+//│ ╟── because: cannot constrain  "bad"  <:  'A4
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+
+class Input(val x) {
+  fun y = x
+}
+fun dependent(c: Input {y: Int}) = c.y
+dependent(new Input(1))
+//│ Signature of y: 'x
+//│ Signature of dependent: (Input {y: Int}) -> Int
+//│ Type: Int
+
+:e
+dependent(new Input('no))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	dependent(new Input('no))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Input {x: 'x}  <:  Input {y: Int}
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "no"  <:  Int
+//│ Type: Int
+
+class Parent[A](val item: A) {
+  fun get = item
+}
+fun byType(x: Parent[Int]) = x as Parent[Int] { get: Int }
+//│ Signature of get: A
+//│ Signature of byType: (Parent[Int]) -> Parent[Int] {get: Int}
+
+:e
+fun invalid(x: Parent[Str]) = x as Parent[Str] { get: Int }
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Parent[Str] {get: Int}
+//│ ║  l.+1: 	fun invalid(x: Parent[Str]) = x as Parent[Str] { get: Int }
+//│ ║        	                              ^
+//│ ╟── because: cannot constrain  Parent[Str]  <:  Parent[Str] {get: Int}
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of invalid: (Parent[Str]) -> Parent[Str] {get: Int}
+
+fun anon(x: Object { fun get: Int }) = x.get
+anon(new Object() { fun get = 1 })
+//│ Signature of anon: (Object & {get: Int}) -> Int
+//│ Signature of get: 1
+//│ Type: Int
+
+:e
+fun missing(x: C { typo: Int }) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in composition
+//│ ║  l.+1: 	fun missing(x: C { typo: Int }) = x
+//│ ║        	               ^^^^^^^^^^^^^
+//│ ╟── Cannot refine 'typo' because the base type has no such public member.
+//│ ║  l.+1: 	fun missing(x: C { typo: Int }) = x
+//│ ║        	                   ^^^^
+//│ ╟── The base type is here.
+//│ ║  l.+1: 	fun missing(x: C { typo: Int }) = x
+//│ ╙──      	               ^
+//│ Signature of missing: (C {fun typo: Int}) -> C {fun typo: Int}
+
+type View = Holder { get: Cell[Int] }
+fun viaAlias(x: View) = x.get.value as Int
+fun qualified(x: View) = x.Holder#get.value as Int
+//│ Signature of viaAlias: (View) -> Int
+//│ Signature of qualified: (View) -> Int
+
+class Store(val field: Int | Str) {
+  fun read = field
+}
+fun strictAccess(x: Store {field: Int}) = x.field as Int
+fun qualifiedField(x: Store {field: Int}) = x.Store#field as Int
+fun narrowRead(x: Store {read: Int}) = x.read as Int
+//│ Signature of read: Int | Str
+//│ Signature of strictAccess: (Store {field: Int}) -> Int
+//│ Signature of qualifiedField: (Store {field: Int}) -> Int
+//│ Signature of narrowRead: (Store {read: Int}) -> Int
+
+class Polymorphic {
+  fun id(x) = x
+}
+fun applyId(p: Polymorphic {id: Int -> Int}) = p.id(1)
+applyId(new Polymorphic)
+//│ Signature of id: ['x] -> ('x) -> 'x
+//│ Signature of applyId: (Polymorphic {id: (Int) -> Int}) -> Int
+//│ Type: Int
+
+declare class Library {
+  fun name: Str
+  fun len(): Int
+}
+fun foreign(x: Library) = x as { name: Str, len: () -> Int }
+//│ Signature of foreign: (Library) -> Object & {name: Str, len: () -> Int}
+
+:e
+fun wrongId(p: Polymorphic) = p as { id: Int -> Str }
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Object & {id: (Int) -> Str}
+//│ ║  l.+1: 	fun wrongId(p: Polymorphic) = p as { id: Int -> Str }
+//│ ║        	                              ^
+//│ ╟── because: cannot constrain  Polymorphic  <:  Object & {id: (Int) -> Str}
+//│ ╟── because: cannot constrain  ('x) -> 'x  <:  (Int) -> Str
+//│ ╟── because: cannot constrain  [Int]  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Signature of wrongId: (Polymorphic) -> Object & {id: (Int) -> Str}
+
+fun size(s: Set[Int]) = s as { size: Int }
+//│ Signature of size: (Set[Int]) -> Object & {size: Int}
+
+class Point(val x) {
+  fun y = x
+}
+type PointRefinement = Point {x: Int}
+fun points: (Point {x: Int}) -> Int
+fun points(p) = p.x
+fun tagged: ((Point {x: Int}) -> Int) & ((Point {x: Str}) -> Str)
+//│ Signature of y: 'x
+
+fun union(p: Point {x: Int} | Point {x: Str}) = p.x
+//│ Signature of union: (Point {x: Int} | Point {x: Str}) -> Str | Int
+
+fun except(p: ~(Point {x: Int})) = p
+//│ Signature of except: (¬Point {x: Int}) -> ¬Point {x: Int}
+
+:e
+fun exceptGetter(p: ~(Point {y: Int})) = p
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun exceptGetter(p: ~(Point {y: Int})) = p
+//│ ╙──      	                      ^^^^^^^^^^^^^
+//│ Signature of exceptGetter: (‹error›) -> ‹error›
+
+// Projecting a declared field through a structural row must preserve the
+// distinction between stored values and getters inside its type.
+class Nested(val p: Point {x: Int})
+fun projected(n: Nested) = n as {val p: Point {x: Int}}
+class Vacant(val p: Point {x: Nothing})
+fun vacant(n: Vacant) = n as {val p: Nothing}
+//│ Signature of projected: (Nested) -> Object & {val p: Point {x: Int}}
+//│ Signature of vacant: (Vacant) -> Object & {val p: ⊥}
+
+:e
+class Delayed(val p: Point {y: Nothing})
+fun delayed(n: Delayed) = n as {val p: Nothing}
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Object & {val p: ⊥}
+//│ ║  l.+2: 	fun delayed(n: Delayed) = n as {val p: Nothing}
+//│ ║        	                          ^
+//│ ╟── because: cannot constrain  Delayed  <:  Object & {val p: ⊥}
+//│ ╙── because: cannot constrain  Object & {y: ⊥} & Point  <:  ⊥
+//│ Signature of delayed: (Delayed) -> Object & {val p: ⊥}
+
+// Simplifying Any | A cannot turn a variable-dependent type into a pattern.
+:e
+fun hidden[A](p: ~(Point {x: Any | A})) = p
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun hidden[A](p: ~(Point {x: Any | A})) = p
+//│ ╙──      	                                   ^
+//│ Signature of hidden: (‹error›) -> ‹error›
+
+:e
+fun collapsed: [A, B] -> (((Any | A) & {val x: Int}) | B) -> Int
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun collapsed: [A, B] -> (((Any | A) & {val x: Int}) | B) -> Int
+//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

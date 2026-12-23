@@ -132,6 +132,20 @@ class NewResolver:
             val l = typeResolution(left)
             val r = typeResolution(right)
             result.publish(if union then TypeShape.Union(l, r) else TypeShape.Intersection(l, r))
+            // Bare refinement keys select the public interface of the base.
+            // Resolve before adding the new row to avoid self-justifying names.
+            right match
+              case Rcd(_, stats) if !union =>
+                val references = stats.collect:
+                  case field: RcdField if field.refinesMember && field.key.isDefined => field
+                if references.nonEmpty then listenTypeViews(declaredType(l, Map.empty)): base =>
+                  references.foreach: field =>
+                    base.getMember(field.key.get).visibleFrom(_ => false, reportInaccessible = false) match
+                      case MemberLookup.Missing | _: MemberLookup.Unknown =>
+                        result.fail(msg"Cannot refine '${field.sym.nme}' because the base type has no such public member." ->
+                          field.field.toLoc :: msg"The base type is here." -> left.toLoc :: Nil)
+                      case _ => ()
+              case _ => ()
           case Neg(base) => result.publish(TypeShape.Negation(typeResolution(base)))
           case DynTy() => result.publish(TypeShape.Dynamic)
           case FunTy(params, ret, eff) => result.publish(TypeShape.Function(params, typeResolution(ret), eff.map(typeResolution)))
@@ -152,8 +166,10 @@ class NewResolver:
             then
               result.fail(msg"A record type requires statically named fields." -> record.toLoc :: Nil)
               result.publish(TypeShape.Abstract)
-            else result.publish(TypeShape.Record(record,
-              fields.reverse.distinctBy(_.key).reverse.map(field => field -> typeArgumentResolution(field.rhs))))
+            else
+              fields.foreach(_.readEffect.foreach(typeResolution))
+              result.publish(TypeShape.Record(record,
+                fields.reverse.distinctBy(_.key).reverse.map(field => field -> typeArgumentResolution(field.rhs))))
           // Signed numeric literals use operator applications in the syntax tree.
           // Their primitive interface is not recovered from these applications yet.
           case App(op: AnyRef_, Tup(Fld(_, Lit(_: Tree.IntLit | _: Tree.DecLit), _) :: Nil))
@@ -382,7 +398,9 @@ class NewResolver:
                   case _ => args.foreach(_.foreachType(child))
               case TypeShape.Tuple(fields) => fields.foreach: field =>
                 if field.spread then child(field.tpe) else guardedChild(field.tpe)
-              case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(guardedChild))
+              case TypeShape.Record(_, fields) => fields.foreach: (field, arg) =>
+                arg.foreachType(guardedChild)
+                field.readEffect.foreach(e => guardedChild(typeResolution(e)))
               case TypeShape.Function(params, result, effect) =>
                 guardedChild(typeResolution(params))
                 guardedChild(result)
@@ -434,7 +452,9 @@ class NewResolver:
     case TypeShape.Reference(base, _, _, _) => visit(base)
     case TypeShape.Applied(base, args) => visit(base); args.foreach(_.foreachType(visit))
     case TypeShape.Tuple(fields) => fields.foreach(field => visit(field.tpe))
-    case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(visit))
+    case TypeShape.Record(_, fields) => fields.foreach: (field, arg) =>
+      arg.foreachType(visit)
+      field.readEffect.foreach(e => visit(typeResolution(e)))
     case TypeShape.Function(params, result, effect) =>
       visit(typeResolution(params))
       visit(result)
@@ -5341,6 +5361,16 @@ class NewResolver:
       case Marked(nominal: NominalInstanceView, context) =>
         nominal.ancestor(cd).fold(signature(nominal.annotation)): view =>
           visible(view.getMember(sel.id.name)).withAnnotation(nominal.annotation).withMarks(context :: Nil)
+      case Marked(view: IntersectionView, context) if view.isInstanceOfClass(cd) && bms.asTrm.exists(!_.isPrivate) =>
+        // The qualifier fixes the declaration. A structural conjunct can
+        // narrow that same public property, even when the declaration has
+        // no written result. A private name denotes a different location.
+        val rows = view.values.collect:
+          case row @ Marked(r: RecordTypeShape, _) if r.fields.contains(sel.id.name) => row.getMember(sel.id.name)
+        MemberLookup.all(rows) match
+          case MemberLookup.Missing => view.values.find(_.isInstanceOfClass(cd)).fold(signature(N)): nominal =>
+            projectedLookup(sel, cls, bms, declarationMarks, nominal, visible).withMarks(context :: Nil)
+          case refined => refined.withMarks(context :: Nil)
       case _ =>
         // A constructed receiver locates the implementation in its own class ancestry.
         projectedMember(receiver, cd, sel.id.name).map(visible).getOrElse(signature(N))

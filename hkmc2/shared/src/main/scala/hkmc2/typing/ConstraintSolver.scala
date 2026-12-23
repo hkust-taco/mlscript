@@ -26,8 +26,14 @@ final class Cache:
   def discharge(scope: ConstraintScope, suffix: Ls[SubOr]): Unit =
     if forced.add(scope -> suffix) then scope.discharge(suffix)
 
+/** Supply the public read contract of a nominal method for a structural
+  * constraint. The view has the type arguments of the declaring class. */
+private[logicsub] trait MethodProjection:
+  def read(view: ClassLikeType, owner: BaseTypeSymbol, symbol: TermSymbol)
+    (using InfCtx, CCtx): Opt[Readable]
+
 case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType],
-    missing: Opt[MissingType], overrideSite: Opt[(TermDefinition, TermDefinition)])(using Scope):
+    missing: Opt[MissingType], overrideSite: Opt[(TermDefinition, TermDefinition)])(using scope: Scope, val methods: MethodProjection):
   /** A written type must be consistent independently of reachability or
     * any failed comparison at its use site. */
   def annotation(site: Term): CCtx = CCtx.init(site, N)
@@ -60,7 +66,7 @@ case class CCtx(cache: Cache, parents: Ls[(Type, Type)], origin: Term, exp: Opt[
       case _ =>  sub :: parents
     )
 object CCtx:
-  inline def init(origin: Term, exp: Opt[InfType])(using Scope) =
+  inline def init(origin: Term, exp: Opt[InfType])(using Scope, MethodProjection) =
     CCtx(new Cache, Nil, origin, exp, N, N)
 
 object ConstraintSolver:
@@ -141,7 +147,7 @@ object ConstraintSolver:
     * in the same alternative must stay correlated in the general union rule. */
   private def recordAlternatives(x: ClassLikeType, alternatives: Ls[Type])
       (using ctx: KCtx, cctx: CCtx): Opt[Ls[SubOr]] =
-    if x.args.nonEmpty then return None
+    if x.args.nonEmpty || x.refinement.exists(f => !f._2.strict) then return None
     val matches = mutable.LinkedHashMap.empty[FieldLabel, Type]
     val rows = alternatives.iterator
     while rows.hasNext do rows.next().toBasic match
@@ -211,32 +217,41 @@ object ConstraintSolver:
     * comparison. The source retains its own refinements, and `srcArgs` gives
     * its arguments viewed at the target tag. */
   private def recordObligations(src: ClassLikeType, srcArgs: Ls[TypeArg], dst: ClassLikeType, facts: StructuralFacts)
-      (using ctx: KCtx): Ls[SubOr] =
+      (lookup: (FieldLabel, FieldType) => Opt[FieldType])(using ctx: KCtx): Opt[Ls[SubOr]] =
     // A missing argument is unrestricted. Only target slots require a check.
     val args = srcArgs.padTo(dst.args.length, Wildcard.empty)
     val slots = args.lazyZip(dst.args).flatMap(ctx.subArg)
-    val fields = dst.refinement.iterator.flatMap: (l, y) =>
-      val x = src.field(l).get
-      Iterator.single(SubOr(x.read, y.read, N)) ++ y.write.iterator.map(in => SubOr(in, x.write.get, N))
-    val post = (slots.iterator ++ fields).filterNot(c => facts.below(c.x, c.y)).toList
-    if post.isEmpty then return Nil
+    // Lookup can instantiate a method scheme. Use that same instance for
+    // both the result and the effect and perform only one lookup per key.
+    val fields = List.newBuilder[SubOr]
+    val required = dst.refinement.iterator
+    while required.hasNext do
+      val (l, y) = required.next()
+      lookup(l, y) match
+        case S(x) if x.provides(y) =>
+          fields += SubOr(x.read, y.read, N)
+          y.write.foreach(in => fields += SubOr(in, x.write.get, N))
+          if !x.strict then fields += SubOr(x.readEffect, y.readEffect, N)
+        case _ => return N
+    val post = (slots.iterator ++ fields.result()).filterNot(c => facts.below(c.x, c.y)).toList
+    if post.isEmpty then return S(Nil)
     // For a single comparison the compared field's own emptiness already
     // implies the comparison. This is the common record-projection case.
     val empty = emptyAlternatives(src.strictComponents)
-    if empty.isEmpty then return post
+    if empty.isEmpty then return S(post)
     val guards = post match
       case k :: Nil =>
         val own = CallDomain.of(Iterator.single(k.x))
         empty.filterNot(c => own.contains(c.x))
       case _ => empty
-    guards match
+    S(guards match
       case Nil => post
       case first :: Nil =>
         val (own, rest) = post.partition(_.x === first.x)
         if rest.isEmpty then own else first.copy(cs = Some(rest)) :: own
       // Attach the entire conjunction once. Copying the sibling tests onto
       // individual field comparisons would use quadratic space for a wide row.
-      case _ => guards.foldRight(post)((test, rest) => test.copy(cs = Some(rest)) :: Nil)
+      case _ => guards.foldRight(post)((test, rest) => test.copy(cs = Some(rest)) :: Nil))
 
   /** Exposes component bounds whose conjunction is equivalent to a guarded
     * comparison. Opaque or overlapping overloads remain a single comparison.
@@ -252,9 +267,8 @@ object ConstraintSolver:
       case (src: ClassLikeType, dst: ClassLikeType) if isArrow(src) && isArrow(dst) =>
         val in = dst.args.head.negPart
         SubOr(in, callbackInput(src, dst), N) :: SubOr(in, Bot, Some(arrowPost(src, dst))) :: Nil
-      case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym &&
-          dst.refinement.forall((l, f) => src.fieldsByLabel.get(l).exists(_.provides(f))) =>
-        recordObligations(src, src.args, dst, facts)
+      case (src: ClassLikeType, dst: ClassLikeType) if src.sym === dst.sym && src.sym != ctx.prim.fnSym =>
+        recordObligations(src, src.args, dst, facts)((l, _) => src.fieldsByLabel.get(l)).getOrElse(c :: Nil)
       case (_, dst: ClassLikeType) if isArrow(dst) && unary(dst).isDefined =>
         val in = unary(dst).get
         val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
@@ -384,13 +398,13 @@ object ConstraintSolver:
                 // All factors describe fields on the same value. Collect
                 // those before projection, which loses both the declarations
                 // of subclasses and refinements on a less specific tag.
-                val fields = y.refinement.flatMap: (label, _) =>
-                  xs.iterator.flatMap(_.field(label)).reduceOption(_.meet(_)).map(label -> _)
+                val fields = y.refinement.flatMap: (label, target) =>
+                  xs.iterator.flatMap(_.field(label, target)).reduceOption(_.meet(_)).map(label -> _)
                 val source = if fields.isEmpty then v else
                   v.copy(refinement = fields ::: v.refinement.filterNot(f => y.fieldsByLabel.contains(f._1)))
-                if y.refinement.forall((l, f) => source.field(l).exists(_.provides(f))) then
-                  recordObligations(source, v.args, y, cctx.cache.facts).foreach(ctx.constrain)
-                else requireEmpty()
+                recordObligations(source, v.args, y, cctx.cache.facts)((l, _) => source.fieldsByLabel.get(l)) match
+                  case S(obligations) => obligations.foreach(ctx.constrain)
+                  case N => requireEmpty()
               case _ => requireEmpty()
           case _ => requireEmpty()
       case Conj(NF.Inter(x :: Nil), NF.Union(Nil), N,N,_,_) =>
@@ -399,12 +413,13 @@ object ConstraintSolver:
           if isArrow(y) && xs.forall(x => isArrow(x) || bareFunction(x)) =>
         constrainArrows(xs.filterNot(bareFunction), y)
       case Conj(NF.Inter(x :: Nil), NF.Union(y :: Nil), N,N,_,_) =>
-        x.atAncestor(y.sym, checkingHeader = false) match
-          case Some(src) if y.refinement.forall((l, f) => x.field(l).exists(_.provides(f))) =>
-            // The target may be Object. Only the original source knows the
-            // declarations of the class fields that satisfy this row.
-            recordObligations(x, src.args, y, cctx.cache.facts).foreach(ctx.constrain)
-          case _ => requireAlternative(emptyAlternatives(x.strictComponents))
+        // The target may be Object. Only the original source knows the
+        // declarations of the class fields that satisfy this row.
+        val post = x.atAncestor(y.sym, checkingHeader = false).flatMap: src =>
+          recordObligations(x, src.args, y, cctx.cache.facts)(x.field)
+        post match
+          case S(obligations) => obligations.foreach(ctx.constrain)
+          case N => requireAlternative(emptyAlternatives(x.strictComponents))
       case Conj(NF.Inter(xs @ (x :: _)), NF.Union(y :: Nil), N,N,_,_) =>
         if x.sym === y.sym && x.ov.exists(ov => y.args.isDefinedAt(ov.index) && xs.forall(_.args.isDefinedAt(ov.index))) then
           val k = x.ov.get.index
@@ -430,15 +445,16 @@ object ConstraintSolver:
               val args = y.args.iterator.zip(y.congr).zipWithIndex.collect:
                 case ((arg, true), i) =>
                   y.copy(args = wildcards.updated(i, Wildcard.out(~arg.posPart)), refinement = Nil)
-              val fields = y.refinement.iterator.map: (label, ty) =>
-                y.copy(args = wildcards, refinement = (label, ~ty.read) :: Nil)
+              // A key already known to be present cannot fail a presence test.
+              val fields = y.refinement.iterator.collect:
+                case (label, ty) if !ty.presence =>
+                  y.copy(args = wildcards, refinement = (label, ~ty.read) :: Nil)
               (args ++ fields).toList
             // A value with this tag cannot inhabit unrelated union alternatives.
             // Keeping them can send the identical conjunction back into this rule.
             val (ps,t) = ys.filter(y => x.sym.isSubtagOf(y.sym)).partition(_.partialpattern)
-            val xrs = x.refinement.keys.toSet
             val qs = ps.filter: p =>
-              p.refinement.keys.forall(xrs.contains)
+              p.refinement.forall((l, f) => x.fieldsByLabel.get(l).exists(_.provides(f)))
             val ks = qs.foldLeft(Ls(k)): (ks, y) =>
               val excluded = h(y)
               ks.flatMap(k => excluded.flatMap(c => k.merge(NF.Inter(c :: Nil))))

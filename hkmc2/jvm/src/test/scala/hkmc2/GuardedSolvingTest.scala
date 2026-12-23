@@ -78,6 +78,9 @@ class GuardedSolvingTest extends AnyFunSuite:
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init
     given Scope = Scope.empty(Scope.Cfg.default)
+    given MethodProjection with
+      def read(view: ClassLikeType, owner: semantics.BaseTypeSymbol, symbol: semantics.TermSymbol)
+          (using InfCtx, CCtx): Opt[Readable] = fail("A product of stored fields needs no method projection")
     for width <- List(8, 32, 128) do
       val fields = List.tabulate(width): i =>
         val variable = InfVar(1, InfVarSymbol(TempSymbol(None, None, s"source$i"), ""), isSkolem = false)

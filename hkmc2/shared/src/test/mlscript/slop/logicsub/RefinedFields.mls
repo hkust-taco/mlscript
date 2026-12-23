@@ -3,8 +3,8 @@
 :js
 open class Buffer(mut val v: Int)
 
-fun read(buf: Buffer { mut v: in 1 out Int, extra: Str }) = [buf.v, buf.extra]
-//│ Signature of read: (Buffer {mut v: Int, extra: Str}) -> [Int, Str]
+fun read(buf: Buffer { mut v: in 1 out Int, fun extra: Str }) = [buf.v, buf.extra]
+//│ Signature of read: (Buffer {mut v: Int, fun extra: Str}) -> [Int, Str]
 
 :e
 fun bad(buf: Buffer { mut v: in 1 out 1 }) = buf.v
@@ -41,7 +41,7 @@ fun missing(buf: Buffer) = read(buf)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	fun missing(buf: Buffer) = read(buf)
 //│ ║        	                           ^^^^^^^^^
-//│ ╙── because: cannot constrain  Buffer  <:  Buffer {mut v: Int, extra: Str}
+//│ ╙── because: cannot constrain  Buffer  <:  Buffer {mut v: Int, fun extra: Str}
 //│ Signature of missing: (Buffer) -> [Int, Str]
 
 :e

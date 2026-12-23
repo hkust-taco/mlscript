@@ -144,7 +144,7 @@ private[logicsub] object MatchCtx:
           case c: ClassLikeType => Iterator.single(c)
           case _ => Iterator.empty
         val tested = path.conjuncts.collect { case Test(`subject`, p, true) => p }
-        (known ++ tested).flatMap(_.declaration(label)).find(d => immutableStorage(d._1)).foreach: (field, _) =>
+        (known ++ tested).flatMap(_.member(label)).find(immutableStorage).foreach: field =>
           reads(name) = FieldRead(original(root), field, N)
 
     /** A split can have several unrelated tests of the same field. Only

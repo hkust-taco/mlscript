@@ -15,9 +15,9 @@ declare fun (==): (Int, Int) -> Bool
 fun f(x) = if x is
   Int then x + 1  // x: Int
   else x.'a       // x: ~Int
-//│ Signature of f: ['x, 'res] -> ('x) -> 'res
+//│ Signature of f: ['x, 'eff, 'res] -> ('x) ->{'eff} 'res
 //│ Where:
-//│   'x <: Int ∨ 'x <: Object & {a: 'res} | Int
+//│   'x <: Int ∨ 'x <: Object & {a: 'res ! 'eff} | Int
 //│   'x >:< Int => Int <: 'res
 
 // Union elimination rule and set-theoretic types can capture occurence typing
@@ -126,14 +126,14 @@ fun prod(p, q) = new Prod(p, q)
 fun y: Any -> (Tru | Fls)
 
 :e
-{ fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
-//│ ║  l.+1: 	{ fst: y(x => x), snd: y(x => x) } as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
+{ fst: y(x => x), snd: y(x => x) } as ({ val fst: Tru, val snd: Tru } | { val fst: Fls, val snd: Fls })
+//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {val fst: Tru, val snd: Tru} | Object & {val fst: Fls, val snd: Fls}
+//│ ║  l.+1: 	{ fst: y(x => x), snd: y(x => x) } as ({ val fst: Tru, val snd: Tru } | { val fst: Fls, val snd: Fls })
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Object & {fst: Tru | Fls, snd: Tru | Fls}  <:  Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
+//│ ╟── because: cannot constrain  Object & {val fst: Tru | Fls, val snd: Tru | Fls}  <:  Object & {val fst: Tru, val snd: Tru} | Object & {val fst: Fls, val snd: Fls}
 //│ ╟── because: cannot constrain  Tru | Fls & ¬Fls  <:  ⊥
 //│ ╙── because: cannot constrain  Tru & ¬Tru | Fls  <:  ⊥
-//│ Type: Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
+//│ Type: Object & {val fst: Tru, val snd: Tru} | Object & {val fst: Fls, val snd: Fls}
 
 // The above expression is typed with the following MSC-forms
 
@@ -144,7 +144,7 @@ fun y: Any -> (Tru | Fls)
   let a4 = { fst: a3, snd: a3 }
   a4
 }
-//│ Type: Object & {fst: Tru | Fls, snd: Tru | Fls}
+//│ Type: Object & {val fst: Tru | Fls, val snd: Tru | Fls}
 
 // Again, type test on a3 is required
 
@@ -154,8 +154,8 @@ fun y: Any -> (Tru | Fls)
   let a3 = a1(a2)
   let a4 = if a3 is Tru then { fst: a3, snd: a3 } else  { fst: a3, snd: a3 }
   a4
-} as ({ fst: Tru, snd: Tru } | { fst: Fls, snd: Fls })
-//│ Type: Object & {fst: Tru, snd: Tru} | Object & {fst: Fls, snd: Fls}
+} as ({ val fst: Tru, val snd: Tru } | { val fst: Fls, val snd: Fls })
+//│ Type: Object & {val fst: Tru, val snd: Tru} | Object & {val fst: Fls, val snd: Fls}
 
 
 // Both alternatives have the same Prod tag. Its erased arguments cannot discriminate them.
@@ -210,7 +210,7 @@ private fun f(a, n) = if
 //│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
 //│           'B >:< Int => Bool <: 'res
-//│           'a & Prod & Object & {fst: Int} <: Prod[?, out 'B]
+//│           'a & Prod & Object & {val fst: Int} <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
 // while a(n) is Int, in the then branch, a(n) still has type Int | Bool
@@ -267,7 +267,7 @@ private fun f(a, n) = if
 //│           'a & Prod <: Prod[?, out 'B1]
 //│       'A >:< Int =>
 //│           'B >:< Int => Bool <: 'res
-//│           'a & Prod & Object & {fst: Int} <: Prod[?, out 'B]
+//│           'a & Prod & Object & {val fst: Int} <: Prod[?, out 'B]
 //│       'a & Prod <: Prod[out 'A]
 
 f(a, n)
@@ -422,12 +422,12 @@ fun example14(input, extra) = if
   input is_int() and_(extra.'fst is_int()) is Tru then input + extra.'fst
   extra.'fst is_int() is Tru then input strlen() + extra.'fst
   else new Z()
-//│ Signature of example14: ['input, 'res, 'tmp, 'res1, 'app, 'x, 'extra, 'app1, 'res2, 'reach, 'app2, 'app3, 'reach1, 'res3, 'app4, 'tmp1, 'tmp2, 'res4, 'x1, 'tmp3, 'x2, 'y, 'app5, 'x3, 'res5, 'app6, 'res6] -> ('input, 'extra) -> 'res3
+//│ Signature of example14: ['input, 'res, 'eff, 'tmp, 'res1, 'app, 'x, 'extra, 'app1, 'res2, 'reach, 'app2, 'app3, 'reach1, 'res3, 'eff1, 'eff2, 'app4, 'tmp1, 'tmp2, 'res4, 'eff3, 'eff4, 'x1, 'tmp3, 'x2, 'y, 'app5, 'x3, 'res5, 'app6, 'res6] -> ('input, 'extra) ->{'eff} 'res3
 //│ Where:
 //│   'input <: ⊥ ∨ 'res <: 'app1
 //│   'res <: ⊥ ∨
 //│       'tmp <: 'x
-//│       'extra <: Object & {fst: 'tmp}
+//│       'extra <: Object & {fst: 'tmp ! 'eff}
 //│   'tmp <: ⊥ ∨ 'res1 <: 'app
 //│   'x <: Int ∨ Fls <: 'res1
 //│   'x >:< Int => Tru <: 'res1
@@ -439,18 +439,22 @@ fun example14(input, extra) = if
 //│   'app2 <: Tru ∨
 //│       'app3 <: Tru ∨ 'reach1 <: ⊥ ∨ Z <: 'res3
 //│       'app3 >:< Tru => 'reach1 <: ⊥ ∨
+//│           'eff1 <: 'eff
+//│           'eff2 <: 'eff1
 //│           'app4 <: ⊥ ∨ 'tmp1 <: ⊥ ∨
 //│               Int <: 'res3
 //│               'app4 <: Int
 //│               'tmp1 <: Int
 //│           'input <: ⊥ ∨ Int <: 'app4
-//│           'extra <: Object & {fst: 'tmp1}
+//│           'extra <: Object & {fst: 'tmp1 ! 'eff2}
 //│           'input <: Str
 //│       'reach1 <: ⊥ ∨ 'tmp2 <: ⊥ ∨ 'res4 <: 'app3
 //│       'tmp2 <: ⊥ ∨ 'res4 <: ⊥ ∨ 'reach <: ⊥ ∨ ⊤ <: 'reach1
 //│       'reach <: ⊥ ∨
+//│           'eff3 <: 'eff
+//│           'eff4 <: 'eff3
 //│           'tmp2 <: 'x1
-//│           'extra <: Object & {fst: 'tmp2}
+//│           'extra <: Object & {fst: 'tmp2 ! 'eff4}
 //│   'x1 <: Int ∨ Fls <: 'res4
 //│   'x1 >:< Int => Tru <: 'res4
 //│   'app2 >:< Tru => 'reach <: ⊥ ∨
@@ -458,7 +462,7 @@ fun example14(input, extra) = if
 //│           Int <: 'res3
 //│           'input <: Int
 //│           'tmp3 <: Int
-//│       'extra <: Object & {fst: 'tmp3}
+//│       'extra <: Object & {fst: 'tmp3 ! 'eff}
 //│   'x2 <: Fls | Z ∨
 //│       'y <: ⊥ ∨ 'app5 <: 'res2
 //│       'y <: 'x3
@@ -486,7 +490,7 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 //│ ║  l.+1: 	example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ║        	^^^^^^^^^
-//│ ╟── because: cannot constrain  ('input, 'extra) -> 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
+//│ ╟── because: cannot constrain  ('input, 'extra) ->{'eff} 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 //│ ╟── because: cannot constrain  [Int | Str, Object & {fst: Int, snd: ⊤}]  <:  ['input, 'extra]
 //│ ╟── because: cannot constrain  Int | Str  <:  'input
 //│ ╟── because: cannot constrain  Str  <:  'input
@@ -494,7 +498,7 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 //│ ║  l.+1: 	example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ║        	^^^^^^^^^
-//│ ╟── because: cannot constrain  ('input, 'extra) -> 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
+//│ ╟── because: cannot constrain  ('input, 'extra) ->{'eff} 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 //│ ╟── because: cannot constrain  [Int | Str, Object & {fst: Int, snd: ⊤}]  <:  ['input, 'extra]
 //│ ╟── because: cannot constrain  Int | Str  <:  'input
 //│ ╟── because: cannot constrain  Str  <:  'input
@@ -508,8 +512,8 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╟── because: cannot constrain  Fls  <:  Tru
 //│ ╟── because: cannot constrain  'reach  <:  ⊥
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'extra  <:  Object & {fst: 'tmp}
-//│ ╟── because: cannot constrain  Object & {fst: Int, snd: ⊤}  <:  Object & {fst: 'tmp}
+//│ ╟── because: cannot constrain  'extra  <:  Object & {fst: 'tmp ! 'eff1}
+//│ ╟── because: cannot constrain  Object & {fst: Int, snd: ⊤}  <:  Object & {fst: 'tmp ! 'eff1}
 //│ ╟── because: cannot constrain  Int  <:  'tmp
 //│ ╟── because: cannot constrain  Int  <:  ⊥
 //│ ╟── because: cannot constrain  'res3  <:  ⊥
@@ -535,26 +539,31 @@ fun example14_(input, extra) = if
   input is Int and extra.'fst is Int then input + extra.'fst
   extra.'fst is Int then input strlen() + extra.'fst
   else new Z()
-//│ Signature of example14_: ['input, 'tmp, 'app, 'res, 'tmp1, 'extra, 'tmp2, 'tmp3] -> ('input, 'extra) -> 'res
+//│ Signature of example14_: ['input, 'tmp, 'app, 'eff, 'res, 'eff1, 'eff2, 'tmp1, 'extra, 'tmp2, 'eff3, 'eff4, 'tmp3] -> ('input, 'extra) ->{'eff} 'res
 //│ Where:
 //│   'input <: Int ∧ ('input <: ¬Int ∨ 'tmp2 <: Int) ∨
 //│       'tmp <: Int ∨ Z <: 'res
 //│       'tmp >:< Int =>
+//│           'eff1 <: 'eff
+//│           'input <: Int ∧ ('tmp2 <: Int ∨ 'input <: ¬Int) ∨
+//│               'eff2 <: 'eff1
+//│               'extra <: Object & {fst: 'tmp1 ! 'eff2}
 //│           'app <: ⊥ ∨ 'tmp1 <: ⊥ ∨
 //│               Int <: 'res
 //│               'app <: Int
 //│               'tmp1 <: Int
-//│           'input <: Int ∧ ('tmp2 <: Int ∨ 'input <: ¬Int) ∨ 'extra <: Object & {fst: 'tmp1}
-//│       'extra <: Object & {fst: 'tmp}
+//│       'extra <: Object & {fst: 'tmp ! 'eff}
 //│   'tmp >:< Int => 'input <: Int ∨
 //│       Int <: 'app
 //│       'input <: Str | Int
 //│   'input >:< Int =>
 //│       'tmp2 >:< Int =>
+//│           'eff3 <: 'eff
+//│           'eff4 <: 'eff3
 //│           'tmp3 <: ⊥ ∨ Int <: 'res
 //│           'tmp3 <: Int
-//│           'extra <: Object & {fst: 'tmp3}
-//│       'extra <: Object & {fst: 'tmp2}
+//│           'extra <: Object & {fst: 'tmp3 ! 'eff4}
+//│       'extra <: Object & {fst: 'tmp2 ! 'eff}
 //│   'tmp >:< Int ∧ 'input >:< Int => 'tmp2 <: Int ∨
 //│       Int <: 'app
 //│       'input & Int <: Str

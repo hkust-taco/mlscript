@@ -1583,12 +1583,13 @@ extends Importer:
     rctx.state.lexicalTypeBinders(field.tsym) = ctx.typeBinders
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
+      field.readEffect.foreach(registerSignature)
       field.rhs match
         case Term.ExactBounds(_) => () // The field signature already registered this occurrence.
         case Term.WildcardTy(input, _) => input.foreach(registerSignature)
         case _ => ()
     val key = field.key.orElse(symbolKey(field.field, required = false))
-    field.copy()(field.mut, key)
+    field.copy()(field.mut, key, field.access)
 
   /** Elaborate explicit input and output bounds on a type argument or mutable record field. */
   private def wildcardType(tree: Tree)(using Ctx, UnderCtx): Opt[Term.WildcardTy] = tree.deparenthesized match
@@ -2453,7 +2454,7 @@ extends Importer:
       error
     case Modified(Keywrd(Keyword.`mut`), body: Block) =>
       ctx.nestLocal("‹block›", isTopLevel = false).givenIn:
-        blockOrRcd(body, hasResult = true, resultInterp = interp, mutableRecord = true) match
+        blockOrRcd(body, hasResult = true, resultInterp = interp, mutableRecord = true, refinement = false) match
         case (Blk(Nil, Term.UnitVal()), ctx) =>
           withTypeBinders(Rcd(mut = true, Nil)).withLocOf(body)
         case (blk: Blk, ctx) =>
@@ -2554,7 +2555,10 @@ extends Importer:
     case Reft(base, body) if newResolution && interp == Tpe =>
       // A type refinement contributes the base interface and the fields
       // together. Resolution needs both before checking any selection.
-      subterm(body, Tpe) match
+      val row = ctx.nestLocal("‹block›", isTopLevel = false).givenIn:
+        if body.stmts.isEmpty then withTypeBinders(Term.Rcd(mut = false, Nil)).withLocOf(body)
+        else blockOrRcd(body, hasResult = true, resultInterp = Tpe, mutableRecord = false, refinement = true)._1
+      row match
         case record: Term.Rcd => Term.CompType(subterm(base, Tpe), record, false)
         case _ =>
           raise(ErrorReport(msg"A type refinement requires record fields." -> body.toLoc :: Nil))
@@ -2756,7 +2760,7 @@ extends Importer:
     block(new Block(sts), hasResult, Trm)
   
   def block(blk: Block, hasResult: Bool, resultInterp: Interpretation)(using UnderCtx): Ctxl[(Blk, Ctx)] =
-    blockOrRcd(blk, hasResult, resultInterp, mutableRecord = false) match
+    blockOrRcd(blk, hasResult, resultInterp, mutableRecord = false, refinement = false) match
     case (blk: Blk, ctx) => (blk, ctx)
     case (rcd: Rcd, ctx) => (Blk(Nil, rcd), ctx)
   
@@ -2912,12 +2916,19 @@ extends Importer:
   // * e.g., constructor blocks or top-level blocks (in MLscript files and diff-tests);
   // * For these, an omitted result lets lowering skip materializing the unit
   // * value. An explicit result, including unsafe.undefined, remains a term.
-  def blockOrRcd(blk: Block, hasResult: Bool, resultInterp: Interpretation, mutableRecord: Bool)(using UnderCtx)
+  def blockOrRcd(source: Block, hasResult: Bool, resultInterp: Interpretation, mutableRecord: Bool, refinement: Bool)(using UnderCtx)
     : Ctxl[(Blk | Rcd, Ctx)]
     = trace[(Blk | Rcd, Ctx)](
-        pre = dbg"Elab block ${blk.desugStmts.showAsPlain.truncate(100, "[...]")} ${ctx.outer}", r => s"~> ${r._1.showDbg}"
+        pre = dbg"Elab block ${source.desugStmts.showAsPlain.truncate(100, "[...]")} ${ctx.outer}", r => s"~> ${r._1.showDbg}"
       ):
     
+    // A record signature declares a property, not a local name. Move the
+    // declaration keyword onto its key before collecting block bindings.
+    val blk = if !newResolution || resultInterp != Tpe then source else
+      source.withStmts(source.stmts.mapConserve:
+        case PossiblyAnnotated(anns, td @ TermDef(k @ (Fun | ImmutVal | MutVal), InfixApp(key, op @ Keywrd(Keyword.`:`), rhs), N)) =>
+          PossiblyAnnotated(anns, InfixApp(TermDef(k, key, N).withLocOf(key), op, rhs).withLocOf(td))
+        case stmt => stmt)
     val members = blk.definedSymbols.toMap
     // A qualified annotation can need a preceding val's receiver before the
     // enclosing block finishes. Publish a member once all its overloads have
@@ -3063,10 +3074,21 @@ extends Importer:
       case (spread @ Spread(Keywrd(Keyword.`...`), S(body))) :: sts =>
         reportUnusedAnnotations
         go(sts, Nil, RcdSpread(term(body, fieldInterpretation)).withLocOf(spread) :: acc)(N)
-      case InfixApp(key, Keywrd(Keyword.`:`), rhs) :: sts =>
-        val (lhs, fieldMut) = key match
-          case Modified(Keywrd(Keyword.`mut`), name) => (name, true)
-          case name => (name, false)
+      case InfixApp(key, Keywrd(Keyword.`:`), value) :: sts =>
+        val signature = newResolution && fieldInterpretation == Tpe
+        val (lhs, kind) = key match
+          case Modified(Keywrd(Keyword.`mut`), name) => (name, S(MutVal))
+          case TermDef(k, name, N) if signature => (name, S(k))
+          case name => (name, N)
+        val fieldMut = kind.contains(MutVal)
+        val stored = mutableRecord || kind.exists(_.isInstanceOf[Val])
+        val (rhs, effect) = value match
+          case OpApp(result, Ident("!"), eff :: Nil) if signature =>
+            if stored then raise(ErrorReport(msg"A stored field cannot have a read effect." -> eff.toLoc :: Nil))
+            result -> S(term(eff, Tpe))
+          case _ => value -> N
+        val access = if stored then RcdField.Access.Stored
+          else RcdField.Access.Read(effect, refine = refinement && kind.isEmpty)
         var newCtx = ctx
         // A record type field whose type spells out parameter lists is a method (see TermDefinition).
         val (rlhs, rhs_t, fieldParams) = rhs match
@@ -3078,9 +3100,11 @@ extends Importer:
                 InfixApp(_, Keywrd(Keyword.`=>`), _)
               val bounds = if (mutableRecord || fieldMut) && fieldInterpretation == Tpe then wildcardType(rrhs) else N
               val rhs_t = bounds.getOrElse(term(rrhs, fieldInterpretation))
-              val fieldParams = if newResolution && fieldInterpretation == Tpe && bounds.isEmpty
-                then recordFieldParamLists(rrhs, rhs_t, mutableRecord || fieldMut)
-                else Nil
+              val fieldParams = if !signature || bounds.isDefined then Nil
+                else if kind.contains(ImmutVal) then
+                  rejectParamLists(rrhs, "val field")
+                  Nil
+                else recordFieldParamLists(rrhs, rhs_t, mutableRecord || fieldMut)
               (base, rhs_t, fieldParams)
         val newAcc = rlhs match
           case id: Ident if fieldInterpretation == Tpe =>
@@ -3089,7 +3113,7 @@ extends Importer:
             reportUnused(annotations.filterNot(_.isInstanceOf[Annot.JsSymbol]))
             val field = Term.Lit(StrLit(id.name)).withLocOf(id)
             recordFieldScope(RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord,
-              MemberKey.symbol(annotations))) :: acc
+              MemberKey.symbol(annotations), access)) :: acc
           case id: Ident =>
             val sym = new VarSymbol(id, mut = true)
             newCtx += id.name -> sym
@@ -3102,13 +3126,13 @@ extends Importer:
             reportUnusedAnnotations
             val field = Term.Lit(lit).withLocOf(lit)
             recordFieldScope(if fieldInterpretation == Tpe
-              then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N)
+              then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N, access)
               else RcdField.source(field, rhs_t, fieldMut, mutableRecord)
             ) :: acc
           case Bra(Round, inner) =>
             reportUnusedAnnotations
             val key = term(inner, Trm)
-            recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N)
+            recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N, access)
               else RcdField.source(key, rhs_t, fieldMut, mutableRecord)) :: acc
           case _ =>
             raise(ErrorReport(msg"Unexpected record key shape." -> rlhs.toLoc :: Nil))
