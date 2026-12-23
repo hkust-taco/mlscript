@@ -19,6 +19,7 @@ Shifts.apply([7, 7])
 class Scale(val factor: Int) {
   object Unit {
     pattern Times = (Int as x) => x * factor
+    pattern Word = ("a" ~ "b") => factor
   }
 }
 let double = Scale(2)
@@ -28,6 +29,28 @@ pattern Doubled = [double.Unit.Times]
 :expect [14]
 Doubled.apply([7])
 //│ = [14]
+
+// A part of a sequence is copied. The copy reads `factor` from the instance
+// that the use selects `Unit` through, and a variable that holds `Unit` does
+// not show this instance.
+pattern Tagged = double.Unit.Word ~ "c"
+
+:expect "2c"
+Tagged.apply("abc")
+//│ = "2c"
+
+let unit = double.Unit
+//│ unit = Unit { Times: pattern Times, Word: pattern Word }
+
+:e
+pattern Lost = unit.Word ~ "c"
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+1: 	pattern Lost = unit.Word ~ "c"
+//│ ║        	               ^^^^^^^^^
+//│ ╟── The definition reads the members of `Scale`, and the use does not tell which instance of `Scale` the pattern belongs to.
+//│ ║  l.XX: 	class Scale(val factor: Int) {
+//│ ║        	      ^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Unit.Word`.
 
 // The input bounds recursion, but each call adds a tuple to its pattern
 // argument. Eagerly specializing every call would never finish.

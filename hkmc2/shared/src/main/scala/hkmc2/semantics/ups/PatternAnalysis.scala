@@ -126,7 +126,7 @@ private[hkmc2] object PatternAnalysis:
   // value that the definition reads from around itself. A member of a module or an
   // object declared at the top level, or in modules that are, meets this: paths name
   // these modules (see `SplitCompiler.ownerPath`) and the use selects the instance of
-  // the object (see `Instantiator.selectedReceiver`).
+  // the object (see `Instantiator.enclosing`).
   // A member of an object or a module that a class, an object or a function declares
   // can also read the members of an instance of that class or object, or the variables
   // of a call of that function. A use outside of them has no name for these values, and

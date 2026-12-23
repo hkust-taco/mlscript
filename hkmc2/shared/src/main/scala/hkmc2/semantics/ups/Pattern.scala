@@ -690,15 +690,14 @@ object Pattern:
   
   type Head = syntax.Literal | ClassLikeHead
   
-  /** A specialization includes the class instance, object or module that the use selects
-    * the pattern from, when the program can have several instances of the owner of the
-    * pattern (see `SplitCompiler.ownerPath`). Two selections of the same declaration can
-    * then close over different fields.
+  /** A specialization includes what its use tells about the class instance, object or module
+    * that the pattern belongs to (see `Instantiator.Enclosing`). Two uses of the same
+    * declaration can then close over different fields.
     */
   final case class Instantiation(
       symbol: PatternSymbol,
       arguments: Ls[Pat],
-      receiver: Opt[(InnerSymbol, Term)]
+      enclosing: Instantiator.Enclosing
   )(val toLoc: Opt[Loc]) extends Located:
     def showDbg(using DebugPrinter): Str =
       val argumentsText = if arguments.isEmpty then "" else

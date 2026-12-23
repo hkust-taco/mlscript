@@ -1830,7 +1830,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
 
   /** Use a single local function for a bounded match without exported aliases. */
   private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] = pattern match
-    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil, N)) =>
+    case Pattern.Synonym(Pattern.Instantiation(symbol, Nil, Instantiator.Enclosing.Own)) =>
       symbol.defn.collect:
         case d if d.parameters.isEmpty && directBody(d.pattern, step = mode is ResultMode.Eager) =>
           val matcher = Compiler.Matcher("matcher", N)
@@ -2006,7 +2006,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     // boundary entirely, so retain its specialized calling convention.
     val erasure = summon[codegen.Erasure]
     (pattern, synonym) match
-      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil, N)))
+      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil, Instantiator.Enclosing.Own)))
           if newResolution && owner.isEmpty && needsValues && PatternAnalysis.localPattern(name) &&
             erasure.deferredOutputs(name) && !erasure.requiresDirectMatch(name) &&
             name.defn.exists(d => d.parameters.isEmpty && !directDefinition(name, d.pattern)) &&

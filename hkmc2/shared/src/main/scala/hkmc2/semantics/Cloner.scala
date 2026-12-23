@@ -413,7 +413,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
               signature = signature,
               pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
-              annotations = annotations)(s.toLoc, s.headerLoc)
+              annotations = annotations)(s.path, s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
         (source.sym, copy.sym) match

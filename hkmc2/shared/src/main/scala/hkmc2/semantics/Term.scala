@@ -1200,7 +1200,14 @@ case class PatternDef(
      *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
     matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
-)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
+)(
+    /** The scope that declares the pattern. With the scopes around it, it tells what a use has to share
+     *  with the definition to read the same values as its body: the instance of each class, object or
+     *  module on the way to the top level, and the call of each function. */
+    val path: SrcScope,
+    val toLoc: Opt[Loc],
+    val headerLoc: Opt[Loc],
+) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
   private def naive(annot: Annot)(using Ctx): Bool =

@@ -8,6 +8,8 @@ import Message.MessageContext, ucs.{TermSynthesizer, error, safeRef}
 import semantics.Pattern as SP, Pattern.*
 import syntax.Tree, Tree.{Ident, StrLit}
 import collection.mutable.{Map as MutMap, Queue as MutQueue}
+import collection.immutable.BitSet
+import scala.annotation.tailrec
 import utils.TL
 import scala.collection.immutable.SeqMap
 
@@ -18,6 +20,34 @@ object Instantiator:
   final class Argument(val pattern: Pat, matcher: => Term):
     lazy val value: Term = matcher
   type Subst = Map[VarSymbol, Argument]
+
+  /** What a use of a pattern tells about one of the places that the definition of the
+    * pattern can read values from: the class, object or module that owns the pattern, or
+    * one of those around this owner. A copy of the definition at the use has to read the
+    * same values as the definition.
+    */
+  enum Enclosing:
+    /** The pattern, as the use reaches it, belongs to `instance`. */
+    case Selected(instance: Term)
+    /** The use reaches the pattern the way the code next to the definition does: by the
+      * name that the enclosing scope gives it, or through `this`. The copy then reads
+      * this place as the definition does.
+      */
+    case Own
+    /** The use does not tell: it takes the pattern from a value, such as a variable. */
+    case Unknown
+
+  /** What a use of a pattern lacks for a copy of the definition to read the values that
+    * the definition reads.
+    */
+  enum Missing:
+    /** The definition reads the members of `owner`, whose instance the use does not tell. */
+    case Instance(owner: InnerSymbol)
+    /** The definition reads `variable`, which a function, a block or a pattern around the
+      * definition binds once per run. The use does not tell which run the pattern comes
+      * from.
+      */
+    case Variable(variable: Term)
 
 class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: Opt[SP])(using codegen.Erasure)(using tl: TL)(using Ctx, State, Raise, Config) extends TermSynthesizer:
   import tl.*
@@ -39,7 +69,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
   // Clone once per selection, before substituting pattern arguments. A
   // recursive call passing a fixed transform must reuse its term identity
   // across specializations or every call will create another specialization.
-  private val selectedBodies = MutMap.empty[(PatternSymbol, Term), SP]
+  private val copiedBodies = MutMap.empty[(PatternSymbol, Instantiator.Enclosing), Instantiator.Missing \/ SP]
 
   // A specialization compares its receiver by identity, as terms compare. Each copy of a
   // body has its own terms for the receivers that it names. A pattern that reaches itself
@@ -61,26 +91,183 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
       receiverPath(prefix).map(id.name :: sel.resolvedMembers ::: _)
     case _ => N
 
-  /** The class instance, object or module that a use selects a member pattern from, with
-    * the owner of the pattern. The definition can read the members of its owner, and the
-    * specialization reads them from this receiver. Outside the body of its owner, the
-    * definition has no other way to name the instance that the use selects, which for an
-    * object can be an instance of a subclass of its class. A module that the program has
-    * one instance of needs no receiver: `SplitCompiler.ownerPath` names it. A use inside
-    * the owner that names no receiver has none.
+  /** The term that a reference selects its member from: the prefix of a selection, or
+    * the prefix that resolution found for a name written without one.
     */
-  private def selectedReceiver(symbol: PatternSymbol, target: Term): Opt[(InnerSymbol, Term)] =
-    val selected = symbol.defn.flatMap(_.owner).filter: owner =>
-      owner.asClsOrMod.isDefined && splitCompiler.ownerPath(owner).isEmpty
-    selected.flatMap: owner =>
-      val prefix = target.classHead match
-        case sel: Term.NewSel => S(sel.prefix)
-        case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1)
-        case _ => N
-      prefix.map(_.withoutCaptures).flatMap:
-        // An implicit self call shares the entry of the enclosing definition.
-        case Term.SelfRef(self) if self is owner => N
-        case other => S(owner -> receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
+  private def selectionPrefix(reference: Term): Opt[Term] = reference.classHead match
+    case sel: Term.NewSel => S(sel.prefix.withoutCaptures)
+    case ref: Term.UnresolvedRef => ref.resolvedMembers.headOption.map(_._1.withoutCaptures)
+    case _ => N
+
+  /** What the use `target` of the pattern `symbol` tells about the place next to the
+    * definition that the definition can read values from (see `Instantiator.Enclosing`):
+    * the instance of the class, object or module that owns the pattern, or the run of the
+    * function or block that declares a pattern without an owner.
+    *
+    * Outside the body of its owner, the definition has no other way to name the instance
+    * that the use selects, which for an object can be an instance of a subclass of its
+    * class. A use by the name that the declaring scope gives the pattern is `Own`. So is
+    * every use of a pattern that the program has one instance of: a pattern of a module
+    * that `SplitCompiler.ownerPath` names, or one that the top level declares.
+    */
+  private def enclosing(symbol: PatternSymbol, target: Term): Instantiator.Enclosing =
+    import Instantiator.Enclosing.*, Elaborator.OuterCtx
+    symbol.defn match
+      // The references of the legacy resolver do not record what they select from.
+      case S(defn) if splitCompiler.newResolution => target.withoutCaptures match
+        // The name that the declaring scope gives the pattern.
+        case Term.MemberRef(member) if member is defn.bsym => Own
+        case _ => defn.owner match
+          case S(owner: (ClassSymbol | ModuleOrObjectSymbol)) =>
+            if splitCompiler.ownerPath(owner).isDefined then Own
+            else selectionPrefix(target) match
+              // An implicit self call shares the entry of the enclosing definition.
+              case S(Term.SelfRef(self)) if self is owner => Own
+              case S(other) => Selected(receiverPath(other).fold(other)(receivers.getOrElseUpdate(_, other)))
+              case N => Unknown
+          // The body of a pattern declares this pattern, and names it for each of its runs.
+          case S(_: PatternSymbol) => Own
+          case N => defn.path.outer match
+            case OuterCtx.LocalScope(_, true) => Own
+            case _ => Unknown
+      case _ => Own
+
+  /** What the use that reaches `defn` as `start` (see `enclosing`) tells about all the
+    * places around the definition that its body can read values from. `defn.path` lists
+    * these places, from the scope that declares the pattern to the top level. The result
+    * has two parts.
+    *
+    * The first part lists each class, object or module on the way whose instance a copy
+    * of the body has to name, innermost first, with what the use tells about this
+    * instance. An object or a module declared in a class or in an object belongs to the
+    * instance that a selection takes it from: `other` for `other.Inner`. Resolution writes
+    * this selection for a name that has none in the source, as `this.Inner` for `Inner`.
+    * A receiver of another form does not tell, such as a variable that holds the object,
+    * or an instance of a class declared in a class.
+    *
+    * The second part is about the functions, blocks and patterns on the way. Each run of
+    * one of these binds its variables anew. A use shares the run that made an object or a
+    * module when it names the binding that the run declares, and the run around the body
+    * of a class, an object or a module when it lies in this body. An instance that a
+    * variable holds can come from any run. The set holds a number for each run that the
+    * use does not share: how many resolution boundaries (see
+    * `OuterCtx.resolutionBoundary`) lie between the definition and the variables of this
+    * run, which is how `foreignRead` finds the references to them.
+    */
+  private def surroundings(defn: PatternDef, start: Instantiator.Enclosing)
+      : (Ls[(InnerSymbol, Instantiator.Enclosing)], BitSet) =
+    import Instantiator.Enclosing.*, Elaborator.OuterCtx
+    val owners = Ls.newBuilder[(InnerSymbol, Instantiator.Enclosing)]
+    var foreign = BitSet.empty
+    // `expected` is the owner that the definitions record for `scope`, when `scope` is the
+    // body of an owner. A copy of a definition keeps the scopes of its source, which hold
+    // the symbols of the source, and the references of its body use the symbols that the
+    // copies of its owners have.
+    @tailrec def loop(scope: SrcScope, expected: Opt[InnerSymbol], state: Instantiator.Enclosing, crossed: Int): Unit =
+      def run: Instantiator.Enclosing =
+        if state is Own then Own
+        else
+          foreign += crossed
+          Unknown
+      val outside: Opt[(Opt[InnerSymbol], Instantiator.Enclosing)] = scope.outer match
+        case OuterCtx.LocalScope(_, true) => N
+        case OuterCtx.InnerScope(declared) => expected.getOrElse(declared) match
+          // A pattern matches each input in a run of its own, as a function runs for each call.
+          case pattern: PatternSymbol => S((pattern.defn.flatMap(_.owner), run))
+          // The program has one instance of this module and of the modules around it.
+          case owner: ModuleOrObjectSymbol if splitCompiler.ownerPath(owner).isDefined => N
+          case owner: (ClassSymbol | ModuleOrObjectSymbol) =>
+            owners += owner -> state
+            val around = state match
+              case Own => Own
+              // The use lies in the body of the owner.
+              case Selected(Term.SelfRef(self)) if self is owner => Own
+              case Selected(selection) => owner match
+                case owner: ModuleOrObjectSymbol => selection.classHead match
+                  // The name that the declaring scope gives the object or the module.
+                  case Term.MemberRef(member) if owner.bms.exists(_ is member) => Own
+                  // A dynamic target can be a member of another class with the same name.
+                  case sel: Term.NewSel if !sel.hasDynamicTarget && sel.resolvedSym.exists(_ is owner) =>
+                    selectionPrefix(sel).fold(Unknown)(Selected(_))
+                  case ref: Term.UnresolvedRef if ref.resolvedSym.exists(_ is owner) =>
+                    selectionPrefix(ref).fold(Unknown)(Selected(_))
+                  case _ => Unknown
+                // An instance of a class can come from anywhere.
+                case _: ClassSymbol => Unknown
+              case Unknown => Unknown
+            S((owner.asDefnSym.defn.flatMap(_.owner), around))
+        case _: (OuterCtx.Function | OuterCtx.NonReturnContext | OuterCtx.LambdaOrHandlerBlock.type | OuterCtx.LocalScope) =>
+          softAssert(expected.isEmpty,
+            s"The owner of a definition around pattern '${defn.sym.nme}' does not declare it directly")
+          S((N, run))
+      outside match
+        case S((expected, state)) => scope.parent match
+          case S(parent) =>
+            loop(parent, expected, state, if scope.outer.resolutionBoundary.isDefined then crossed + 1 else crossed)
+          case N => ()
+        case N => ()
+    loop(defn.path, defn.owner, start, 0)
+    (owners.result(), foreign)
+
+  /** A reference in the body of `defn` to a variable of a run that the use does not share
+    * with the definition, if there is one. `foreign` tells these runs (see
+    * `surroundings`). A copy of the body at the use would read the variable of the same
+    * name that the use can see, or none.
+    */
+  private def foreignRead(defn: PatternDef, foreign: BitSet): Opt[Term] =
+    // The members of a class, object or module are read through its instance, which
+    // `copiedBody` handles.
+    def ownerRead(term: Term): Bool = term match
+      case _: Term.SelfRef => true
+      case sel: Term.NewSel => ownerRead(sel.prefix)
+      case Term.Capture(base, _) => ownerRead(base)
+      case _ => false
+    // Elaboration wraps a reference in one `Capture` per resolution boundary between the
+    // reference and its binding, with the boundary nearest to the reference outermost.
+    // The pattern is such a boundary. The wrappers inside the one of the pattern count
+    // the boundaries around the definition that the reference leaves, whatever symbols
+    // these boundaries have.
+    @tailrec def binding(term: Term, left: Opt[Int]): (Term, Opt[Int]) = term match
+      case Term.Capture(base, thru) => binding(base, left match
+        case S(count) => S(count + 1)
+        case N => if thru is defn.sym then S(0) else N)
+      case base => (base, left)
+    def find(statement: Statement): Opt[Term] = statement match
+      case capture: Term.Capture =>
+        val (base, left) = binding(capture, N)
+        if left.exists(foreign) && !ownerRead(base) then S(base)
+        else base.subStatements.iterator.map(find).collectFirst { case S(read) => read }
+      case _ => statement.subStatements.iterator.map(find).collectFirst { case S(read) => read }
+    defn.pattern.subTerms.iterator.map(find).collectFirst { case S(read) => read }
+
+  /** A copy of the body of `defn` for a use that reaches the pattern as `start` (see
+    * `enclosing`). The body refers to its owner and to the owners around it as `this`.
+    * The copy reads their members from the instances that the use tells (see
+    * `surroundings`), or from their paths (see `SplitCompiler.ownerPath`). The result
+    * tells what is missing when the use does not tell where the copy can read a value
+    * that the definition reads.
+    */
+  private def copiedBody(defn: PatternDef, start: Instantiator.Enclosing): Instantiator.Missing \/ SP =
+    import Instantiator.Enclosing.*
+    val (owners, foreign) = surroundings(defn, start)
+    (if foreign.isEmpty then N else foreignRead(defn, foreign)) match
+      case S(variable) => L(Instantiator.Missing.Variable(variable))
+      case N if owners.isEmpty => R(splitCompiler.portableBody(defn))
+      case N =>
+        var unknown: Opt[InnerSymbol] = N
+        val substitution = new SymbolSubst:
+          override def receiverFor(symbol: ThisSymbol): Opt[Term] =
+            splitCompiler.ownerPath(symbol).orElse:
+              owners.find(_._1 is symbol) match
+                case S((_, Selected(instance))) => S(instance)
+                case S((owner, Unknown)) =>
+                  if unknown.isEmpty then unknown = S(owner)
+                  N
+                // The use lies in the body of this owner, or the body of the pattern
+                // declares the owner.
+                case S((_, Own)) | N => N
+        val body = Cloner(substitution).pattern(defn.pattern)
+        unknown.map(Instantiator.Missing.Instance(_)).toLeft(body)
 
   /** Close a term over the pattern parameters it reads, including references
     * inside local functions. The matcher compiler clones the block together
@@ -175,7 +362,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
     * references, so one matcher can handle the root and its children.
     */
   def named(name: PatternSymbol): (Pat, Context) = scoped("ucs:instantiation"):
-    val key = Instantiation(name, Nil, N)(name.toLoc)
+    val key = Instantiation(name, Nil, Instantiator.Enclosing.Own)(name.toLoc)
     (Synonym(schedule(key, Nil)), runInstantiationLoop)
 
   private def callMatcher(ctor: SP.Constructor, symbol: PatternSymbol): Bool =
@@ -219,41 +406,59 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
         // Bind free references to the selected instance, including in
         // recursive calls and delayed transforms. Cloning also freshens
         // aliases, so the extraction projection must use their new symbols.
-        val source = instantiation.receiver match
-          case N => splitCompiler.portableBody(defn)
-          case S((owner, receiver)) =>
-            selectedBodies.getOrElseUpdate((instantiation.symbol, receiver), {
-              // TODO: An owner around `owner` that has no path keeps `this`, which is
-              // its instance at the use. The use can lie outside of it, or select the
-              // pattern from another of its instances, as `other.Inner.P(Int)` does in
-              // a class that declares `object Inner`. The uses without arguments call
-              // the matcher of such a pattern (see `PatternAnalysis.localPattern`).
-              val substitution = new SymbolSubst:
-                override def receiverFor(symbol: ThisSymbol): Opt[Term] =
-                  if symbol is owner then S(receiver) else splitCompiler.ownerPath(symbol)
-              Cloner(substitution).pattern(defn.pattern)
-            })
-        val exported = defn.extractionParams.map: param =>
-          source.variables.varMap.get(param.sym.name)
-        val body = inScope(source, exported.iterator.flatten)(using subst)
-        // Extraction parameters select the declared bindings even when the
-        // caller omits the extraction arguments. Keep this projection inside
-        // the synonym so enclosing patterns see its output at every use.
-        val instantiated = defn.extractionParams match
-          case Nil => body
-          case params =>
-            val bindings = params.lazyZip(exported).map: (param, binding) =>
-              binding.fold(param.sym)(_.symbol) -> VarSymbol(param.sym.id, erasedType = N, mut = false)
-            val output = bindings match
-              case (_, sole) :: Nil => sole.safeRef
-              case several => tup(several.map(_._2.safeRef))
-            Extract(body, bindings, output)
-        log(dbg"Instantiated ${instantiation.showDbg}\n" +
-          s"arity = ${instantiation.symbol.defn.get.patternParams.size}\n" +
-          s"arguments = ${instantiation.arguments.iterator.map(_.showDbg).mkString(", ")}\n" +
-          s"instantiated = ${instantiated.showDbg}")
-        // Add the instantiated pattern to the progress map.
-        progress += (instantiation -> S(instantiated))
+        val source = instantiation.enclosing match
+          case Instantiator.Enclosing.Own => R(splitCompiler.portableBody(defn))
+          case enclosing =>
+            copiedBodies.getOrElseUpdate((instantiation.symbol, enclosing), copiedBody(defn, enclosing))
+        source match
+          case L(missing) =>
+            // A use without arguments calls the matcher of such a pattern, which reads
+            // these values where the pattern is taken from at run time. A copy of the
+            // definition has to name them at the use.
+            val name = instantiation.symbol.nme
+            val reason = missing match
+              case Instantiator.Missing.Instance(around) =>
+                // The selections that lead from an instance of `around` to the pattern,
+                // when only objects and modules lie between them.
+                def selections(inner: Opt[InnerSymbol], names: Ls[Str]): Opt[Ls[Str]] = inner match
+                  case S(inner) if inner is around => S(names)
+                  case S(inner: ModuleOrObjectSymbol) => selections(inner.defn.flatMap(_.owner), inner.nme :: names)
+                  case _ => N
+                msg"The definition reads the members of `${around.nme}`, and the use does not tell which instance of `${around.nme}` the pattern belongs to." -> around.toLoc ::
+                  selections(defn.owner, name :: Nil).map: names =>
+                    msg"Select the pattern through that instance, as in `x.${names.mkString(".")}`." -> N
+                  .toList
+              case Instantiator.Missing.Variable(variable) =>
+                val read = variable match
+                  case Term.SimpleRef(symbol) => s"`${symbol.nme}`"
+                  case Term.MemberRef(symbol) => s"`${symbol.nme}`"
+                  case _ => "a local definition"
+                msg"The definition reads ${read}, which each call of the enclosing function defines anew." -> variable.toLoc ::
+                  msg"The use does not tell which of these calls the pattern comes from." -> N :: Nil
+            error(msg"Pattern compilation cannot copy the definition of `${name}` to this use." -> instantiation.toLoc :: reason*)
+            progress += (instantiation -> S(Pattern.Never))
+          case R(source) =>
+            val exported = defn.extractionParams.map: param =>
+              source.variables.varMap.get(param.sym.name)
+            val body = inScope(source, exported.iterator.flatten)(using subst)
+            // Extraction parameters select the declared bindings even when the
+            // caller omits the extraction arguments. Keep this projection inside
+            // the synonym so enclosing patterns see its output at every use.
+            val instantiated = defn.extractionParams match
+              case Nil => body
+              case params =>
+                val bindings = params.lazyZip(exported).map: (param, binding) =>
+                  binding.fold(param.sym)(_.symbol) -> VarSymbol(param.sym.id, erasedType = N, mut = false)
+                val output = bindings match
+                  case (_, sole) :: Nil => sole.safeRef
+                  case several => tup(several.map(_._2.safeRef))
+                Extract(body, bindings, output)
+            log(dbg"Instantiated ${instantiation.showDbg}\n" +
+              s"arity = ${instantiation.symbol.defn.get.patternParams.size}\n" +
+              s"arguments = ${instantiation.arguments.iterator.map(_.showDbg).mkString(", ")}\n" +
+              s"instantiated = ${instantiated.showDbg}")
+            // Add the instantiated pattern to the progress map.
+            progress += (instantiation -> S(instantiated))
     // Finally, return the synonym representing the entry point pattern and all
     // instantiated pattern definitions.
     val definitions = progress.view.mapValues:
@@ -357,8 +562,7 @@ class Instantiator(splitCompiler: SplitCompiler, stringPosition: Bool, expand: O
             forwarded.getOrElse:
               new Instantiator.Argument(loop(source), close(splitCompiler.compileAnonymousPattern(source)))
           val args = arguments.getOrElse(Nil).map(argument)
-          val receiver = selectedReceiver(symbol, target)
-          val instantiation = Instantiation(symbol, args.map(_.pattern), receiver)(pattern.toLoc)
+          val instantiation = Instantiation(symbol, args.map(_.pattern), enclosing(symbol, target))(pattern.toLoc)
           Synonym(schedule(instantiation, args))
         case N => lastWords(s"Expected target symbol to be a Class-like Symbol, got ${symbol.getClass.getSimpleName}")
       case N if splitCompiler.newResolution => Never // Resolution reported the error.

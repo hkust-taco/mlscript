@@ -248,27 +248,150 @@ if [7] is @compile [holder.Inner.Shift] as result then result
 [holder.shift(other, [7]), holder.own([7]), holder.ownOpt([7])]
 //│ = [[12], [107], [107]]
 
-// TODO: A use that gives arguments to such a pattern cannot call its matcher.
-// It copies the definition, where the members of the class instance are read
-// from the instance that the use is in, or from none outside of the class.
-:fixme
+// A use that gives arguments to such a pattern cannot call its matcher. It
+// copies the definition, and the copy reads the members of the class instance
+// from the instance that the use selects the object through.
 :expect [12]
 holder.opt(other, [7])
-//│ ═══[RUNTIME ERROR] Expected: '[12]', got: '[107]'
-//│ = [107]
+//│ = [12]
 
-:fixme
 :expect [12]
 if [7] is @compile [other.Inner.Opt(Int)] as result then result
-//│ ╔══[INTERNAL ERROR] Receiver for 'Holder' is not in scope
-//│ ║  l.XX: 	class Holder(val base: Int) {
-//│ ╙──      	      ^^^^^^
-//│ ╔══[INTERNAL ERROR] Receiver for 'Holder' is not in scope
-//│ ║  l.XX: 	class Holder(val base: Int) {
-//│ ╙──      	      ^^^^^^
-//│ > let scrut15, matched36, suspendPatternInput28, suspendPatternInput29, inlinedVal14, element19, output1$12, matched37;try { suspendPatternInput29 = function suspendPatternInput(input3) {   runtime.checkArgs("suspendPatternInput", 1, arguments.length);   let lambda17;   lambda17 = (undefined, function () {     runtime.checkArgs("", 0, arguments.length);     return input3   });   return lambda17 }; suspendPatternInput28 = suspendPatternInput29; scrut15 = globalThis.Object.freeze([   7 ]); if (runtime.Tuple.isArrayLike(scrut15) && scrut15.length === 1) {   let input3, inlinedVal15, transform1;   element19 = runtime.Tuple.get(scrut15, 0);   input3 = element19;   if (input3 === null) {     let lambda17;     lambda17 = (undefined, function () {       runtime.checkArgs("", 0, arguments.length);       return ‹MISSING_THIS›.base     });     inlinedVal15 = lambda17;   } else if (globalThis.Number.isInteger(input3)) {     let lambda17, lambda18;     lambda17 = (undefined, function (args) {       runtime.checkArgs("", 1, arguments.length);       return args + ‹MISSING_THIS›.base     });     transform1 = lambda17;     lambda18 = (undefined, function () {       runtime.checkArgs("", 0, arguments.length);       let tmp42, tmp43;       tmp42 = suspendPatternInput28(input3);       tmp43 = tmp42();       return transform1(tmp43)     });     inlinedVal15 = lambda18;   } else {     inlinedVal15 = false;   }   if (true === true) {     matched37 = inlinedVal15 !== false;     if (matched37 === true) {       let lambda17;       output1$12 = inlinedVal15;       lambda17 = (undefined, function () {         runtime.checkArgs("", 0, arguments.length);         let tmp42;         tmp42 = output1$12();         return globalThis.Object.freeze([           tmp42         ])       });       inlinedVal14 = lambda17;     } else {       inlinedVal14 = false;     }   } else {     inlinedVal14 = false;   } } else {   inlinedVal14 = false; } matched36 = inlinedVal14 !== false; if (matched36 === true) {   block$res45 = inlinedVal14() /* as! Array */; } else { throw globalThis.Object.freeze(new globalThis.Error("match error")) }; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
-//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
-//│ ═══[RUNTIME ERROR] Expected: '[12]', got: 'undefined'
+//│ = [12]
+
+// The same holds for an object in the object, for a selection through `this`,
+// and for a part of a string sequence, which every mode copies.
+class Keeper(val base: Int) {
+  pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
+  pattern Pair(pattern P) = [P, P]
+  object Inner {
+    pattern Word = ("a" ~ "b") => base
+    pattern Free(pattern P) = P | Box(Free(P))
+    object Deep {
+      pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
+    }
+  }
+  fun deep(other: Keeper, x) =
+    if x is @compile [Inner.Deep.Opt(Int), this.Inner.Deep.Opt(Int), other.Inner.Deep.Opt(Int)] as result then result
+  fun word(other: Keeper, x) = if x is (other.Inner.Word ~ "c") as result then result
+}
+
+let keeper = new Keeper(100)
+let spare = new Keeper(5)
+//│ keeper = Keeper(100)
+//│ spare = Keeper(5)
+
+:expect [[107, 107, 12], "5c"]
+[keeper.deep(spare, [7, 7, 7]), keeper.word(spare, "abc")]
+//│ = [[107, 107, 12], "5c"]
+
+:expect [[12], "5c"]
+[if [7] is @compile [spare.Inner.Deep.Opt(Int)] as result then result, if "abc" is (spare.Inner.Word ~ "c") as result then result]
+//│ = [[12], "5c"]
+
+pattern Spared = spare.Inner.Word ~ "c"
+
+:expect "5c"
+Spared.apply("abc")
+//│ = "5c"
+
+// A variable that holds the object does not tell which instance of the class
+// the object belongs to. A copy of a definition that reads the members of the
+// class has no instance to read them from.
+let loose = spare.Inner
+//│ loose = Inner { Word: pattern Word, Free: pattern Free, Deep: Deep { Opt: pattern Opt } }
+
+:e
+if "abc" is (loose.Word ~ "c") as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+1: 	if "abc" is (loose.Word ~ "c") as result then result
+//│ ║        	             ^^^^^^^^^^
+//│ ╟── The definition reads the members of `Keeper`, and the use does not tell which instance of `Keeper` the pattern belongs to.
+//│ ║  l.XX: 	class Keeper(val base: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Word`.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:e
+if [7] is @compile [loose.Deep.Opt(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Opt` to this use.
+//│ ║  l.+1: 	if [7] is @compile [loose.Deep.Opt(Int)] as result then result
+//│ ║        	                    ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Keeper`, and the use does not tell which instance of `Keeper` the pattern belongs to.
+//│ ║  l.XX: 	class Keeper(val base: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Deep.Opt`.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// A definition that reads none of them can be copied.
+:expect Box(Box(0))
+if Box(Box(0)) is @compile loose.Free(0) as result then result
+//│ = Box(Box(0))
+
+// The same goes for a variable that holds the pattern.
+let LooseOpt = spare.Opt
+let LoosePair = spare.Pair
+//│ LooseOpt = pattern Opt
+//│ LoosePair = pattern Pair
+
+:e
+if [7] is @compile [LooseOpt(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Opt` to this use.
+//│ ║  l.+1: 	if [7] is @compile [LooseOpt(Int)] as result then result
+//│ ║        	                    ^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Keeper`, and the use does not tell which instance of `Keeper` the pattern belongs to.
+//│ ║  l.XX: 	class Keeper(val base: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Opt`.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:expect [[7, 7]]
+if [[7, 7]] is @compile [LoosePair(Int)] as result then result
+//│ = [[7, 7]]
+
+// Inside the class, such a copy would read the members of `this`.
+:e
+class Mixer(val base: Int) {
+  pattern Opt(pattern P) = ((P as x) => x + base) | (null => base)
+  fun opt(other: Mixer, x) =
+    let Held = other.Opt
+    if x is @compile [Held(Int)] as result then result
+}
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Opt` to this use.
+//│ ║  l.+5: 	    if x is @compile [Held(Int)] as result then result
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── The definition reads the members of `Mixer`, and the use does not tell which instance of `Mixer` the pattern belongs to.
+//│ ║  l.+1: 	class Mixer(val base: Int) {
+//│ ║        	      ^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Opt`.
+
+// An instance of a class defined in a class does not tell the instance of
+// the outer class either.
+class Shelf(val base: Int) {
+  class Slot(val index: Int) {
+    pattern At(pattern P) = (P as x) => x + index + base
+    pattern Own(pattern P) = (P as x) => x + index
+  }
+}
+
+let shelf = new Shelf(100)
+let slot = new shelf.Slot(1)
+//│ shelf = Shelf(100)
+//│ slot = Slot(1)
+
+:e
+if [7] is @compile [slot.At(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `At` to this use.
+//│ ║  l.+1: 	if [7] is @compile [slot.At(Int)] as result then result
+//│ ║        	                    ^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Shelf`, and the use does not tell which instance of `Shelf` the pattern belongs to.
+//│ ║  l.XX: 	class Shelf(val base: Int) {
+//│ ╙──      	      ^^^^^
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:expect [[8], [108]]
+[if [7] is @compile [slot.Own(Int)] as result then result, if [7] is [slot.At(Int)] as result then result]
+//│ = [[8], [108]]
 
 // An object declared in a function exists once per call. Its patterns can
 // read the variables of this call.
@@ -284,6 +407,118 @@ let double = scaled(2)
 :expect [14]
 if [7] is @compile [double.Times] as result then result
 //│ = [14]
+
+// A copy of a definition that reads a variable of the function has to read
+// the variable of the call that made the object. The value in `stretch` can
+// come from any call.
+fun stretched(factor) =
+  object Scaler {
+    pattern Times(pattern P) = (P as x) => x * factor
+    pattern Twice(pattern P) = (P as x) => x * 2
+  }
+  Scaler
+
+let stretch = stretched(2)
+//│ stretch = Scaler { Times: pattern Times, Twice: pattern Twice }
+
+:e
+if [7] is @compile [stretch.Times(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Times` to this use.
+//│ ║  l.+1: 	if [7] is @compile [stretch.Times(Int)] as result then result
+//│ ║        	                    ^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition reads `factor`, which each call of the enclosing function defines anew.
+//│ ║  l.XX: 	    pattern Times(pattern P) = (P as x) => x * factor
+//│ ║        	                                               ^^^^^^
+//│ ╙── The use does not tell which of these calls the pattern comes from.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// Ordinary matching calls the matcher of the object, and a definition that
+// reads no variable of the function can be copied.
+:expect [[14], [14]]
+[if [7] is [stretch.Times(Int)] as result then result, if [7] is @compile [stretch.Twice(Int)] as result then result]
+//│ = [[14], [14]]
+
+// Here the object comes from an earlier call, with another `factor`.
+:e
+fun reworded() =
+  fun go(factor, previous) =
+    class Scaler {
+      pattern Word = ("a" ~ "b") => factor
+    }
+    if previous is Box(scaler) and "abc" is (scaler.Word ~ "c") as result then result else new Scaler
+  go(3, Box(go(2, 0)))
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+6: 	    if previous is Box(scaler) and "abc" is (scaler.Word ~ "c") as result then result else new Scaler
+//│ ║        	                                             ^^^^^^^^^^^
+//│ ╟── The definition reads `factor`, which each call of the enclosing function defines anew.
+//│ ║  l.+4: 	      pattern Word = ("a" ~ "b") => factor
+//│ ║        	                                    ^^^^^^
+//│ ╙── The use does not tell which of these calls the pattern comes from.
+
+// The definition can read the names of the top level, and a use in the body
+// of the class shares the call with the definition. So does a use of the name
+// that the function gives a pattern.
+let offset = 1000
+//│ offset = 1000
+
+fun local(x, k) =
+  pattern Plus(pattern A) = (A as y) => y + k
+  pattern Word = ("a" ~ "b") => k
+  class Local(val n: Int) {
+    pattern Sum(pattern A) = (A as y) => y + n + k
+    pattern Far(pattern A) = (A as y) => y + n + offset
+    fun own(y) = if y is @compile [Sum(Int)] as result then result
+  }
+  let instance = new Local(1)
+  [
+    instance.own([x]),
+    if [x] is @compile [instance.Far(Int)] as result then result,
+    if [x] is @compile [Plus(Int)] as result then result,
+    if "abc" is (Word ~ "c") as result then result
+  ]
+
+:expect [[12], [1002], [11], "10c"]
+local(1, 10)
+//│ = [[12], [1002], [11], "10c"]
+
+:e
+fun localSum(x, k) =
+  class Local(val n: Int) {
+    pattern Sum(pattern A) = (A as y) => y + n + k
+  }
+  let instance = new Local(1)
+  if [x] is @compile [instance.Sum(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Sum` to this use.
+//│ ║  l.+6: 	  if [x] is @compile [instance.Sum(Int)] as result then result
+//│ ║        	                      ^^^^^^^^^^^^^^^^^
+//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
+//│ ║  l.+3: 	    pattern Sum(pattern A) = (A as y) => y + n + k
+//│ ║        	                                                 ^
+//│ ╙── The use does not tell which of these calls the pattern comes from.
+
+// A variable that holds a pattern of the function does not tell the call
+// either. Ordinary matching calls the pattern that the variable holds.
+:e
+fun heldCopy(x, k) =
+  pattern Plus(pattern A) = (A as y) => y + k
+  let Held = Plus
+  if [x] is @compile [Held(Int)] as result then result
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Plus` to this use.
+//│ ║  l.+4: 	  if [x] is @compile [Held(Int)] as result then result
+//│ ║        	                      ^^^^^^^^^
+//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
+//│ ║  l.+2: 	  pattern Plus(pattern A) = (A as y) => y + k
+//│ ║        	                                            ^
+//│ ╙── The use does not tell which of these calls the pattern comes from.
+
+fun heldCall(x, k) =
+  pattern Plus(pattern A) = (A as y) => y + k
+  let Held = Plus
+  if [x] is [Held(Int)] as result then result
+
+:expect [11]
+heldCall(1, 10)
+//│ = [11]
 
 // A pattern of such an object that takes arguments is copied for the object
 // that the use names. Each copy names this object again where the pattern

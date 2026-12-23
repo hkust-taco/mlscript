@@ -2109,6 +2109,7 @@ function can use the variables of the function.
 class Scale(val factor: Int) {
   object Unit {
     pattern Times = (Int as x) => x * factor
+    pattern Word = ("a" ~ "b") => factor
   }
 }
 let double = Scale(2)
@@ -2120,6 +2121,35 @@ A [string sequence](#string-sequence-patterns) has a matcher of its own,
 which decides how to cut the string among all the parts of the sequence
 at once. For this reason, the compiler replaces every named pattern that
 is a part of a sequence with its definition.
+
+A pattern that is a part of a sequence, or that is given arguments under
+`@compile`, is not called: the matcher gets a copy of its definition. The
+copy has to read the same fields as the definition. It can when the use
+selects the pattern through the objects around it, starting from the
+instance of the class. When the definition uses a field and the use does
+not show which instance this field belongs to, the compiler reports an
+error.
+
+```mlscript
+pattern Tagged = double.Unit.Word ~ "c"
+Tagged.apply("abc")              // "2c"
+let unit = double.Unit
+pattern Lost = unit.Word ~ "c"   // error
+```
+
+`Tagged` reads `factor` from `double`. `unit` holds the same object, but
+does not show which `Scale` it belongs to.
+
+The same applies to the variables of a function that defines the pattern,
+or the class or the object around it. Each call of the function has its
+own variables. A definition that uses one of them can be copied to a use
+in the body of that class or object, and to a use that names the pattern
+or the object as the function defines it. Any other use is an error, such
+as a use through a variable that holds the object, which can come from
+another call.
+
+A pattern defined in a class that is given arguments without `@compile`
+keeps ordinary matching, so none of this applies to it.
 
 Mark a definition with `@naiveMatching` to use ordinary matching for it.
 
