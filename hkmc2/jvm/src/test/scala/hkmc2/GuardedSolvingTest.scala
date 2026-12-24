@@ -67,6 +67,47 @@ class GuardedSolvingTest extends AnyFunSuite:
       .sum
       assert(size <= 2 * width)
 
+  private def fieldContext(using Elaborator.State): CCtx =
+    given Scope = Scope.empty(Scope.Cfg.default)
+    given MethodProjection with
+      def read(view: ClassLikeType, owner: semantics.BaseTypeSymbol, symbol: semantics.TermSymbol)
+          (using InfCtx, CCtx): Opt[Readable] = fail("A product of stored fields needs no method projection")
+    CCtx.init(Term.Lit(Tree.IntLit(0)), N)
+
+  test("one structural read shares the receiver substitution across nominal field guarantees"):
+    given Elaborator.State = new Elaborator.State
+    given ctx: InfCtx = InfCtx.init
+    given CCtx = fieldContext
+    for width <- List(8, 32, 128) do
+      // Count work that a diff test cannot see. Building the argument
+      // map and substituting into the shared bound should each inspect
+      // the parameters only linearly, regardless of the number of fields.
+      var probes = 0
+      val parameters = List.tabulate(width): i =>
+        val sym = new InfVarSymbol(TempSymbol(N, N, s"T$i"), ""):
+          override def hashCode: Int =
+            probes += 1
+            super.hashCode
+        InfVar(ctx.lvl, sym, isSkolem = true)
+      val bound = InfCtx.tupTy(parameters)
+      val inputs = List.tabulate(width): i =>
+        val v = InfVar(ctx.lvl, InfVarSymbol(TempSymbol(N, N, s"input$i"), ""), isSkolem = false)
+        val state = new InfVarState
+        state.upperBounds.prepend(SubOr(v, bound, N))
+        ctx.varSt(v.sym) = state
+        v
+      val fields = inputs.map(v => Tree.Ident(v.sym.nme) -> v)
+      val receiver = new Receiver(parameters, fields, Nil, Nil, mutable.HashMap.empty, Set.empty, N, N, N)
+      receiver.recordGuarantees()
+      val arguments = List.tabulate(width)(i => InfCtx.litTy(Tree.IntLit(i)))
+      val view = ClassLikeType(ctx.prim.objSym, arguments, Nil, arguments.map(_ => false), N)
+      val member = MemberType(InfCtx.tupTy(inputs), false, inputs)
+      probes = 0
+      val projected = receiver.memberBindings(view, member).get
+      assert(probes <= 12 * width, s"$width fields required $probes parameter hash probes")
+      val expected = InfCtx.tupTy(arguments)
+      assert(inputs.forall(v => projected(v.sym).posPart == expected))
+
   test("polarity propagation takes linearly many steps on chains and shared aliases"):
     // A repeated traversal gives the same type but visits every use for
     // each link. Count the worklist entries processed, independent of CPU time.
@@ -188,10 +229,6 @@ class GuardedSolvingTest extends AnyFunSuite:
   test("wide record comparisons share the emptiness tests across all target fields"):
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init
-    given Scope = Scope.empty(Scope.Cfg.default)
-    given MethodProjection with
-      def read(view: ClassLikeType, owner: semantics.BaseTypeSymbol, symbol: semantics.TermSymbol)
-          (using InfCtx, CCtx): Opt[Readable] = fail("A product of stored fields needs no method projection")
     for width <- List(8, 32, 128) do
       val fields = List.tabulate(width): i =>
         val variable = InfVar(1, InfVarSymbol(TempSymbol(None, None, s"source$i"), ""), isSkolem = false)
@@ -199,7 +236,7 @@ class GuardedSolvingTest extends AnyFunSuite:
       val source = InfCtx.refinedObj(fields)
       val targets = fields.indices.map(i => InfCtx.litTy(Tree.IntLit(i))).toList
       val required = InfCtx.refinedObj(fields.lazyZip(targets).map((f, t) => f._1 -> t).reverse)
-      given CCtx = CCtx.init(Term.Lit(Tree.IntLit(0)), None)
+      given CCtx = fieldContext
       summon[InfCtx].constrain(SubOr(source, required, N))
 
       val visited = mutable.HashSet.empty[Identity[SubOr]]

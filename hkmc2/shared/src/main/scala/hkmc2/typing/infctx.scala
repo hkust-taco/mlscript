@@ -355,12 +355,12 @@ private[logicsub] final class Receiver(
     val args = view.sym match
       case tag: NominalTag if tag.anonymous.isDefined => view.args.drop(tag.parentArity)
       case _ => view.args
-    val arguments = bindings(args.padTo(parameters.length, Wildcard.empty))
-    def field(label: FieldLabel) = view.fieldsByLabel.get(label).orElse(guarantee(label, args))
+    val projection = new Projection(args)
+    def field(label: FieldLabel) = view.fieldsByLabel.get(label).orElse(projection.field(label))
     lazy val slots = captures.flatMap(c => field(c.result.sym)).collect:
       case ArrowType(Nil, row: ClassLikeType, Bot, _) => row.fieldsByLabel
     val projected = Map.newBuilder[InfVarSymbol, TypeArg]
-    projected ++= arguments
+    projected ++= projection.arguments
     val complete = member.dependencies.forall: v =>
       if explicit(v) then true else
         val arg = labels.get(v) match
@@ -420,8 +420,9 @@ private[logicsub] final class Receiver(
       else upperBound(v)
     captures.foreach: c =>
       guarantees += c.field(c.row(v => S(if c.readOnly(v) then Wildcard(Bot, upperBound(v)) else interval(v))).getOrElse(Top))
+    lazy val nominal = new Projection(Nil)
     early.foreach: (label, required) =>
-      val actual = guarantee(label, Nil).get
+      val actual = nominal.field(label).get
       ctx.unguarded.constrain(SubOr(actual.read, required.read, N))
       required.write.foreach(in => ctx.unguarded.constrain(SubOr(in, actual.write.get, N)))
 
@@ -438,28 +439,34 @@ private[logicsub] final class Receiver(
     * the constructor closes, reserve endpoints at the common scope of
     * the component. Each writable field needs two distinct endpoints. */
   def guarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[FieldType] =
-    if provisional.nonEmpty then return provisional.get(label).map: source =>
-      guarantees.getOrElseUpdate(label, {
-        def endpoint() = recursion.get.fresh(source.sym, "")
-        if writable(label) then Writable(endpoint(), endpoint())
-        else if label.isInstanceOf[InfVarSymbol] then captures.get.pendingView
-        else endpoint()
-      })
-    completedGuarantee(label, args)
+    new Projection(args).field(label)
 
   /** Read a published guarantee without creating a provisional variable.
     * Display and diagnostics must leave pending constructors untouched. */
   def completedGuarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[FieldType] =
-    if provisional.nonEmpty then return N
-    guarantees.get(label).map: bound =>
-      if bound.level === 0 then bound else
-        // Tag tests can erase all of a class's arguments.
-        val actual = args.padTo(parameters.length, Wildcard.empty)
-        val argsByName = bindings(actual)
-        object Read extends VariableMap(polarized = true):
-          protected def variable(v: InfVar, pol: Bool): Type =
-            if pol then argsByName(v.sym).posPart else argsByName(v.sym).negPart
-        bound match
+    if provisional.nonEmpty then N else guarantee(label, args)
+
+  /** Project the nominal field bounds for one choice of class arguments.
+    * All fields of a structural read share the substitution and its memo
+    * table, so a common bound costs one traversal per polarity. */
+  private final class Projection(args: Ls[TypeArg]):
+    // Tag tests can erase all of a class's arguments. A closed field
+    // needs neither the parameter map nor the traversal tables.
+    lazy val arguments = bindings(args.padTo(parameters.length, Wildcard.empty))
+    private object Read extends VariableMap(polarized = true):
+      protected def variable(v: InfVar, pol: Bool): Type =
+        if pol then arguments(v.sym).posPart else arguments(v.sym).negPart
+
+    def field(label: FieldLabel): Opt[FieldType] =
+      if provisional.nonEmpty then return provisional.get(label).map: source =>
+        guarantees.getOrElseUpdate(label, {
+          def endpoint() = recursion.get.fresh(source.sym, "")
+          if writable(label) then Writable(endpoint(), endpoint())
+          else if label.isInstanceOf[InfVarSymbol] then captures.get.pendingView
+          else endpoint()
+        })
+      guarantees.get(label).map: bound =>
+        if bound.level === 0 then bound else bound match
           case Writable(in, out) => Writable(Read.apply(false)(in), Read.apply(true)(out))
           case Readable(result, eff) => Readable(Read.apply(true)(result), Read.apply(true)(eff))
           case t: Type => Read.apply(true)(t)
