@@ -1729,6 +1729,11 @@ transformation on the same input may also share a result. For example, if
 contain `0`. Programs should not depend on whether the boxes compare equal
 by reference or whether mutating one affects the other.
 
+The sign of zero is part of the result. On JavaScript, `0.0` and `-0.0`
+compare equal with `===`, but dividing `1` by them gives opposite signs.
+A matcher that changes a field from `0.0` to `-0.0` must preserve that
+change. A guard that failed on one zero can succeed on the other.
+
 #### When a Pattern Rebuilds Its Result
 
 A constructor, tuple or record pattern returns the matched input when all

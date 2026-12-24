@@ -102,7 +102,7 @@ pattern Step =
 //│               set frameHole = stack.h﹖;
 //│               match frameHole
 //│                 0 =>
-//│                   set unchanged1 = ===⁰(focus, frameChild0);
+//│                   set unchanged1 = (@internalCall globalThis⁰.Object⁰.is﹖(focus, frameChild0) as!! Bool⁰);
 //│                   match unchanged1
 //│                     true =>
 //│                       set tmp1 = frameNode;
@@ -138,7 +138,7 @@ pattern Step =
 //│                       continue lbl
 //│                   end
 //│                 else
-//│                   set unchanged = ===⁰(focus, frameChild1);
+//│                   set unchanged = (@internalCall globalThis⁰.Object⁰.is﹖(focus, frameChild1) as!! Bool⁰);
 //│                   match unchanged
 //│                     true =>
 //│                       set tmp3 = frameNode;

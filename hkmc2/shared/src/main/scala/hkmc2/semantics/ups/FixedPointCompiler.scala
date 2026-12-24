@@ -1051,9 +1051,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def callMatcher(matcher: Compiler.Matcher, argument: Term, label: Str): Term =
     internalCall(matcher.ref, tup(fld(argument)), label)
 
-  private def refEq(left: Term, right: Term): Term =
-    app(State.builtinOpsMap("===").safeRef, tup(fld(left), fld(right)), "reference equality")
-
   /** Run `make` with a thunk producing the `rest` split. When the thunk is
     * invoked more than once, `rest` is bound as a join point and every
     * invocation yields only a `UseSplit` reference, so the generated split
@@ -1385,7 +1382,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       // frame, the focus is still the very child we descended into, and the
       // frame's node can be reused instead of allocating a rebuilt copy.
       val unchangedSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "unchanged")
-      Split.Let(unchangedSymbol, refEq(focusSymbol.safeRef, children(hole).safeRef),
+      Split.Let(unchangedSymbol, sameMatchValue(focusSymbol.safeRef, children(hole).safeRef),
         Split.Let(rebuiltSymbol,
           Term.SynthIf(
             Branch(unchangedSymbol.safeRef, Split.Else(nodeSym.safeRef)) ~:
