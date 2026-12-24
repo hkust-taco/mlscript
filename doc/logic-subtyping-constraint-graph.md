@@ -458,6 +458,7 @@ a read and a write. For example, `Deferred` has a private location
 shared by `put` and `read`. Analyzing the two methods together retains
 one variable in the argument of `put` and the result of `read`.
 Each method keeps its own quantifiers and local `where` clause.
+[Class signatures](../hkmc2/shared/src/main/scala/hkmc2/typing/ClassSignature.scala) · [Shared locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/LocalWrites.mls) · [Nested scopes](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls)
 
 The two additional `:ns` views show the graph before and after
 simplification. They retain the actual refinement fields, the implicit
@@ -470,8 +471,6 @@ types are inhabited. The ordinary display projects this information
 through the class members as `Reload {get: Box[in out 'A]}`. Both
 internal views use the same key names, including under method binders.
 [Internal rows](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls) · [Explicit fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/Constructors.mls)
-
-[Class signatures](../hkmc2/shared/src/main/scala/hkmc2/typing/ClassSignature.scala) · [Shared locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/LocalWrites.mls) · [Nested scopes](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls)
 
 ## Generalizing recursive definitions across levels
 
@@ -802,7 +801,15 @@ class Cell() {
 ```
 
 ```
-Signature of next: ['item] -> () -> Cell {mut item: 'item}
+class Cell: ['item] -> () -> Cell {mut item: 'item} with {
+  mut val item: 'item
+  fun next: ['item1] -> () -> Cell {mut item: 'item1} where {
+    1 <: 'item1
+  }
+}
+Where:
+  1 <: 'item
+fun Cell: ['item] -> () -> Cell {mut item: 'item}
 Where:
   1 <: 'item
 ```
@@ -813,12 +820,13 @@ a public field or method exposes a stored variable, its type shows the
 variable. Projecting public methods can reveal a recursive type, even
 when the graph of the underlying storage has no cycle. For example,
 `Linked.self()` returns the receiver with its own `self` method.
+In this excerpt from the class signature, `'xx` refers to the location
+bound by the enclosing class.
 
 ```
-Signature of self: () -> 'Linked
-Where:
-  1 <: 'xx
-  Linked {cell: Object & {mut x: 'xx}, self: () -> 'Linked} <: 'Linked
+fun self: () -> 'Linked1 where {
+  Linked {cell: Object & {mut x: 'xx}, self: () -> 'Linked1} <: 'Linked1
+}
 ```
 
 The printer adds the recursive bound to the displayed signature only.
