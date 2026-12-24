@@ -22,7 +22,8 @@ private[logicsub] final case class DisplayBounds(clauses: Ls[SubOr], joins: Map[
       case Neg(t) if !t.toBasic.isInstanceOf[Neg] && t.toBasic != Top && t.toBasic != Bot => Some(t)
       case _ => None
     def overlap(test: SubOr): Opt[Str] = overlapType(test).map(t => s"${test.x.show} >:< ${t.show}")
-    if !implications || c.cs.isEmpty then Head.Disjunct(subtype(c))
+    if !implications then Head.Disjunct(atom(c))
+    else if c.cs.isEmpty then Head.Disjunct(subtype(c))
     else (c.x, c.y) match
       case (v: InfVar, Bot) if joins.contains(v) =>
         val paths = joins(v)

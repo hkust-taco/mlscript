@@ -35,11 +35,11 @@ fun current = state
 set state = 'later
 current
 //│ Signature of current: "later" | 1
-//│ Raw signature of current: [outer] -> 'state
+//│ Raw signature of current: [outer] -> () -> 'state
 //│ Where:
 //│   "later" <: 'state
 //│   1 <: 'state
-//│ Simplified signature of current: "later" | 1
+//│ Simplified signature of current: () -> "later" | 1
 //│ Type: "later" | 1
 //│ Raw type: 'state
 //│ Where:

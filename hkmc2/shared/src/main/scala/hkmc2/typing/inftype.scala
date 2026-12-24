@@ -28,7 +28,9 @@ private[logicsub] final case class WhenInhabited[+A <: InfType](domain: CallDoma
     val inputs = if ds.lengthIs == 1 then ds.head else ds.mkString("(", ", ", ")")
     s"whenInhabited($inputs, $post)"
   def show(using DisplayScope, InfCtx, Raise): Str =
-    PrettyPrinter.guardedResult(this)
+    if summon[DisplayScope].receivers.internal.isEmpty then PrettyPrinter.guardedResult(this)
+    else if domain.isEmpty then value.show
+    else render(_.show, value.show)
   def showDbg: Str = render(_.showDbg, value.showDbg)
 
   def assuming(live: CallDomain): WhenInhabited[A] =
@@ -321,10 +323,11 @@ sealed abstract class Type extends InfType with TypeArg:
           group(if structural && members.fields.nonEmpty then TypePrecedence.Inter else TypePrecedence.Atom):
             out ++= name.nme
             val args = name match
-              case tag: NominalTag if tag.anonymous.isDefined => slots.take(tag.parentArity)
+              case tag: NominalTag if tag.anonymous.isDefined && summon[DisplayScope].receivers.internal.isEmpty => slots.take(tag.parentArity)
               case _ => slots
             val unknown = Wildcard.empty
-            val visibleCount = args.lastIndexWhere(_ != unknown) + 1
+            val visibleCount = if summon[DisplayScope].receivers.internal.isDefined then args.length
+              else args.lastIndexWhere(_ != unknown) + 1
             if visibleCount > 0 then
               val params = name match
                 case tag: NominalTag =>
@@ -350,7 +353,7 @@ sealed abstract class Type extends InfType with TypeArg:
   def showDbg: Str = toBasic match
     case ClassLikeType(name, targs, refinement, _,_) =>
       val cls = if targs.isEmpty then s"${name.nme}" else s"${name.nme}[${targs.map(_.showDbg).mkString(", ")}]"
-      val r = refinement.map((l, t) => t.render(l, (t, _) => t.showDbg, declaration = false)).mkString(", ")
+      val r = refinement.map((l, t) => t.render(FieldLabel.display(l), (t, _) => t.showDbg, declaration = false)).mkString(", ")
       cls ++ (if refinement.isEmpty then "" else s" & {$r}")
     case v @ InfVar(lvl, sym, isSkolem) =>
       val name = if sym.hint.isEmpty then s"${sym.nme}" else s"${sym.nme}(${sym.hint})"
@@ -533,11 +536,10 @@ extension (field: FieldType)
     case Writable(in, out) => in.lvl.max(out.lvl)
     case t: Type => t.lvl
   def showField(label: FieldLabel, declaration: Bool)(using DisplayScope, InfCtx, Raise): Str =
-    field.render(label, (t, prec) => t.showAt(prec), declaration)
+    field.render(FieldLabel.display(label), (t, prec) => t.showAt(prec), declaration)
 
-  private[logicsub] def render(label: FieldLabel, show: (Type, TypePrecedence) => Str, declaration: Bool): Str =
+  private[logicsub] def render(name: Str, show: (Type, TypePrecedence) => Str, declaration: Bool): Str =
     import TypePrecedence.*
-    val name = FieldLabel.display(label)
     field match
       case Writable(in, out) =>
         val bounds = if in === out then show(in, TypePrecedence.Union) else s"in ${show(in, Arrow)} out ${show(out, Arrow)}"

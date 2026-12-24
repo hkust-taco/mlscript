@@ -12,22 +12,20 @@ private[logicsub] final class DisplayScope(val names: Scope, val receivers: Pret
   def nest: DisplayScope = new DisplayScope(names.nest, receivers)
 
 private[logicsub] object DisplayScope:
-  given root(using names: Scope): DisplayScope = new DisplayScope(names, new PrettyPrinter.Receivers(Nil))
+  given root(using names: Scope): DisplayScope = new DisplayScope(names, new PrettyPrinter.Receivers(Nil, N))
 
 class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx):
-  private def rawView(view: TypeSimplifier.Result): TypeSimplifier.Result =
-    if DisplayStorage.needed(view) then DisplayStorage.project(view) else view
-
   def print(ty: InfType)(using Raise): Unit =
     printProjected(Heading("Type", N), TypeSimplifier.forDisplay(TypeSimplifier.snapshot(ty)), showUnit = false)
 
   private def printProjected(label: Heading, ty: TypeSimplifier.DisplayResult, showUnit: Bool)(using Raise): Unit =
-    val (body, bounds) = ty.view(projectBounds = true)
-    render(label, body, bounds, ty.members, implications = true, showUnit = showUnit)(using printScope.nest)
+    val source = ty.projectStorage
+    val (body, bounds) = source.view(projectBounds = true)
+    render(label, body, bounds, source.members, N, showUnit = showUnit)(using printScope.nest)
 
   def printRaw(ty: InfType)(using Raise): Unit =
-    val view = rawView(TypeSimplifier.snapshot(ty))
-    render(Heading("Raw type", N), view.body, view.literalBounds, view.members, implications = false, showUnit = false)(using printScope.nest)
+    val view = TypeSimplifier.snapshot(ty)
+    render(Heading("Raw type", N), view.body, view.literalBounds, view.members, S(printScope.nest), showUnit = false)(using printScope.nest)
 
   /** Print the formatted block result, then its raw and simplified forms
     * with literal subtype bounds and shared names for surviving variables. */
@@ -75,26 +73,29 @@ class PrettyPrinter(output: String => Unit)(using printScope: Scope, ctx: InfCtx
     val stored = TypeSimplifier.forDisplay(TypeSimplifier.snapshot(value(sig.scheme)))
     printProjected(Heading(s"Signature of $name", N), stored, showUnit = false)
     if showStages then
-      renderStages(s"signature of $name", TypeSimplifier.snapshot(value(sig.raw)), stored, sig.freshened)
+      val internal = if getter then TypeSimplifier.forDisplay(TypeSimplifier.snapshot(sig.scheme)) else stored
+      renderStages(s"signature of $name", TypeSimplifier.snapshot(sig.raw), internal, sig.freshened)
 
   private def renderStages(subject: Str, before: TypeSimplifier.Result, after: TypeSimplifier.DisplayResult,
       freshened: Map[InfVar, InfVar])(using Raise): Unit =
     val names = printScope.nest
-    val raw = rawView(before)
-    render(Heading(s"Raw $subject", N), raw.body, raw.literalBounds, raw.members, implications = false, showUnit = true)(using names)
+    // A key identifies a location even if its argument has been replaced
+    // by a concrete type. Keep that namespace stable across both views.
+    val keys = S(printScope.nest)
+    render(Heading(s"Raw $subject", N), before.body, before.literalBounds, before.members, keys, showUnit = true)(using names)
     // The scheme owns fresh copies of its binders. Preserve their printed names
     // across the copy, including when an eliminated binder had the same hint.
-    // A row projected into its individual endpoints has no name of its own.
     val schemeNames = names.nest
     freshened.foreach: (original, copy) =>
       names.lookup(original.sym).foreach(schemeNames.addToBindings(copy.sym, _, shadow = true))
     val (body, bounds) = after.view(projectBounds = false)
-    render(Heading(s"Simplified $subject", N), body, bounds, after.members, implications = false, showUnit = true)(using schemeNames)
+    render(Heading(s"Simplified $subject", N), body, bounds, after.members, keys, showUnit = true)(using schemeNames)
 
   private def render(label: Heading, body: InfType, original: DisplayBounds, members: Ls[TypeSimplifier.Member],
-      implications: Bool, showUnit: Bool)
+      internal: Opt[Scope], showUnit: Bool)
       (using names: Scope)(using Raise): Unit =
-    given DisplayScope = DisplayScope.root
+    given DisplayScope = new DisplayScope(names, new PrettyPrinter.Receivers(Nil, internal))
+    val implications = internal.isEmpty
     val (rendered, bounds, residual) = PrettyPrinter.signatureText(body, original, getter = false, members, implications)
     rendered.foreach(label): (name, tpe) =>
       if showUnit || tpe =/= "()" then output(s"$name: $tpe")
@@ -156,7 +157,7 @@ object PrettyPrinter:
   /** The public views needed by one signature. Cache the projected
     * members during name reservation, before the quantifiers and Where
     * clauses are printed. Only a back edge requires an extra variable. */
-  private[logicsub] final class Receivers(private[PrettyPrinter] val path: Ls[Expansion]):
+  private[logicsub] final class Receivers(private[PrettyPrinter] val path: Ls[Expansion], val internal: Opt[Scope]):
     // Display variables must not consume compiler symbol IDs or acquire
     // entries in the solver's bound store.
     private[PrettyPrinter] lazy val symbols: Elaborator.State =
@@ -170,8 +171,19 @@ object PrettyPrinter:
       case _ => t
 
     def members(instance: ClassLikeType)(using DisplayScope, InfCtx, Raise): Members =
-      // A diagnostic can print a type outside a signature.
-      Option(fields.get(instance)).getOrElse(Members(refinements(instance, Nil).toList, Nil))
+      internal match
+        case S(keys) =>
+          // Print the actual fields, including the arrows witnessing a
+          // private row. A symbol label and a source name are distinct.
+          val entries = instance.refinement.map: (key, field) =>
+            val name = key match
+              case sym: InfVarSymbol => "@" + keys.allocateOrGetName(sym, sym.hint)
+              case other => FieldLabel.display(other)
+            field.render(name, (t, prec) => t.showAt(prec), declaration = true)
+          Members(entries, Nil)
+        case N =>
+          // A diagnostic can print a type outside a signature.
+          Option(fields.get(instance)).getOrElse(Members(refinements(instance, Nil).toList, Nil))
 
     def project(node: Expansion)(using scope: DisplayScope, ctx: InfCtx, raise: Raise): Unit =
       val instance = node.instance
@@ -248,7 +260,7 @@ object PrettyPrinter:
       override protected def visitInstance(pol: Bool, instance: ClassLikeType): Unit =
         super.visitInstance(pol, instance)
         instance.sym match
-          case tag: NominalTag if projects(instance, tag) =>
+          case tag: NominalTag if scope.receivers.internal.isEmpty && projects(instance, tag) =>
             val node = instances.getOrElseUpdate(new Identity(instance), new Expansion(instance, tag, scope))
             node.lower ||= pol || exact
             node.upper ||= !pol || exact
@@ -287,11 +299,11 @@ object PrettyPrinter:
       case w: WhenInhabited[InfType] => result(w.value)
       case c: ClassLikeType => S(c)
       case _ => N
-    val constructor = if members.isEmpty then N else result(body)
+    val constructor = if members.isEmpty || scope.receivers.internal.isDefined then N else result(body)
     val entries = members.map: member =>
       val s = member.signature
       val (ty, clauses) = TypeSimplifier.memberView(s, implications)
-      val inner = new DisplayScope(scope.names.nest, new Receivers(Nil))
+      val inner = new DisplayScope(scope.names.nest, new Receivers(Nil, scope.receivers.internal))
       memberText(member.heading, ty, clauses, member.getter, s.members, implications)(using inner, ctx, raise)
     // Calculate polarities across every argument list first. Reintroduce
     // the per-call quantifiers only when displaying the surviving binders.
@@ -303,7 +315,9 @@ object PrettyPrinter:
         if first.tvs.isEmpty && first.outer.isEmpty && !hasGuardedResult then first.body else first
       case _ => body
     val (signature, clauses) = scope.receivers.complete(staged, bounds)
-    val (text, residual) = if hasGuardedResult || getter then guardedText(signature, getter) else (signature.show, Nil)
+    val (text, residual) =
+      if scope.receivers.internal.isEmpty && (hasGuardedResult || getter) then guardedText(signature, getter)
+      else (signature.show, Nil)
     (Signature(text, entries), clauses, residual)
 
   /** A type inside a bound can itself contain a multiline refinement. */
@@ -433,7 +447,7 @@ object PrettyPrinter:
           var relevant = false
           val snapshot = TypeSimplifier.memberSnapshot(scheme)(v => if captures.contains(v.sym) then relevant = true)
           if !relevant then N else
-            val (signature, bounds) = TypeSimplifier.forMember(snapshot).view(projectBounds = true)
+            val (signature, bounds) = TypeSimplifier.forMember(snapshot).projectStorage.view(projectBounds = true)
             val project = new MemberProjection(names, captures.keySet, outer, if revisiting then path else Nil)
             val body = project.signature(signature, true)
             val constraints = project.constraints(bounds)
@@ -455,7 +469,7 @@ object PrettyPrinter:
             else
               shown ++= project.used
               S(() =>
-                val inner = new DisplayScope(scope.names.nest, new Receivers(path))
+                val inner = new DisplayScope(scope.names.nest, new Receivers(path, N))
                 memberText(Heading(FieldLabel.display(FieldLabel.of(sym)), N), body, constraints, member.getter, Nil, true)(using inner, ctx, raise))
     // Compare the complete field view before following any method result.
     members.toList.iterator.map(_())

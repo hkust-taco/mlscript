@@ -34,7 +34,7 @@
 - `:de`: Debug elaboration.
 - `:dr`: Debug resolution.
 - Logic-subtyping tests print inferred signatures in source order after checking the whole block. Modules share the enclosing scope. The `class` line shows the constructor and a `with { … }` block of declared members. A generated callable constructor also has a `fun` line. An initialized singleton has an `object` line with its own bounds. Local helpers and anonymous implementations have no separate signature line.
-- With `:ns`, each inferred signature and block result prints in three forms. The usual simplified, prettified form comes first, followed by the raw and simplified forms with unfactored subtype constraints. The raw signature includes bounds before generalization simplifies them.
+- With `:ns`, each inferred signature and block result prints in three forms. The ordinary form comes first, followed by the raw and simplified internal types with literal subtype bounds. These two views keep the actual refinement fields, implicit getter arrows and private storage keys (prefixed with `@`).
 - `:dl`: Debug lowering.
 - `:dopt`: Debug optimizations.
 - `:sir`: Show intermediate representation (IR).

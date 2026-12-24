@@ -719,18 +719,27 @@ private[logicsub] object TypeSimplifier:
   /** The simplified type and obligations shared by the literal and projected
     * displays. Projection can inline joins and remove their quantifiers. */
   final class DisplayResult private[TypeSimplifier](result: Result, binders: Opt[(PolyType, Set[InfVar])],
-      possibleJoins: Set[InfVar]):
+      possibleJoins: Set[InfVar], local: Bool):
     def members: Ls[Member] = result.members
     /** Keep member constraints in their original scope. Factoring and
       * projecting joins must wait for the enclosing substitution. */
     def component: Result =
       result.copy(body = binders.fold(result.body)((p, used) => bind(p, result, used)))
-    private[TypeSimplifier] def projectStorage(local: Bool)(using InfCtx): DisplayResult =
+    /** Expand storage only for the source-level display. Inspection must
+      * retain the original row variables and their subtype obligations. */
+    def projectStorage(using InfCtx): DisplayResult =
       if !DisplayStorage.needed(result) then this else
         // Keep even an empty binder. Otherwise the second simplification
         // could eliminate free variables supplied by the enclosing class.
         val body = binders.fold(result.body)((p, _) => p.copy(xbds = Nil, body = result.body))
-        simplifyDisplay(DisplayStorage.project(result.copy(body = body)), local)
+        val expanded = DisplayStorage.project(result.copy(body = body))
+        // Splitting a row introduces endpoints at its original binder.
+        // Simplify them there before considering outer variables.
+        def componentView(m: Member): Member =
+          val s = m.signature
+          if !s.body.isInstanceOf[PolyType] && s.members.isEmpty then m
+          else m.copy(signature = forMember(s.copy(members = s.members.map(componentView))).component)
+        simplifyDisplay(expanded.copy(members = expanded.members.map(componentView)), local)
 
     def view(projectBounds: Bool): (InfType, DisplayBounds) =
       if !projectBounds then component.body -> result.literalBounds
@@ -814,12 +823,12 @@ private[logicsub] object TypeSimplifier:
   /** Simplify a complete displayed interface down to level zero. Only
     * rigid variables and the scopes of nested binders are opaque. */
   def forDisplay(raw: Result)(using InfCtx): DisplayResult =
-    simplifyDisplay(raw, local = false).projectStorage(local = false)
+    simplifyDisplay(raw, local = false)
 
   /** A component of a larger signature can eliminate its own binders.
     * Its free variables need the polarities of the other components. */
   def forMember(raw: Result)(using InfCtx): DisplayResult =
-    simplifyDisplay(raw, local = true).projectStorage(local = true)
+    simplifyDisplay(raw, local = true)
 
   private def simplifyDisplay(raw: Result, local: Bool)(using ctx: InfCtx): DisplayResult =
     val body = raw.body match
@@ -863,7 +872,7 @@ private[logicsub] object TypeSimplifier:
     val binders = raw.body match
       case p: PolyType => Some(p -> (live(result) ++ protectedVars))
       case _ => None
-    new DisplayResult(result, binders, eligible)
+    new DisplayResult(result, binders, eligible, local)
 
   /** Returns the original quantified signature and a private simplified scheme
     * for calls. Only quantified flexible variables are eligible for elimination.

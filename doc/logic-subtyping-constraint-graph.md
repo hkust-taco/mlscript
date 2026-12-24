@@ -458,6 +458,19 @@ a read and a write. For example, `Deferred` has a private location
 shared by `put` and `read`. Analyzing the two methods together retains
 one variable in the argument of `put` and the result of `read`.
 Each method keeps its own quantifiers and local `where` clause.
+
+The two additional `:ns` views show the graph before and after
+simplification. They retain the actual refinement fields, the implicit
+arrow of a getter, and the literal bounds. A label beginning with `@`
+identifies an internal key. For example, in
+`Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})}`,
+`@Reload` identifies the storage row and `@A` a slot in it. The arrows
+let the checker compare witnesses without asserting that their result
+types are inhabited. The ordinary display projects this information
+through the class members as `Reload {get: Box[in out 'A]}`. Both
+internal views use the same key names, including under method binders.
+[Internal rows](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls) · [Explicit fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/Constructors.mls)
+
 [Class signatures](../hkmc2/shared/src/main/scala/hkmc2/typing/ClassSignature.scala) · [Shared locations](../hkmc2/shared/src/test/mlscript/slop/logicsub/LocalWrites.mls) · [Nested scopes](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls)
 
 ## Generalizing recursive definitions across levels

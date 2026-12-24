@@ -378,6 +378,54 @@ class Derived() extends Root
 //│ fun Derived: () -> Derived {value: 1}
 //│ Type: [1, 1, 1]
 
+// The class has a fresh location per construction. The initialized
+// singleton shares one location with every use in this block.
+:ns
+object Current {
+  mut val item = 1
+}
+set Current.item = 'next
+Current.item
+//│ class Current: ['item] -> () -> Current {mut item: 'item} with {
+//│   mut val item: 'item
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ Raw class Current: ['item] -> () -> Current {mut item: 'item} with {
+//│   mut val item: 'item
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ Simplified class Current: ['item] -> () -> Current {mut item: 'item} with {
+//│   mut val item: 'item
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ object Current: Current {mut item: 'item}
+//│ Where:
+//│   "next" <: 'item
+//│   1 <: 'item
+//│ Raw object Current: Current {mut item: 'item}
+//│ Where:
+//│   "next" <: 'item
+//│   1 <: 'item
+//│   'item <: 'item1
+//│   1 <: 'item1
+//│   "next" <: 'item1
+//│   'item1 <: 'app
+//│   "next" <: 'app
+//│   1 <: 'app
+//│ Simplified object Current: Current {mut item: 'item}
+//│ Where:
+//│   "next" <: 'item
+//│   1 <: 'item
+//│ Type: "next" | 1
+//│ Raw type: 'app
+//│ Where:
+//│   "next" <: 'app
+//│   1 <: 'app
+//│ Simplified type: "next" | 1
+
 // A method's own parameter may shadow a constructor parameter. Both
 // types occur in its result, and the outer constraint belongs to the class.
 :ns
@@ -402,21 +450,18 @@ class Shadow(val x) {
 //│ fun Shadow: ['x] -> ('x) -> Shadow {x: 'x, copy: 'x}
 //│ Where:
 //│   'x <: Int
-//│ Raw class Shadow: ['x, 'res] -> ('x) -> 'res with {
+//│ Raw class Shadow: ['x] -> ('x) -> Shadow {val x: 'x, val copy: 'x} with {
 //│   val x: 'x
 //│   val copy: 'x
 //│   fun pair: [outer, 'x1] -> ('x1) -> ['x, 'x1]
-//│   class Inner: ['res] -> () -> 'res with {
+//│   class Inner: [] -> () -> Inner with {
 //│     fun read: [outer] -> () -> Int
-//│   } where {
-//│     (Inner) <: 'res
 //│   }
 //│   object Inner: Inner
 //│ }
 //│ Where:
 //│   'x <: Int
-//│   (Shadow {x: 'x, copy: 'x}) <: 'res
-//│ Simplified class Shadow: ['x] -> ('x) -> Shadow {x: 'x, copy: 'x} with {
+//│ Simplified class Shadow: ['x] -> ('x) -> Shadow {val x: 'x, val copy: 'x} with {
 //│   val x: 'x
 //│   val copy: 'x
 //│   fun pair: ['x1] -> ('x1) -> ['x, 'x1]

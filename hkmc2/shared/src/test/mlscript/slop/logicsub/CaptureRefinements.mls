@@ -221,37 +221,34 @@ new Reload().next()
 //│ fun Reload: ['A] -> () -> Reload {get: Box[in out 'A]}
 //│ Where:
 //│   1 <: 'A
-//│ Raw class Reload: ['A] -> () -> Reload {get: Box[in out 'A]} with {
-//│   fun next: [outer, 'A1, 'A2, 'A3, 'eff, 'A4, 'A5] -> () ->{'eff} Reload {get: Box[in 'A4 out 'A5]} where {
-//│     'A3 <: 'A2
-//│     'A1 <: 'A3
-//│     1 <: 'A3
-//│     'A2 <: 'A5
-//│     'A4 <: 'A1
+//│ Raw class Reload: ['A] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})} with {
+//│   fun next: [outer, 'Reload, 'A1, 'eff, 'Reload1] -> () ->{'eff} Reload {val @Reload: (() -> 'Reload1)} where {
+//│     Object & {mut @A: (() -> 'A1)} <: 'Reload
+//│     1 <: 'A1
+//│     'Reload <: 'Reload1
 //│   }
-//│   fun get: [outer] -> Box[in out 'A]
+//│   fun get: [outer] -> () -> Box[in out 'A]
 //│ }
 //│ Where:
 //│   1 <: 'A
-//│ Simplified class Reload: ['A] -> () -> Reload {get: Box[in out 'A]} with {
-//│   fun next: ['A1] -> () -> Reload {get: Box[in out 'A1]} where {
+//│ Simplified class Reload: ['A] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})} with {
+//│   fun next: ['A1] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A1)})} where {
 //│     1 <: 'A1
 //│   }
-//│   fun get: Box[in out 'A]
+//│   fun get: () -> Box[in out 'A]
 //│ }
 //│ Where:
 //│   1 <: 'A
 //│ Type: Reload {get: Box[in out 'A]}
 //│ Where:
 //│   1 <: 'A
-//│ Raw type: Reload {get: Box[in 'A out 'A1]}
+//│ Raw type: Reload {val @Reload: (() -> 'Reload)}
 //│ Where:
-//│   'A2 <: 'A1
-//│   'A <: 'A2
-//│   1 <: 'A2
-//│ Simplified type: Reload {get: Box[in out 'A2]}
+//│   Object & {mut @A: (() -> 'A)} <: 'Reload
+//│   1 <: 'A
+//│ Simplified type: Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})}
 //│ Where:
-//│   1 <: 'A2
+//│   1 <: 'A
 
 // A method returning this keeps the written argument and the private
 // box parameter of the same construction, including through a getter.
@@ -348,27 +345,27 @@ new TwoBoxes().pick()
 //│ Where:
 //│   1 <: 'A1
 //│   "right" <: 'A
-//│ Raw class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {first: Box[in out 'A1], second: Box[in out 'A]} with {
-//│   fun first: [outer] -> Box[in out 'A1]
-//│   fun second: [outer] -> Box[in out 'A]
-//│   fun pick: [outer, 'eff, 'A2, 'A3, 'A4, 'A5, 'A6, 'A7, 'A8, 'A9] -> () ->{'eff} Box[in 'A8 out 'A9] where {
-//│     'A6 <: 'A3
-//│     'A2 <: 'A6
-//│     'A7 <: 'A5
-//│     'A4 <: 'A7
-//│     "right" <: 'A6
-//│     1 <: 'A7
-//│     'A3 <: 'A9
-//│     'A8 <: 'A2
+//│ Raw class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {val @TwoBoxes: (() -> Object & {mut @A: (() -> 'A), mut @A1: (() -> 'A1)})} with {
+//│   fun first: [outer] -> () -> Box[in out 'A1]
+//│   fun second: [outer] -> () -> Box[in out 'A]
+//│   fun pick: [outer, 'eff, 'TwoBoxes, 'A2, 'A3, 'A4, 'A5] -> () ->{'eff} Box[in 'A4 out 'A5] where {
+//│     Object & {mut @A: (() -> 'A2), mut @A1: (() -> 'A3)} <: 'TwoBoxes
+//│     "right" <: 'A2
+//│     1 <: 'A3
+//│     'TwoBoxes <: Object & {mut @A: in () -> 'A4 out () -> 'A5}
 //│   }
 //│ }
 //│ Where:
 //│   1 <: 'A1
 //│   "right" <: 'A
-//│ Simplified class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {first: Box[in out 'A1], second: Box[in out 'A]} with {
-//│   fun first: Box[in out 'A1]
-//│   fun second: Box[in out 'A]
-//│   fun pick: ['A2] -> () -> Box[in 'A2 out "right" | 'A2]
+//│ Simplified class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {val @TwoBoxes: (() -> Object & {mut @A: (() -> 'A), mut @A1: (() -> 'A1)})} with {
+//│   fun first: () -> Box[in out 'A1]
+//│   fun second: () -> Box[in out 'A]
+//│   fun pick: ['A2, 'A3, 'A4, 'A5] -> () -> Box[in 'A4 out 'A5] where {
+//│     "right" <: 'A2
+//│     1 <: 'A3
+//│     Object & {mut @A: (() -> 'A2), mut @A1: (() -> 'A3)} <: Object & {mut @A: in () -> 'A4 out () -> 'A5}
+//│   }
 //│ }
 //│ Where:
 //│   1 <: 'A1

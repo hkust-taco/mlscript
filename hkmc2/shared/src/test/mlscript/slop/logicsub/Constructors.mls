@@ -43,16 +43,34 @@ fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
 //│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated {val Unannotated#x: Int}
 
 // The second argument list contributes its own evaluation effect.
+:ns
 class Curried(val a: Int)(val b: Int)
 //│ class Curried: (Int) -> (Int) -> Curried with {
 //│   val a: Int
 //│   val b: Int
 //│ }
 //│ fun Curried: (Int) -> (Int) -> Curried
+//│ Raw class Curried: [] -> (Int) -> (Int) -> Curried with {
+//│   val a: Int
+//│   val b: Int
+//│ }
+//│ Simplified class Curried: (Int) -> (Int) -> Curried with {
+//│   val a: Int
+//│   val b: Int
+//│ }
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
 
 // An explicit refinement can repeat the declared type or narrow it.
+:ns
 fun refined(c: Curried { a: Int, b: 1 }) = c
 //│ Signature of refined: (Curried {b: 1}) -> Curried {b: 1}
+//│ Raw signature of refined: [outer] -> (Curried {val a: Int, val b: Int & 1}) -> Curried {val a: Int, val b: Int & 1}
+//│ Simplified signature of refined: (Curried {val a: Int, val b: 1}) -> Curried {val a: Int, val b: 1}
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
 
 fun curried(f: () ->{Str} Int) = new Curried(1)(f())
 //│ Signature of curried: (() ->{Str} Int) ->{Str} Curried
