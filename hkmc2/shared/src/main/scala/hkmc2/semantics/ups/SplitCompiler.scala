@@ -2167,11 +2167,13 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         case Composition(true, l, r) => guardedRule(l) || guardedRule(r)
         case Transform(_: Guarded, _, _) => true
         case _ => false
-      def rules(p: SP, rest: Split): Split = p match
-        case Composition(true, l, r) => rules(l, rules(r, rest))
-        case _ => tempLet("scan", scrutinee()): local =>
-          makeMatchSplit(local.toScrut, p, outputNeeded)(makeConsequent, rest)
-      if guardedRule(pattern) then return rules(pattern, alternative)
+      // Combine the rules with `|`, so that an alternative that can fall
+      // through counts among `openFallbacks`, as in every other choice.
+      def rules(p: SP): MakeSplit = p match
+        case Composition(true, l, r) => rules(l) | rules(r)
+        case _ => (success, failure) => tempLet("scan", scrutinee()): local =>
+          makeMatchSplit(local.toScrut, p, outputNeeded)(success, failure)
+      if guardedRule(pattern) then return rules(pattern)(makeConsequent, alternative)
       return makeMatchSplit(scrutinee, pattern, outputNeeded)(makeConsequent, alternative)
     // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
