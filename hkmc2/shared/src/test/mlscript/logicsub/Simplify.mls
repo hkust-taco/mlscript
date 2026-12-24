@@ -271,17 +271,13 @@ let identity = x => x
 let seeded = identity(0)
 let result = if seeded is Int then 1 else "miss"
 [seeded, result]
-//│ Type: [0, 'res]
-//│ Where:
-//│   1 <: 'res
+//│ Type: [0, 1]
 //│ Raw type: ['x, 'res]
 //│ Where:
 //│   0 <: 'x
 //│   'x <: Int ∨ 'x <: ⊥ ∨ "miss" <: 'res
 //│   1 <: 'res
-//│ Simplified type: [0, 'res]
-//│ Where:
-//│   1 <: 'res
+//│ Simplified type: [0, 1]
 
 // A call inside a conditional arm cannot force the captured function's guard outside it.
 fun underGuard(y) =

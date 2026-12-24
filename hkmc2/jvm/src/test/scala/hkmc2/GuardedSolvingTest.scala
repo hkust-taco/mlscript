@@ -67,6 +67,91 @@ class GuardedSolvingTest extends AnyFunSuite:
       .sum
       assert(size <= 2 * width)
 
+  test("polarity propagation takes linearly many steps on chains and shared aliases"):
+    // A repeated traversal gives the same type but visits every use for
+    // each link. Count the worklist entries processed, independent of CPU time.
+    given Elaborator.State = new Elaborator.State
+    given InfCtx = InfCtx.init
+    for width <- List(16, 128, 1024) do
+      val vars = List.tabulate(width)(i =>
+        InfVar(1, InfVarSymbol(TempSymbol(None, None, s"link$i"), ""), isSkolem = false))
+      val expected = TypeSimplifier.Result(InfCtx.tupTy(vars.map(_ => Bot)), Nil, Nil)
+      def check(order: Ls[InfVar], bounds: Ls[SubOr]): Unit =
+        val input = TypeSimplifier.Result(InfCtx.tupTy(order), bounds.map(TypeSimplifier.Bound(_, N)), Nil)
+        val work = new Polarity(input, vars.toSet)
+        var steps = 0
+        while work.step() do steps += 1
+        assert(steps <= 10 * width)
+        assert(work.result() == expected)
+        assert(TypeSimplifier.forDisplay(input).component == expected)
+
+      // The last variable considered frees the preceding one, and so on.
+      val links = vars.init.lazyZip(vars.tail).map((v, w) => SubOr(v, Bot, S(SubOr(Top, w, N) :: Nil)))
+      check(vars.reverse, links)
+
+      // Moving all the uses of the first variable at each substitution
+      // would recheck each of these guards once per alias.
+      val aliases = vars.init.lazyZip(vars.tail).map((v, w) => SubOr(w, v, N))
+      val guarded = vars.indices.iterator.map: i =>
+        val tag = InfCtx.litTy(Tree.IntLit(i))
+        SubOr(vars.head, tag, S(SubOr(Top, tag, N) :: Nil))
+      check(vars, aliases ::: guarded.toList)
+
+  test("polarity elimination preserves the observable solutions of guarded Boolean bounds"):
+    // Compare both projections on the two-element lattice. Quantifying
+    // over every assignment before and after elimination checks both
+    // directions, including constraints that have no solution.
+    given Elaborator.State = new Elaborator.State
+    given InfCtx = InfCtx.init
+    val vars = Vector.tabulate(4)(i =>
+      InfVar(1, InfVarSymbol(TempSymbol(None, None, s"v$i"), ""), isSkolem = false))
+    val index = vars.zipWithIndex.toMap
+    def solutions(input: TypeSimplifier.Result): Set[Int] =
+      val outputs = input.body match
+        case TupleType(fields) => fields.map(_._2)
+        case _ => fail("expected product")
+      (0 until (1 << vars.size)).iterator.flatMap: bits =>
+        def value(t: Type): Bool = t match
+          case Bot => false
+          case Top => true
+          case v: InfVar => (bits & (1 << index(v))) != 0
+          case Neg(x) => !value(x)
+          case Union(l, r) => value(l) || value(r)
+          case Inter(l, r) => value(l) && value(r)
+          case _ => fail("expected Boolean expression")
+        def holds(c: SubOr): Bool = !value(c.x) || value(c.y) || c.cs.exists(_.forall(holds))
+        if input.bounds.forall(b => holds(b.c)) then
+          // Each observable output may widen independently. Its bitmask
+          // must therefore contain all the bits of this lower bound.
+          val lower = outputs.foldLeft(0)((n, t) => n * 2 + (if value(t) then 1 else 0))
+          (0 until (1 << outputs.size)).iterator.filter(u => (lower & u) == lower)
+        else Iterator.empty
+      .toSet
+    val random = new scala.util.Random(0)
+    def atom(): Type = vars(random.nextInt(vars.size))
+    def term(): Type = random.nextInt(10) match
+      case 0 => Top
+      case 1 => Bot
+      case 2 => Neg(atom())
+      case 3 => Union(atom(), atom())
+      case 4 => Inter(atom(), atom())
+      case _ => atom()
+    def bound(depth: Int): SubOr =
+      val more = depth > 0 && random.nextBoolean()
+      SubOr(term(), term(), Option.when(more)(List.fill(1 + random.nextInt(2))(bound(depth - 1))))
+    for i <- 0 until 4096 do
+      val constraints = List.fill(1 + random.nextInt(6))(TypeSimplifier.Bound(bound(2), None))
+      val input = TypeSimplifier.Result(InfCtx.tupTy(vars.head :: Neg(vars(1)) :: term() :: Nil), constraints, Nil)
+      val expected = solutions(input)
+      val output = new Polarity(input, vars.toSet).result()
+      assert(expected == solutions(output), s"case $i, $input to $output")
+      val projected = TypeSimplifier.forDisplay(input).component
+      assert(expected == solutions(projected), s"case $i, $input to $projected")
+      // A failed check may deliberately preserve its original constraints
+      // for diagnostics. Check stability on satisfiable inputs.
+      if expected.nonEmpty then
+        assert(new Polarity(projected, vars.toSet).result() == projected, s"case $i, $input")
+
   test("a bounded snapshot retains the obligations beyond the sixteenth round"):
     given Elaborator.State = new Elaborator.State
     given InfCtx = InfCtx.init

@@ -24,13 +24,13 @@ private[logicsub] object TypeSimplifier:
     def literalBounds: DisplayBounds = DisplayBounds(bounds.map(_.c), Map.empty)
 
   // False inside a disjunction. The solver diagnoses an unconditional failure.
-  private val impossible = SubOr(Top, Bot, N)
+  private[logicsub] val impossible = SubOr(Top, Bot, N)
 
   private def plainTag(t: ClassLikeType): Bool = t.args.isEmpty && t.refinement.isEmpty
 
   // These are sufficient local proofs. In particular, a variable can denote
   // bottom, so distinct heads in two tests on a variable do not prove failure.
-  private def subtype(x: Type, y: Type): Bool = x === y || x === Bot || y === Top || ((x, y) match
+  private[logicsub] def subtype(x: Type, y: Type): Bool = x === y || x === Bot || y === Top || ((x, y) match
     case (a: ClassLikeType, b: ClassLikeType) if plainTag(b) =>
       a.sym.isSubtagOf(b.sym)
     case (a: ClassLikeType, Neg(b: ClassLikeType)) => a.sym.isDisjointFrom(b.sym)
@@ -39,20 +39,20 @@ private[logicsub] object TypeSimplifier:
     case (_, Union(l, r)) => x === l || x === r
     case _ => false)
 
-  private def disjoint(x: Type, y: Type): Bool = (x, y) match
+  private[logicsub] def disjoint(x: Type, y: Type): Bool = (x, y) match
     case (a: ClassLikeType, b: ClassLikeType) => a.sym.isDisjointFrom(b.sym)
     case (Neg(a), b) => subtype(b, a)
     case (a, Neg(b)) => subtype(a, b)
     case _ => false
 
-  private def union(x: Type, y: Type): Type =
+  private[logicsub] def union(x: Type, y: Type): Type =
     if subtype(x, y) then y else if subtype(y, x) then x
     else (x, y) match
       case (Neg(a), b) if subtype(a, b) => Top
       case (a, Neg(b)) if subtype(b, a) => Top
       case _ => Union(x, y)
 
-  private def inter(x: Type, y: Type): Type =
+  private[logicsub] def inter(x: Type, y: Type): Type =
     if subtype(x, y) then x else if subtype(y, x) then y
     else if disjoint(x, y) then Bot else Inter(x, y)
 
@@ -109,7 +109,13 @@ private[logicsub] object TypeSimplifier:
             case Some(y) if emitted.add(k) => b.copy(c = b.c.copy(y = y)) :: Nil
             case _ => Nil
 
-  private class Rewrite(sub: collection.Map[InfVar, Type]) extends TypeMap:
+  private[logicsub] def complement(t: Type): Type = t match
+    case Top => Bot
+    case Bot => Top
+    case Neg(v) => v
+    case v => Neg(v)
+
+  private[logicsub] class Rewrite(sub: collection.Map[InfVar, Type]) extends TypeMap:
     override def applyArg(pol: Bool)(a: TypeArg): TypeArg = a match
       case t: Type => apply(pol)(t)
       case Wildcard(in, out) if in eq out =>
@@ -122,11 +128,7 @@ private[logicsub] object TypeSimplifier:
       case v: InfVar => sub.getOrElse(v, v)
       case Union(l, r) => union(apply(pol)(l), apply(pol)(r))
       case i: Inter => intersectBounds(Iterator.single(i))(apply(pol))
-      case Neg(n) => apply(!pol)(n) match
-        case Top => Bot
-        case Bot => Top
-        case Neg(v) => v
-        case v => Neg(v)
+      case Neg(n) => complement(apply(!pol)(n))
       case Top if t.isInstanceOf[MissingType] => t // Preserve the declaration behind a missing type.
       case other => super.apply(pol)(other)
     def body(t: InfType): InfType = t match
@@ -149,7 +151,7 @@ private[logicsub] object TypeSimplifier:
   // An enclosing substitution sees all the uses in the interface at once.
   // Member constraints count as uses, never as defining bounds for the
   // enclosing variables. They need only hold under the member's binder.
-  private def visitInterface(view: Result, scan: TypeTraverser): Unit =
+  private[logicsub] def visitInterface(view: Result, scan: TypeTraverser): Unit =
     visitBody(view.body, true, scan, _ => ())
     def visit(m: Member): Unit =
       val ty = m.signature.body match
@@ -161,7 +163,7 @@ private[logicsub] object TypeSimplifier:
       m.signature.members.foreach(visit)
     view.members.foreach(visit)
 
-  private def variables(f: TypeTraverser => Unit): Set[InfVar] =
+  private[logicsub] def variables(f: TypeTraverser => Unit): Set[InfVar] =
     val vs = Set.newBuilder[InfVar]
     object Scan extends TypeTraverser:
       private val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
@@ -304,6 +306,10 @@ private[logicsub] object TypeSimplifier:
   private def rewrite(view: Result, sub: collection.Map[InfVar, Type], removed: SubOr => Bool)(using ctx: InfCtx): Result =
     val f = Rewrite(sub)
     val bounds = view.bounds.iterator.filterNot(b => removed(b.c)).map(b => b.copy(c = f(b.c))).toList
+    if sub.isEmpty then Result(f.body(view.body), simplifyGuards(bounds), view.members)
+    else rewriteInterface(view, f, simplifyGuards(bounds))
+
+  private[logicsub] def rewriteInterface(view: Result, f: Rewrite, bounds: Ls[Bound]): Result =
     def rewriteMember(m: Member): Member =
       val s = m.signature
       val ty = s.body match
@@ -311,8 +317,7 @@ private[logicsub] object TypeSimplifier:
         case t => f.body(t)
       val clauses = s.bounds.map(b => b.copy(c = f(b.c)))
       m.copy(signature = Result(ty, clauses, s.members.map(rewriteMember)))
-    val members = if sub.isEmpty then view.members else view.members.map(rewriteMember)
-    Result(f.body(view.body), simplifyGuards(bounds), members)
+    Result(f.body(view.body), bounds, view.members.map(rewriteMember))
 
   /** Checks whether an independent direct bound covers this member of a
     * proposed substitution. A lower bound needs a supertype witness, an
@@ -333,6 +338,28 @@ private[logicsub] object TypeSimplifier:
             case _ => false)
       witnesses.iterator.takeWhile(_ => remaining > 0).map(_.value).exists(w =>
         w != source && (if positive then below(t, w) else below(w, t)))
+
+  // An applied alias looks like an InfVar, but copying it can duplicate
+  // all the occurrences in its environment.
+  private[logicsub] def atomic(t: Type): Bool = t match
+    case AliasName(name) => name.bindings.isEmpty
+    case _: InfVar | Bot | Top => true
+    case t: ClassLikeType => plainTag(t)
+    case _ => false
+
+  /** Discharge inaccessible components and combine propagated bounds in
+    * dependency order. Changes of polarity introduced by these rewrites
+    * then propagate through the remaining uses until none can be erased. */
+  private def projectPolarities(view: Result, eligible: Set[InfVar])(using InfCtx): Result =
+    if eligible.isEmpty then return view
+    val initial = eligible.intersect(live(view))
+    if initial.isEmpty then return view
+    val lower = eliminate(view, initial, true)
+    val afterLower = if lower eq view then initial else initial.intersect(live(lower))
+    if afterLower.isEmpty then return lower
+    val upper = eliminate(lower, afterLower, false)
+    val remaining = if upper eq lower then afterLower else afterLower.intersect(live(upper))
+    if remaining.isEmpty then upper else new Polarity(upper, remaining).result()
 
   /** Eliminates one polarity at a time. For a positive variable the least
     * solution is its union of lower bounds, provided every other occurrence
@@ -438,12 +465,8 @@ private[logicsub] object TypeSimplifier:
         val ts = operands(v)
         val replacement = if positive then ts.map(f(positive)).foldLeft[Type](Bot)(union)
           else intersectBounds(ts)(f(positive))
-        val atomic = replacement match
-          case _: InfVar | Bot | Top => true
-          case t: ClassLikeType => plainTag(t)
-          case _ => false
         val count = uses.getOrElse(v, 0)
-        if atomic || count <= 1 then sub += v -> replacement
+        if atomic(replacement) || count <= 1 then sub += v -> replacement
         else if count == 2 then dependents.get(v) match
           // Substituting at the ordinary use costs one copy. The edge costs
           // none if its target independently covers every defining member.
@@ -636,8 +659,7 @@ private[logicsub] object TypeSimplifier:
 
         val reduced = simplifyGuards(normalized.map(Bound(_, None)))
         val body = Result(Top, reduced, Nil)
-        val projected = if local.isEmpty then body else
-          eliminate(eliminate(body, local, true), local, false)
+        val projected = projectPolarities(body, local)
         val residual = projected.bounds.map(_.c)
         if residual.isEmpty then return Nil
         if residual.contains(impossible) then return conditional(None) :: Nil
@@ -713,12 +735,9 @@ private[logicsub] object TypeSimplifier:
     .toMap
     val merged = if aliases.isEmpty then clean else rewrite(clean, aliases, _ => false)
     val local = eligible -- aliases.keys
-    def project(v: Result): Result =
-      val lower = eliminate(v, local.intersect(live(v)), true)
-      eliminate(lower, local.intersect(live(lower)), false)
-    val compact = project(merged)
+    val compact = projectPolarities(merged, local)
     val solved = solveGuarded(compact, local)
-    val result = if solved.bounds === compact.bounds then compact else project(solved)
+    val result = if solved.bounds === compact.bounds then compact else projectPolarities(solved, local)
     // Error recovery can retain both 1 <: v and v <: Str after reporting the
     // failed check. Keep the conflicting bounds as evidence for that error.
     if result.bounds.exists(_.c === impossible) then raw else result

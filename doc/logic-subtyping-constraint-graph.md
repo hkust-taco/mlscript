@@ -448,6 +448,38 @@ shows that edge. The call's result has no other use in the signature of
 `cell` are positive, its lower bounds can replace it too.
 [Captured variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureLevels.mls)
 
+Polarity elimination runs to a fixed point within each scope. For a
+positive occurrence of `X`, an unconditional `T <: X` contributes to
+the least solution for `X`. A guarded `G ∨ T <: X` counts as a negative
+use and blocks that substitution. If `G` becomes true, the use disappears.
+If `G` becomes false, the bound can contribute to the solution. Negative
+occurrences use the dual rule with upper bounds.
+
+For example, the recursive constructor of `Flip` can leave an effect
+`E`, an auxiliary effect `F`, and two constraints.
+
+```text
+E <: F
+X <: ¬true ∨ F <: E
+```
+
+Substituting `E` for `F` makes the second constraint true. That removes
+the last negative use of `E`. Its only remaining occurrence is the
+constructor effect, so its least solution is the empty union `⊥`.
+[Recursive constructors](../hkmc2/shared/src/test/mlscript/slop/logicsub/AlternatingReceivers.mls)
+
+The initial passes handle unreachable components and redundant propagated
+bounds in dependency order. The [worklist](../hkmc2/shared/src/main/scala/hkmc2/typing/Polarity.scala)
+indexes the remaining signed occurrences. When a test or a Boolean type
+loses an operand, only its affected uses need reconsideration. The index
+keeps counts for both signs so a blocked variable can be checked in
+constant time. A compound solution moves into one use, preserving its
+descendants' signs. At multiple uses it stays shared. When two variables
+merge, only the smaller occurrence list changes owners. Reconstruction
+visits the surviving operands once after the queues drain. The separate
+limit on deductions between guards does not limit polarity propagation.
+[Growth and projection tests](../hkmc2/jvm/src/test/scala/hkmc2/GuardedSolvingTest.scala)
+
 The class signature uses the constructor's original variables so that
 a method referring to a constructor input sees the same binder. Each
 member first simplifies its own quantified variables. Its body and

@@ -10,7 +10,7 @@ class Flip(x, y) {
 }
 new Flip(true, false).second as false
 //│ = false
-//│ class Flip: ['x, 'eff, 'y, 'res, 'x1, 'y1, 'x2] -> ('x, 'y) ->{'eff} Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res} with {
+//│ class Flip: ['x, 'y, 'res, 'x1, 'y1, 'x2] -> ('x, 'y) -> Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res} with {
 //│   val Flip#x: 'x
 //│   val Flip#y: 'y
 //│   val first: 'x
@@ -27,7 +27,7 @@ new Flip(true, false).second as false
 //│   'x2 >:< true =>
 //│       'x2 <: 'y1
 //│       'y1 <: 'x2
-//│ fun Flip: ['x, 'eff, 'y, 'res, 'x1, 'y1, 'x2] -> ('x, 'y) ->{'eff} Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res}
+//│ fun Flip: ['x, 'y, 'res, 'x1, 'y1, 'x2] -> ('x, 'y) -> Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res}
 //│ Where:
 //│   'x <: true ∨ 'y <: 'res
 //│   'x >:< true =>

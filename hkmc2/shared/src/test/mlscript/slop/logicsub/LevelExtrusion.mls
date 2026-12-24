@@ -295,10 +295,10 @@ class Target() {
 new Target().read(new Source(1)) as Int
 //│ class Source: [A] -> (A) -> Source[A] with {
 //│   val x: A
-//│   fun run: ['A1, 'app, 'eff, 'eff1, 'eff2, 'read, 'app1, 'A2] -> (Bool) ->{'eff | 'eff1} A | 'app where {
-//│     (Source[Int]) ->{'eff2} 'app1 <: 'read
+//│   fun run: ['A1, 'app, 'eff, 'eff1, 'read, 'app1, 'A2] -> (Bool) ->{'eff} A | 'app where {
+//│     (Source[Int]) ->{'eff1} 'app1 <: 'read
 //│     Int <: 'app1
-//│     'read <: (Source['A2]) ->{'eff2} 'app1
+//│     'read <: (Source['A2]) ->{'eff1} 'app1
 //│     1 <: 'A2
 //│     Int <: 'A2
 //│     'A2 <: Int
