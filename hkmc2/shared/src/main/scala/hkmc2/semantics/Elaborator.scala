@@ -183,6 +183,40 @@ object Elaborator:
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
+    /** What a pattern declared in this context with the body `body` can read from
+      * around itself: the classes, objects and modules around it, and one reference of
+      * `body` to a binding of each function, block or pattern around it that binds a
+      * name that `body` reads. The list goes from the innermost scope to the top level,
+      * which it leaves out (see `PatternDef.Enclosing`).
+      */
+    def patternEnvironment(body: Pattern): Ls[PatternDef.Enclosing] =
+      // The environments tell which scope binds a name. The `Capture` wrappers of a
+      // reference do not: a lambda binds its parameters anew on every call and is no
+      // resolution boundary, so a reference to one of them has the wrappers of a
+      // reference to a binding of the scope around the lambda.
+      // Top-level definitions and definitions in modules normally need no
+      // search for local variables. Do not retain the environments themselves.
+      lazy val reads =
+        val refs = mutable.HashMap.empty[Symbol, Term.SimpleRef | Term.MemberRef]
+        def visit(s: Statement): Unit = s match
+          case ref @ Term.SimpleRef(sym) => refs.getOrElseUpdate(sym, ref)
+          case ref @ Term.MemberRef(sym) => refs.getOrElseUpdate(sym, ref)
+          case _ => s.subStatements.foreach(visit)
+        body.subTerms.foreach(visit)
+        refs
+      def loop(c: Ctx): Ls[PatternDef.Enclosing] =
+        if c.isTopLevel then Nil else
+          val rest = c.parent.fold(Ls.empty[PatternDef.Enclosing])(loop)
+          c.outer match
+            case OuterCtx.InnerScope(owner: (ClassSymbol | ModuleOrObjectSymbol)) => owner :: rest
+            case _ =>
+              // An import names a binding from elsewhere. Follow the original
+              // references in its prefix, which keep their lexical symbols.
+              c.env.valuesIterator.collectFirst:
+                case Ctx.RefElem(sym) if reads.contains(sym) => reads(sym)
+              .fold(rest)(_ :: rest)
+      loop(this)
+
     /** Explicit bindings in any enclosing scope take precedence over every wildcard import. */
     def get(name: Str)(using config: Config): Opt[Ctx.Elem] =
       get(name, config.language.useNewResolution)
@@ -358,6 +392,7 @@ object Elaborator:
       val Error = assumeBuiltinCls("Error")
       val Bool = assumeBuiltinCls("Bool")
       val Object = assumeBuiltinCls("Object")
+      lazy val WeakSet = assumeBuiltinCls("WeakSet")
       lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")
@@ -465,6 +500,9 @@ object Elaborator:
         val generator = assumeObject("generator")
         val async = assumeObject("async")
         val compile = assumeObject("compile")
+        lazy val naiveMatching = assumeObject("naiveMatching")
+        lazy val refocus = assumeObject("refocus")
+        lazy val unfocused = assumeObject("unfocused")
         val buffered = assumeObject("buffered")
         val bufferable = assumeObject("bufferable")
         val pure = assumeObject("pure")
@@ -668,6 +706,7 @@ object Elaborator:
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
       str: ModuleOrObjectSymbol,
+      strPat: ModuleOrObjectSymbol,
       unreachable: TermSymbol,
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
@@ -682,6 +721,9 @@ object Elaborator:
       strGet: TermSymbol,
       strTake: TermSymbol,
       strLeaveOut: TermSymbol,
+      strPatMatchWhole: TermSymbol,
+      strPatParseWhole: TermSymbol,
+      strPatParsePrefix: TermSymbol,
       matchSuccessCls: ClassSymbol,
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
@@ -727,6 +769,7 @@ object Elaborator:
 
       val tuple = modOrObj("Tuple")
       val str = modOrObj("StrOps")
+      val strPat = modOrObj("StrPat")
       val pattern = cls("Pattern")
       RuntimeSymbols(
         artifact = artifact,
@@ -734,6 +777,7 @@ object Elaborator:
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
         str = str,
+        strPat = strPat,
         unreachable = term("unreachable"),
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
@@ -748,6 +792,9 @@ object Elaborator:
         strGet = moduleMember(str, "get"),
         strTake = moduleMember(str, "take"),
         strLeaveOut = moduleMember(str, "leaveOut"),
+        strPatMatchWhole = moduleMember(strPat, "matchWhole"),
+        strPatParseWhole = moduleMember(strPat, "parseWhole"),
+        strPatParsePrefix = moduleMember(strPat, "parsePrefix"),
         matchSuccessCls = cls("MatchSuccess"),
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
@@ -873,6 +920,10 @@ object Elaborator:
     def strGetSymbol: TermSymbol = runtimeSymbols.strGet
     def strTakeSymbol: TermSymbol = runtimeSymbols.strTake
     def strLeaveOutSymbol: TermSymbol = runtimeSymbols.strLeaveOut
+    def strPatSymbol: ModuleOrObjectSymbol = runtimeSymbols.strPat
+    def strPatMatchWholeSymbol: TermSymbol = runtimeSymbols.strPatMatchWhole
+    def strPatParseWholeSymbol: TermSymbol = runtimeSymbols.strPatParseWhole
+    def strPatParsePrefixSymbol: TermSymbol = runtimeSymbols.strPatParsePrefix
     def matchSuccessClsSymbol: ClassSymbol = runtimeSymbols.matchSuccessCls
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
@@ -971,8 +1022,10 @@ class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
 extends Importer:
   import tl.*
   given TraceLogger = tl
-  private given NewResolver = this
-  private given ResolutionContext = state.newResolverState.context.withReporter(raise)
+  val resolver = new NewResolver(prelude, config)
+  export resolver.*
+  private given NewResolver = resolver
+  private given ResolutionContext = state.newResolverState.context
   
   val lang = config.language
   val newResolution: Bool = lang.useNewResolution
@@ -1156,7 +1209,7 @@ extends Importer:
       val resumeSym = VarSymbol(Ident("resume"), erasedType = N, mut = false)
       val mtdSym = BlockMemberSymbol(spec.methodName, Nil, true)
       val tsym = TermSymbol(Fun, S(clsSym), Ident(spec.methodName))
-      rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+      rctx.state.recordMemberScope(tsym, ctx.typeBinders)
       val td = TermDefinition(
         Fun,
         mtdSym,
@@ -1572,15 +1625,14 @@ extends Importer:
     * record these too, since new-resolution consumers can import them.
     */
   private def recordDefinitionScope(symbol: AnyDefinitionSymbol)(using Ctx): Unit =
-    rctx.state.lexicalTypeBinders(symbol) = ctx.typeBinders
-    rctx.state.lexicalBoundaries(symbol) = ctx.resolutionBoundaries
+    rctx.state.recordScope(symbol, ctx.typeBinders, ctx.resolutionBoundaries)
   
   /** A record field is a term definition (see RcdField.apply) written where its
     * record is. A structural projection of the field can instantiate a by-name
     * member there (see NewResolverState.siteBinders).
     */
   private def recordFieldScope(field: RcdField)(using Ctx): RcdField =
-    rctx.state.lexicalTypeBinders(field.tsym) = ctx.typeBinders
+    rctx.state.recordMemberScope(field.tsym, ctx.typeBinders)
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
       field.readEffect.foreach(registerSignature)
@@ -1627,11 +1679,7 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    if newResolution then appliedFun match
-      // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
-      case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
+    if newResolution then resolveApplication(res)
     res
   
   /** With the new underscore syntax, some operator operands delimit their own implicit lambdas:
@@ -1774,7 +1822,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe => ref.typeInterpretation = S(typeResolution(ref))
+      case Tpe => typeResolution(ref).requireType()
       case _ => ()
     ref
 
@@ -2776,6 +2824,29 @@ extends Importer:
     MutVal -> Mod,
   )
   
+  /** Elaborate the signature that a pattern definition writes after its name and parameters, as in
+    * `pattern P: Input -> Output = …` (see `PatternDef.Signature`). `tree` is the written type.
+    * The result is `N`, with an error reported, unless `tree` is a function type that takes
+    * exactly one required input.
+    *
+    * A pattern matches one value. A tuple input occupies one parameter, as in
+    * `([Int, Str]) -> Str`, whereas `(Int, Str) -> Str` declares two inputs. */
+  private def patternSignature(tree: Tree)(using Ctx): Opt[PatternDef.Signature] =
+    term(tree, Tpe) match
+      case arrow @ Term.FunTy(domain, result, _) =>
+        registerSignature(arrow)
+        domain match
+          case Term.Tup((field: Fld) :: Nil) if !field.flags.opt && !field.flags.droppable =>
+            S(PatternDef.Signature(field.term, result))
+          case _: Term.Tup =>
+            raise(ErrorReport(msg"A pattern signature must have exactly one required input." -> domain.toLoc :: Nil))
+            N
+          case input => S(PatternDef.Signature(input, result))
+      case _: Term.Error => N
+      case _ =>
+        raise(ErrorReport(msg"Expected a pattern signature of the form 'Input -> Output'." -> tree.toLoc :: Nil))
+        N
+
   /** The method `apply` of the object of pattern `patSym`, a definition with pattern parameters,
     * which uses the pattern as a partial function (see `PatternDef.applyMethod`). Its parameters
     * are a pattern object for each parameter in `patternParams`, followed by the value to match.
@@ -2787,7 +2858,7 @@ extends Importer:
     val name = patSym.id
     val member = BlockMemberSymbol("apply", Nil)
     val method = TermSymbol(Fun, S(patSym), new Ident("apply").withLocOf(name))
-    rctx.state.lexicalTypeBinders(method) = ctx.typeBinders
+    rctx.state.recordMemberScope(method, ctx.typeBinders)
     val matchers = patternParams.map: p =>
       val sym = VarSymbol(p.sym.id, mut = false)
       sym.sourceAliases = p.sym.sourceAliases
@@ -3250,7 +3321,7 @@ extends Importer:
             
             val tsym = separate.map(_.tsym).getOrElse:
               val tsym = TermSymbol(definition.k, owner, definition.name.getOrElse(die))
-              rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+              rctx.state.recordMemberScope(tsym, ctx.typeBinders)
               tsym
             val bindingScope = ctx.scope
             
@@ -3477,10 +3548,10 @@ extends Importer:
             fsym.tsym = S(tsym)
             tsym.defn = S(fdef)
             // A generated field is written inside its class, like a member.
-            rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+            rctx.state.recordMemberScope(tsym, ctx.typeBinders)
             // The parameter's annotation lives in the constructor scope, one scope outside the field.
             if newResolution && (tsym.k is MutVal) then
-              p.sign.foreach(sign => listenTypeInstances(sign)(writeField(tsym, _, Nil)))
+              p.sign.foreach(seedField(tsym, _))
             fsym.complete()
             fdef :: Nil
           
@@ -3488,7 +3559,7 @@ extends Importer:
           def paramBinding(p: Param): Ls[Statement] =
             val psym = TermSymbol(ParamBind, owner, p.sym.id)
             psym.sourceAliases = p.sym.sourceAliases
-            rctx.state.lexicalTypeBinders(psym) = ctx.typeBinders
+            rctx.state.recordMemberScope(psym, ctx.typeBinders)
             val decl = LetDecl(psym, Nil)(p.toLoc) // TODO: never use term symbols on LetDecl LHS
             val defn = defineVar(psym, syntheticLocalRef(p.sym))(p.toLoc)
             p.fldSym = S(psym)
@@ -3599,6 +3670,7 @@ extends Importer:
             val (patternParams, extractionParams) = allParams.partition(_.flags.pat)
             log(dbg"`${patSym.nme}`'s pattern parameters: ${patternParams.map(_.showDbg).mkString("[", ", ", "]")}")
             log(dbg"`${patSym.nme}`'s extraction parameters: ${extractionParams.map(_.showDbg).mkString("[", ", ", "]")}")
+            val signature = if newResolution then td.annotatedResultType.flatMap(patternSignature) else N
             // Empty pattern body is considered as wildcard patterns.
             val rhs = td.rhs.getOrElse:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
@@ -3627,7 +3699,11 @@ extends Importer:
             // The methods of any other definition also take pattern objects, so it has its own `apply`.
             val (ext, applyMethod) =
               if patternParams.isEmpty then
-                (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
+                val parent = Tree.Trm(runtimeMemberRef(State.patternClsSymbol))
+                val base = signature match
+                  case S(sig) => Tree.TyApp(parent, Tree.Trm(sig.input) :: Tree.Trm(sig.output) :: Nil)
+                  case N => parent
+                (parentOf(S(base)), N)
               else (N, S:
                 patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
             // The name of the pattern is also the type of the values that it matches (see
@@ -3645,7 +3721,7 @@ extends Importer:
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, signature, pat, ext, applyMethod, matchedType, annotations)(outerCtx.patternEnvironment(pat), statementLoc, headerLoc)
             patSym.defn = S(pd)
             if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd
@@ -3815,14 +3891,7 @@ extends Importer:
                     msg"A term declaration cannot have an implemented ${sym.describeKind} companion" -> term.toLoc
                       :: msg"Companion '${sym.nme}' is defined here" -> d.toLoc
                       :: Nil
-            d.ext match
-            case S(ext) =>
-              listenTerm(ext): esh =>
-                val sh = BaseShape(d, S(esh)) // TODO actually use applied shape providing generics?
-                sym.notifyShapeListeners(sh)
-            case N =>
-              val sh = BaseShape(d, N) // TODO actually use applied shape providing generics?
-              sym.notifyShapeListeners(sh)
+            publishClassParent(sym, d)
         case sym: InnerSymbol =>
           // TODO: patterns
         case _ => ()
@@ -3897,9 +3966,7 @@ extends Importer:
           // that would hide the shapes inferred from their arguments.
           val initial = sig.orElse:
             if flg.opt then S(Term.Lit(UnitLit(true).withLoc(t.toLoc))) else N
-          initial.foreach: sign =>
-            listenTypeInstances(sign): shape =>
-              if sym.currentShapes.add(shape) then sym.notifyShapeListeners(shape)
+          initial.foreach(seedParameter(sym, _))
         (p, spd, aliases)
   
   /** Variadic parameters are not supported in class parameters. Report them and keep their trailing parameters. */
@@ -4062,8 +4129,7 @@ extends Importer:
       // Builtins ignore local name shadowing, but their interfaces still enter
       // the parameter's lexical scopes. Without these captures a generic Array
       // method mixes inference inside the function with inference outside it.
-      listenTypeInstances(ctx.scope.captureFromRoot[Term](initial)(Term.Capture(_, _))): shape =>
-        if p.sym.currentShapes.add(shape) then p.sym.notifyShapeListeners(shape)
+      seedParameter(p.sym, ctx.scope.captureFromRoot[Term](initial)(Term.Capture(_, _)))
   
   /** Elaborate a subtyping constraint. */
   def constraint(lhs: Tree, op: "<:<" | ">:>", rhs: Tree): Ctxl[SubConstraint] =
@@ -4208,9 +4274,13 @@ extends Importer:
     /** String range bounds must be single characters. */
     def isInvalidStringBounds(lo: StrLit, hi: StrLit)(using Raise): Bool =
       val ds = collection.mutable.Buffer.empty[(Message, Option[Loc])]
-      if lo.value.length =/= 1 then
+      // A bound is a single character when it is one code point; astral
+      // characters (two UTF-16 code units) are accepted.
+      def isSingleCharacter(s: Str): Bool =
+        s.nonEmpty && s.codePointCount(0, s.length) == 1
+      if !isSingleCharacter(lo.value) then
         ds += msg"The lower bound of character ranges must be a single character." -> lo.toLoc
-      if hi.value.length =/= 1 then
+      if !isSingleCharacter(hi.value) then
         ds += msg"The upper bound of character ranges must be a single character." -> hi.toLoc
       if ds.nonEmpty then error(ds.toSeq*)
       ds.nonEmpty
@@ -4493,26 +4563,26 @@ extends Importer:
         p.sym.decl = S(bounded)
         bounded
   
-  def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] =
+  def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, newCtx) = block(sts, hasResult = false, resultInterp = Trm)
     // TODO handle name clashes
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
-      InterfaceExposure(this).check(exports, Nil)
+      InterfaceExposure(resolver).check(exports, Nil)
     rctx.completeBlock(res)
     (res, newCtx)
   
-  def topLevel(sts: Block): Ctxl[(Blk, Ctx)] =
+  def topLevel(sts: Block): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, ctx) = block(sts, hasResult = false, resultInterp = Trm)
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
       val exports = res.stats.collect:
         case d: Definition if InterfaceExposure.isPublic(d) => d.bsym
       val values = res.stats.collect:
         case DefineVar(sym: LocalVarSymbol, rhs) => Term.SimpleRef(sym)(N) -> rhs.toLoc
-      InterfaceExposure(this).check(exports, (res.res -> res.res.toLoc) :: values)
+      InterfaceExposure(resolver).check(exports, (res.res -> res.res.toLoc) :: values)
     rctx.completeBlock(res)
     (res, ctx)
   

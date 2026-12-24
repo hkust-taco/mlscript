@@ -1676,7 +1676,7 @@ sealed abstract class Path extends TrivialResult:
   lazy val isStable: Bool =
     def stableMember(sym: DefinitionSymbol[?]): Bool = sym match
       case _: ClassLikeSymbol => true
-      case sym: TermSymbol => (sym.k is syntax.ImmutVal) || (sym.k is syntax.Ins)
+      case sym: TermSymbol => sym.k.isImmutable
       case _ => false
     this match
     case _: Value.This | _: Value.Lit => true

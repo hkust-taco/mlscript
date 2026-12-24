@@ -457,7 +457,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
                     case pd: PatternDef =>
                       // Translate the whole-value and prefix matchers into UCS splits.
                       // Public entry points return values, internal ones suspend outputs.
-                      val compiler = new ups.SplitCompiler
+                      val compiler = new ups.SplitCompiler(inlinePredicates = !pd.naiveMatching, fold = N)
                       val methods = compiler.compilePattern(pd)
                       // Each method is defined under the symbols that the matches against the pattern select
                       // (see `PatternSymbol.Method`), with the signature that erasure assigned to them. Each
@@ -2220,7 +2220,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
         case S(value) => WarningReport(value -> annot.toLoc :: Nil)
         case N => WarningReport(msg"This annotation has no effect." -> annot.toLoc :: Nil)
     annotations.foreach:
-      case Annot.Untyped() => ()
+      case Annot.Untyped() | Annot.InternalCall() => ()
       case a: Annot.RequiresFunctionBody =>
         target match
           case TermDefinition(body = S(bod), k = syntax.Fun) => ()
@@ -2270,7 +2270,7 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
       case _ => false
 
     annotations.foreach:
-      case Annot.Untyped() => ()
+      case Annot.Untyped() | Annot.InternalCall() => ()
       case a: Annot.Unsafe => receiver match
         case _: Assgn => ()
         case _ => warn(a, S(msg"Only assignments may be marked @unsafe."))

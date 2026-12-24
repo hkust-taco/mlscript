@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from statistics import median
 import subprocess
 import sys
 import time
@@ -56,7 +57,9 @@ def validate(results):
     if not isinstance(results, dict):
         raise ValueError("Expected an object with time and memory measurements")
     clean = {}
-    for kind in ("time", "memory"):
+    for kind in compare.KINDS:
+        if kind == "size" and kind not in results:
+            continue
         benches = results.get(kind)
         if not isinstance(benches, list) or len(benches) > 500:
             raise ValueError(f"{kind}: expected a list of at most 500 benches")
@@ -71,6 +74,9 @@ def validate(results):
                     and math.isfinite(value) and value >= 0):
                 raise ValueError(f"{kind}: invalid bench {str(b)[:200]!r}")
             entry = {"name": b["name"], "unit": b["unit"], "value": value}
+            if kind == "size" and (b["unit"] != "B" or not isinstance(value, int)
+                                   or not compare.js_size(b["name"])):
+                raise ValueError("size: expected a JS output size in whole bytes")
             if isinstance(b.get("range"), str) and RANGE.fullmatch(b["range"]):
                 entry["range"] = b["range"]
             if isinstance(b.get("extra"), str):
@@ -128,7 +134,11 @@ def validate_confirmation(confirmation):
                 and len(m["base"]) == len(m["head"])):
             raise ValueError(f"confirm.json: invalid metric {str(m)[:200]!r}")
         metric = {k: m[k] for k in ("name", "unit", "base", "head")}
-        if m.get("stopped_early") is True and rounds > 2 and len(m["base"]) == 2:
+        if compare.js_size(m["name"]):
+            if (m["unit"] != "B" or "stopped_early" in m or len(m["base"]) != 1
+                    or not all(isinstance(x, int) for x in m["base"] + m["head"])):
+                raise ValueError("confirm.json: expected one byte count per revision")
+        elif m.get("stopped_early") is True and rounds > 2 and len(m["base"]) == 2:
             metric["stopped_early"] = True
         elif "stopped_early" in m or len(m["base"]) != rounds:
             raise ValueError("confirm.json: invalid number of pairs or early stop")
@@ -137,7 +147,7 @@ def validate_confirmation(confirmation):
 
 
 def load_confirmation(results_dir):
-    """The validated `confirm.json` of a run, or None if the run re-measured nothing."""
+    """The validated timing rechecks and direct push size alerts, if any."""
     path = os.path.join(results_dir, "confirm.json")
     if not os.path.exists(path):
         return None
@@ -209,8 +219,11 @@ def pr_data(history, runs, pr, base_commit, ranges):
     """Build the dashboard data with recent hkmc2 history and the comparison baseline, followed
     by the PR's runs marked with `"pr": true`."""
     entries = {}
-    for name, kind in (("Time", "time"), ("Memory", "memory")):
+    for kind in compare.KINDS:
+        name = kind.title()
         series = (history or {}).get("entries", {}).get(name, [])
+        if not series and not any(kind in r["benches"] for r in runs):
+            continue
         hk = series[-HISTORY:]
         # After a stretch of partial publications the baseline can lie outside one series' window.
         if base_commit and len(series) > HISTORY and not any(e["commit"]["id"] == base_commit["id"] for e in hk):
@@ -219,7 +232,7 @@ def pr_data(history, runs, pr, base_commit, ranges):
                     hk.insert(0, entry)
                     break
         entries[name] = hk + [{"commit": r["commit"], "date": r["date"], "pr": True, "benches": r["benches"][kind]}
-                              for r in runs]
+                              for r in runs if kind in r["benches"]]
     return {"lastUpdate": int(time.time() * 1000), "entries": entries,
             "pr": {"number": pr["number"], "title": pr["title"], "url": pr["html_url"],
                    "base": base_commit and base_commit["id"], "noiseRanges": ranges, "home": compare.DASHBOARD_URL}}
@@ -248,13 +261,17 @@ def confirmed_regressions(repo, pr, body):
     if not lines or lines[0] != comment_heading({"id": sha, "url": url}):
         return set()
 
-    # Read the published table so this works for existing reports too. A warning
-    # alone can mean the recheck never ran. Mixed runs include a pair count.
+    # Read the published table so this works for existing reports too. For timing
+    # and memory a warning alone can mean the recheck never ran. Mixed runs include
+    # a pair count. Size warnings come from a single comparison.
     names = set()
     for line in lines:
         if not (line.startswith("| ") and line.endswith(" |")):
             continue
         cells = line[2:-2].split(" | ")
+        if (len(cells) == 4 and NAME.fullmatch(cells[0]) and compare.js_size(cells[0])
+                and re.fullmatch(r"\+\d+\.\d% ⚠️", cells[3])):
+            names.add(cells[0])
         if len(cells) != 5:
             continue
         name, _, _, change, recheck = cells
@@ -267,7 +284,7 @@ def confirmed_regressions(repo, pr, body):
 def metric_row(bench, old, change, marked):
     """Render the initial comparison so a recheck can be appended in the last column."""
     u = bench["unit"]
-    return (f"| {bench['name']} | {old:.1f} {u} | {bench['value']:.1f} {u} | "
+    return (f"| {bench['name']} | {compare.display(old, u, 1)} | {compare.display(bench['value'], u, 1)} | "
             f"{change:+.1%}{compare.mark(change, marked)} |")
 
 
@@ -298,7 +315,8 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         base_label = "PR base" if measured else "hkmc2"
         target = "the PR base" if measured else "`hkmc2`"
         means = compare.geomean_changes(results, base)
-        parts = [f"{label} {means[kind]:+.1%}" for kind, label in (("time", "times"), ("memory", "memory"))
+        labels = (("time", "times"), ("memory", "memory"), ("size", "JS output size"))
+        parts = [f"{label} {means[kind]:+.1%}" for kind, label in labels
                  if means[kind] is not None]
         lines.append(f"Compared with {target} at [`{base_commit['id'][:8]}`]({base_commit['url']}).")
         if measured:
@@ -306,12 +324,15 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         if parts:
             lines.append(f"Geometric means excluding {compare.EXCLUSIONS} — " + ", ".join(parts) + ". Lower is better.")
         changes = list(compare.changes(results, base, ranges))
-        big = sorted((c for c in changes if c[3]), key=lambda c: -abs(c[2]))
-        lines.append("")
-        criterion = compare.criterion(base_commit)
+        big = sorted((c for c in changes if c[3] and not compare.js_size(c[0]["name"])), key=lambda c: -abs(c[2]))
+        sizes = [c for c in changes if c[3] and compare.js_size(c[0]["name"])]
+        criterion = compare.criterion(results, base, ranges)
         if not big:
-            lines.append(f"No metric changed {criterion}.")
+            # A size table below says nothing about time and memory. State their outcome in every report.
+            subject = "timing or memory metric" if results.get("size") else "metric"
+            lines += ["", f"No {subject} changed {criterion}."]
         else:
+            lines.append("")
             shown = big[:compare.MAX_FLAGS]
             # Rechecks only apply to the same base commit as the initial comparison.
             samples = {}
@@ -338,6 +359,7 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                 lines += header
             else:
                 lines += ["", f"| Metric | {base_label} | This PR | Change |", "|---|---:|---:|---:|"]
+            rechecked = list(again)
             for bench, old, change, _ in shown:
                 if bench["name"] in again:
                     ab, confirmed = again[bench["name"]]
@@ -364,8 +386,29 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
                 ab, confirmed = compare.remeasured(metric, change)
                 if confirmed:
                     extra.append(f"{metric_row(bench, old, change, True)} {ab:+.1%} (reproduced) |")
+                    rechecked.append(name)
             if extra:
                 lines += ["", f"**Also confirmed in the same {confirmation['rounds']} pairs**"] + header + extra
+            if rechecked:
+                lines += ["", "<details><summary>Paired measurements behind “Measured again”</summary>", "",
+                          "Each pair measures both revisions. The percentage compares their medians. "
+                          f"Reproduction requires a change greater than {compare.THRESHOLD:.0%} and every PR "
+                          "sample beyond every base sample in the original direction. The magnitude can differ."]
+                lines += ["", f"| Metric | Pairs | {base_label} median | PR median |", "|---|---:|---:|---:|"]
+                for name in rechecked:
+                    metric = samples[name]
+                    unit = metric["unit"]
+                    lines.append(f"| {name} | {len(metric['base'])} | {median(metric['base']):.4g} {unit} | "
+                                 f"{median(metric['head']):.4g} {unit} |")
+                lines += ["", "</details>"]
+        if sizes:
+            lines += ["", f"**JS output size changes over {compare.SIZE_THRESHOLD:.0%}**",
+                      "", f"| Metric | {base_label} | This PR | Change |", "|---|---:|---:|---:|"]
+            lines.extend(metric_row(b, old, change, True) for b, old, change, _ in sizes)
+        elif means["size"] is not None:
+            lines += ["", f"No JS output size changed by more than {compare.SIZE_THRESHOLD:.0%}."]
+        for note in compare.comparison_notes(results, base, base_commit, ranges):
+            lines += ["", note]
     lines += ["", f"**[Dashboard of this run]({page_url})** · [Measurement run]({run_url})"]
     return "\n".join(lines) + "\n"
 
@@ -374,8 +417,8 @@ def write_report(pages, out, results, confirmation, run, pr, commit, results_dir
     """Write the PR pages, comment and summary against the tested base."""
     tested, history = comparison_history(results_dir, run, pages)
     warning = base_warning(tested, pr["base"], run["repository"]["full_name"])
-    base, base_commit = compare.baseline(history)
-    ranges = compare.noise_ranges(history, base_commit)
+    base, base_commit = compare.baseline(history, results)
+    ranges = compare.noise_ranges(history, base_commit, results)
 
     pr_dir = os.path.join(pages, "pr", str(pr["number"]))
     runs_json = os.path.join(pr_dir, "runs.json")

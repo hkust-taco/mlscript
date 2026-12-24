@@ -49,7 +49,7 @@ assert arr is Find(0) as res else "oops", res
 
 // * List-like pattern that disregards the order of elements! (quite inefficient)
 pattern MultiSet(pattern Head, pattern Rest) =
-  | Find(Head) as [h, Rest as t] => h :: t
+  | Find(Head) >> ([h, Rest as t] => h :: t)
 
 arr is MultiSet(1, _)
 //│ = true
@@ -100,7 +100,7 @@ if [1, 2, 3] is
 
 pattern MultiSet(pattern Head, pattern Rest) =
   | ((Head as h) :: (Rest as r)) => h :: r
-  | (((h0 :: h :: r) => h :: h0 :: r) as MultiSet(Head, Rest) as res) => res
+  | (((h0 :: h :: r) => h :: h0 :: r) >> MultiSet(Head, Rest) as res) => res
 
 arr is
   MultiSet(1, _)
@@ -152,14 +152,14 @@ if [1] is @compile Step(0) as output then output
 if [[1]] is @compile Nested as output then output
 //│ = [[2]]
 
-pattern Steps = @compile (Nested as Steps | _)
+pattern Steps = @compile (Nested >> Steps | _)
 
 :expect [[2]]
 Steps.apply([[1]])
 //│ = [[2]]
 
 // The second rewrite can only fire on the result of the first, exactly once.
-pattern Normalize = @compile ((Nested | [[2 => print("!"); 3]]) as Normalize | _)
+pattern Normalize = @compile ((Nested | [[2 => print("!"); 3]]) >> Normalize | _)
 
 :expect [[3]]
 Normalize.apply([[1]])

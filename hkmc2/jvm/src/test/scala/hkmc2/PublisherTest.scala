@@ -52,9 +52,51 @@ class PublisherTest extends AnyFunSuite:
     assert(first.currentShapes(using consumer).toList == List(1))
     assert(second.currentShapes(using consumer).toList == List(2, 4))
 
+  test("empty copies accept independent publications and replay a reentrant subscription once"):
+    given owner: ResolutionContext = new Elaborator.State().newResolverState.context
+    val host = new IntHost
+    val consumer = new Elaborator.State().newResolverState.context
+    val received = ArrayBuffer.empty[Int]
+    host.inferenceHost.observe: _ =>
+      host.subscribeToShapes(received += _)
+    val copy = host.inferenceHost(using consumer)
+    host.publish(1)
+    copy.publish(2)(using consumer)
+    assert(received.toList == List(1))
+    assert(host.shapes.toList == List(1))
+    assert(copy.shapes.toList == List(2))
+
+  test("copies and renamings keep their portable key when a singleton gains a distinct value"):
+    given ResolutionContext = new Elaborator.State().newResolverState.context
+    val byParity = new CandidateKey[Int]:
+      def apply(value: Int)(using ResolutionContext): Any =
+        // Only mapFrom's portable key is available for the rewritten value.
+        assert(value != 2, "Promotion must reuse the key supplied during renaming")
+        value % 2
+    val source = Candidates[Int](summon)
+    source.add(1)
+    source.add(3)
+    val renamed = Candidates[Int](byParity)
+    renamed.mapFrom(source)(_ + 1, _ % 2)
+    val copied = Candidates[Int](byParity)
+    copied.copyFrom(renamed)
+    val before = copied.snapshot
+    assert(!copied.add(6))
+    assert(copied.add(3))
+    assert(!copied.add(5))
+    assert(!copied.add(8))
+    assert(before.toList == List(2))
+    assert(copied.toList == List(2, 3))
+    assert(renamed.single == Some(2))
+    val drained = ArrayBuffer.empty[Int]
+    renamed.foreachGrowing: value =>
+      drained += value
+      renamed.add(value + 1)
+    assert(drained.toList == List(2, 3))
+
   test("candidate iteration distinguishes a snapshot from draining appended values"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[Int]])
+    val candidates = Candidates[Int](summon)
     candidates.add(1)
     val snapshot = candidates.snapshot
     candidates.add(2)
@@ -72,7 +114,7 @@ class PublisherTest extends AnyFunSuite:
 
   test("candidate snapshots stay exhausted when publication appends more values"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[Int]])
+    val candidates = Candidates[Int](summon)
     val empty = candidates.snapshot
     candidates.add(1)
     assert(!empty.hasNext)
@@ -88,7 +130,7 @@ class PublisherTest extends AnyFunSuite:
 
   test("candidate existence checks are bounded under publication and short-circuit"):
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[Int]])
+    val candidates = Candidates[Int](summon)
     assert(!candidates.exists(_ => fail("An empty host has no candidates")))
     candidates.add(1)
     candidates.add(2)
@@ -132,6 +174,29 @@ class PublisherTest extends AnyFunSuite:
       if shape == 1 then host.publish(3)
     host.publish(4)
     assert(received.toList == List(1, 3, 2, 4))
+
+  // A diff test cannot distinguish which graph and substitution a callback
+  // received when the values themselves have no type parameters.
+  test("replay and later deliveries use the listener's graph with the delivering activation"):
+    given owner: Elaborator.State = new Elaborator.State
+    val source = owner.newResolverState.context
+    val consumer = new Elaborator.State().newResolverState.context
+    val scheme = semantics.testResolution(Term.UnitVal())
+    val parameter = VarSymbol(syntax.Tree.Ident("A"), mut = false)
+    def activation(context: ResolutionContext): ResolutionContext =
+      context.withInstances(context.instantiateTypeParameters(scheme, semantics.FlowSymbol.app(), parameter :: Nil, N))
+    val registration = activation(source)
+    val imported = activation(consumer)
+    val host = new IntHost
+    host.publish(1)(using source)
+    val received = ArrayBuffer.empty[(Int, ResolutionContext)]
+    val listener = ShapeListener.direct[Int]: value =>
+      received += value -> summon[ResolutionContext]
+      if value == 1 then host.publish(2)(using source)
+    host.subscribeDirect(listener)(using registration)
+    host.publish(3)(using imported)
+    assert(received.toList == List(1 -> registration, 2 -> source, 3 -> imported.inGraph(source)))
+    assert(host.currentShapes(using source).toList == List(1, 2))
 
   test("imported listeners route captured destinations through each consumer state"):
     val original = new Elaborator.State().newResolverState.context
@@ -258,6 +323,25 @@ class PublisherTest extends AnyFunSuite:
     assert(observed.toList == List(1, 2))
     assert(routed.toList == List(1, 2, 3, 4))
 
+  test("observer cancellation preserves notification order and cleans up a failed replay"):
+    given ResolutionContext = new Elaborator.State().newResolverState.context
+    val host = new IntHost
+    val observed = ArrayBuffer.empty[Int]
+    var cancel: () => Unit = () => fail("No value should replay on an empty host")
+    cancel = host.inferenceHost.observe: value =>
+      observed += value
+      cancel()
+    val listener: ShapeListener[Int] = value => observed += -value
+    val remove = host.inferenceHost.observe(listener)
+    host.inferenceHost.observe(listener)
+    host.publish(1)
+    remove()
+    remove()
+    intercept[IllegalArgumentException]:
+      host.inferenceHost.observe(_ => throw new IllegalArgumentException)
+    host.publish(2)
+    assert(observed.toList == List(1, -1, -1, -2))
+
   test("unknown provenance is lazy and does not affect shape identity"):
     import semantics.{ShapeProvenance, UnknownValueShape, RecordShape}
     import Message.MessageContext
@@ -271,9 +355,13 @@ class PublisherTest extends AnyFunSuite:
     val second = UnknownValueShape(source, fromPublicInterface = false)(provenance)
     // Publication compares semantic keys; the witnesses remain distinct objects.
     given ResolutionContext = new Elaborator.State().newResolverState.context
-    val candidates = Candidates(summon[CandidateKey[semantics.ShapeEvent]])
+    val candidates = Candidates[semantics.ShapeEvent](summon)
     assert(candidates.add(first))
     assert(!candidates.add(second))
+    // A narrower payload must use the same semantic comparison policy.
+    val terms = Candidates[TermShape](summon)
+    assert(terms.add(first))
+    assert(!terms.add(second))
     assert(RecordShape.Unknown(first) == RecordShape.Unknown(second))
     assert(evaluated == 0)
     first.provenance.diagnostic(msg"Operation failed", None)

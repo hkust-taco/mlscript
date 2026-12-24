@@ -1,0 +1,117 @@
+:.
+:js
+
+import "../../../../mlscript-compile/Char.mls"
+
+open annotations.{ compile }
+
+
+// Every use of `Wrap` binds the same variable `h`. In a nested use, the inner
+// copy binds its own `h` between the outer binding and the outer
+// transformation, which must still receive the outer letter.
+pattern Wrap(pattern X) = ((Char.Letter as h) ~ X ~ "!") => h
+
+:expect "a"
+if "ab!!" is Wrap(Wrap("")) as r then r else "no"
+//│ = "a"
+
+:expect "a"
+if "abc!!!" is Wrap(Wrap(Wrap(""))) as r then r else "no"
+//│ = "a"
+
+:expect "a"
+if "ab!!" is @compile Wrap(Wrap("")) as r then r else "no"
+//│ = "a"
+
+// A variable bound in a pattern argument is confined to that argument.
+// No transformation reads `inner` here.
+:expect "a"
+if "ab!!" is Wrap(Wrap("" as inner)) as r then r else "no"
+//│ = "a"
+
+// Copies that follow one another do not interfere.
+:expect ["a", "c"]
+if "ab!!c!" is (Wrap(Wrap("")) as l) ~ (Wrap("") as r) then [l, r] else "no"
+//│ = ["a", "c"]
+
+
+// The nested copy ends the outer sequence, and its output is an outer binding.
+pattern Pair(pattern X) = ((Char.Letter as h) ~ (X as t)) => [h, t]
+
+:expect ["a", ["b", "c"]]
+if "abc" is Pair(Pair("c")) as r then r else "no"
+//│ = ["a", ["b", "c"]]
+
+:expect ["a", ["b", ["c", "d"]]]
+if "abcd" is Pair(Pair(Pair("d"))) as r then r else "no"
+//│ = ["a", ["b", ["c", "d"]]]
+
+
+// Both operands of the outer copy are copies of the same definition.
+pattern Twice(pattern X) = ((X as a) ~ (X as b)) => [a, b]
+
+:expect [["w", "x"], ["y", "z"]]
+if "wxyz" is Twice(Twice(Char.Letter)) as r then r else "no"
+//│ = [["w", "x"], ["y", "z"]]
+
+
+// A nested copy between an outer binding and a later outer binding.
+pattern Node(pattern Kids) = ((Char.Letter as tag) ~ "(" ~ (Kids as kids) ~ ")") => [tag, kids]
+
+:expect ["a", ["b", ["c", ""]]]
+if "a(b(c()))" is Node(Node(Node(""))) as r then r else "no"
+//│ = ["a", ["b", ["c", ""]]]
+
+
+// A repetition whose element contains a repetition of the same definition.
+// The outer letter is bound before the inner repetition runs, and the outer
+// recursive call captures it afterwards.
+pattern Run(pattern P) = ((Char.Letter as h) ~ P ~ (Run(P) | "")) => h
+
+:expect "a"
+if "a1b1" is Run("1") as r then r else "no"
+//│ = "a"
+
+:expect "x"
+if "xa1b1;" is Run(Run("1") ~ ";") as r then r else "no"
+//│ = "x"
+
+:expect "x"
+if "xa1b1;yc1;" is Run(Run("1") ~ ";") as r then r else "no"
+//│ = "x"
+
+pattern Items(pattern P) = (((P as h) ~ "," ~ (Items(P) as t)) => [h, ...t]) | ((P as h) => [h])
+pattern Row(pattern P) = ((Char.Letter as name) ~ ":" ~ (Items(P) as items) ~ ";") => [name, items]
+
+:expect [["r", [["a", ["1", "2"]], ["b", ["3"]]]]]
+if "r:a:1,2;,b:3;;" is Items(Row(Row(Char.Digit))) as r then r else "no"
+//│ = [["r", [["a", ["1", "2"]], ["b", ["3"]]]]]
+
+
+// An extraction parameter reads the binding of the outermost match. The
+// recursive uses bind the same variable.
+pattern First(x) = (Char.Letter as x) ~ (First | "")
+
+:expect "a"
+if "abc" is First(v) then v else "no"
+//│ = "a"
+
+pattern Heads(x, y) = (Char.Letter as x) ~ (Char.Letter as y) ~ (Heads | "")
+
+:expect ["a", "b"]
+if "abcd" is Heads(first, second) then [first, second] else "no"
+//│ = ["a", "b"]
+
+
+// The legacy composition matches the guarded suffix after the prefix matcher
+// of the nested copies.
+:w
+:expect "a"
+if "ab!!x" is (Wrap(Wrap("")) as r) ~ ("x" where true) then r else "no"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	if "ab!!x" is (Wrap(Wrap("")) as r) ~ ("x" where true) then r else "no"
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	if "ab!!x" is (Wrap(Wrap("")) as r) ~ ("x" where true) then r else "no"
+//│ ╙──      	                                       ^^^^^^^^^^^^^^
+//│ = "a"

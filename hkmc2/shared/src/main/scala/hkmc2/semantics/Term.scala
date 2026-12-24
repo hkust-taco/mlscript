@@ -38,6 +38,10 @@ enum Annot extends Located:
   // it only affects whether a warning is thrown if the function/call is not actually tail-recursive.
   case TailRec()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@tailrec")
   case TailCall()(val toLoc: Opt[Loc])
+  // Compiler-only. Generated calls use the result directly, without checking
+  // for JavaScript undefined or converting it to Unit. On a helper definition
+  // this also applies to calls generated when merging recursive functions.
+  case InternalCall()(val toLoc: Opt[Loc])
   case Inline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@inline")
   case NoInline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@noInline")
   case Generator()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@generator")
@@ -67,7 +71,7 @@ enum Annot extends Located:
   def subTerms: Vector[Term] = this match
     case Trm(trm) => Vector.single(trm)
     case JsSymbol(key) => Vector.single(key.term)
-    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | Inline() | NoInline()
+    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | InternalCall() | Inline() | NoInline()
       | Generator() | Async() | RaiseEffects() | Pure() | _: Bufferable | _: Config | _: Debug | _: Affine => Vector.empty
   
   def show(using Scope, ShowCfg, Raise): Document = this match
@@ -78,6 +82,7 @@ enum Annot extends Located:
     case Unsafe() => doc"@unsafe"
     case PlainField() => doc"@js.plainField"
     case TailCall() => doc"@tailcall"
+    case InternalCall() => doc"@internalCall"
     case Affine(n) => doc"@affine($n)"
     case Modifier(mod) => doc"@${mod.name}"
     case Pure() => doc"@pure"
@@ -91,6 +96,7 @@ enum Annot extends Located:
 object Annot:
   
   val Private = Modifier(Keyword.`private`)(N)
+  val Internal = InternalCall()(N)
   
   /** The `declare` modifier in `annotations`, if present. */
   def declareModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
@@ -388,7 +394,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   /** Dot access requests checking. The ! operator opts out, even for a literal key.
     * For `obj.[idx]`, resolution determines the element interface without requiring
     * a compile-time index. `arrayIdx` independently selects array indexing in the generated code. */
-  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool)
+  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool) extends Term, PossiblyErroneous
   case Tup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
   case Mut(underlying: Tup | Rcd | New | DynNew)
   case CtxTup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
@@ -1196,6 +1202,8 @@ case class PatternDef(
     /** The extraction parameters, for example, `x` in
      *  `pattern PairLike(x, y) = [x, y] | Pair(x, y)`. */
     extractionParams: Ls[Param],
+    /** The declared input and successful output, when the definition has a signature. */
+    signature: Opt[PatternDef.Signature],
     /** The elaborated pattern on the right-hand side, for example,
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
@@ -1217,9 +1225,29 @@ case class PatternDef(
      *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
     matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
-)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
+)(
+    /** The enclosing instances and local bindings that a copy of this pattern needs,
+      * innermost first. See `PatternDef.Enclosing`. */
+    val enclosing: Ls[PatternDef.Enclosing],
+    val toLoc: Opt[Loc],
+    val headerLoc: Opt[Loc],
+) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
+  private def naive(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.naiveMatching)
+  private def requiresRefocusing(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.refocus)
+  private def waivesRefocusing(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.unfocused)
+  def naiveMatching(using Ctx): Bool = annotations.exists(naive)
+  def refocusAnnotation(using Ctx): Opt[Annot] = annotations.find(requiresRefocusing)
+  /** The `@unfocused` annotation of the definition, if any. It states that a fixed-point pattern
+    * can search from the root of the value for each step, which is what a matcher does when it
+    * cannot refocus. The compiler then does not warn about a matcher that cannot refocus. */
+  def unfocusedAnnotation(using Ctx): Opt[Annot] = annotations.find(waivesRefocusing)
+  override def extraAnnotations(using Ctx): Ls[Annot] =
+    super.extraAnnotations.filterNot(a => naive(a) || requiresRefocusing(a) || waivesRefocusing(a))
   /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
     * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
     * match can pass the object as a pattern argument. The methods of a definition with pattern parameters
@@ -1258,6 +1286,16 @@ case class PatternDef(
       case S(_) => MismatchedExtractionArguments
 
 object PatternDef:
+  /** An instance on the path to the declaring scope, or a reference to a binding
+    * of an enclosing function, block or pattern. One such reference per scope
+    * suffices to explain why a copy needs the same activation.
+    */
+  type Enclosing = ClassSymbol | ModuleOrObjectSymbol | Term.SimpleRef | Term.MemberRef
+
+  /** The interface of a whole-value match. The output includes any transformations
+    * or extraction parameters. The name of the pattern as a type remains independent. */
+  final case class Signature(input: Term, output: Term)
+
   /** How a use of a pattern definition distributes its arguments (see `PatternDef.useArguments`). */
   enum UseArguments[+A]:
     /** `patterns` holds the pattern arguments in the order of the pattern parameters. `extractions` holds

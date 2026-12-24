@@ -12,6 +12,7 @@ import Elaborator.{Ctx, State, ctx}, utils.TL
 import semantics.Pattern as SP // "SP" is short for "semantic patterns"
 import Term.SimpleRef
 import ups.Compiler.ResultMode
+import ups.FixedPointCompiler.{Request, Search}
 
 object SplitCompiler:
   /** A class that can generate `SimpleRef` to the scrutinee. It also comes with a few
@@ -161,6 +162,34 @@ object SplitCompiler:
       val referenced = referencedSymbols(Iterator.single(transform))
       parameters.filter((_, parameterSymbol) => referenced.contains(parameterSymbol))
 
+  /** Whether `@compile` is one of the annotations of a pattern expression.
+    * It is the only annotation that changes how the expression is translated:
+    * `checkPatternAnnotations` warns about or rejects every other one, and
+    * the expression then keeps its ordinary translation.
+    */
+  private[ups] def requestsCompilation(annotated: SP.Annotated)(using codegen.Erasure, Ctx): Bool =
+    annotated.annotations.exists:
+      case R(term) => term.resolvedSym.flatMap(_.asBlkMember).exists(_ is ctx.builtins.annotations.compile)
+      case L(_) => false
+  
+  /** Validate annotations on a pattern expression before translating it.
+    * `@refocus` and `@unfocused` describe the matcher of a whole definition,
+    * which specializing one use cannot check or change.
+    */
+  private[ups] def checkPatternAnnotations(annotated: SP.Annotated)(using codegen.Erasure, Ctx, Raise): Unit =
+    def unsupported(loc: Opt[Loc]): Unit =
+      warn(msg"This annotation is not supported here." -> loc,
+        msg"Note: Patterns only support the `@compile` annotation." -> annotated.pattern.toLoc)
+    annotated.annotations.foreach:
+      case R(term) => term.resolvedSym.flatMap(_.asBlkMember) match
+        case S(symbol) if symbol is ctx.builtins.annotations.compile => ()
+        case S(symbol) if symbol is ctx.builtins.annotations.refocus =>
+          error(msg"Place `@refocus` on the pattern definition." -> term.toLoc)
+        case S(symbol) if symbol is ctx.builtins.annotations.unfocused =>
+          error(msg"Place `@unfocused` on the pattern definition." -> term.toLoc)
+        case _ => unsupported(term.toLoc)
+      case L(loc) => unsupported(loc)
+
   /** A lazily created scrutinee. `toLet` binds it only if the split it wraps reads it. */
   class LazyScrut(nameHint: Opt[Str] = N)(using State) extends Scrut:
     private var _hasBeenUsed = false
@@ -182,15 +211,58 @@ object SplitCompiler:
 
 import SplitCompiler.*
 
-/** This class compiles a pattern to a split that matches the pattern. */
-class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
+/** Compile patterns into splits that test an input and supply the winning
+  * output and bindings. Only a named matcher can inline local predicates.
+  * Within a recursive fold, `fold` identifies the declaration and the local
+  * function that can handle direct references to it.
+  */
+class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.Matcher)])
+    (using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import tl.*, SP.*
   import PatternAnalysis.preservesOriginalScrutinee
+  import StringRegion.*
   
   val newResolution: Bool = config.language.useNewResolution
   
   private lazy val lt = State.builtinOpsMap("<")
   private lazy val add = State.builtinOpsMap("+")
+
+  // One path per owner serves every copy of a body that this compiler makes.
+  private val ownerPaths = HashMap.empty[ModuleOrObjectSymbol, Opt[Term]]
+
+  /** A path to `owner` that holds wherever this compiler places a copy of a body, when
+    * the program has one instance of `owner`: a module declared at the top level, or in
+    * modules that are (see `AccessPath.findStaticPath`). A copy needs the path in the
+    * place of `this`, which denotes `owner` in the body of `owner` only. The other owners
+    * have no such path, since they can have several instances. A class has one per
+    * construction. An object has the instances of the subclasses of its class besides
+    * its own. A module declared in a class, in an object or in a function has one per
+    * instance of the class or of the class of the object, or per call of the function.
+    */
+  private[ups] def ownerPath(owner: ThisSymbol): Opt[Term] = owner match
+    case owner: ModuleOrObjectSymbol if owner.tree.k is syntax.Mod =>
+      ownerPaths.getOrElseUpdate(owner, AccessPath.findStaticPath(owner).toOption)
+    case _ => N
+
+  // One copy per definition. A specialization compares the terms of its arguments by
+  // identity, so a pattern that reaches itself must pass the same argument terms at
+  // every round, or each round would be another specialization.
+  private val portableBodies = HashMap.empty[PatternSymbol, SP]
+
+  /** The body of `definition` for a use that selects no instance of its owner: a use
+    * inside the owner, or a use of a member of a module that `ownerPath` names, which
+    * can lie anywhere in the file. The body of a member refers to its owner and to the
+    * owners around it as `this`. The copy names by their paths the owners that have one,
+    * and these paths hold in every scope of the file. The other owners keep `this`: the
+    * use lies inside them.
+    */
+  private[ups] def portableBody(definition: PatternDef): SP = definition.owner match
+    case N => definition.pattern
+    case S(_) => portableBodies.getOrElseUpdate(definition.sym, {
+      val substitution = new SymbolSubst:
+        override def receiverFor(symbol: ThisSymbol): Opt[Term] = ownerPath(symbol)
+      Cloner(substitution).pattern(definition.pattern)
+    })
 
   /** Read an output at a use that needs its value, such as a guard,
     * a transformation argument or a source-level binding.
@@ -218,7 +290,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   private def deferredBindings(slots: Ls[(VarSymbol, LazyScrut)]): BindingMap =
     SeqMap.from(slots.iterator.map((v, slot) => v -> Deferred(slot)))
 
-  private def suspend(output: Output, reusable: Bool): Term = output match
+  private[ups] def suspend(output: Output, reusable: Bool): Term = output match
     case value: Deferred => value.ref(openFallbacks, reusable)
     case input: Scrut => thunk(input())
 
@@ -237,6 +309,15 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     private def | (second: MakeSplit): MakeSplit = (makeConsequent, alternative) =>
       first(makeConsequent, fallback(second(makeConsequent, alternative)))
 
+  // A sole read can run immediately only when it is the very next operation.
+  // Crossing even one more test could evaluate a discarded transformation.
+  private def immediateRead(symbol: SimpleRefSymbol, tail: Split)(value: => Term): Opt[Split] = tail match
+    case Split.Let(name, Term.App(SimpleRef(fn), Term.Tup(Nil)), rest) if fn is symbol =>
+      S(Split.Let(name, value, rest))
+    case Split.Else(Term.App(SimpleRef(fn), Term.Tup(Nil))) if fn is symbol =>
+      S(Split.Else(value))
+    case _ => N
+
   /** Suspend a computation for the consumers of one successful match. Omit
     * unused computations and cache the result if several consumers need it.
     */
@@ -248,7 +329,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // Cache at the point of reuse, including for thunks returned by workers.
     // Then each thunk body runs at most once and its reads count individually.
     val tail = next(output)
-    slot.toLet(if output.needsCache(openFallbacks) then delayed(body) else thunk(body), tail)
+    val cache = output.needsCache(openFallbacks)
+    val immediate = if cache || slot.isPending then N else immediateRead(slot().sym, tail)(body)
+    immediate.getOrElse(slot.toLet(if cache then delayed(body) else thunk(body), tail))
 
   /** Return the symbol to bind to a successful matcher's output and the
     * split that consumes it. A worker hands its caller a thunk that the
@@ -279,30 +362,30 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     method.keyAccess = S(key)
     method
 
-  /** Whether to probe pattern arguments for their private worker at runtime.
-    * Analyses of the public interface can use its structural method alone.
-    * Both implementations return the same suspended output. */
-  protected def probeParameterWorkers: Bool = true
+  /** Type checking needs the source tests, guards and transformations in
+    * the direct split. Matcher specialization introduces private runtime
+    * helpers and can remove branches whose bodies also need checking. */
+  protected def forTyping: Bool = false
 
   /** Call the matcher supplied for a pattern parameter. Custom pattern
     * objects and matchers that preserve their input only have the public
     * methods. Wrap their concrete output in the same calling convention.
     */
-  private def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
+  private[ups] def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
     val method = if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol
     def call(fn: Term): Term = app(fn, tup(fld(input())), "pattern argument match")
-    if !probeParameterWorkers then
-      return Term.SynthIf(adaptResult(call(sel(receiver, method.nme)), prefix)(thunk))
-    val direct = adaptResult(call(sel(receiver, method)), prefix)(thunk)
+    if forTyping then
+      return Term.SynthIf(adaptResult(call(sel(receiver, method.nme)), prefix)(thunk, identity))
+    val direct = adaptResult(call(sel(receiver, method)), prefix)(thunk, identity)
     val key = workerKey(prefix)
     Term.SynthIf(tempLet("worker", Term.DynSel(receiver, key, arrayIdx = false, checked = false)): target =>
       Branch(target.safeRef, FlatPattern.Lit(Tree.UnitLit(false)), direct) ~:
-        Split.Else(call(worker(sel(receiver, method), key))))
+        Split.Else(internalCall(worker(sel(receiver, method), key), tup(fld(input())), "pattern worker")))
 
-  /** Change the representation of a successful output without touching
-    * the unmatched suffix of a prefix match or any failure.
+  /** Convert a matcher result at the boundary between public and internal
+    * calls. Preserve the unmatched suffix of a successful prefix match.
     */
-  private def adaptResult(call: Term, prefix: Bool)(convert: Term => Term): Split =
+  private def adaptResult(call: Term, prefix: Bool)(convert: Term => Term, onFailure: Term => Term): Split =
     tempLet("matched", call): result =>
       val output = TempSymbol(N, initErasedType = N, "output")
       val value =
@@ -311,7 +394,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           fld(callTupleGet(output.safeRef, 1, "postfix")))
         else convert(output.safeRef)
       Branch(result.safeRef, matchSuccessPattern(S(output :: Nil)),
-        Split.Else(makeMatchSuccess(value))) ~: Split.Else(result.safeRef)
+        Split.Else(makeMatchSuccess(value))) ~: Split.Else(onFailure(result.safeRef))
 
   private def carriesExtractionSlots(context: Context): Bool =
     context.definitions.keysIterator.exists:
@@ -792,6 +875,53 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case _ => withInput(output): input =>
           makeTupleBranch(input(), slots.map(_._1), matchArguments(input, SeqMap.empty), Split.End, N)
   
+  // Following a selection through a different receiver could skip its
+  // evaluation or use a different instance of a nested class.
+  private def directReference(term: Term, member: BlockMemberSymbol, definition: PatternDef): Bool =
+    term.withoutCaptures match
+      case Term.MemberRef(sym) => sym is member
+      case sel @ Term.NewSel(Term.SelfRef(owner: ModuleOrObjectSymbol), _, N) =>
+        sel.resolvedMembers match
+          case selected :: Nil => (selected is member) && definition.owner.contains(owner) && !sel.hasDynamicTarget
+          case _ => false
+      case _ => false
+
+  /** Can a generated matcher test this local definition directly and reuse
+    * the scrutinee as the successful output?
+    */
+  private def canInlinePredicate(target: Term, definition: PatternDef): Bool =
+    // Match the operand that the split will use. A class may need a
+    // projection from its constructor function. An object uses the target
+    // itself. Never follow another named pattern.
+    def directConstructor(ctor: Constructor): Bool = ctor.resolvedTargets match
+      case (cls: ClassSymbol) :: Nil => cls.defn.exists(d => directReference(ctor.classOperand, d.bsym, definition))
+      case (obj: ModuleOrObjectSymbol) :: Nil => obj.defn.exists(d => directReference(ctor.target, d.bsym, definition))
+      case _ => false
+
+    // Bound code growth per call by the number of tests. A bound on the
+    // nesting of `|` would depend on parentheses: `(A | B) | (C | D)` has
+    // two levels and `A | B | C | D` has three.
+    // Return the unused part of `budget`, or a negative number when the
+    // choice exceeds the budget or contains an unsupported pattern.
+    def unused(pattern: SP, budget: Int): Int =
+      if budget <= 0 then -1 else pattern match
+        case Composition(true, l, r) =>
+          // Reserve one test for the right side. Each level of nesting on
+          // either side then lowers the budget, which bounds this traversal.
+          val rest = unused(l, budget - 1)
+          if rest < 0 then rest else unused(r, rest + 1)
+        case ctor @ Constructor(_, N) if !ctor.isErroneous && directConstructor(ctor) => budget - 1
+        case _: (Literal | Wildcard) => budget - 1
+        // Whole-value ranges test the domain and both bounds. A character
+        // range also checks that the string has length one.
+        case Range(_: StrLit, _, _) => budget - 4
+        case _: Range => budget - 3
+        case _ => -1
+
+    definition.parameters.isEmpty && !definition.naiveMatching &&
+      PatternAnalysis.localPattern(definition.sym) && directReference(target, definition.bsym, definition) &&
+      unused(definition.pattern, 4) >= 0
+
   /**
     * Make a split that matches the given pattern in the naive way. Note that
     * the efficient pattern compilation without backtracking is handled in the
@@ -813,7 +943,18 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val (patternArguments, extractionMatches, shouldReject) =
       matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
-    if shouldReject then RejectSplit else (makeConsequent, alternative) =>
+    if shouldReject then RejectSplit
+    else if inlinePredicates && newResolution && arguments.isEmpty && canInlinePredicate(patternTerm, defn) then
+      val predicate = makeMatchSplit(scrutinee, defn.pattern, outputNeeded = false)
+      if !defn.pattern.isInstanceOf[Composition] then predicate
+      else (makeConsequent, alternative) =>
+        // Finish the choice before entering the caller. A failed guard
+        // must not retry another arm. Passing the continuation to each
+        // arm here could also multiply it across nested choices.
+        val test = matchTest[Output](predicate)
+        val matched = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matched")
+        Split.Let(matched, test, Branch(matched.safeRef, makeConsequent(scrutinee, SeqMap.empty)) ~: alternative)
+    else (makeConsequent, alternative) =>
       // First, we need to prepare the objects that performs the naive matching
       // of pattern arguments which will be passed to the pattern.
       val patternBindings = patternArguments.makePatternBindings
@@ -824,7 +965,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       val method =
         if deferred then worker(sel(patternTerm, patternSymbol.unapply.deferred), workerKey(prefix = false))
         else sel(patternTerm, patternSymbol.unapply)
-      val unapplyCall = app(method, tup(unapplyArguments*), "result of unapply")
+      val unapplyCall = internalCall(method, tup(unapplyArguments*), "result of unapply")
       val unapplyResult = TempSymbol(N, initErasedType = N, "unapplyResult")
       val wrapUnapply = Split.Let(unapplyResult, unapplyCall, _)
       // Then, we need to destruct the produced `MatchSuccess`.
@@ -832,11 +973,28 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         matchExtractions(scrutinee, patternSymbol, extractionMatches, output)(makeConsequent)
       val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings") // TODO: This can be automatically removed when no transformation is used.
       val pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil))
-      val matched = Branch(unapplyResult.safeRef, pattern, consequent) ~: alternative
-      wrapPatternArgumentDefinitions(wrapUnapply(matched))
+      def invoke(failure: Split): Split =
+        val matched = Branch(unapplyResult.safeRef, pattern, consequent) ~: failure
+        wrapPatternArgumentDefinitions(wrapUnapply(matched))
+      // A leading character range rejects non-strings, empty strings
+      // and unrelated tokens before a call can do any other work. Move
+      // this cheap test to the caller too. Only skip a direct reference,
+      // since evaluating a receiver or arguments can have effects.
+      defn.pattern match
+        // A code unit can only test a range with single-unit bounds.
+        // Leave supplementary characters to the string automaton.
+        case Concatenation(Range(lo @ StrLit(l), hi @ StrLit(h), inclusive), _)
+            if l.length == 1 && h.length == 1 && arguments.isEmpty &&
+              PatternAnalysis.localPattern(patternSymbol) && directReference(patternTerm, defn.bsym, defn) =>
+          val nonEmpty = app(lt.safeRef, tup(fld(int(0)), fld(sel(scrutinee(), "length"))), "string is not empty")
+          val test = plainTest(nonEmpty, "nonEmpty"):
+            tempLet("stringHead", callStringGet(scrutinee(), 0, "head")): head =>
+              makeRangeTest(head.safeRef, lo, hi, inclusive, invoke(Split.End))
+          stringBranch(scrutinee, test) ~: alternative
+        case _ => invoke(alternative)
   
   /** Validate recorded constructor candidates for both full and prefix matching. */
-  private def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
+  private[ups] def resolvedConstructor(ctor: Constructor): Opt[Symbol] =
     val target = ctor.target.withoutCaptures
     val ambiguousReceiver = target match
       case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
@@ -857,7 +1015,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         N
 
   /** Report errors when pattern parameters are used incorrectly. */
-  private def validatePatternParameter[A](
+  private[ups] def validatePatternParameter[A](
       parameterTerm: Term,
       parameterSymbol: VarSymbol,
       arguments: Opt[Ls[SP]],
@@ -951,7 +1109,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         (output, bindings) =>
           val success = defer("transformResult", {
             val arguments = transformArguments(symbols, bindings)
-            app(function(), tup(arguments*), "the transform's result")
+            internalCall(function(), tup(arguments*), "the transform's result")
           })(next(_, output))
           if shared then success else bind(success),
         alternative)
@@ -1027,6 +1185,23 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
   def makeMatchSplit(scrutinee: Scrut, pattern: SP): MakeSplit =
     makeMatchSplit(scrutinee, pattern, true)
 
+  // Each successful prefix can build a fresh copy of the same suffix.
+  // Mark all contiguous parts of a sequence when reporting the outer split.
+  // Separate uses of a guarded definition each have their own source node.
+  private var warnedSequences = Set.empty[Identity[SP.Concatenation]]
+
+  private def firstSequenceWarning(sequence: SP.Concatenation): Bool =
+    def mark(pattern: SP): Unit = pattern match
+      case part @ Concatenation(left, right) =>
+        warnedSequences += Identity(part)
+        mark(left)
+        mark(right)
+      case _ => ()
+    if warnedSequences.contains(Identity(sequence)) then false
+    else
+      mark(sequence)
+      true
+
   /** Make a UCS split that matches the entire scrutinee against the pattern.
    *  Since each pattern has an output, the split is responsible for creating
    *  a binding that holds the output value and pass it to the continuation
@@ -1037,15 +1212,21 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case ctor @ Constructor(target, arguments) if newResolution =>
         resolvedConstructor(ctor) match
           case S(classSymbol: ClassSymbol) =>
-            makeMatchClassSplit(scrutinee, target, classSymbol, arguments, outputNeeded)
+            makeMatchClassSplit(scrutinee, ctor.classOperand, classSymbol, arguments, outputNeeded)
           case S(objectSymbol: ModuleOrObjectSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
-            makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
+            fold match
+              // Even a reference to this declaration can call through a
+              // different receiver, with different captured values.
+              case S((name, matcher)) if (patternSymbol is name) && arguments.isEmpty &&
+                  name.defn.exists(d => directReference(target, d.bsym, d)) =>
+                callFold(scrutinee, matcher, Nil)
+              case _ => matchDefinition(scrutinee, ctor, patternSymbol, outputNeeded)
           case S(symbol: VarSymbol) =>
             makeMatchPatternParameterSplit(scrutinee, target, symbol, arguments, pattern.toLoc)
           case _ => RejectSplit
-      case Constructor(target, arguments) => target.resolvedSym match
+      case ctor @ Constructor(target, arguments) => target.resolvedSym match
         case S(symbol: VarSymbol) =>
           makeMatchPatternParameterSplit(scrutinee, target, symbol, arguments, pattern.toLoc)
         case symbolOption => symbolOption.flatMap(_.asClsLike) match
@@ -1054,7 +1235,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           case S(objectSymbol: ModuleOrObjectSymbol) =>
             makeMatchObjectSplit(pattern.toLoc, scrutinee, target, objectSymbol, arguments)
           case S(patternSymbol: PatternSymbol) =>
-            makeMatchPatternSplit(scrutinee, target, patternSymbol, arguments)
+            matchDefinition(scrutinee, ctor, patternSymbol, outputNeeded)
           case N =>
             error(msg"Cannot use this ${target.describe} as a pattern." -> target.toLoc)
             RejectSplit
@@ -1102,6 +1283,8 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       case Wildcard() => (makeConsequent, alternative) => makeConsequent(scrutinee, SeqMap.empty) ~~: alternative
       case Literal(literal) => (makeConsequent, alternative) =>
         Branch(scrutinee(), FlatPattern.Lit(literal), makeConsequent(scrutinee, SeqMap.empty)) ~: alternative
+      case Range(StrLit(lo), StrLit(hi), _) if lo.length > 1 || hi.length > 1 =>
+        makeStringRegionSplit(scrutinee, pattern, outputNeeded)
       case Range(lower, upper, rightInclusive) => (makeConsequent, alternative) =>
         // Relational operators can coerce unrelated values into the interval.
         // Check the domain before comparing bounds or reading a string's length.
@@ -1111,20 +1294,34 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val test = makeRangeMembershipTest(
           scrutinee(), lower, upper, rightInclusive, makeConsequent(scrutinee, SeqMap.empty))
         Branch(scrutinee(), FlatPattern.ClassLike(ref(domain), domain, N, false)(Tree.Dummy), test) ~: alternative
-      case Concatenation(left, right) => (makeConsequent, alternative) =>
-        makeStringPrefixMatchSplit(scrutinee, left)(
-          (consumedOutput, remainingOutput, bindingsFromConsumed) =>
-            makeMatchSplit(remainingOutput, right, outputNeeded)(
-              (postfixOutput, bindingsFromRemaining) =>
-                if outputNeeded then
-                  defer("concatenatedOutput", app(add.safeRef,
-                    tup(fld(read(consumedOutput)), fld(read(postfixOutput))), "concatenated string output")): output =>
-                    makeConsequent(output, bindingsFromConsumed ++ bindingsFromRemaining) ~~: alternative
-                else
-                  makeConsequent(scrutinee, bindingsFromConsumed ++ bindingsFromRemaining) ~~: alternative,
-              alternative),
-          alternative
-        )
+      case sequence @ Concatenation(left, right) => regionSupport(pattern, Set.empty) match
+        case unsupported: RegionSupport.Unsupported =>
+          // A guard can reject a chosen prefix and a chain can inspect its
+          // transformed value. Keep those checks at the prefix boundary.
+          // Named subpatterns can use their compiled methods, but the two
+          // sides cannot jointly choose a split across that boundary.
+          if !unsupported.quiet && firstSequenceWarning(sequence) then warn(
+            msg"This sequence matches its prefix greedily. A later failure may miss a shorter match." -> pattern.toLoc,
+            msg"${unsupported.construct} are not supported by string pattern compilation." -> unsupported.loc)
+          (makeConsequent, alternative) =>
+            makeStringPrefixMatchSplit(scrutinee, left)(
+              (consumedOutput, remainingOutput, bindingsFromConsumed) =>
+                makeMatchSplit(remainingOutput, right, outputNeeded)(
+                  (postfixOutput, bindingsFromRemaining) =>
+                    if outputNeeded then
+                      defer("concatenatedOutput", app(add.safeRef,
+                        tup(fld(read(consumedOutput)), fld(read(postfixOutput))), "concatenated string output")): output =>
+                        makeConsequent(output, bindingsFromConsumed ++ bindingsFromRemaining) ~~: alternative
+                    else
+                      makeConsequent(scrutinee, bindingsFromConsumed ++ bindingsFromRemaining) ~~: alternative,
+                  alternative),
+              alternative
+            )
+        case RegionSupport.UnsafeRecursion(site) =>
+          reportNonProgress(site)
+          RejectSplit
+        case RegionSupport.Supported =>
+          makeStringRegionSplit(scrutinee, pattern, outputNeeded)
       case tuple @ Tuple(leading, rest) => (makeConsequent, alternative) =>
         val before = leading.iterator.zipWithIndex.foldRight(Ls.empty[(SP, SymbolScrut)]):
           case ((element, index), rest) => (element -> scrutinee.getTupleLeadSubScrutinee(index)) :: rest
@@ -1172,26 +1369,11 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         else
           val make = transformed(spec, makeMatchSplit(scrutinee, pattern, true), prefix = false)
           (success, failure) => make((result, _) => success(result, SeqMap.empty), failure)
-      case Annotated(pattern, annotations) =>
-        // Currently, we only support `@compile` annotation, so here we only
-        // check whether this annotation exists, and report an error for all
-        // other annotations.
-        val shouldCompile = annotations.foldLeft(true): (acc, termOrLoc) =>
-          val res = termOrLoc match
-            case R(term) => term.resolvedSym match
-              case S(symbol) if symbol.asBlkMember.exists(_  is ctx.builtins.annotations.compile) => N
-              case S(_) | N => S(term.toLoc)
-            case L(loc) => S(loc)
-          res match
-            case S(loc) =>
-              warn(msg"This annotation is not supported here." -> loc,
-                msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
-              acc
-            case N => true
-        if shouldCompile then
-          compilePattern(scrutinee, pattern, outputNeeded)
-        else
-          makeMatchSplit(scrutinee, pattern, outputNeeded)
+      case annotated: Annotated =>
+        checkPatternAnnotations(annotated)
+        if !forTyping && requestsCompilation(annotated)
+        then compilePattern(scrutinee, annotated.pattern, outputNeeded, Request.Explicit)
+        else makeMatchSplit(scrutinee, annotated.pattern, outputNeeded)
       case Guarded(pattern, guard) =>
         guarded[Output](pattern, guard, makeMatchSplit(scrutinee, pattern, outputNeeded), prefix = false):
           outputs => Deferred(outputs.request("guardOutput")(suspend(_, reusable = true)))
@@ -1207,7 +1389,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       matchParametersWithArguments(defn, arguments, patternTerm.toLoc)
     warnOnDiscardedExtractionOutputs(patternSymbol, extractionMatches)
     if shouldReject then RejectPrefixSplit else (makeConsequent, alternative) =>
-      val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut
+      val remainingSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "remaining").toScrut
       val deferred = summon[codegen.Erasure].deferredOutputs(patternSymbol)
       val (outputSymbol, consequent) = workerOutput(deferred): output =>
         matchExtractions(scrutinee, patternSymbol, extractionMatches, output):
@@ -1217,7 +1399,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val args = tup(patternBindings.map(_._1.safeRef) :+ scrutinee())
         val method = if deferred then worker(sel(patternTerm, patternSymbol.unapplyStringPrefix.deferred), workerKey(prefix = true))
           else sel(patternTerm, patternSymbol.unapplyStringPrefix)
-        app(method, args, "result of unapplyStringPrefix")
+        internalCall(method, args, "result of unapplyStringPrefix")
       val split = tempLet("unapplyResult", unapplyCall): matchSuccessSymbol =>
         val outputPairSymbol = TempSymbol(N, initErasedType = N, "outputPair")
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings")
@@ -1248,13 +1430,16 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val bindingsSymbol = TempSymbol(N, initErasedType = N, "bindings").toScrut
         val pattern = matchSuccessPattern(S(Ls(outputPairSymbol.symbol, bindingsSymbol.symbol)))
         // Destruct the first field of the `MatchSuccess` as a pair.
-        val remainingSymbol = TempSymbol(N, initErasedType = N, "remaining").toScrut // Denotes the remaining value.
+        val remainingSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "remaining").toScrut // Denotes the remaining value.
         // Assemble the `Split`s in order from inside to outside.
         val (outputSymbol, consequent1) = workerOutput(deferred = true)(makeConsequent(_, remainingSymbol, SeqMap.empty))
         val consequent2 = makeTupleBranch(outputPairSymbol(),
           Ls(outputSymbol, remainingSymbol.symbol), consequent1, Split.End, N)
         Branch(matchSuccessSymbol.safeRef, pattern, consequent2) ~: alternative
   
+  private def stringBranch(input: Scrut, success: Split): Branch =
+    Branch(input(), FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy), success)
+
   /** Construct a UCS split to match the prefix of the given scrutinee.
    * 
    *  @return The return value is a function that builds the split. */
@@ -1267,9 +1452,14 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     // different token kinds. Refine the input before reading its length or
     // invoking string helpers; a missing property is not a failed match.
     make.whenAccept: (makeConsequent, alternative) =>
-      Branch(scrutinee(), FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy),
-        make(makeConsequent, alternative)) ~: alternative
+      stringBranch(scrutinee, make(makeConsequent, alternative)) ~: alternative
   
+  // With no further constraints, the longest prefix accepted by either
+  // Str or the wildcard is the entire input, including the empty string.
+  private def consumeString(scrutinee: Scrut): MakePrefixSplit = (success, _) =>
+    val empty = TempSymbol(N, initErasedType = S(ErasedType.Str), "emptyString")
+    Split.Let(empty, str(""), success(scrutinee, empty.toScrut, SeqMap.empty))
+
   private def makeStringPrefixMatchSplitImpl(
       scrutinee: Scrut,
       pattern: SP,
@@ -1292,23 +1482,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
                   msg"But the pattern has ${"sub-pattern" countBy args.size}." -> Loc(args)
                 )
                 RejectPrefixSplit
-              case _ => (makeConsequent, alternative) =>
-                val nonEmptySymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "nonEmpty")
-                val nonEmptyTerm = app(
-                  this.lt.safeRef,
-                  tup(fld(int(0)), fld(sel(scrutinee(), "length"))),
-                  "string is not empty"
-                )
-                val outputSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringHead")
-                val outputTerm = callStringGet(scrutinee(), 0, "head")
-                val remainsSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringTail")
-                val remainsTerm = callStringDrop(scrutinee(), 1, "tail")
-                Split.Let(nonEmptySymbol, nonEmptyTerm,
-                  Branch(nonEmptySymbol.safeRef,
-                    Split.Let(outputSymbol, outputTerm,
-                      Split.Let(remainsSymbol, remainsTerm,
-                        makeConsequent(outputSymbol.toScrut, remainsSymbol.toScrut, SeqMap.empty)))
-                  ) ~: alternative)
+              case _ => consumeString(scrutinee)
           case S(_: ModuleOrObjectSymbol) | S(_: ClassSymbol) | N =>
             RejectPrefixSplit
     case union @ Composition(true, left, right) =>
@@ -1333,7 +1507,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           val size = app(State.builtinOpsMap("-").safeRef,
             tup(fld(sel(scrutinee(), "length")), fld(sel(leftRemains(), "length"))), "prefix length")
           val prefix = TempSymbol(N, initErasedType = S(ErasedType.Str), "prefix")
-          val consumed = app(stringTake, tup(fld(scrutinee()), fld(size)), "matched prefix")
+          val consumed = internalCall(stringTake, tup(fld(scrutinee()), fld(size)), "matched prefix")
           Split.Let(prefix, consumed, makeMatchSplit(prefix.toScrut, right)(
             (rightOutput, rightBindings) =>
               defer("product", tup(fld(read(leftOutput)), fld(read(rightOutput)))): output =>
@@ -1350,12 +1524,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
       // `"match is "``, but with backtracking, we have to try every
       // combinations before we can make a conclusion.
       RejectPrefixSplit
-    case Wildcard() => (makeConsequent, alternative) => 
-      // Because the wildcard pattern always matches, we can match the entire
-      // string and returns an empty string as the remaining value.
-      val emptyStringSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "emptyString")
-      Split.Let(emptyStringSymbol, str(""),
-        makeConsequent(scrutinee, emptyStringSymbol.toScrut, SeqMap.empty))
+    case Wildcard() => consumeString(scrutinee)
     case Literal(prefix: StrLit) => (makeConsequent, alternative) =>
       // Check if the scrutinee is the same as the literal. If so, we return
       // an empty string as the remaining value.
@@ -1374,19 +1543,9 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         ) ~: alternative)
     // Non-string literal patterns are directly discarded.
     case Literal(_) => RejectPrefixSplit
-    case Range(lower: StrLit, upper: StrLit, rightInclusive) => (makeConsequent, alternative) =>
-      // Check if the string is not empty. Then 
-      val stringHeadSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringHead")
-      val stringTailSymbol = TempSymbol(N, initErasedType = S(ErasedType.Str), "stringTail")
-      val nonEmptySymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "nonEmpty")
-      val nonEmptyTerm = app(this.lt.safeRef, tup(fld(int(0)), fld(sel(scrutinee(), "length"))), "string is not empty")
-      Split.Let(nonEmptySymbol, nonEmptyTerm, // `0 < string.length`
-        Branch(nonEmptySymbol.safeRef,
-          Split.Let(stringHeadSymbol, callStringGet(scrutinee(), 0, "head"),
-            Split.Let(stringTailSymbol, callStringDrop(scrutinee(), 1, "tail"),
-              makeRangeTest(stringHeadSymbol.safeRef, lower, upper, rightInclusive,
-                makeConsequent(stringHeadSymbol.toScrut, stringTailSymbol.toScrut, SeqMap.empty))))
-        ) ~: alternative)
+    case Range(_: StrLit, _: StrLit, _) =>
+      // Consume the complete surrogate pair for a supplementary character.
+      makeStringPrefixAutomatonSplit(scrutinee, pattern)
     // Other range patterns cannot be string prefixes.
     case Range(_, _, _) => RejectPrefixSplit
     case Concatenation(left, right) => (makeConsequent, alternative) =>
@@ -1437,52 +1596,462 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
           (Deferred(outputs.request("guardOutput")(pair => suspend(pair._1, reusable = true))),
             outputs.request("guardSuffix")(pair => pair._2()))
         (success, failure) => test((result, bindings) => success(result._1, result._2, bindings), failure)
-    case Annotated(pattern, annotations) =>
-      // Currently, we only support `@compile` annotation, so here we only
-      // check whether this annotation exists, and report an error for all
-      // other annotations.
-      val shouldCompile = annotations.foldLeft(true): (acc, termOrLoc) =>
-        val res = termOrLoc match
-          case R(term) => term.resolvedSym match
-            case S(symbol) if symbol is ctx.builtins.annotations.compile => N
-            case S(_) | N => S(term.toLoc)
-          case L(loc) => S(loc)
-        res match
-          case S(loc) =>
-            warn(msg"This annotation is not supported here." -> loc,
-              msg"Note: Patterns only support the `@compile` annotation." -> pattern.toLoc)
-            acc
-          case N => true
-      if shouldCompile then error:
-        msg"String patterns are not yet supported by efficient compilation." -> pattern.toLoc
-      makeStringPrefixMatchSplit(scrutinee, pattern)
+    case annotated: Annotated =>
+      checkPatternAnnotations(annotated)
+      if requestsCompilation(annotated) then
+        error(msg"String patterns are not yet supported by efficient compilation." -> annotated.pattern.toLoc)
+      makeStringPrefixMatchSplit(scrutinee, annotated.pattern)
   
-  /** This method handles the efficient and non-backtracking pattern compilation.
-    * Note that we still have not supported accessing pattern parameters in the
-    * naive pattern declaration in the efficient pattern compilation. */
-  def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
+  /** Match `input` against the use `ctor` of the pattern definition `symbol`.
+    * A use of a parametric string pattern compiles the instantiated pattern
+    * in place (see `StringRegion.isParametricStringSite`). Any other use calls
+    * the matcher methods of the definition. `needed` tells whether the output
+    * of the match is used.
+    */
+  private def matchDefinition(input: Scrut, ctor: Constructor, symbol: PatternSymbol, needed: Bool): MakeSplit =
+    if !isParametricStringSite(symbol, ctor.arguments) then
+      makeMatchPatternSplit(input, ctor.target, symbol, ctor.arguments)
+    else if symbol.defn.exists(d => stringOnlyAlternatives(d.pattern)) then
+      makeStringRegionSplit(input, ctor, needed)
+    else
+      // Specialize the entire choice. The general matcher dispatches on
+      // the input before sending only the string alternatives to the scanner.
+      compilePattern(input, ctor, needed, Request.Explicit)
+
+  /** Instantiate `pattern` and compile it to an automaton that matches the
+    * whole input or a prefix of it, as `mode` says. The result is `N` when the
+    * pattern cannot be compiled or exceeds a compilation limit, and the error
+    * has been reported.
+    */
+  private def stringProgram(pattern: SP, mode: StringCompiler.Mode)(using Raise): Opt[StringCompiler.Compiled] =
+    try
+      val instantiator = new Instantiator(this, stringPosition = true, expand = N)
+      val (instantiated, context) = instantiator(pattern, pattern.variables.varMap.valuesIterator)
+      new StringCompiler(new PatternCompilationBudget)(using context).compile(instantiated, mode, pattern.toLoc)
+    catch case limit: PatternCompilationLimit =>
+      limit.report(pattern.toLoc)
+      N
+
+  private def stringTest = FlatPattern.ClassLike(ref(ctx.builtins.Str), ctx.builtins.Str, N, false)(Tree.Dummy)
+
+  // A parser returns null on failure, so its result needs the top reference
+  // representation until the tuple test succeeds. Output and capture slots
+  // always contain nullary functions, even when the value itself is null.
+  private def stringThunk = ErasedType.Function(rsc = S(false))
+
+  private def letStringResult(name: Str, tpe: codegen.ErasedValueType, term: Term)
+      (inner: TempSymbol => Split): Split =
+    val symbol = TempSymbol(N, initErasedType = S(tpe), name)
+    Split.Let(symbol, term, inner(symbol))
+
+  /** Read the root-visible bindings of `program` from the tuple `result`
+    * that its parser returned, in which they start at index `offset`, and
+    * pass the temporaries holding them to `success`.
+    */
+  private def parseSlots(program: StringCompiler.Compiled, result: TempSymbol, offset: Int)
+      (success: Ls[(VarSymbol, TempSymbol)] => Split): Split =
+    val slots = program.visibleSlots.map: (symbol, index) =>
+      (symbol, TempSymbol(N, initErasedType = S(stringThunk), symbol.name), index)
+    slots.foldRight(success(slots.map((symbol, value, _) => symbol -> value))):
+      case ((_, local, index), tail) =>
+        Split.Let(local, callTupleGet(result.safeRef, offset + index, "string binding"), tail)
+
+  /** Match a string and pass its suspended output and captures to the
+    * continuation. A Boolean test needs only the reverse scanner.
+    */
+  private[ups] def runStringWhole(input: SimpleRef, program: StringCompiler.Compiled, needed: Bool, loc: Opt[Loc])
+      (success: (TempSymbol, Ls[(VarSymbol, TempSymbol)]) => Split, failure: Split): Split =
+    val recognize = program.recognitionSuffices(needed)
+    val accepted =
+      if recognize then
+        val call = matchString(program.matcher, input)
+        letStringResult("stringMatched", ErasedType.Bool, call): matched =>
+          Branch(matched.safeRef, letStringResult("stringOutput", stringThunk, thunk(input))(success(_, Nil))) ~: failure
+      else
+        val call = parseString(program, input, loc)
+        tempLet("parseResult", call): result =>
+          val parsed = letStringResult("stringOutput", stringThunk, callTupleGet(result.safeRef, 0, "string output")): output =>
+            parseSlots(program, result, 1)(success(output, _))
+          Branch(result.safeRef, FlatPattern.Tuple(1, true), parsed) ~: failure
+    // The scanner reads the length and UTF-16 units of the input.
+    Branch(input, stringTest, accepted) ~: failure
+
+  /** The bindings of a string match, each read from the temporary that
+    * `parseSlots` assigned to its variable. */
+  private def stringBindings(slots: Ls[(VarSymbol, TempSymbol)]): BindingMap =
+    SeqMap.from(slots.iterator.map((symbol, local) => symbol -> Deferred(local.toScrut)))
+
+  // The same source occurrence can reach both automaton builders, even
+  // for a single range nested in a larger split. Remember failures only
+  // for this split compiler and only for that occurrence. Other regions
+  // can have independent prefix errors.
+  private var failedWholeRegions = Set.empty[Identity[SP]]
+
+  // Whole and prefix automata instantiate the same pattern separately.
+  // Validate each annotated source occurrence once across those traversals.
+  // Both automata must still report their own compilation failures.
+  private var checkedAnnotations = Set.empty[Identity[SP.Annotated]]
+
+  private[ups] def checkInstantiatedAnnotations(annotated: SP.Annotated)(using Raise): Unit =
+    val key = Identity(annotated)
+    if !checkedAnnotations.contains(key) then
+      checkedAnnotations += key
+      checkPatternAnnotations(annotated)
+
+  /** Match the whole scrutinee against the string sequence `pattern` with
+    * one automaton. A pattern that fails to compile matches nothing, and
+    * `makeStringPrefixAutomatonSplit` does not compile it a second time.
+    */
+  private def makeStringRegionSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
+    val diagnostics = new Diagnostic.Reporter(summon[Raise])
+    val compiled = stringProgram(pattern, StringCompiler.Mode.Whole)(using diagnostics)
+    if diagnostics.hasErrors then failedWholeRegions += Identity(pattern)
+    compiled match
+      case N => RejectSplit
+      case S(program) => (success, failure) =>
+        runStringWhole(scrutinee(), program, outputNeeded || program.visibleSlots.nonEmpty, pattern.toLoc)(
+          (output, slots) => success(Deferred(output.toScrut), stringBindings(slots)), failure)
+
+  /** The remainder is needed immediately for subsequent tests. The
+    * consumed output and captures can wait until their first use.
+    */
+  private def makeStringPrefixAutomatonSplit(scrutinee: Scrut, pattern: SP): MakePrefixSplit =
+    // A successful whole match compilation does not guarantee the prefix
+    // boundary and trailing loop will fit within the same budget.
+    if failedWholeRegions.contains(Identity(pattern)) then return RejectPrefixSplit
+    stringProgram(pattern, StringCompiler.Mode.Prefix) match
+      case N => RejectPrefixSplit
+      case S(program) => (success, failure) =>
+        val call = parseString(program, scrutinee(), pattern.toLoc)
+        val accepted = tempLet("prefixResult", call): result =>
+          val parsed = letStringResult("consumed", stringThunk, callTupleGet(result.safeRef, 0, "consumed prefix")): output =>
+            letStringResult("remaining", ErasedType.Str, callTupleGet(result.safeRef, 1, "remaining input")): remaining =>
+              parseSlots(program, result, 2): slots =>
+                success(Deferred(output.toScrut), remaining.toScrut, stringBindings(slots))
+          Branch(result.safeRef, FlatPattern.Tuple(2, true), parsed) ~: failure
+        Branch(scrutinee(), stringTest, accepted) ~: failure
+
+  /** A reporter for compiling the prefix method (`unapplyStringPrefix`) of a
+    * definition with `makeStringPrefixMatchSplit`. It logs errors and warnings
+    * without reporting them, and reports internal errors.
+    *
+    * Every definition gets a prefix method, including a definition that
+    * matches no string. Element-by-element matching can report limitations of
+    * that method even when no match calls it, for example for an annotated
+    * body. Automaton construction uses the enclosing reporter directly,
+    * including for standalone character ranges.
+    *
+    * Internal errors always reach the user. `softAssert` and `softTODO` exist
+    * to be seen, and dropping them would hide a compiler bug that only a
+    * prefix method can reach.
+    */
+  private def prefixMethodRaise: Raise =
+    val report = summon[Raise]
+    diagnostic => diagnostic.kind match
+      case Diagnostic.Kind.Internal => report(diagnostic)
+      case Diagnostic.Kind.Error | Diagnostic.Kind.Warning =>
+        log(s"Suppressed while compiling `unapplyStringPrefix`: ${diagnostic.theMsg}")
+
+  /** Can a direct split match this subpattern without introducing a choice
+    * or calling a named transformation?
+    */
+  private def simple(p: SP, inClass: Bool): Bool =
+    def body(name: PatternSymbol): Opt[SP] =
+      name.defn.collect:
+        case d if d.parameters.isEmpty => d.pattern
+    def predicate(p: SP): Bool = p match
+      case Composition(true, l, r) => predicate(l) && predicate(r)
+      case Constructor(target, N) => target.resolvedSym.exists(_.asPat.isEmpty)
+      case _: (Literal | Range | Wildcard) => true
+      case _ => false
+    p match
+      case Constructor(target, args) => target.resolvedSym.exists: sym =>
+        sym.asClsLike match
+          case S(name: PatternSymbol) => args.isEmpty && body(name).exists(predicate)
+          case S(_) => args.forall(_.forall(simple(_, inClass = true)))
+          // A parameter can transform a field. Keep such constructors in
+          // the multi-matcher so unchanged instances can be shared.
+          case N => !inClass && args.isEmpty && sym.isInstanceOf[VarSymbol]
+      case Alias(inner, _) => simple(inner, inClass)
+      case Tuple(fields, N) => fields.forall(simple(_, inClass))
+      case Guarded(inner, _) => simple(inner, inClass)
+      case _: (Literal | Range | Wildcard) => true
+      case _ => false
+
+  /** A direct split can pass field bindings straight to a transformation.
+    * Keep choices at the top level so each arm has one success continuation.
+    * Named subpatterns must be simple predicates, since expanding recursion
+    * or nested choices here could multiply work at every level.
+    */
+  private def directBody(pattern: SP, step: Bool): Bool =
+    def eligible(p: SP): Bool = p match
+      case Composition(true, l, r) => eligible(l) && eligible(r)
+      case Transform(inner, _, _) => simple(inner, inClass = false)
+      case _ => simple(p, inClass = false)
+    def hasInputs(p: SP): Bool = p match
+      case Composition(true, l, r) => hasInputs(l) || hasInputs(r)
+      case Transform(_, params, _) => params.nonEmpty
+      case _ => false
+    eligible(pattern) && (step || hasInputs(pattern))
+
+  /** Recover a direct split for the rewrite rules left after separating
+    * the descents of a recursive step. These no longer name a definition.
+    * Each rule has a single success path and consumes its own bindings.
+    * Keep named calls opaque and leave nested choices to the multi-matcher.
+    */
+  private def directRules(pattern: Pat): Opt[SP] =
+    import Compiler.mapOption
+    // mapOption accumulates in reverse. Restore the source order of both
+    // constructor arguments and rules before emitting the split.
+    def tests(ps: Iterator[Pat]): Opt[Ls[SP]] = ps.mapOption(test).map(_.reverse)
+    def test(p: Pat): Opt[SP] = p match
+      case Pattern.Wildcard => S(Wildcard())
+      case Pattern.Literal(lit) => S(Literal(lit))
+      case Pattern.Range(_, lo, hi, inclusive) => S(Range(lo, hi, inclusive))
+      case Pattern.RuntimeCall(call: Constructor) => S(call)
+      // A transform discards the enclosing structure, but an alias can
+      // observe it. Substitution may hide the need to rebuild a class
+      // from its fields, e.g. when Box(P) matches a subclass and P is 1.
+      case Pattern.Rename(inner: Pattern.Structured[?], _) if inner.rebuild => N
+      case Pattern.Rename(inner, name) => test(inner).map(Alias(_, name.id)(name))
+      case Pattern.ClassLike(head, fields, _) =>
+        tests(fields.iterator.flatMap(_.valuesIterator)).map: args =>
+          val ctor = Constructor(Compiler.preservedReference(head.constructor), fields.map(_ => args))
+          ctor.resolvedTargets = head.symbol :: Nil
+          ctor
+      case Pattern.Tuple(fields, N, _) => tests(fields.iterator).map(Tuple(_, N))
+      case _ => N
+    def rule(p: Pat): Opt[SP] = p match
+      case Pattern.Extract(inner, params, term) => test(inner).map(Transform(_, params, term))
+      case _ => N
+    pattern match
+      case Pattern.Or(arms) if arms.nonEmpty =>
+        arms.iterator.mapOption(rule).map(_.reverse.reduceLeft(Composition(true, _, _)))
+      case single => rule(single)
+
+  /** Recognize a parameterized scan with at most one recursive call per step.
+    * A multi-matcher would specialize that call for each combination of tests
+    * on the remaining input, even when the first rule already succeeded.
+    */
+  private def directScan(defn: PatternDef, body: Pat, budget: PatternCompilationWorkBudget)(using Context): Bool =
+    import Pattern.*
+    // Only the rules can invoke a parameter. Repeated calls on the same
+    // input need the multi-matcher to share their result.
+    var seenCall = false
+    def test(p: Pat, inRule: Bool): Bool = p match
+      case And(Nil) | _: Pattern.Literal | _: Pattern.Range => true
+      case ClassLike(_, fields, _) => fields.forall(_.valuesIterator.forall(test(_, inRule)))
+      case Rename(inner: Structured[?], _) if inner.rebuild => false
+      case Rename(inner, _) => test(inner, inRule)
+      case RuntimeCall(_: VarSymbol) if inRule && !seenCall =>
+        seenCall = true
+        true
+      case _ => false
+    // All side tests must precede the recursive call. Keep the multi-matcher
+    // where it can reuse a node whose reconstructed fields are unchanged.
+    def descent(p: Pat): Bool = p match
+      case Synonym(key) => (key.symbol is defn.sym) &&
+        key.arguments.corresponds(defn.patternParams)((arg, param) => arg == RuntimeCall(param.sym))
+      case ClassLike(h, S(fields), _) if fields.nonEmpty && !Compiler.plainData(h) =>
+        fields.valuesIterator.take(fields.size - 1).forall(test(_, inRule = false)) && descent(fields.last._2)
+      case _ => false
+    body match
+      case Or(arms) if defn.patternParams.nonEmpty && defn.extractionParams.isEmpty &&
+          PatternAnalysis.localPattern(defn.sym) =>
+        val (rules, paths) = arms.partitionMap:
+          case Extract(pattern = p) => L(p)
+          case path => R(path)
+        // Bound the pairwise check. Disjointness must follow from tests
+        // before recursion, or failure could retry a suffix exponentially.
+        if rules.isEmpty || paths.isEmpty || paths.sizeCompare(4) > 0 then return false
+        val prefixes = paths.collect:
+          case path @ ClassLike(h, S(fields), _) if fields.nonEmpty && descent(path) =>
+            ClassLike(h, S(fields.updated(fields.last._1, Pattern.Wildcard)), rebuild = false)
+        paths.size == prefixes.size && rules.forall(test(_, inRule = true)) &&
+          prefixes.tails.forall:
+            case first :: rest => !rest.exists(first.mayOverlap(_, budget))
+            case Nil => true
+      case _ => false
+
+  /** Recognize a fold with one transforming constructor arm that binds the
+    * results of recursive calls on individual fields. All other fields and
+    * arms must qualify for direct matching on their own.
+    */
+  private def directFold(name: PatternSymbol, pattern: SP): Bool =
+    def child(p: SP): Bool = p match
+      case Alias(call @ Constructor(_, N), _) => call.resolvedTargets match
+        case (target: PatternSymbol) :: Nil => target is name
+        case _ => false
+      case _ => false
+    // A single arm can call the worker once per child and pass its suspended
+    // output straight to the transformation. Competing recursive arms need
+    // the multi-matcher. Retrying a child after a later field fails can
+    // double the work at every level.
+    def recursiveArms(p: SP): Opt[Int] = p match
+      case Composition(true, l, r) =>
+        for
+          left <- recursiveArms(l)
+          right <- recursiveArms(r)
+        yield left + right
+      case Transform(ctor @ Constructor(_, S(fields)), _, _)
+          if ctor.classOperand.resolvedSym.exists(_.asCls.nonEmpty) && fields.exists(child) =>
+        Option.when(fields.forall(f => child(f) || simple(f, inClass = true)))(1)
+      case _ => Option.when(directBody(p, step = true))(0)
+    recursiveArms(pattern).contains(1)
+
+  /** Call a local fold, which returns false or a suspended output. Only the
+    * outer call introduces the function. Recursive calls use its local name.
+    */
+  private def callFold(input: Scrut, matcher: Compiler.Matcher, definitions: Ls[TermDefinition]): MakeSplit =
+    (success, failure) =>
+      val call = internalCall(matcher.ref, tup(fld(input())), "fold result")
+      val term = if definitions.isEmpty then call else Term.Blk(definitions, call)
+      val (output, next) = workerOutput(deferred = true)(success(_, SeqMap.empty))
+      tempLet("foldResult", term): result =>
+        onMatch(result, output, N, next, failure)
+
+  /** Keep the named worker's MatchSuccess wrapper outside the recursion.
+    * The local function returns the winning output thunk directly.
+    */
+  private def makeFoldSplit(input: Scrut, name: PatternSymbol, pattern: SP): MakeSplit =
+    val matcher = Compiler.Matcher("fold", N)
+    // Scope the recursive binding to this function. The prefix matcher
+    // and calls outside the fold use the named pattern's methods.
+    val compiler = new SplitCompiler(inlinePredicates, S(name -> matcher))
+    val definition = compiler.defineDirectMatcher(matcher, pattern, ResultMode.Once)
+    callFold(input, matcher, definition :: Nil)
+
+  /** Define a matcher with no exported aliases. Return the winning
+    * transformation directly when the continuation consumes it immediately.
+    * Other callers can discard the suspended result.
+    */
+  private def defineDirectMatcher(matcher: Compiler.Matcher, pattern: SP, mode: ResultMode): TermDefinition =
+    val eager = mode is ResultMode.Eager
+    val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
+    val split = makeMatchSplit(matcher.input.toScrut, pattern, true)(
+      (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
+      Split.Else(failure))
+    matcher.define(Term.SynthIf(split))
+
+  /** Use a single local function for a bounded match without exported aliases. */
+  private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] =
+    val eager = mode is ResultMode.Eager
+    val body = pattern match
+      case Pattern.Synonym(Pattern.Instantiation(symbol, Nil, Instantiator.Enclosing.Own)) =>
+        symbol.defn.collect:
+          case d if d.parameters.isEmpty && directBody(d.pattern, step = eager) => portableBody(d)
+      case _ if eager && newResolution => directRules(pattern)
+      case _ => N
+    body.map: rules =>
+      val matcher = Compiler.Matcher("matcher", N)
+      matcher -> (defineDirectMatcher(matcher, rules, mode) :: Nil)
+
+  /** Build an entry point for the requested use of its output. Return the
+    * actual calling convention with the matcher and its local definitions.
+    * A direct matcher runs only the winning transformation. Multi-matchers
+    * also run speculative field matchers, so even an immediate consumer
+    * may need to force a suspended result.
+    */
+  private[ups] def buildMatcher(pattern: Pat, demand: ResultMode, budget: PatternCompilationWorkBudget)(using Context):
+      (ResultMode, Compiler.MatcherGroup) =
+    def general(mode: ResultMode) = mode -> (new Compiler(this, budget)).buildMatcher(pattern, mode)
+    // Keep head-only dispatch in the multi-matcher. It can specialize
+    // literal branches against ranges without performing comparisons.
+    if demand is ResultMode.MatchOnly then general(demand)
+    else if (demand isnt ResultMode.Full) && Compiler.canEvaluateEagerly(pattern) then general(ResultMode.Eager)
+    else directMatcher(pattern, demand) match
+      case S(group) => demand -> group
+      case N => general(if demand is ResultMode.Eager then ResultMode.Once else demand)
+
+  private def directDefinition(name: PatternSymbol, pattern: SP): Bool =
+    // A definition that only forwards to another pattern has no
+    // tests of its own to combine with the callee's. Call the compiled
+    // method once, keeping specialization for enclosing matches.
+    val forwards = pattern match
+      case Constructor(target, _) => target.resolvedSym.flatMap(_.asPat).exists(_ isnt name)
+      case _ => false
+    forwards || directBody(pattern, step = true)
+
+  /** Compile a non-backtracking match. Known pattern arguments specialize
+    * their definitions. An enclosing unapply can also supply a pattern
+    * object at runtime, which the matcher calls when it reaches that test.
+    */
+  private def compilePattern(scrutinee: Scrut, pattern: SP, outputNeeded: Bool, request: Request): MakeSplit =
+    val budget = new PatternCompilationWorkBudget("patternMatcherWorkLimit", config.patternMatcherWorkLimit)
+    // Fixed-point preparation is eager, whereas ordinary matcher generation
+    // runs when the returned split builder is invoked. Abort either phase at
+    // this source boundary, before any partial matcher definitions escape.
+    def guarded[A](fallback: => A)(body: => A): A =
+      try body
+      catch case limit: PatternCompilationLimit =>
+        limit.report(pattern.toLoc)
+        fallback
+    guarded[MakeSplit](RejectSplit):
+      val makeSplit = prepareCompiledPattern(scrutinee, pattern, outputNeeded, request, budget)
+      (makeConsequent, alternative) => guarded(alternative):
+        makeSplit(makeConsequent, alternative)
+
+  private def prepareCompiledPattern(
+      scrutinee: Scrut, pattern: SP, outputNeeded: Bool, request: Request, budget: PatternCompilationWorkBudget
+  ): MakeSplit =
     // Fixed-point patterns — patterns piping their own output back into
     // themselves, such as `pattern S = P as S | _` — are compiled to an
     // iterative matcher machine instead of the multi-matcher scheme below
     // (see `FixedPointCompiler`). Fixed-point-shaped patterns the machine
     // compilation does not support fall back to the naive translation.
-    FixedPointCompiler(this).compile(pattern) match
-      case S(FixedPointCompiler.Outcome.Compiled(machine, outputPattern)) =>
+    // An imported pattern or a member can refer to private names and
+    // instance fields. Keep even a fixed-point machine on its receiver.
+    // A parametric string site needs its arguments here. Sending it back
+    // to matchDefinition would request the same specialization again.
+    pattern match
+      case Constructor(target, args) if newResolution && request == Request.Explicit &&
+          target.resolvedSym.flatMap(_.asPat).exists(name =>
+            !PatternAnalysis.localPattern(name) && !isParametricStringSite(name, args)) =>
+        return makeMatchSplit(scrutinee, pattern, outputNeeded)
+      case _ => ()
+    val compiler = FixedPointCompiler(this, request, budget)
+    val outcome = compiler.compile(pattern)
+    // Check the plan selected for this body. A specialization at another
+    // site can populate the symbol's cache before we lower the definition.
+    request match
+      case Request.Refocus(annotation) => outcome match
+        case S(FixedPointCompiler.Outcome.Compiled(plan, _)) if plan.search != Search.Refocus =>
+          error(msg"`@refocus` requires a recursive evaluation context." -> annotation.toLoc,
+            msg"This loop would search from the root on every step." -> pattern.toLoc)
+          return RejectSplit
+        case S(FixedPointCompiler.Outcome.Compiled(_, _)) => ()
+        case S(FixedPointCompiler.Outcome.Unsupported) => return RejectSplit
+        case N =>
+          error(msg"`@refocus` requires a fixed-point pattern definition." -> annotation.toLoc)
+          return RejectSplit
+      case _ => ()
+    outcome match
+      case S(FixedPointCompiler.Outcome.Compiled(plan, outputPattern)) =>
         // A body-annotated definition is fully machine-compiled, so mirror
         // the eager diagnostics of `compilePatternImpl` here. At a match
         // site, the shorthand sub-pattern is matched naively and warns on
         // its own, and the definition itself has no extraction parameters.
         if pattern.isInstanceOf[SP.Chain] || pattern.isInstanceOf[SP.Composition] then
           warnOnDiscardedExtractionOutputs(pattern)
-        makeFixedPointMatchSplit(scrutinee, machine, outputPattern, outputNeeded)
+        val run = compiler.reusableMethod(pattern) match
+          case S((target, name)) => makeMatchPatternSplit(scrutinee, target, name, N)
+          case N => makeFixedPointMatchSplit(scrutinee, plan.build(compiler))
+        // The shorthand P(Q) matches Q against the machine's output and
+        // forwards Q's result. Keep this continuation at the match site.
+        outputPattern match
+          case N => run
+          case S(subPattern) => (makeConsequent, alternative) =>
+            run((output, _) => withInput(output): input =>
+              makeMatchSplit(input, subPattern, outputNeeded)(makeConsequent, Split.End),
+              alternative)
       case S(FixedPointCompiler.Outcome.Unsupported) =>
         makeMatchSplit(scrutinee, pattern, outputNeeded)
-      case N => compilePatternImpl(scrutinee, pattern, outputNeeded)
+      case N if request == Request.Explicit => compilePatternImpl(scrutinee, pattern, outputNeeded, N, budget)
+      case N => makeMatchSplit(scrutinee, pattern, outputNeeded)
 
   /** Embed a compiled fixed-point machine at a match site: bind the machine
     * as a local function, call it on the scrutinee, and destructure the
-    * resulting `MatchSuccess`. The optional `outputPattern` comes from the
-    * output-matching shorthand `x is P(Q) === x is P as Q`.
+    * resulting suspended output.
     *
     * A machine is only ever built when it fully implements the pattern (see
     * `FixedPointCompiler.unmatchedIntermediates`), so a failed run simply
@@ -1491,29 +2060,25 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     * observable whenever a transformation has side effects. */
   private def makeFixedPointMatchSplit(
       scrutinee: Scrut,
-      machine: FixedPointCompiler.Machine,
-      outputPattern: Opt[SP],
-      outputNeeded: Bool
+      build: => FixedPointCompiler.Machine
   ): MakeSplit = (makeConsequent, alternative) =>
+    val machine = build
     val matcherSymbol = TempSymbol(N, initErasedType = N, "fixedPointMatcher")
     val matcherBody = Term.Blk(
       machine.prelude :+ Term.SynthWhile(machine.loop), machine.result)
-    val callTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "fixed-point match result")
+    val callTerm = internalCall(matcherSymbol.safeRef, tup(fld(scrutinee())), "fixed-point match result")
     Split.Let(matcherSymbol, Term.erasedLambda(machine.params, matcherBody, N),
       tempLet("fixedPointResult", callTerm): resultSymbol =>
         val outputSymbol = TempSymbol(N, initErasedType = N, "output").toScrut
-        val consequent = outputPattern match
-          case N => makeConsequent(Deferred(outputSymbol), SeqMap.empty)
-          case S(subPattern) => withInput(Deferred(outputSymbol)): input =>
-            makeMatchSplit(input, subPattern, outputNeeded)(makeConsequent, Split.End)
-        Branch(
-          resultSymbol.safeRef,
-          matchSuccessPattern(S(outputSymbol.symbol :: Nil)),
-          consequent
-        ) ~: alternative)
+        val consequent = makeConsequent(Deferred(outputSymbol), SeqMap.empty)
+        onMatch(resultSymbol, outputSymbol.symbol, N, consequent, alternative))
 
-  private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool): MakeSplit =
-  (makeConsequent, alternative) => scoped("ucs:ups:compilation"):
+  private def compilePatternImpl(scrutinee: Scrut, pattern: SP, outputNeeded: Bool,
+      owner: Opt[PatternSymbol], budget: PatternCompilationWorkBudget): MakeSplit = (success, failure) => scoped("ucs:ups:compilation"):
+    compiledSplit(scrutinee, pattern, outputNeeded, owner, success, failure, budget)
+
+  private def compiledSplit(scrutinee: Scrut, pattern: SP, outputNeeded: Bool,
+      owner: Opt[PatternSymbol], makeConsequent: MakeConsequent, alternative: Split, budget: PatternCompilationWorkBudget): Split =
     warnOnDiscardedExtractionOutputs(pattern)
     // The record of bindings that the matcher returns has no field for the variables of pattern arguments.
     val variables = boundVariables(pattern)
@@ -1530,60 +2095,76 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case ((symbol, value), tail) => value.toLet(entry(bindingsSymbol.safeRef, symbol.nme), tail)
     val used = bindings.iterator.collect { case (symbol, value) if !value.isPending => symbol }.toSet
     // Instantiate the pattern and all patterns used in it.
-    val instantiator = new Instantiator(this)
-    val (synonym, context) =
-      instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
-    // Decide whether the compiled matcher needs to create `MatchSuccess` or can
+    // An explicit request can combine local patterns that opted out
+    // separately, e.g. two recursive checks on the same list. Keep the
+    // root so an unsupported construct there gets its own diagnostic.
+    val instantiator = new Instantiator(this, stringPosition = false, expand = Option.when(owner.isEmpty)(pattern))
+    val (synonym, context) = owner match
+      case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
+      case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
+    if variables.isEmpty && owner.flatMap(_.defn).exists(d => directScan(d, synonym, budget)(using context)) then
+      return makeMatchSplit(scrutinee, pattern, outputNeeded)(makeConsequent, alternative)
+    // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
     //
-    // We must stay in `Full` mode when
-    // - the surrounding branch reads aliases bound inside the pattern;
-    // - the pattern explicitly matches extraction arguments, or when any
-    //   reachable instantiated pattern definition has extraction slots;
-    // - otherwise, if the use site needs an output, we only need `Full`
-    //   mode when a successful match does have transformations.
-    // 
-    // When the instantiated pattern is transform-free and thus preserves the
-    // original scrutinee as its output, `MatchOnly` is used and the caller can
-    // obtain the scrutinee directly.
-    val canReuseScrutineeOutput = synonym.preservesOriginalScrutinee(using context, summon[Raise])
-    val resultMode =
-      if used.nonEmpty || hasExplicitExtractionMatches(scrutinee, pattern) ||
-          carriesExtractionSlots(context)
-      then ResultMode.Full
-      else if outputNeeded && !canReuseScrutineeOutput then ResultMode.Full
-      else ResultMode.MatchOnly
-    // Initiate the compilation.
-    val compiler = new Compiler(using context)
-    val (matcherSymbol, implementations) = compiler.buildMatcher(synonym, resultMode)
-    val innermostSplit = resultMode match
+    // A transform-free match can supply the original input. Extraction
+    // arguments and aliases can require values even for a Boolean caller.
+    val needsValues = used.nonEmpty || hasExplicitExtractionMatches(scrutinee, pattern) ||
+      carriesExtractionSlots(context) ||
+      (outputNeeded && !synonym.preservesOriginalScrutinee(budget)(using context, summon[Raise]))
+    // A bare @compile reference can use the same suspended result as
+    // the named worker. A predicate or eager rewrite can avoid that
+    // boundary entirely, so retain its specialized calling convention.
+    val erasure = summon[codegen.Erasure]
+    (pattern, synonym) match
+      case (Constructor(target, N), Pattern.Synonym(Pattern.Instantiation(name, Nil, Instantiator.Enclosing.Own)))
+          if newResolution && owner.isEmpty && needsValues && PatternAnalysis.localPattern(name) &&
+            erasure.deferredOutputs(name) && !erasure.requiresDirectMatch(name) &&
+            name.defn.exists(d => d.parameters.isEmpty && !directDefinition(name, d.pattern)) &&
+            !Compiler.canEvaluateEagerly(synonym)(using context, summon[Raise], erasure) =>
+        softAssert(consequentWithBindings.isEmpty, "A bare pattern reference cannot export bindings")
+        return makeMatchPatternSplit(scrutinee, target, name, N)(makeConsequent, alternative)
+      case _ => ()
+    // Build the continuation before choosing the cache policy. Like a
+    // worker output, a compiled output can be read again on backtracking.
+    val consequent =
+      if needsValues then consequentWithBindings.getOrElse(makeConsequent(output, SeqMap.empty))
+      // A branch built before choosing the matcher mode expects a suspended
+      // output even when it reads no variables. In this mode it returns the input.
+      else consequentWithBindings.fold(makeConsequent(scrutinee, SeqMap.empty)):
+        Split.Let(outputSymbol, thunk(scrutinee()), _)
+    val shared = used.nonEmpty || output.needsCache(openFallbacks)
+    val immediate =
+      if !needsValues || shared then N else immediateRead(outputSymbol, consequent)(outputSymbol.safeRef)
+    val demand =
+      if !needsValues then ResultMode.MatchOnly
+      else if shared then ResultMode.Full
+      else if immediate.nonEmpty then ResultMode.Eager
+      else ResultMode.Once
+    val (resultMode, (matcher, implementations)) = buildMatcher(synonym, demand, budget)(using context)
+    implementations.foreach(d => log(d.showDbg))
+    val call = internalCall(matcher.ref, tup(fld(scrutinee())), "result of matcher function")
+    val resultTerm = Term.Blk(implementations, call)
+    resultMode match
       case ResultMode.MatchOnly =>
         val resultSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "matchSuccess")
-        val resultTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
-        // A branch built before choosing the matcher mode expects a suspended
-        // output even when it reads no variables. In this mode it returns the input.
-        val consequent = consequentWithBindings.fold(makeConsequent(scrutinee, SeqMap.empty)):
-          Split.Let(outputSymbol, thunk(scrutinee()), _)
         Split.Let(resultSymbol, resultTerm, Branch(resultSymbol.safeRef, consequent) ~: alternative)
-      case ResultMode.Full =>
-        // 1. Bind the call result to a variable.
-        val recordSymbol = TempSymbol(N, initErasedType = N, "matchRecord")
-        val recordTerm = app(matcherSymbol.safeRef, tup(fld(scrutinee())), "result of matcher function")
-        val f1 = Split.Let(recordSymbol, recordTerm, _)
-        // 2. Check if the direct result is a `MatchSuccess` and bind the output.
-        val consequent = consequentWithBindings.getOrElse(makeConsequent(output, SeqMap.empty))
-        val pattern = matchSuccessPattern(S(outputSymbol :: bindingsSymbol :: Nil))
-        val branch = Branch(recordSymbol.safeRef, pattern, consequent)
-        f1(branch ~: alternative)
-    implementations.iterator.foldRight(innermostSplit):
-      case ((symbol, paramList, term), innerSplit) =>
-        log(term.showDbg)
-        Split.Let(symbol, Term.erasedLambda(paramList, term, N), innerSplit)
+      case ResultMode.Eager =>
+        immediate match
+          case S(body) => Split.Let(outputSymbol, resultTerm, onEagerMatch(outputSymbol, body, alternative))
+          case N =>
+            // A worker promises a suspended output. Wrap only the final
+            // value at this boundary, keeping all recursive calls eager.
+            tempLet("matchResult", resultTerm): result =>
+              onEagerMatch(result, Split.Let(outputSymbol, thunk(result.safeRef), consequent), alternative)
+      case ResultMode.Full | ResultMode.Once =>
+        tempLet("matchResult", resultTerm): result =>
+          onMatch(result, outputSymbol, Option.when(used.nonEmpty)(bindingsSymbol), consequent, alternative)
   
-  /** Make a term like `MatchFailure(null)`. We will synthesize detailed
-   *  error messages and pass them to the function. */
-  private def failure: Split = Split.Else(makeMatchFailure())
-  
+  private def reportNonProgress(site: SP): Unit =
+    error(msg"This recursive prefix call can repeat without consuming any input." -> site.toLoc,
+      msg"Match a nonempty prefix before returning to the same pattern." -> N)
+
   /** Compile whole-value and prefix matches once each. Public methods
     * expose concrete results. Nested matches use the same implementations
     * with the output suspended, keeping a prefix's suffix available for
@@ -1595,6 +2176,12 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
     val deferred = owner match
       case named: PatternSymbol => summon[codegen.Erasure].deferredOutputs(named)
       case _ => !preservesOriginalScrutinee(pattern)
+    // Nested callers only test for MatchSuccess. Returning false lets a failed
+    // child reject an entire fold without allocating and freezing a failure
+    // at every level. The public method supplies a fresh MatchFailure(null).
+    // Detailed match errors would need a way to pass their payload through
+    // the worker to that method.
+    def failure: Split = Split.Else(if deferred then Term.Lit(Tree.BoolLit(false)) else makeMatchFailure())
     def extractedOutput(output: Output, bindings: BindingMap): Term =
       def getBinding(p: Param) =
         pattern.variables.varMap.get(p.sym.name).flatMap(b => bindings.get(b.symbol))
@@ -1608,6 +2195,14 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         case ps =>
           def result = if ps.tail.isEmpty then getBinding(ps.head) else tup(ps.map(getBinding))
           if deferred then thunk(result) else result
+    val sequence = Option.when(confined && containsStringSeq(pattern))(regionSupport(pattern, Set.empty))
+    // A prefix worker can call itself without ever running the whole matcher.
+    // Reject both entry points before generating either recursive body.
+    val valid = sequence match
+      case S(RegionSupport.UnsafeRecursion(site)) =>
+        reportNonProgress(site)
+        false
+      case _ => confined
     def methods(prefix: Bool, body: Scrut => Split): Ls[A] =
       def input() = VarSymbol(Ident("input"), erasedType = Option.when(prefix)(ErasedType.Str), mut = false)
       def params(scrut: VarSymbol) =
@@ -1615,7 +2210,7 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val arguments = parameters.map(p => p.copy(flags = FldFlags.empty)(p.toLoc))
         PlainParamList(arguments :+ Param.simple(scrut))(N)
       val scrut = input()
-      val split = if confined then body(scrut.toScrut) else failure
+      val split = if valid then body(scrut.toScrut) else failure
       log(dbg"Translated `${if prefix then "unapplyStringPrefix" else "unapply"}`: ${split.prettyPrint}")
       if !deferred then emit(prefix, N, params(scrut), split) :: Nil
       else
@@ -1625,20 +2220,101 @@ class SplitCompiler(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise
         val method = owner match
           case named: PatternSymbol => sel(self, (if prefix then named.unapplyStringPrefix else named.unapply).deferred)
           case _ => sel(self, if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol)
-        val call = app(worker(method, workerKey(prefix)), args, "pattern result")
-        val strict = adaptResult(call, prefix)(force)
+        val call = internalCall(worker(method, workerKey(prefix)), args, "pattern result")
+        val strict = adaptResult(call, prefix)(force, _ => makeMatchFailure())
         emit(prefix, S(State.patternHelpers.key(prefix)), params(scrut), split) ::
           emit(prefix, N, params(argument), strict) :: Nil
+    val stringRegion = !forTyping && parameters.isEmpty && sequence.contains(RegionSupport.Supported)
+    def wholeMatcher(input: Scrut): MakeSplit =
+      val needed = extractions.isEmpty
+      def direct = makeMatchSplit(input, pattern, needed)
+      def strings: MakeSplit =
+        // A transformation around a recursive sequence belongs inside
+        // its automaton so each activation captures its own bindings.
+        val region = makeStringRegionSplit(input, pattern, needed)
+        if stringOnlyAlternatives(pattern) then region
+        else (success, failure) =>
+          // A failed string parse must not retry the general matcher.
+          softAssert(failure.isFull, "definition matcher requires a complete failure continuation")
+          Branch(input(), stringTest, region(success, failure)) ~: direct(success, failure)
+      owner match
+        case _ if forTyping => direct
+        case name: PatternSymbol =>
+          val naive = name.defn.exists(_.naiveMatching)
+          val waiver = name.defn.flatMap(_.unfocusedAnnotation)
+          name.defn.flatMap(_.refocusAnnotation) match
+            case S(annotation) if naive =>
+              error(msg"`@refocus` and `@naiveMatching` cannot be used together." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if waiver.isDefined =>
+              error(msg"`@refocus` and `@unfocused` cannot be used together." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if extractions.nonEmpty =>
+              error(msg"`@refocus` requires a definition without extraction parameters." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) if !PatternAnalysis.localPattern(name) =>
+              // The machine specializes the definitions that the step refers to. A member
+              // of a class keeps ordinary matching, since each instance of the class can
+              // give these definitions different captured values. So does a member of an
+              // object or a module nested in a class, an object or a function, which can
+              // read the values of each instance or call around it.
+              val place = name.defn.flatMap(_.owner) match
+                case S(_: ClassSymbol) => "a class"
+                case _ => "an object or a module nested in a class, an object or a function"
+              error(msg"`@refocus` requires a definition outside of ${place}." -> annotation.toLoc)
+              RejectSplit
+            case S(annotation) =>
+              // The requirement concerns the body whether or not it also carries `@compile`.
+              // Validate its annotations here, since this path does not go through the case
+              // of `makeMatchSplit` that handles an annotated pattern.
+              val body = pattern match
+                case annotated: Annotated =>
+                  checkPatternAnnotations(annotated)
+                  annotated.pattern
+                case _ => pattern
+              compilePattern(input, body, needed, Request.Refocus(annotation))
+            case N if naive && waiver.isDefined =>
+              // `@unfocused` describes the loop of a compiled matcher, and `@naiveMatching`
+              // asks for a matcher without one.
+              error(msg"`@unfocused` and `@naiveMatching` cannot be used together." -> waiver.flatMap(_.toLoc))
+              RejectSplit
+            case N if stringRegion => strings
+            case N if !newResolution || naive || directDefinition(name, pattern) => direct
+            case N if !summon[codegen.Erasure].requiresDirectMatch(name) =>
+              if parameters.isEmpty && extractions.isEmpty && directFold(name, pattern) then
+                makeFoldSplit(input, name, pattern)
+              else
+                val budget = new PatternCompilationWorkBudget("patternMatcherWorkLimit", config.patternMatcherWorkLimit)
+                (success, failure) =>
+                  try compilePatternImpl(input, pattern, needed, S(name), budget)(success, failure)
+                  catch case limit: PatternCompilationLimit =>
+                    limit.report(pattern.toLoc)
+                    failure
+            case N if extractions.isEmpty => pattern match
+              case _: (Chain | Composition) => compilePattern(input, pattern, needed, Request.Automatic)
+              case _ => direct
+            case N => direct
+        case _ if stringRegion => strings
+        case _ => direct
+    // Only the internal worker returns a suspended value. Named and parameter
+    // matches unpack its success and prefix pair, and the public adapter
+    // constructs fresh frozen containers in adaptResult. Skip freezing both
+    // worker containers, leaving the user's output untouched.
+    def resultContainer(allocation: Term.New | Term.Tup): Term =
+      if deferred then Term.Mut(allocation) else allocation
+    def success(value: Term): Term = resultContainer(makeMatchSuccess(value))
     val whole = scoped("ucs:translation"):
-      methods(prefix = false, input => makeMatchSplit(input, pattern, extractions.isEmpty)(
-        (output, bindings) => Split.Else(makeMatchSuccess(extractedOutput(output, bindings))),
+      methods(prefix = false, input => wholeMatcher(input)(
+        (output, bindings) => Split.Else(success(extractedOutput(output, bindings))),
         failure))
     val prefix = scoped("ucs:cp"):
-      // Whole-value translation already reported diagnostics on this pattern.
-      given Raise = Function.const(())
-      methods(prefix = true, input => makeStringPrefixMatchSplit(input, pattern)(
+      def makePrefix(input: Scrut): MakePrefixSplit =
+        if stringRegion then makeStringPrefixAutomatonSplit(input, pattern)
+        else makeStringPrefixMatchSplit(input, pattern)(using prefixMethodRaise)
+      methods(prefix = true, input => makePrefix(input)(
         (output, remaining, bindings) => Split.Else:
-          makeMatchSuccess(tup(fld(extractedOutput(output, bindings)), fld(remaining()))),
+          val pair = tup(fld(extractedOutput(output, bindings)), fld(remaining()))
+          success(resultContainer(pair)),
         failure))
     whole ::: prefix
 

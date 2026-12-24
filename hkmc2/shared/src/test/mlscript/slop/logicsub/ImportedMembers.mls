@@ -70,3 +70,21 @@ new External.Box[Str]('value).read() as Int
 open Option.{ Some }
 Some(42).value
 //│ Type: 42
+
+// The importer must be able to unfold the alias after the resolver has
+// released the library's workspace, including at a recursive occurrence.
+import "../../../mlscript-compile/GenericLibrary.mls"
+
+fun nextValue(chain: GenericLibrary.Chain[Int]) = chain.next.value
+//│ Signature of nextValue: (Chain[Int]) -> Int
+
+:e
+fun wrongValue(chain: GenericLibrary.Chain[Str]): Int = chain.next.value
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	fun wrongValue(chain: GenericLibrary.Chain[Str]): Int = chain.next.value
+//│ ║        	                                                        ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {value: Str, next: Chain[Str]}  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp1  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of wrongValue: (Chain[Str]) -> Int

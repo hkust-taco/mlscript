@@ -15,6 +15,12 @@ def bench(name, value, unit="ms", **extra):
 
 
 class ValidateTests(unittest.TestCase):
+    def test_size_requires_a_named_byte_count(self):
+        name = "parsing / JS output size"
+        for entry in (bench(name, 4, "ms"), bench(name, 1.5, "B"), bench("latency", 2, "B")):
+            with self.assertRaises(ValueError):
+                pr_page.validate({"time": [], "memory": [], "size": [entry]})
+
     def test_keeps_the_fields_of_the_dashboard_only(self):
         results = {"time": [bench("parsing / run / JS", 1.5, range="1.2 .. 1.9", extra="x", other="y")],
                    "memory": []}
@@ -88,6 +94,9 @@ class CommentTests(unittest.TestCase):
     commit = {"id": "0123456789abcdef", "url": "https://example.com/c"}
     base_commit = {"id": "fedcba9876543210" * 2 + "fedcba98", "url": "https://example.com/b"}
 
+    UNFILTERED = ("For {} compared, the last 20 `hkmc2` commits hold no value on matching inputs "
+                  "besides the baseline, so the 5% threshold alone applies.")
+
     def comment(self, results, base, ranges=None, confirmation=None):
         return pr_page.comment(results, base, self.base_commit, ranges or {}, confirmation, self.commit,
                                "https://example.com/page", "https://example.com/run", "")
@@ -96,17 +105,65 @@ class CommentTests(unittest.TestCase):
         results = {"time": [bench(f"t{i}", 100 + 10 * i) for i in range(8)], "memory": [bench("m", 100, "MB")]}
         base = {**{f"t{i}": 100 for i in range(8)}, "m": 100}
         text = self.comment(results, base)
-        self.assertIn("7 metrics changed by more than 5% and beyond its range over the last 20 `hkmc2` commits; "
-                      "the 5 largest:", text)
+        self.assertIn("7 metrics changed by more than 5%; the 5 largest:", text)
+        self.assertIn(self.UNFILTERED.format("every time and memory metric"), text)
         self.assertIn("| t7 | 100.0 ms | 170.0 ms | +70.0% ⚠️ |", text)
         self.assertNotIn("| t2 |", text)
         self.assertIn("memory +0.0%", text)
         self.assertIn("[Dashboard of this run](https://example.com/page)", text)
 
+    def test_size_has_its_own_mean_and_direct_alert_even_without_rechecks(self):
+        name = "compiled / patterns / JS output size"
+        results = {"time": [bench("time", 100)], "memory": [bench("heap", 100, "MB")],
+                   "size": [bench(name, 12000, "B")]}
+        base = {"time": 100, "heap": 100, name: 10000}
+        text = self.comment(results, base, {name: (9000, 13000)})
+        self.assertIn("times +0.0%, memory +0.0%, JS output size +20.0%", text)
+        self.assertIn("JS output size changes over 10%", text)
+        self.assertIn(f"| {name} | 10,000 B | 12,000 B | +20.0% ⚠️ |", text)
+        self.assertIn("No timing or memory metric changed by more than 5%", text)
+        self.assertNotIn("measured again", text.lower())
+        self.assertNotIn("reproduced", text)
+        results["time"] = [bench(f"t{i}", 110) for i in range(5)]
+        base.update({f"t{i}": 100 for i in range(5)})
+        text = self.comment(results, base)
+        self.assertEqual(text.count("+10.0% ⚠️"), 5)
+        self.assertIn("+20.0% ⚠️", text)
+
     def test_says_when_nothing_changed(self):
         text = self.comment({"time": [bench("t", 101)], "memory": []}, {"t": 100})
-        self.assertIn("No metric changed by more than 5%", text)
-        self.assertNotIn("memory", text)
+        self.assertIn("No metric changed by more than 5%.", text)
+        self.assertIn("— times +1.0%. Lower is better.", text)
+
+    def test_states_the_noise_rule_only_when_a_range_filtered_some_metric(self):
+        rss = "nofib / run / peak RSS"
+        results = {"time": [bench(f"t{i}", 110) for i in range(3)],
+                   "memory": [bench(rss, 313, "MB"), bench("heap", 110, "MB")]}
+        base = {**{f"t{i}": 100 for i in range(3)}, rss: 218, "heap": 100}
+        clause = " and beyond its range on matching inputs in the last 20 `hkmc2` commits"
+        # A report that names the noise rule claims a filter. The window of t0 holds another value.
+        # That of t1 holds the baseline alone, as on the first comparison with a base that published
+        # changed inputs. t2 and the heap have no matching history, as after a change to their
+        # sources. RSS is never flagged, so the count leaves it out.
+        text = self.comment(results, base, {"t0": (95, 105), "t1": (100, 100), rss: (200, 320)})
+        self.assertIn(f"4 metrics changed by more than 5%{clause}:", text)
+        self.assertIn(self.UNFILTERED.format("3 of the 4 time and memory metrics"), text)
+        text = self.comment(results, base, {name: (95, 105) for name in ("t0", "t1", "t2", "heap")})
+        self.assertIn(f"4 metrics changed by more than 5%{clause}:", text)
+        self.assertNotIn("threshold alone", text)
+        text = self.comment(results, base, {"t1": (100, 100)})
+        self.assertIn("4 metrics changed by more than 5%:", text)
+        self.assertIn(self.UNFILTERED.format("every time and memory metric"), text)
+
+    def test_size_notes_distinguish_a_fresh_baseline_from_an_incompatible_one(self):
+        name = "parsing / JS output size"
+        size = bench(name, 120, "B", extra=f"inputs {self.base_commit['id']}:100")
+        results = {"time": [], "memory": [], "size": [size]}
+        self.assertIn("compiling this run's sources once", self.comment(results, {name: 100}))
+        size["extra"] = "inputs"
+        text = self.comment(results, {name: None})
+        self.assertIn("no matching baseline", text)
+        self.assertNotIn("JS output size +", text)
 
     def test_ignores_changes_within_the_recent_range_and_rss(self):
         results = {"time": [bench("t", 110)], "memory": [bench("nofib / run / peak RSS", 313, "MB")]}
@@ -151,6 +208,21 @@ class CommentTests(unittest.TestCase):
         self.assertIn("| t1 |", text.split("Also confirmed")[1])
         self.assertNotIn("| t0 |", text)
 
+    def test_pattern_recheck_shows_paired_medians_alongside_the_size_report(self):
+        name = "ordinary / patterns / run / JS (4 to 256)"
+        size = "ordinary / patterns / JS output size"
+        timing = bench(name, 22.449, "us", extra=f"sha256:current {self.base_commit['id']}:29.0")
+        results = {"time": [timing], "memory": [], "size": [bench(size, 12000, "B")]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": name, "unit": "us", "base": [29.08, 29, 29.05, 29.03], "head": [22.54, 22.42, 22.42, 22.48]}]}
+        text = self.comment(results, {name: 29.0, size: 10000}, confirmation=confirmation)
+        self.assertIn("-22.6%", text)
+        self.assertIn("-22.7% (reproduced)", text)
+        details, report = text.split("</details>")
+        self.assertIn(f"| {name} | 4 | 29.04 us | 22.45 us |", details)
+        self.assertIn(f"| {size} | 10,000 B | 12,000 B | +20.0% ⚠️ |", report)
+        self.assertIn("using the current inputs", report)
+
     def test_lists_only_complete_confirmations_beside_the_selected_flags(self):
         values = {"flag": 90, "time": 95.4, "noise": 97, "unchanged": 100, "RSS": 90, "short": 97, "new": 90}
         results = {"time": [bench(k, v) for k, v in values.items()], "memory": []}
@@ -188,6 +260,8 @@ class CommentTests(unittest.TestCase):
         self.assertIn("+10.0% (not reproduced, stopped after 2 pairs)", text)
         self.assertIn("-20.0% (reproduced, 4 pairs)", text)
         self.assertNotIn("measured again 4 times", text)
+        self.assertIn("| t | 2 | 100.5 ms | 110.5 ms |", text)
+        self.assertIn("| u | 4 | 100 ms | 80 ms |", text)
 
     def test_short_run_with_separated_samples_cannot_confirm_a_flag(self):
         confirmation = pr_page.validate_confirmation({"base": self.base_commit["id"], "rounds": 4, "metrics": [
@@ -242,6 +316,15 @@ class ConfirmationTests(unittest.TestCase):
 
 
 class DataTests(unittest.TestCase):
+    def test_mixed_pr_history_publishes_sizes_only_for_commits_that_measured_them(self):
+        old = {"time": [], "memory": []}
+        new = dict(old, size=[bench("ordinary / patterns / JS output size", 12345, "B")])
+        runs = [{"commit": {"id": str(i)}, "date": i, "benches": result} for i, result in enumerate([old, new])]
+        history = pr_page.compare.measured_history({"id": "base"}, new)
+        page = pr_page.pr_data(history, runs, {"number": 1, "title": "T", "html_url": "u"}, {"id": "base"}, {})
+        self.assertEqual([e["commit"]["id"] for e in page["entries"]["Size"]], ["base", "1"])
+        self.assertEqual(page["entries"]["Size"][-1]["benches"], new["size"])
+
     def test_page_retains_both_baseline_measurements_after_partial_publications(self):
         def entry(sha, metric, value):
             return {"commit": {"id": sha}, "benches": [bench(metric, value)]}
@@ -250,8 +333,9 @@ class DataTests(unittest.TestCase):
         memory = entry("base", "heap", 30)
         recent = [entry(str(i), "latency", 20) for i in range(pr_page.HISTORY)]
         history = {"entries": {"Time": [entry("older", "latency", 15), timing, *recent], "Memory": [memory]}}
-        _, base = pr_page.compare.baseline(history)
-        ranges = pr_page.compare.noise_ranges(history, base)
+        results = {"time": timing["benches"], "memory": memory["benches"]}
+        _, base = pr_page.compare.baseline(history, results)
+        ranges = pr_page.compare.noise_ranges(history, base, results)
         page = pr_page.pr_data(history, [], {"number": 1, "title": "T", "html_url": "u"}, base, ranges)
         self.assertEqual(page["pr"]["noiseRanges"]["latency"], (10, 15))
         self.assertEqual(page["pr"]["base"], "base")
@@ -277,6 +361,32 @@ class PublishTests(unittest.TestCase):
         for tested in (target["sha"], None):
             self.assertEqual(pr_page.base_warning(tested, target, "org/repo"), "")
         self.assertIn("`` stack/`topic` ``", pr_page.base_warning("b" * 40, target, "org/repo"))
+
+    def test_changed_measurements_survive_publication_and_filter_history_by_input(self):
+        sha = "a" * 40
+        run = {"repository": {"full_name": "org/repo"}, "html_url": "run"}
+        pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": sha}}
+        commit = {"id": "b" * 40, "url": "head"}
+        name = "ordinary / patterns / run / JS (4 to 256)"
+        tag = "sha256:" + "c" * 64
+        results = pr_page.validate({"time": [bench(name, 22.4, "us", extra=f"{tag} {sha}:29.0 timing")],
+                                    "memory": []})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            Path(root, "pr-base.json").write_text(json.dumps({"sha": sha}))
+            old = {"commit": {"id": "old"}, "benches": [bench(name, 25, "us", extra=tag)]}
+            base = {"commit": {"id": sha, "url": "base"}, "benches": [bench(name, 103.3, "us", extra="legacy")]}
+            pr_page.write_page(root / "dev/bench", {"entries": {"Time": [old, base], "Memory": []}})
+            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            data = pr_page.compare.parse_data((root / "pr/730/data.js").read_text())
+            self.assertEqual(data["pr"]["noiseRanges"], {name: [25, 25]})
+            for file in ("comment.md", "summary.md"):
+                report = (root / "report" / file).read_text()
+                self.assertIn("-22.8%", report)
+                self.assertNotIn("103.3", report)
+                # The range holds a value other than the fresh baseline, so the noise rule applied.
+                self.assertIn("by more than 5% and beyond its range on matching inputs in the last 20", report)
+                self.assertNotIn("threshold alone", report)
 
     def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
         sha = "a" * 40

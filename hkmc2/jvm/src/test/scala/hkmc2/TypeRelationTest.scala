@@ -18,7 +18,7 @@ class TypeRelationTest extends AnyFunSuite:
     given Config = Config.default(TestFolders.mainTestDir(os.pwd))
     given CompilerCtx = CompilerCtx.fresh(io.FileSystem.default, TestFolders.compilerPaths(os.pwd), summon[Config])
     given prelude: Elaborator.Ctx = Elaborator.Ctx.empty
-    val resolver = Elaborator(trace, TestFolders.mainTestDir(os.pwd), prelude)
+    val resolver = NewResolver(prelude, summon[Config])
     def tpe(shape: TypeShape): DeclaredType =
       val resolution = testResolution(Term.UnitVal())
       resolution.publish(shape)
@@ -98,6 +98,24 @@ class TypeRelationTest extends AnyFunSuite:
       h.resolver.constrainTypes(ContextualType(input, Nil), ContextualType(tuple, Nil), N)
     assert(view.inferenceHost.listeners.size == 1)
 
+  // A diff test can check the values but cannot detect a subscription per element.
+  test("a growing inferred element union observes a symbolic source once and retains late bounds"):
+    val h = new Harness
+    import h.given
+    val (symbol, input) = h.parameter("T")
+    def element() = TypeShape.Inferred(IntroShape(Term.UnitVal(), N))
+    val elements = h.tpe(element())
+    def grow(): Unit = (1 to 64).foreach(_ => elements.resolution.publish(element()))
+    grow()
+    h.resolver.constrainTypes(ContextualType(input, Nil), ContextualType(elements, Nil), N)
+    val view = h.state.state.typeViews.get((input, TypeView.Provided)).get
+    grow()
+    assert(elements.resolution.currentShapes.size == 129)
+    assert(view.inferenceHost.listeners.size == 1)
+    val late = DynShape()
+    h.resolver.publishParameter(symbol, late)
+    assert(h.state.hasTypeConstraint(elements, late, Nil))
+
   // The worksheets cannot count canonical references, candidates, or subscriptions.
   // Repeated substitutions exercise the same source graph beyond any finite test depth.
   test("probe-bearing parameter cycles share bounded flow with value-only consumers"):
@@ -158,12 +176,12 @@ class TypeRelationTest extends AnyFunSuite:
         host.publish(value)
         h.resolver.constrainTypes(ContextualType(current, Nil), ContextualType(current, Nil), N)
       (1 to 10).foreach(_ => step())
-      val before = (h.state.state.typeReferences.size, h.state.allocatedShapeViewCount, host.currentShapes.size)
+      val before = (h.state.state.workspace.typeReferences.size, h.state.allocatedShapeViewCount, host.currentShapes.size)
       val observation = current
       (1 to 1000).foreach: _ =>
         step()
         assert(current == observation)
-      assert((h.state.state.typeReferences.size, h.state.allocatedShapeViewCount, host.currentShapes.size) == before)
+      assert((h.state.state.workspace.typeReferences.size, h.state.allocatedShapeViewCount, host.currentShapes.size) == before)
       assert(host.currentShapes.size <= 2)
 
   test("permuting annotated arguments retains two type uses without growing projection views"):
@@ -184,10 +202,10 @@ class TypeRelationTest extends AnyFunSuite:
       host.publish(h.resolver.instanceShape(current.output))
       arguments = arguments.swap
     (1 to 10).foreach(_ => step())
-    val before = (h.state.state.typeReferences.size, h.state.allocatedShapeViewCount)
+    val before = (h.state.state.workspace.typeReferences.size, h.state.allocatedShapeViewCount)
     (1 to 1000).foreach(_ => step())
     assert(host.currentShapes.size == 2)
-    assert((h.state.state.typeReferences.size, h.state.allocatedShapeViewCount) == before)
+    assert((h.state.state.workspace.typeReferences.size, h.state.allocatedShapeViewCount) == before)
 
   test("reference exit and reentry agree with value transport for wildcard and explicit sites"):
     // Check both publication orders and every combination of wildcard/explicit
@@ -623,9 +641,9 @@ class TypeRelationTest extends AnyFunSuite:
       Modulefulness.none, Nil, N)(N, N, N)
     val cls = ClassDef.Plain(N, Cls, symbol, BlockMemberSymbol("Box", Nil), Nil, N,
       ObjBody(Term.Blk(definition :: Nil, Term.UnitVal())), N, Nil, Nil, N, Nil)(N, N, N)
-    h.state.state.lexicalBoundaries(symbol) = Set.empty
+    h.state.state.recordScope(symbol, Set.empty, Set.empty)
     val boundary = ResolutionBoundary(TermSymbol(Fun, N, Tree.Ident("use")))
-    val cache = h.state.state.membersCache
+    val cache = h.state.state.workspace.membersCache
     def read(site: FlowSymbol): Unit =
       val annotation = Term.UnitVal()
       val box = NominalInstanceView(cls, Map.empty, N)(S(annotation), ShapeProvenance.empty)(h.resolver)
@@ -663,12 +681,12 @@ class TypeRelationTest extends AnyFunSuite:
           assert(target eq field.tsym)
         case _ => fail("Expected both components of the intersection")
     check(using parent)
-    val size = parent.state.membersCache.localSize
+    val size = parent.state.workspace.membersCache.localSize
     (1 to 100).foreach: _ =>
       check(using child)
       check(using parent)
-    assert(parent.state.membersCache.localSize == size)
-    assert(child.state.membersCache.localSize(using child) == size)
+    assert(parent.state.workspace.membersCache.localSize == size)
+    assert(child.state.workspace.membersCache.localSize(using child) == size)
 
   test("closed nominal candidates do not multiply along generic substitution paths"):
     // A worksheet can check the selected member, but cannot detect redundant
@@ -679,7 +697,7 @@ class TypeRelationTest extends AnyFunSuite:
     val symbol = ClassSymbol(Tree.TypeDef(Cls, name, N), name)
     val defn = ClassDef.Plain(N, Cls, symbol, BlockMemberSymbol("Closed", Nil), Nil, N,
       ObjBody(Term.Blk(Nil, Term.UnitVal())), N, Nil, Nil, N, Nil)(N, N, N)
-    h.state.state.lexicalTypeBinders(symbol) = Set.empty
+    h.state.state.recordScope(symbol, Set.empty, Set.empty)
     val original = NominalInstanceView(defn, Map.empty, N)(N, ShapeProvenance.empty)(h.resolver)
     val scheme = h.tpe(TypeShape.Top).resolution
     val substitutions = (1 to 16).map: index =>
@@ -692,6 +710,24 @@ class TypeRelationTest extends AnyFunSuite:
       host.publish(current)
       assert(host.currentShapes.size == 1)
     assert(h.state.allocatedTypeInstanceCount == substitutions.size)
+
+  // Resolution does not report concrete write mismatches. Observe both sides
+  // of the Array interface as field values arrive, which a worksheet cannot do.
+  test("the Array interface of an immutable tuple exposes late elements only on output"):
+    import io.PlatformPath.given
+    val h = new Harness
+    import h.given
+    val cctx = summon[CompilerCtx]
+    val resolver = NewResolver(cctx.getPrelude(cctx.paths.preludeFile).ctx, summon[Config])
+    val (symbol, field) = h.parameter("T")
+    val tuple = TupleShape(Term.UnitVal(), TupleShape.TypedField(TypeArgument.invariant(field), Nil) :: Nil)(resolver)
+    val element = resolver.arrayElementType(tuple.arrayParent).get
+    val inputs = h.observe(ContextualType(element.input, Nil))
+    val outputs = h.observe(ContextualType(element.output, Nil))
+    val value = IntroShape(Term.UnitVal(), N)
+    resolver.publishParameter(symbol, value)
+    assert(outputs.toList == value :: Nil)
+    assert(inputs.isEmpty)
 
   test("intersection inputs propagate independently and reuse their subscriptions"):
     // Diff tests cover inferred interfaces. This also checks that one intersection

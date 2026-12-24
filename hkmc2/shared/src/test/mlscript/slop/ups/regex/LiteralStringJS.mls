@@ -1,0 +1,40 @@
+:.
+:js
+
+// The shorter alternative only wins if the rest of its path also
+// matches. The backslash, quote and newline must survive JS escaping.
+pattern Quoted = ("[" ~ (("a" | "a\\\"\n😀") as name) ~ "!") => name
+
+:expect ["a\\\"\n😀", "tail"]
+Quoted.unapplyStringPrefix("[a\\\"\n😀!tail").output
+//│ = ["a\\\"\n😀", "tail"]
+
+:expect MatchFailure(null)
+Quoted.unapply("[a\\\"\n😀!tail")
+//│ = MatchFailure(null)
+
+// An empty prefix can outrank a longer word. A whole match must
+// continue to the later alternative, even when its result is null.
+let calls = 0
+fun counted(x) =
+  set calls += 1
+  x
+//│ calls = 0
+
+pattern First = (("" ~ "") => counted("empty")) | (("o" ~ "k") => counted(null))
+
+:expect ["empty", "ok"]
+First.unapplyStringPrefix("ok").output
+//│ = ["empty", "ok"]
+
+:expect MatchSuccess(null, null)
+First.unapply("ok")
+//│ = MatchSuccess(null, null)
+
+:expect MatchFailure(null)
+First.unapply("other")
+//│ = MatchFailure(null)
+
+:expect 2
+calls
+//│ = 2

@@ -178,7 +178,7 @@ object Split:
   
   /** Desugar a `SimpleSplit` into a `Split`. */
   def from(rootSplit: SS)(using codegen.Erasure)(using tl: TL)(using Ctx, Raise, State, Config): Split =
-    val compiler = new SplitCompiler()
+    val compiler = new SplitCompiler(inlinePredicates = false, fold = N)
     // Separate references to the same local binding must reuse its sub-scrutinees,
     // so normalization can merge repeated tests and field extractions.
     val scrutCache = MutMap.empty[LocalVarSymbol, Scrut]

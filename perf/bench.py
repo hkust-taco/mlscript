@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Measures the time and memory of the MLscript compiler and of the code it emits.
+"""Measures compiler and program performance and the size of the emitted JavaScript.
 
 Run from the repository root:
 
     python3 perf/bench.py [--build] [--quick] [--out perf/results]
 
 It writes, in the output directory:
-  - time.json and memory.json, in the format of github-action-benchmark ("customSmallerIsBetter"),
+  - time.json, memory.json and size.json, in the format of github-action-benchmark ("customSmallerIsBetter"),
   - raw.json, with every sample, for inspection.
 
 See perf/README.md for what each measurement means. perf/confirm.py reuses the steps defined here
@@ -14,6 +14,8 @@ to measure some metrics again, alternately on this checkout and on another one.
 """
 
 import argparse
+import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -23,7 +25,9 @@ import subprocess
 import sys
 import time
 
+import compare
 import patterns
+import strings
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Relative to the checkout being measured, which for perf/confirm.py may not be ROOT.
@@ -42,6 +46,13 @@ APPS = {
 COMPILE_ONLY = {
     "finger-tree-stress": "hkmc2/shared/src/test/mlscript-compile/FingerTreeList_StressTest.mls",
 }
+
+# The compiler reads these two files even when no source imports them. The Prelude declares
+# what one compiler revision builds in, so the workload fingerprints leave it out. The
+# fingerprints include the runtime for the workloads that import or execute it.
+PRELUDE = "hkmc2/shared/src/test/mlscript/decls/Prelude.mls"
+RUNTIME = "hkmc2/shared/src/test/mlscript-compile/Runtime.mls"
+WORKSHEET = "hkmc2Perf/bench/Worksheet.mls"
 
 MB = 1024 * 1024
 
@@ -151,8 +162,8 @@ class Checkout:
             _, status, ru = os.wait4(proc.pid, 0)
             wall = (time.perf_counter() - start) * 1000
         proc.returncode = os.waitstatus_to_exitcode(status)
-        out = open(out_path).read()
-        err = open(err_path).read()
+        out = Path(out_path).read_text()
+        err = Path(err_path).read_text()
         os.remove(out_path)
         os.remove(err_path)
         if proc.returncode != 0:
@@ -163,40 +174,71 @@ class Checkout:
         return wall, maxrss_bytes(ru), json.loads(last)
 
 
-def closure(files, root=ROOT):
-    """The MLscript sources that `files` import, transitively, including themselves.
-    An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
-    seen, stack = [], list(files)
+def source_files(files, root):
+    """Collect the benchmark sources, resolving imports of emitted JS to their MLscript
+    inputs and including hand-written JS imports as leaves for isolated compilations."""
+    seen, stack = set(), list(files)
     while stack:
         f = os.path.normpath(stack.pop())
         if f in seen:
             continue
-        seen.append(f)
+        seen.add(f)
         with open(os.path.join(root, f)) as src:
             text = src.read()
-        for m in re.finditer(r'^\s*import\s+"(\.[^"]+)\.m(?:ls|js)"', text, re.M):
-            dep = os.path.normpath(os.path.join(os.path.dirname(f), m.group(1) + ".mls"))
+        for m in re.finditer(r'^\s*import\s+"((?:\.|std/)[^"]+\.m(?:ls|js))"', text, re.M):
+            name = m.group(1)
+            # A std/ import resolves from the library root even in a staged benchmark.
+            base = os.path.dirname(RUNTIME if name.startswith("std/") else f)
+            path = os.path.normpath(os.path.join(base, name.removeprefix("std/")))
+            dep = str(Path(path).with_suffix(".mls"))
             if os.path.exists(os.path.join(root, dep)):
                 stack.append(dep)
+            elif path.endswith(".mjs"):
+                seen.add(path)
     return sorted(seen)
+
+
+def closure(files, root=ROOT):
+    """The MLscript sources that `files` import, transitively, including themselves.
+    An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
+    return [f for f in source_files(files, root) if f.endswith(".mls")]
+
+
+def source_digest(root, files):
+    """Fingerprint imports and generated pattern variants by relative path and contents."""
+    digest = hashlib.sha256()
+    for path in source_files(files, root):
+        digest.update(path.encode() + b"\0")
+        digest.update(hashlib.sha256(Path(root, path).read_bytes()).digest())
+    return digest
 
 
 class Results:
     """The metrics of a run: `add` records the samples of a metric under its name."""
 
     def __init__(self):
-        self.time, self.memory, self.samples = [], [], {}
+        self.time, self.memory, self.size = [], [], []
+        self.samples = {}
+        self.js_bytes = {}
         self.jvm_times_ms = {}
         self.pattern_runs = {}
+        self.string_runs = {}
+
+    def series(self):
+        return {"time": self.time, "memory": self.memory, "size": self.size}
 
     def add(self, name, unit, samples, extra=""):
         value = statistics.median(samples)
-        entry = {"name": name, "unit": unit, "value": round(value, 2)}
+        # A 0.01 µs step can exceed the entire regression threshold for
+        # short matches. Preserve nanosecond precision in the published data.
+        digits = 3 if unit == "us" else 2
+        entry = {"name": name, "unit": unit, "value": round(value, digits)}
         if len(samples) > 1:
-            entry["range"] = f"{round(min(samples), 2)} .. {round(max(samples), 2)}"
+            entry["range"] = f"{round(min(samples), digits)} .. {round(max(samples), digits)}"
         if extra:
             entry["extra"] = extra
-        (self.memory if unit == "MB" else self.time).append(entry)
+        series = {"ms": self.time, "us": self.time, "MB": self.memory, "B": self.size}
+        series[unit].append(entry)
         self.samples[name] = samples
         log(f"  {name}: {entry['value']} {unit}")
 
@@ -205,6 +247,40 @@ class Results:
 
     def mb(self, name, samples, extra=""):
         self.add(name, "MB", [s / MB for s in samples], extra)
+
+    def js_output(self, root, app, files):
+        """Count exactly the modules in this JVM compilation, outside the timed region.
+        Other applications and older runs can leave unrelated modules in the same directories."""
+        root = Path(root)
+        modules = (Path(f).with_suffix(".mjs") for f in files)
+        sizes = {str(m): (root / m).stat().st_size for m in modules}
+        self.js_bytes[app] = sizes
+        self.add(size_name(app), "B", [sum(sizes.values())], "sha256:" + source_digest(root, files).hexdigest())
+
+    def size_report(self):
+        """Show which modules account for each total in the measurement job summary."""
+        lines = ["## JavaScript output", "", "Uncompressed bytes emitted by the JVM compiler.", "",
+                 "| Workload | Modules | Bytes |", "|---|---:|---:|"]
+        for app, sizes in self.js_bytes.items():
+            lines.append(f"| {workload_name(app)} | {len(sizes)} | {sum(sizes.values()):,} |")
+        lines += ["", "<details><summary>Modules by size within each workload</summary>", "",
+                  "| Workload | Module | Bytes |", "|---|---|---:|"]
+        for app, sizes in self.js_bytes.items():
+            for path, size in sorted(sizes.items(), key=lambda item: -item[1]):
+                lines.append(f"| {workload_name(app)} | `{Path(path).name}` | {size:,} |")
+        return "\n".join(lines + ["", "</details>", ""])
+
+
+def workload_name(app):
+    if app in patterns.MODES:
+        return f"{app} / patterns"
+    if app in strings.MODULES:
+        return f"{app} / strings"
+    return app
+
+
+def size_name(app):
+    return f"{workload_name(app)} / {compare.JS_SIZE}"
 
 
 # Each step measures some metrics of an application (or of the worksheet, with app None) and
@@ -247,13 +323,15 @@ def jvm_warm(c, r, app, files, n):
              [t for process in times for t in process[n["warmup"]:]], "all recursive pattern modules")
         return
 
+    name = workload_name(app)
+
     def report(window, suffix):
         # Slice each JVM separately before pooling. The allocation samples correspond
         # to the same compilations as the time samples.
-        r.ms(f"{app} / compile / JVM warm{suffix}", [t for process in times for t in process[window]],
+        r.ms(f"{name} / compile / JVM warm{suffix}", [t for process in times for t in process[window]],
              f"after {window.start} warm-up compilations")
         if len(allocated) == len(times):
-            r.mb(f"{app} / compile / JVM allocated{suffix}", [b for process in allocated for b in process[window]],
+            r.mb(f"{name} / compile / JVM allocated{suffix}", [b for process in allocated for b in process[window]],
                  f"bytes allocated after {window.start} warm-up compilations")
 
     full = n["warmup"] == LATE.start and count == LATE.stop
@@ -311,6 +389,10 @@ def run_large_patterns(c, r, app, files, n):
     patterns.measure(c, r, app, patterns.LARGE, n, NODE)
 
 
+def run_strings(c, r, app, files, n):
+    strings.measure(c, r, app, n, NODE)
+
+
 def jvm_worksheet(c, r, app, files, n):
     """Measure JVM session load time and memory after loading the Prelude, Predef and a few modules."""
     jvm_time, jvm_heap, jvm_rss = [], [], []
@@ -360,7 +442,7 @@ WORKSHEET_STEPS = [
 
 
 def steps():
-    """Every step of a full run: `(step, app or None, names of the metrics it measures)`."""
+    """Every step of a full run and the time and memory metrics it can recheck."""
     for app in APPS:
         for step, metrics in APP_STEPS:
             yield step, app, [f"{app} / {m}" for m in metrics]
@@ -371,17 +453,55 @@ def steps():
     for mode in patterns.MODES:
         yield jvm_warm, mode, [f"{mode} / patterns / compile / JVM warm{LATE_SUFFIX}"]
         yield run_patterns, mode, [patterns.run_name(mode, patterns.SHARED)]
-    yield run_large_patterns, "compiled", [patterns.run_name("compiled", patterns.LARGE)]
+        if mode in patterns.LARGE_MODES:
+            yield run_large_patterns, mode, [patterns.run_name(mode, patterns.LARGE)]
+    for suite, groups in strings.GROUPS.items():
+        yield jvm_warm, suite, [f"{workload_name(suite)} / {m}" for m in WARM_METRICS]
+        yield run_strings, suite, [strings.run_name(suite, group) for group in groups]
+
+
+def step_files(root, step, app):
+    """Return the relative input paths for one benchmark, staging generated sources as needed."""
+    if app in COMPILE_ONLY:
+        return [COMPILE_ONLY[app]]
+    if app in strings.MODULES:
+        return strings.files(app) if step is jvm_warm else []
+    if app in patterns.MODES:
+        return patterns.prepare(root, app) if step is jvm_warm else []
+    return closure([APPS[app]], root) if app else []
 
 
 def run_step(checkout, results, step, app, n):
-    if app in COMPILE_ONLY:
-        files = [COMPILE_ONLY[app]]
-    elif app in patterns.MODES:
-        files = patterns.prepare(checkout.root, app) if step is jvm_warm else []
-    else:
-        files = closure([APPS[app]], checkout.root) if app else []
+    files = step_files(checkout.root, step, app)
     step(checkout, results, app, files, n)
+    return files
+
+
+def workload_files(step, app):
+    """List the current workload's inputs even when the step only executes emitted JS."""
+    if app is None:
+        return [WORKSHEET]
+    if step in (run_patterns, run_large_patterns, run_strings):
+        return step_files(ROOT, jvm_warm, app) + [RUNTIME]
+    return step_files(ROOT, step, app)
+
+
+def workload_id(step, app):
+    """Track sources, drivers and aggregation rules separately for each measurement step.
+    Compiler revisions and the number of independent samples do not identify the workload."""
+    digest = source_digest(ROOT, workload_files(step, app))
+    if step in (run_patterns, run_large_patterns):
+        sizes = patterns.SHARED if step is run_patterns else patterns.LARGE
+        digest.update(patterns.RUNNER.read_bytes())
+        digest.update(json.dumps([sizes, patterns.OTHERS, patterns.PARSERS]).encode())
+        digest.update(inspect.getsource(patterns.score).encode())
+    elif step is run_strings:
+        digest.update(strings.RUNNER.read_bytes())
+        digest.update(json.dumps(strings.GROUPS[app]).encode())
+        digest.update(inspect.getsource(strings.score).encode())
+    elif step in (run, js_compile, js_retain, js_worksheet):
+        digest.update(Path(RUN_JS).read_bytes())
+    return "sha256:" + digest.hexdigest()
 
 
 def measure(checkout, n):
@@ -392,7 +512,15 @@ def measure(checkout, n):
         if app != current:
             current = app
             log(app or "worksheet")
-        run_step(checkout, results, step, app, n)
+        before = len(results.time), len(results.memory)
+        files = run_step(checkout, results, step, app, n)
+        # The dashboard preserves the custom benchmark's extra string, including the
+        # sample description that follows the workload ID.
+        tag = workload_id(step, app)
+        for entry in results.time[before[0]:] + results.memory[before[1]:]:
+            entry["extra"] = (tag + " " + entry.get("extra", "")).rstrip()
+        if step is jvm_warm:
+            results.js_output(checkout.root, app, files)
     return results
 
 
@@ -408,15 +536,17 @@ def write(results, out, n):
     # baseline build or the recheck fails during this run.
     Path(out, "confirm.json").unlink(missing_ok=True)
     Path(out, "pr-base.json").unlink(missing_ok=True)
-    with open(os.path.join(out, "time.json"), "w") as f:
-        json.dump(results.time, f, indent=2)
-    with open(os.path.join(out, "memory.json"), "w") as f:
-        json.dump(results.memory, f, indent=2)
+    for kind, entries in results.series().items():
+        Path(out, f"{kind}.json").write_text(json.dumps(entries, indent=2))
+    Path(out, "size.md").write_text(results.size_report())
     with open(os.path.join(out, "raw.json"), "w") as f:
         json.dump({"meta": meta, "samples": results.samples, "jvm_times_ms": results.jvm_times_ms,
-                   "pattern_runs_us": results.pattern_runs}, f, indent=2)
+                   "pattern_runs_us": results.pattern_runs, "string_runs_us": results.string_runs,
+                   "js_bytes": results.js_bytes}, f, indent=2)
     if results.pattern_runs:
         Path(out, "patterns.md").write_text(patterns.report(results))
+    if results.string_runs:
+        Path(out, "strings.md").write_text(strings.report(results))
 
 
 def main():

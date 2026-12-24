@@ -1890,10 +1890,8 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     * fields. Recursive matches see the arrow before its body is checked. */
   private final class PendingPattern(pd: PatternDef, group: InfCtx, enclosing: InfCtx)(using Scope, CCtx):
     private given local: InfCtx = group.nest
-    // A pattern parameter can be a custom implementation or a generated
-    // object. Both expose unapply, while only the latter may have a worker.
-    private val compiler = new ups.SplitCompiler:
-      override protected def probeParameterWorkers: Bool = false
+    private val compiler = new ups.SplitCompiler(inlinePredicates = false, fold = N):
+      override protected def forTyping: Bool = true
     private val methods = compiler.compilePattern(pd).collect:
       case (method, _, params, split) if method == pd.sym.unapply || method == pd.sym.unapply.deferred =>
         val nested = local.nest
@@ -2176,6 +2174,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           lhs.resolvedSym.contains(ctx.prim.builtins.handlers.await) =>
         val value = evaluateChecked(arg.term, promise(Top))
         WhenInhabited.always(awaited(tryMkMono(value.value, arg.term, Top)))
+      case Term.Annotated(Annot.InternalCall(), call) => synthesizeValue(call)
       case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
       case Blk(stats, res) =>
         checkBlock(stats, N)

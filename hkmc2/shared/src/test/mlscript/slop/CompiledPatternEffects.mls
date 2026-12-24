@@ -89,6 +89,13 @@ set calls = 0
 if 2 is Guarded as output then [output] else calls
 //│ = 1
 
+// A single reader in the success branch does not make the first
+// component eager. The second component can discard the whole result.
+:expect 0
+set calls = 0
+if [1, 1] is [@compile Counted, 0] as result then result else calls
+//│ = 0
+
 // Two aliases read the output of a single transformation at one position.
 pattern Aliases = ((Counted as x) as y) => [x, y]
 
@@ -193,6 +200,14 @@ set calls = 0
 [retryNamed([[1, 1]]), calls]
 //│ = [true, 1]
 
+// The compiled call also crosses the second field's retry.
+fun retryCompiled(xs) = xs is [[@compile Forwarded, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retryCompiled([[1, 1]]), calls]
+//│ = [true, 1]
+
 pattern RetryArgument(pattern P) = [[P, ((1 => 0) | (1 => 1))] >> [2, 1]]
 
 :expect [true, 1]
@@ -233,9 +248,16 @@ set calls = 0
 // match a string prefix, so after "b" the inner 0 falls through to _.
 // The chain forces the combined prefix, then the outer 0 rejects it.
 // Falling through to _ again must reuse the result of the first field.
+:w
 :noOpt
 fun reuseFallback(xs) =
   xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+2: 	  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Chained patterns are not supported by string pattern compilation.
+//│ ║  l.+2: 	  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :expect [false, 1]
 set calls = 0
@@ -299,3 +321,76 @@ pattern CheckedPair(first, second) = [Int as first, Partial as second]
 [1, 1] is CheckedPair(0, 0)
 //│ ═══[RUNTIME ERROR] Error: match error
 //│ ═══[RUNTIME ERROR] Expected: 'false', got: 'undefined'
+
+// Forward the suspended output through several recursive projections.
+// A rejected parent must not force it, and two readers must share it.
+pattern Find =
+  | Pair(Find as left, _) => left
+  | Pair(_, Find as right) => right
+  | (Int as n) => tracked(n)
+pattern Found = ((Find as x) as y) => [x, y]
+
+fun find(input) = if input is @compile [Found, 0] as [result, _] then result else false
+let nested = Pair(Pair(false, 2), 3)
+//│ nested = Pair(Pair(false, 2), 3)
+
+:expect [false, 0]
+set calls = 0
+[find([nested, 1]), calls]
+//│ = [false, 0]
+
+:expect [[2, 2], 1]
+[find([nested, 0]), calls]
+//│ = [[2, 2], 1]
+
+// A wildcard in one arm can occupy the same position as a recursive
+// test in another. Failure on the right must reach the next alternative.
+pattern Choose =
+  | Pair(Find as x, _) => x
+  | Pair(_, Find as y) => y
+  | Pair(x, _) => x
+
+:expect [2, 3, false]
+fun choose(t) = if t is @compile Choose as result then result
+[choose(nested), choose(Pair(false, 3)), choose(Pair(false, false))]
+//│ = [2, 3, false]
+
+// The explicit match and Find.apply share the same recursive worker.
+// A failed call must reach the fallback and a second read must reuse the value.
+:ssjs
+fun lookup(t) = if t is @compile Find as value then [value, value] else 'missing
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
+//│ let lookup, matchPattern53;
+//│ matchPattern53 = globalThis.Symbol.for("mlscript.matchPattern");
+//│ lookup = function lookup(t1) {
+//│   runtime.checkArgs("lookup", 1, arguments.length);
+//│   let value, unapplyResult35, output19;
+//│   unapplyResult35 = Find1[matchPattern53](t1);
+//│   if (unapplyResult35 instanceof runtime.MatchSuccess.class) {
+//│     output19 = unapplyResult35.output;
+//│     value = output19() /* as! Int */;
+//│     return globalThis.Object.freeze([ value, value ])
+//│   }
+//│   return "missing";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [[2, 2], "missing", 1]
+set calls = 0
+[lookup(nested), lookup(Pair(false, false)), calls]
+//│ = [[2, 2], "missing", 1]
+
+// A one-argument transformation can consume the field's suspended value
+// directly. Rejecting its parent must skip both effects. Two reads of a
+// successful result must share the same allocation, even for a null field.
+pattern Tag = Pair(Counted as x, 0) => tracked([x])
+pattern Tags = [Tag as tag, 1] => [tag, tag]
+
+:expect [false, 0]
+set calls = 0
+[[Pair(null, 0), 0] is @compile Tags as [_, _], calls]
+//│ = [false, 0]
+
+:expect [[null], true, 2]
+if [Pair(null, 0), 1] is @compile Tags as [a, b] then [a, a === b, calls]
+//│ = [[null], true, 2]

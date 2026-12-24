@@ -2,7 +2,7 @@
 :js
 :checkIR
 
-open annotations.{ compile }
+open annotations.{ compile, naiveMatching }
 
 // Pin the JS matchers' allocation choices. The language permits sharing.
 // Mutation happens after matching so the transformation itself stays pure.
@@ -11,6 +11,7 @@ class Cell() {
   mut val n = 0
 }
 pattern Allocate = _ => Cell()
+@naiveMatching pattern Ordinary = Box(Allocate) & Box(Allocate)
 pattern Twice = Box(Allocate) & Box(Allocate)
 pattern Separate = Box(_ => Cell()) & Box(_ => Cell())
 pattern Positions = [Allocate, Allocate]
@@ -22,8 +23,12 @@ fun observe(a: Cell, b: Cell) = {
 
 // Both conjuncts request the same named transformation on the same field.
 :expect [42, 0]
-if Box(1) is Twice as [Box(a), Box(b)] then observe(a, b)
+if Box(1) is Ordinary as [Box(a), Box(b)] then observe(a, b)
 //│ = [42, 0]
+
+:expect [42, 42]
+if Box(1) is Twice as [Box(a), Box(b)] then observe(a, b)
+//│ = [42, 42]
 
 :expect [42, 42]
 if Box(1) is @compile Twice as [Box(a), Box(b)] then observe(a, b)
@@ -46,4 +51,12 @@ if Box(1) is @compile Separate as [Box(a), Box(b)] then observe(a, b)
 // Equal inputs at distinct tuple positions use separate matcher calls.
 :expect [42, 0]
 if [1, 1] is @compile Positions as [a, b] then observe(a, b)
+//│ = [42, 0]
+
+// Two distinct aliases on one field must keep their independent calls.
+// Moving the alias into the caller must not merge the transformations.
+pattern Distinct = (Box(Allocate as x) & Box(Allocate as y)) => [x, y]
+
+:expect [42, 0]
+if Box(1) is @compile Distinct as [a, b] then observe(a, b)
 //│ = [42, 0]

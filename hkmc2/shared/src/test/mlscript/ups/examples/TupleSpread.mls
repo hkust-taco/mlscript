@@ -40,7 +40,7 @@ pattern TestPalindrome =
 // This version rejects non-palindromes, but its recursive branch also
 // produces a Boolean that cannot be spread into the surrounding tuple.
 pattern Palindrome =
-  (([head, ...Palindrome, last] => head === last) as true) | [_] | []
+  (([head, ...Palindrome, last] => head === last) >> true) | [_] | []
 
 [1, 2, 2, 1] is Palindrome
 //│ = true
@@ -165,7 +165,7 @@ pattern Broken = [0, ...Total, 9]
 
 :re
 Broken.apply([0, 1, 2, 9])
-//│ ═══[RUNTIME ERROR] TypeError: tmp36 is not iterable
+//│ ═══[RUNTIME ERROR] TypeError: tmp39 is not iterable
 
 import "../../../mlscript-compile/Stack.mls"
 
@@ -186,7 +186,7 @@ pattern StackLike = ([] => Nil) | ([x, ...StackLike as xs] => x :: xs)
 [1, 2, 3, 4, 5] is StackLike(1 :: 2 :: 3 :: 4 :: 5 :: Nil)
 //│ = true
 
-[1, 2, 3, 4, 5] is StackLike as (1 :: 2 :: 3 :: 4 :: 5 :: Nil)
+[1, 2, 3, 4, 5] is StackLike >> (1 :: 2 :: 3 :: 4 :: 5 :: Nil)
 //│ = true
 
 :expect false

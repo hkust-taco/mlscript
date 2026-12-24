@@ -75,6 +75,11 @@ must leave the generated code of a well-typed program unchanged. Use resolution
 for all type-directed decisions that affect program behavior or code generation.
 In particular, subtyping must never insert runtime coercions or wrap callbacks.
 
+Resolution is a heuristic for finding the targets of selections and calls.
+Prioritize speed and predictable behavior. Keep strict resolution opt-in.
+When inference loses precision, make sure an explicit type annotation can
+provide the missing interface before adding more inference machinery.
+
 **Confirm language-design decisions before implementing them.** Propose changes
 to source syntax, language semantics, or public library contracts and obtain the
 user's confirmation unless that specific design is already explicitly approved.
@@ -170,6 +175,12 @@ and use clear language and terminology.
 
 
 ## Performance Gotchas
+
+**Justify every addition to resolver state**, including workspaces, graph nodes and listener captures.
+Give a concrete failure or a demonstrated complexity problem. Check existing syntax and graph facts
+for duplication, review the simplest design and its worst-case cost, and identify the last reader.
+Keep only data needed by future consumers in cached units. Verify reachability from finished artifacts.
+See [the resolver state review checklist](doc/new-resolution-design.md#reviewing-resolver-state).
 
 **Consider worst-case time and space complexity** when choosing or changing an
 algorithm. Compare the proposed approach with the existing one and avoid

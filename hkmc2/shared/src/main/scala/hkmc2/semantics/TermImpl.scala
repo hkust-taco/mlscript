@@ -111,7 +111,8 @@ trait BlkImpl:
     * Erasure uses these symbols to find the properties' declarations and the values written to copies.
     * Only the root block of a compilation unit, or of a worksheet block, has such fields.
     * `ResolvedValues.observeBlock` assigns them once, when resolution of the block finishes, and `CompilerCtx`
-    * carries them over to the block that adds the runtime imports. `SourceDeclarations` is their only reader. */
+    * transfers them to the block that adds runtime imports. Only `SourceDeclarations` reads this list.
+    * Compiled units release it after erasure, before publishing their source trees. */
   private[hkmc2] var resolvedFields: Ls[RecordFieldSymbol] = Nil
   def mkBlkClone(using State, Erasure): Blk = Cloner(SymbolSubst.Id).block(this)
   def showTopLevel(using Scope, ShowCfg, Raise): Document =
@@ -292,7 +293,13 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       // Parent constructor arguments and the guards and transformations of a named pattern
       // can reference the same enclosing locals as the class body.
       val header = cls match
-        case pat: PatternDef => pat.parameters.iterator.flatMap(_.subTerms) ++ pat.pattern.subTerms
+        case pat: PatternDef =>
+          // The parent of a pattern object already visits both arguments of Runtime.Pattern.
+          val params = pat.parameters.iterator.flatMap(_.subTerms)
+          val inputs = pat.signature match
+            case S(sig) if !pat.isPatternObject => params ++ Vector.double(sig.input, sig.output)
+            case _ => params
+          inputs ++ pat.pattern.subTerms
         case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
       (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>

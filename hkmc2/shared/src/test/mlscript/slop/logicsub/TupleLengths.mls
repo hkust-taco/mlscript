@@ -50,31 +50,11 @@ byLength([1, true])
 //│ ╙── because: cannot constrain  2  <:  1 | 0
 //│ Type: ⊥
 
-// The solver can separate these domains. Resolution checks a call
-// against each conjunct, including those with a different arity.
+// Both resolution and subtyping can separate overloads by call arity.
 fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
 
-:fixme
 [byArity(), byArity(1), byArity(1, 'a)]
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	[byArity(), byArity(1), byArity(1, 'a)]
-//│ ║        	 ^^^^^^^^^
-//│ ╟── Function with a declared signature expected 1 argument, but got 0
-//│ ║  l.XX: 	fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
-//│ ╙──      	                          ^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	[byArity(), byArity(1), byArity(1, 'a)]
-//│ ║        	            ^^^^^^^^^^
-//│ ╟── Function with a declared signature expected 0 arguments, but got 1
-//│ ║  l.XX: 	fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
-//│ ╙──      	              ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	[byArity(), byArity(1), byArity(1, 'a)]
-//│ ║        	                        ^^^^^^^^^^^^^^
-//│ ╟── Function with a declared signature expected 0 arguments, but got 2
-//│ ║  l.XX: 	fun byArity: (() -> 0) & ((Int) -> 1) & ((Int, Str) -> 2)
-//│ ╙──      	              ^^^^^^^
-//│ Type: [‹error›, ‹error›, ‹error›]
+//│ Type: [0, 1, 2]
 
 // A longer argument list cannot satisfy a fixed domain by width subtyping.
 :e

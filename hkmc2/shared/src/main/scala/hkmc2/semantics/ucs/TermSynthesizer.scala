@@ -75,6 +75,28 @@ trait TermSynthesizer(using State):
   protected final def app(l: Term, r: Term, label: Str): Term.App = app(l, r, FlowSymbol(label))
   protected final def app(l: Term, r: Term, s: FlowSymbol): Term.App =
     Term.App(l, r)(App(Dummy, Dummy), N, s)
+
+  /** Call a generated helper or a primitive whose result needs no JS conversion.
+    * Calls inside a user transformation retain their own boundary checks.
+    */
+  protected final def internalCall(l: Term, r: Term, label: Str): Term =
+    internalCall(l, r, FlowSymbol(label))
+  protected final def internalCall(l: Term, r: Term, s: FlowSymbol): Term =
+    Term.Annotated(Annot.Internal, app(l, r, s))
+
+  /** Test whether a matcher may reuse a result for the same input or keep
+    * an unchanged field. Objects must be identical and the signs of zero
+    * must agree, since a guard can observe the sign through division.
+    */
+  protected final def sameMatchValue(left: Term, right: Term)(using Ctx, Config): Term =
+    val args = tup(fld(left), fld(right))
+    config.target match
+      case CompilationTarget.JS(_) =>
+        internalCall(sel(ref(ctx.builtins.Object), "is"), args, "same match value")
+      // Wasm compares boxed values by reference and i31 integers by value.
+      case CompilationTarget.Wasm =>
+        app(State.builtinOpsMap("===").safeRef, args, "reference equality")
+
   protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
     Term.New(cls, args, N)(FlowSymbol.neww(), N)
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)
@@ -92,12 +114,12 @@ trait TermSynthesizer(using State):
     memoize(thunk(body))
 
   protected final def memoize(computation: Term): Term =
-    app(State.patternHelpers.memoize.safeRef, tup(fld(computation)), "memoize pattern result")
+    internalCall(State.patternHelpers.memoize.safeRef, tup(fld(computation)), "memoize pattern result")
 
   /** Suspend a computation that needs no cache, such as reading a matched input. */
   protected final def thunk(value: Term): Term = Term.erasedLambda(paramList(), value, N)
 
-  protected final def force(value: Term): Term = app(value, tup(), "delayed pattern result")
+  protected final def force(value: Term): Term = internalCall(value, tup(), "delayed pattern result")
     
   private lazy val runtimeRef: Term.SimpleRef = Term.SimpleRef(State.runtimeSymbol)(N)
 
@@ -163,6 +185,33 @@ trait TermSynthesizer(using State):
   protected lazy val stringGet = sel(sel(runtimeRef, State.strSymbol), State.strGetSymbol)
   protected lazy val stringTake = sel(sel(runtimeRef, State.strSymbol), State.strTakeSymbol)
   protected lazy val stringLeaveOut = sel(sel(runtimeRef, State.strSymbol), State.strLeaveOutSymbol)
+  private lazy val strPatMatchWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatMatchWholeSymbol)
+  private lazy val strPatParseWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParseWholeSymbol)
+  private lazy val strPatParsePrefix = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParsePrefixSymbol)
+
+  /** Run the minimized scanner on a scrutinee guarded by a string test. */
+  protected final def matchString(program: ups.StringCompiler.Matcher, input: Term)(using Config): Term =
+    config.target match
+      case CompilationTarget.JS(_) =>
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(input)), "whole string match")
+      case CompilationTarget.Wasm =>
+        app(strPatMatchWhole, tup(fld(str(program.table)), fld(input)), "whole string match")
+
+  /** Parse a string, returning suspended output and bindings plus the strict
+    * remainder for prefix matches. Actions stay ordinary MLscript functions.
+    */
+  protected final def parseString(compiled: ups.StringCompiler.Compiled, input: Term, loc: Opt[Loc])
+      (using Config): Term =
+    val program = compiled.parser
+    val actions = actionsTuple(compiled.actions, loc)
+    config.target match
+      case CompilationTarget.JS(_) =>
+        // Only the parser reads this array. Transforms receive their
+        // arguments, never the array itself, so JS can skip Object.freeze.
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(Term.Mut(actions)), fld(input)), "string parse")
+      case CompilationTarget.Wasm =>
+        val parse = if program.mode == ups.StringCompiler.Mode.Whole then strPatParseWhole else strPatParsePrefix
+        app(parse, tup(fld(str(program.table)), fld(actions), fld(input)), "string parse")
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, label: Str): Term =
@@ -170,30 +219,41 @@ trait TermSynthesizer(using State):
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, s: FlowSymbol): Term =
-    app(tupleGet, tup(fld(t), fld(int(i))), s)
+    internalCall(tupleGet, tup(fld(t), fld(int(i))), s)
   
   /** Pass the middle of a tuple to a spread pattern, dropping `i` leading
     * and `j` trailing elements. A lazy spread snapshots the middle at match time.
     */
   protected final def callTupleSlice(t: Term, kind: syntax.SpreadKind, i: Int, j: Int): Term =
     val slice = if kind.isEager then tupleSlice else tupleLazySlice
-    app(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
+    internalCall(slice, tup(fld(t), fld(int(i)), fld(int(j))), "the middle part of the tuple")
 
   /** Make a term that looks like `runtime.StrOps.startsWith(t, p)`. */
   protected final def callStringStartsWith(t: Term.SimpleRef, p: Term, label: Str) =
-    app(stringStartsWith, tup(fld(t), fld(p)), label)
+    internalCall(stringStartsWith, tup(fld(t), fld(p)), label)
 
   /** Make a term that looks like `runtime.StrOps.get(t, i)`. */
   protected final def callStringGet(t: Term.SimpleRef, i: Int, label: Str) =
-    app(stringGet, tup(fld(t), fld(int(i))), label)
+    internalCall(stringGet, tup(fld(t), fld(int(i))), label)
 
   /** Make a term that looks like `runtime.StrOps.take(t, n)`. */
   protected final def callStringTake(t: Term.SimpleRef, n: Int, label: Str) =
-    app(stringTake, tup(fld(t), fld(int(n))), label)
+    internalCall(stringTake, tup(fld(t), fld(int(n))), label)
   
   /** Make a term that looks like `runtime.StrOps.leaveOut(t, n)`. */
   protected final def callStringDrop(t: Term.SimpleRef, n: Int, label: Str) =
-    app(stringLeaveOut, tup(fld(t), fld(int(n))), label)
+    internalCall(stringLeaveOut, tup(fld(t), fld(int(n))), label)
+
+  /** Aggregate the transform closures of a compiled string pattern into a
+    * tuple for the matching engine. The closures may originate from different
+    * source blocks, so the tuple's location must be pinned explicitly:
+    * deriving it from the children would mix origins and trip the location
+    * distinctness assertion in `AutoLocated`. */
+  protected final def actionsTuple(actions: Ls[Term], siteLoc: Opt[Loc]): Term.Tup =
+    val tuple = tup(actions)
+    siteLoc.orElse(actions.iterator.flatMap(_.toLoc.iterator).nextOption()) match
+      case loc @ S(_) => tuple.withLoc(loc)
+      case N => tuple // No sub-locations at all: nothing to mix.
 
   protected final def tempLet(dbgName: Str, term: Term)(inner: TempSymbol => Split): Split =
     val s = TempSymbol(N, initErasedType = N, dbgName)
@@ -236,18 +296,32 @@ trait TermSynthesizer(using State):
   protected final def rangeDomain(bound: syntax.Literal)(using ctx: Elaborator.Ctx): Opt[ClassSymbol] =
     semantics.Pattern.rangeDomain(bound, ctx.builtins)
 
-  protected final def makeBindings(fields: Ls[RcdField | RcdSpread]): Term =
-    if fields.isEmpty then `null` else Term.Rcd(false, fields)
-  
+  /** Branch on a private compiled matcher result. Failure is false, leaving
+    * null available for uncomputed spread slots. Success is the output thunk
+    * itself unless the caller also needs bindings. Even null, false and
+    * functions are unambiguous outputs since they travel inside the thunk.
+    */
+  protected final def onMatch(result: LocalVarSymbol, output: LocalVarSymbol, bindings: Opt[LocalVarSymbol],
+      success: Split, failure: Split)(using Raise): Split =
+    val accepted = app(State.builtinOpsMap("!==").safeRef,
+      tup(fld(result.safeRef), fld(Term.Lit(BoolLit(false)))), "matcher succeeded")
+    val body = bindings match
+      case N => Split.Let(output, result.safeRef, success)
+      case S(fields) => Split.Let(output, entry(result.safeRef, "output"),
+        Split.Let(fields, entry(result.safeRef, "bindings"), success))
+    plainTest(accepted, "matched")(body) ~~: failure
+
+  /** Branch on an eager matcher's private failure marker. Every user value,
+    * including false, null and a function, is a valid success.
+    */
+  protected final def onEagerMatch(result: LocalVarSymbol, success: Split, failure: Split)(using Raise): Split =
+    val accepted = app(State.builtinOpsMap("!==").safeRef,
+      tup(fld(result.safeRef), fld(State.patternHelpers.noStep.safeRef)), "matcher succeeded")
+    plainTest(accepted, "matched")(success) ~~: failure
+
   protected final def makeMatchSuccess(output: Term) =
     `new`(matchSuccessClass, tup(fld(output), fld(`null`)) :: Nil, "result of `MatchSuccess`")
   
-  protected final def makeMatchSuccess(output: Term, bindings: Term) =
-    `new`(matchSuccessClass, tup(fld(output), fld(bindings)) :: Nil, "result of `MatchSuccess`")
-  
-  protected final def makeMatchSuccess(output: Term, fields: Ls[RcdField | RcdSpread]) =
-    `new`(matchSuccessClass, tup(fld(output), fld(makeBindings(fields))) :: Nil, "result of `MatchSuccess`")
-    
   protected final def makeMatchFailure(errors: Term = Term.Lit(UnitLit(true))) =
     `new`(matchFailureClass, tup(fld(errors)) :: Nil, "result of `MatchFailure`")
 
@@ -257,7 +331,7 @@ trait TermSynthesizer(using State):
       localPatternSymbol: LocalVarSymbol,
       inner: => Split,
   )(fallback: Split): Split =
-    val call = app(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
+    val call = internalCall(localPatternSymbol.safeRef, tup(fld(scrut)), s"result of ${localPatternSymbol.nme}")
     tempLet("matchSuccess", call): resultSymbol =>
       Branch(resultSymbol.safeRef, matchSuccessPattern(N), inner) ~: fallback
   

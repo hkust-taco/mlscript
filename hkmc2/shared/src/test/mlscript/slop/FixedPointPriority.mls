@@ -1,0 +1,97 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+
+// The first rewrite of Box(0) enables both Box(1) at the root and 1
+// at the child. The root wins, even though the child can step again.
+data class Box(value)
+
+:w
+pattern Context(pattern Hole) = Hole | Box(Context(Hole))
+pattern Rule = 0 => 1 | 1 => 2 | Box(1) => 'won
+pattern Step = Context(Rule)
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+pattern Steps = Step >> Steps | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+5: 	pattern Steps = Step >> Steps | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
+
+:w
+fun explicit(x) = if x is @compile Steps(result) then result
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun explicit(x) = if x is @compile Steps(result) then result
+//│ ║        	                                   ^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
+//│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
+
+:expect ["won", "won", "won"]
+let start = Box(0)
+[Ordinary.lift(start), Steps.lift(start), explicit(start)]
+//│ = ["won", "won", "won"]
+//│ start = Box(0)
+
+
+// A rewrite of the right child can enable an earlier descent into its
+// sibling. Reducing the right child all the way to 2 misses that window.
+data class Pair(left, right)
+
+pattern Move =
+  | 0 => 1
+  | 1 => 2
+  | Pair(Move, 1)
+  | Pair(_, Move)
+
+:w
+@naiveMatching pattern OrdinaryMoves = Move >> OrdinaryMoves | _
+pattern Moves = Move >> Moves | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+2: 	pattern Moves = Move >> Moves | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^
+//│ ╟── Rewriting one child may give another child priority.
+//│ ╙── Annotate `Moves` with `@unfocused` to accept restarting at the root.
+
+:w
+pattern Requested = @compile (Move >> Requested | _)
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Requested = @compile (Move >> Requested | _)
+//│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Rewriting one child may give another child priority.
+//│ ╙── Annotate `Requested` with `@unfocused` to accept restarting at the root.
+
+:expect [Pair(2, 2), Pair(2, 2), Pair(2, 2)]
+let pair = Pair(0, 0)
+[OrdinaryMoves.lift(pair), Moves.lift(pair), Requested.lift(pair)]
+//│ = [Pair(2, 2), Pair(2, 2), Pair(2, 2)]
+//│ pair = Pair(0, 0)
+
+
+// Both children can step, but exhausting the right child cannot enable
+// another step on the left. Explicit compilation should need no fallback.
+pattern Walk = 0 => 1 | 1 => 2 | Pair(Walk, _) | Pair(_, Walk)
+@refocus pattern WalkAll = Walk >> WalkAll | _
+
+:expect Pair(2, 2)
+WalkAll.lift(pair)
+//│ = Pair(2, 2)
+
+// The checked form turns each loss of priority into a compilation error.
+:!js
+:e
+@refocus pattern CheckedSteps = Step >> CheckedSteps | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern CheckedSteps = Step >> CheckedSteps | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
+
+:e
+@refocus pattern CheckedMoves = Move >> CheckedMoves | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern CheckedMoves = Move >> CheckedMoves | _
+//│ ║        	^^^^^^^^
+//│ ╙── Rewriting one child may give another child priority.

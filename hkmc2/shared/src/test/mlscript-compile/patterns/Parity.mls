@@ -7,6 +7,13 @@ module Parity {
   object B
   data class Node(left, value, right)
 
+  module Recursive {
+    fun odd(t) = if t is
+      A then true
+      B then false
+      Node(l, v, r) then (odd(l) != odd(r)) != (v is A)
+  }
+
   // Mutually recursive predicates from mlscript-compile/ups/EvenOddTree.
   // Count the parity of A across leaves and internal nodes.
   pattern OddTree =

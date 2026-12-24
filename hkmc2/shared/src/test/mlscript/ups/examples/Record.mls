@@ -12,13 +12,13 @@ pattern CalculateBMI = ((:weight, :height)) => weight / (height * height)
 
 pattern Rounded = (Num as value) => Math.round(value)
 
-({weight: 70, height: 1.75}) is CalculateBMI as Rounded(22)
+({weight: 70, height: 1.75}) is CalculateBMI >> Rounded(22)
 //│ = false
 
-({weight: 70, height: 1.75}) is CalculateBMI as Rounded(23)
+({weight: 70, height: 1.75}) is CalculateBMI >> Rounded(23)
 //│ = true
 
-pattern RoundedBMI = CalculateBMI as Rounded
+pattern RoundedBMI = CalculateBMI >> Rounded
 
 fun bmi(record) = if record is RoundedBMI as value then value
 
@@ -49,11 +49,12 @@ bmi of weight: 70, height: 1.75
 bmi of height: 1.75
 //│ = None
 
-:todo // Make it happen!
+// Specialize MatchOrNone and use RoundedBMI's own matcher for the chain.
 fun bmi'(record) = if record is (@compile MatchOrNone(RoundedBMI)) as value then value
-//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
-//│ ║  l.XX: 	pattern RoundedBMI = CalculateBMI as Rounded
-//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^^^^^
+
+:expect [Some(23), None]
+[bmi'({weight: 70, height: 1.75}), bmi'({height: 1.75})]
+//│ = [Some(23), None]
 
 // Calculate the area of different shapes
 pattern ShapeArea = 

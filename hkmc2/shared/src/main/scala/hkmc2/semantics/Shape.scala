@@ -17,8 +17,11 @@ sealed trait ShapeEvent extends IdentityEquality:
   private[semantics] lazy val comparison: ShapeIdentity.Key = ShapeIdentity.comparison(this)
 
 object ShapeEvent:
-  given [A <: ShapeEvent]: CandidateKey[A] with
-    def apply(value: A)(using ResolutionContext): Any = ShapeIdentity.key(value)
+  // The host retains the candidate alongside its key, so it already owns
+  // the portable comparison view. Interning it again on each publication
+  // adds a second hash lookup even when the host rejects a duplicate.
+  given CandidateKey[ShapeEvent] with
+    def apply(value: ShapeEvent)(using ResolutionContext): Any = value.comparison
 
 
 sealed trait Shape extends ShapeEvent:
@@ -84,15 +87,13 @@ sealed trait Shape extends ShapeEvent:
 
 /** Construction lookup reads the actual immutable view, rather than building
   * a parallel tree of shape keys. Graph producers are already identity keys.
-  * Canonical view keys use cached portable hashes: imports can compare their
+  * View keys use cached portable hashes: imports can compare their
   * construction data without modifying the exporter's interning tables.
   */
 object ShapeIdentity:
   type Key = ShapeEvent | View
 
-  private[hkmc2] def key(shape: ShapeEvent)(using ResolutionContext): Key = shape.comparison match
-    case view: View => rctx.state.shapeIdentities.getOrElseUpdate(view, view)
-    case node => node
+  private[hkmc2] def key(shape: ShapeEvent): Key = shape.comparison
 
   private[semantics] def comparison(shape: ShapeEvent): Key = shape match
     case instance: InstanceShape => instance.candidateIdentity
@@ -356,7 +357,7 @@ sealed trait TermShape extends Shape, ShapeLike:
     // Repeated scope crossings can build fresh wrappers for the same path.
     // The comparison key includes that path but omits diagnostic witnesses.
     val Marked(base, _) = this
-    val (original, lookup) = state.state.membersCache.getOrElseUpdate((ShapeIdentity.key(this), name),
+    val (original, lookup) = state.state.workspace.membersCache.getOrElseUpdate((ShapeIdentity.key(this), name),
       base -> getMemberImpl(name))
     if original eq base then lookup
     else (original, base) match
@@ -834,7 +835,9 @@ final class NominalInstanceView(val defn: ClassLikeDef, val bindings: Map[VarSym
   override def toString: Str = s"NominalInstanceView(${defn.sym}, $bindings, $parent)"
   def toLoc: Opt[Loc] = defn.headerLoc
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
-    (defn is cls) || parent.exists(_.isInstanceOfClass(cls))
+    if defn is cls then true else parent match
+      case S(value) => value.isInstanceOfClass(cls)
+      case N => false
   def ancestor(cls: ClassLikeDef): Opt[NominalInstanceView] =
     if defn is cls then S(this)
     else parent.flatMap:
@@ -1012,15 +1015,13 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
     * not consume their arguments or expose instance fields as static members.
     * These fields are never lowered: their symbols identify the generated names.
     */
-  private lazy val bufferedMembers: Map[Str, RecordMember] = defn match
-    case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
-      given Elaborator.State = cls.sym.getState
-      given state: ResolutionContext = cls.sym.getState.newResolverState.context
-      val binders = state.state.lexicalTypeBinders.get(cls.sym).getOrElse(
+  private def bufferedMembers(cls: ClassDef)(using state: ResolutionContext): Map[Str, RecordMember] =
+    state.bufferedMembers(cls):
+      given Elaborator.State = state.owner
+      val binders = state.definitionBindersOf(cls.sym).getOrElse(
         lastWords(s"Buffered class ${cls.sym.nme} must record its enclosing type binders")) ++ cls.tparams.map(_.sym)
-      // These synthetic functions read the class's parameter annotations and
-      // methods. Record their definition scope in the class's owning graph,
-      // just as elaboration records ordinary lambdas and getter references.
+      // The generated functions read the class's annotations and methods in its
+      // lexical scope. The consumer that creates them owns their inference hosts.
       def scoped[T <: Term](term: T): T =
         state.recordLexicalBinders(term, binders)
         term
@@ -1035,10 +1036,12 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
         (params, body) => scoped(Term.Lam(params, body)(N))
       val methods = cls.body.methods.filter(method => method.body.nonEmpty && !method.tsym.isPrivate).map: method =>
         val ref = scoped(Term.MemberRef(method.bsym)(N, FlowSymbol.memSym(method.bsym)))
+        // A consumer can invoke this wrapper long after the unit that built
+        // the family finished. The method already determines the target.
+        ref.resolvedTargets = method.tsym :: Nil
         field(method.bsym.nme, withBuffer(ref))
       (field("size", Term.Lit(syntax.Tree.IntLit(0))) ::
         field("ctor", withBuffer(ctor)) :: methods).toMap
-    case _ => Map.empty
 
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     defn match
@@ -1048,7 +1051,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
       MemberLookup.inClass(defn, ext, name)
     case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
       name match
-        case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
+        case name: Str => bufferedMembers(cls).get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
         case _: SymbolKey => MemberLookup.Missing
     case _: TermDefinition => MemberLookup.Missing
     case _ => MemberLookup.Missing
@@ -1480,7 +1483,9 @@ class IntroShape(val trm: IntroTerm, val primitive: Opt[NominalInstanceView]) ex
   override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     primitive.fold[MemberLookup](MemberLookup.Missing)(_.getMemberThrough(name, receiver))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
-    primitive.exists(_.isInstanceOfClass(cls))
+    primitive match
+      case S(value) => value.isInstanceOfClass(cls)
+      case N => false
   def toLoc: Opt[Loc] = trm.toLoc
   override def toString: Str = s"IntroShape(${trm})"
 

@@ -3,6 +3,7 @@
 // Each step replaces a token or an expression by an integer. The recursive
 // alternatives step the suffix and rebuild the unchanged prefix. Resolving
 // the parser should terminate without expanding every possible prefix.
+:w
 :expect 3
 pattern Reduce =
   | ["x", ..rest] => [1, ..rest]
@@ -10,9 +11,14 @@ pattern Reduce =
   | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
   | ["(", Int as x, ")", ..rest] => [x, ..rest]
   | ["(", ..Reduce as rest] => ["(", ..rest]
-pattern Parse = Reduce as Parse | _
+pattern Parse = Reduce >> Parse | _
 fun parse(tokens) = if tokens is Parse([e]) then e
 parse(["x", "+", "(", "x", "+", "x", ")"])
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+7: 	pattern Parse = Reduce >> Parse | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
 // Recursive results supply every element of the spread, including elements
@@ -115,6 +121,7 @@ if [0] is Tagged([_, last]) then {
 
 // A result annotation on the helper gives the recursive pattern one
 // interface for all the prefixes that the helper can rebuild.
+:w
 :expect 3
 module ViaHelper {
   type Tokens = Array[Int | Str]
@@ -125,9 +132,14 @@ module ViaHelper {
     | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Reduce as rest] => ["(", ..rest]
-  pattern Parse = Reduce as Parse | _
+  pattern Parse = Reduce >> Parse | _
 }
 if ["x", "+", "(", "x", "+", "x", ")"] is ViaHelper.Parse([n]) then n
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+10: 	  pattern Parse = Reduce >> Parse | _
+//│ ║         	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
 // When both steps are functions, the result type of reduce also covers
@@ -168,3 +180,56 @@ if ["src", "/", "Main.mls"] is PathParser.Path([_, file]) then {
   val source: PathParser.File = file
   source.name
 }
+
+// The imported pattern declares a sequence of directories ending in one
+// file. Even though both classes define name, the exact length fixes its owner.
+:js
+:expect "Main.mls"
+#lang(strictResolution: true)
+import "../../mlscript-compile/slop/PathParser.mls" as SignedPathParser
+if ["src", "/", "Main.mls"] is SignedPathParser.Path([_, file]) then file.name
+//│ = "Main.mls"
+
+:expect ["Main.mls", "lib", "Tools.mls", "Main.mls"]
+#lang(strictResolution: true)
+let path = ["lib", "/", "src", "/", "Tools.mls"]
+let first = if ["Main.mls"] is SignedPathParser.Path([file]) then file.name
+let parts = if path is SignedPathParser.Path([dir, _, file]) then [dir.name, file.name]
+let last = if SignedPathParser.Path.apply(["src", "/", "Main.mls"]) is [_, file] then file.name
+[first, ...parts, last]
+//│ = ["Main.mls", "lib", "Tools.mls", "Main.mls"]
+//│ first = "Main.mls"
+//│ last = "Main.mls"
+//│ parts = ["lib", "Tools.mls"]
+//│ path = ["lib", "/", "src", "/", "Tools.mls"]
+
+// T40 uses the same 79 tokens as the resolver growth test. The signature
+// on Reduce gives every recursive step the same token sequence interface.
+// Parse remains unannotated.
+:w
+:expect 40
+module T40 {
+  type Tokens = Array[Int | Str]
+  pattern Reduce: Tokens -> Tokens =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => [a, "+", ..rest]
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce >> Parse | _
+  fun parse(tokens) = if tokens is Parse([e]) then e
+  val result = parse([
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+",
+    "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x", "+", "x"
+  ])
+}
+T40.result
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
+//│ = 40

@@ -145,9 +145,13 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
   private def patternInterface(pattern: PatternDef, exits: Ls[Marks], path: Path)(using ResolutionContext): Unit =
     if rctx.state.isOwnedSym(pattern.sym) && watched.add((pattern.sym, exits, rctx)) then
       resolver.exposePatternInput(pattern, source(pattern.bsym), exits, path)
-      rctx.patternResultsOf(pattern.sym).foreach: results =>
-        watch((results, exits))(resolver.listenPatternResult(results, exits)): shape =>
-          emit(shape.exit(exits), path.via(msg"This pattern returns the value here." -> pattern.pattern.toLoc))
+      pattern.signature match
+        case S(sig) =>
+          annotation(sig.input, path)
+          annotation(sig.output, path)
+        case N => rctx.patternResultsOf(pattern.sym).foreach: results =>
+          watch((results, exits))(resolver.listenPatternResult(results, exits)): shape =>
+            emit(shape.exit(exits), path.via(msg"This pattern returns the value here." -> pattern.pattern.toLoc))
       pattern.patternParams.foreach: parameter =>
         rctx.patternParameterOf(parameter.sym).foreach: flow =>
           term(SimpleRef(flow.inputs)(N), exits,
@@ -196,7 +200,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
       resolver.listenInheritedParameterType(method, param, marks):
         // The override already receives its inherited type from the base parameter.
         case S(tpe) => resolver.exposeTypeHoles(tpe, unknown)
-        case N => resolver.publishParameter(param.sym, input.enter(marks))
+        case N => resolver.publishParameter(param.sym, input.enter(marks)(using rctx.trace))
 
   private def parameters(lists: Ls[(ParamList, Ls[Marks])], path: Path, method: Opt[TermDefinition])(using ResolutionContext): Unit =
     lists.foreach: (params, marks) =>
@@ -212,8 +216,8 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
   private def recordOpenMember(cls: ClassLikeDef, td: TermDefinition, path: Path)(using ResolutionContext): Unit =
     // An imported class's members belong to the interface its own compilation unit exposes.
     if Inheritance.isExtensible(cls) && rctx.state.isOwnedSym(td.tsym) && Inheritance.isOpen(td)
-        && !rctx.state.exposedOpenMembers.contains(td.tsym) then
-      rctx.state.exposedOpenMembers(td.tsym) = path
+        && !rctx.state.workspace.exposedOpenMembers.contains(td.tsym) then
+      rctx.state.workspace.exposedOpenMembers(td.tsym) = path
   
   /** External calls cross the member's defining scopes even when only its class name escaped.
     * Rest tuples and captured input types need the same scope crossings as ordinary calls.
@@ -310,7 +314,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
             // scope path, as a mutable array literal does for the values stored in it.
             val target = tpe.instances.get(parameter.symbol).map(rctx.typeParameter).orElse:
               Option.when(parameter.symbol.isInstanceOf[TypeParameterInstance] ||
-                rctx.templateBindersOf(tpe.resolution).nonEmpty)(parameter)
+                tpe.resolution.templateBinders.nonEmpty)(parameter)
             target.foreach: actual =>
               if rctx.hasExplicitTypeArgument(actual.symbol) then exposeSuppliedArgument(actual, tpe.instances, marks, path)
               else watch((tpe, marks, "type argument"))(resolver.listenTypeParameterValues(actual))(candidate)

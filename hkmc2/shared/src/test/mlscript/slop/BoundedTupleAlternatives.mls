@@ -158,6 +158,7 @@ if ["op0", "(", "op5"] is Level0([x, y, z]) then [x, y, z]
 //│ = ["op0", "(", "op5"]
 
 // A helper can rebuild the prefix without declaring a result type.
+:w
 :expect 3
 module Helper {
   fun plus(a, rest) = [a, "+", ...rest]
@@ -167,9 +168,14 @@ module Helper {
     | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
     | ["(", Int as x, ")", ..rest] => [x, ..rest]
     | ["(", ..Reduce as rest] => ["(", ..rest]
-  pattern Parse = Reduce as Parse | _
+  pattern Parse = Reduce >> Parse | _
 }
 if ["x", "+", "(", "x", "+", "x", ")"] is Helper.Parse([n]) then n
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
 //│ = 3
 
 // A parser written entirely with functions has no pattern call graph.

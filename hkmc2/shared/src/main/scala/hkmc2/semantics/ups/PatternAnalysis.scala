@@ -5,12 +5,80 @@ package ups
 import hkmc2.utils.*, shorthands.*
 import collection.mutable.{HashMap, HashSet}
 import semantics.Pattern as SP
+import Elaborator.{Ctx, State}
+import Message.MessageContext, ucs.error
 
-/** Determine when a pattern can return its input directly. The caller
-  * can avoid rebuilding a structure with unchanged fields. A definition
-  * that always preserves its input needs no deferred matcher.
+/** Analyze source patterns before specializing them or choosing a matcher.
+  * A definition that always preserves its input needs no deferred matcher.
+  * The caller can avoid rebuilding a structure with unchanged fields.
   */
 private[hkmc2] object PatternAnalysis:
+  private def children(pattern: SP): Ls[SP] = pattern match
+    case SP.Record(fields) => fields.map(_._2)
+    case SP.Guarded(inner, _) => inner :: Nil
+    case _ => pattern.children.collect { case child: SP => child }.toList
+
+  /** Check finite specialization before expanding the requested definitions.
+    * Ignore subtrees that the caller will discard before instantiation.
+    * An edge records a parameter passed to another definition's parameter;
+    * it grows when the actual argument wraps that parameter in a pattern.
+    * A cycle containing a growing edge can create unbounded argument trees.
+    * Copying, permutation, and replacement by a closed pattern do not grow a
+    * cycle, and remain supported. This is a syntactic compilation restriction,
+    * not a claim about the regularity of the pattern's language. With eager
+    * substitution over a finite set of constructors that never erase wrappers,
+    * a growing cycle is exactly what makes argument depth unbounded. Without
+    * one, growth can only cross finitely many acyclic parameter dependencies.
+    * The check is conservative for normalized arguments: appending an empty
+    * disjunction stabilizes under `Pattern.or` despite wrapping the parameter
+    * in the source syntax.
+    */
+  private[ups] def hasGrowingRecursion(roots: Iterator[SP], skip: SP => Bool, site: => Opt[Loc])
+      (using codegen.Erasure, Raise): Bool =
+    case class Edge(from: VarSymbol, to: VarSymbol, grows: Bool, callee: PatternSymbol, site: SP)
+    val edges = collection.mutable.ArrayBuffer.empty[Edge]
+    val visited = collection.mutable.Set.empty[PatternSymbol]
+    def dependencies(pattern: SP, wrapped: Bool): Ls[(VarSymbol, Bool)] =
+      if skip(pattern) then Nil else pattern match
+        case SP.Constructor(target, N) => target.resolvedSym match
+          case S(symbol: VarSymbol) => (symbol, wrapped) :: Nil
+          case _ => Nil
+        // Annotations disappear during instantiation.
+        case SP.Annotated(inner, _) => dependencies(inner, wrapped)
+        case _ => children(pattern).flatMap(dependencies(_, true))
+    def visit(pattern: SP, parameters: Set[VarSymbol]): Unit = if !skip(pattern) then
+      pattern match
+        case SP.Constructor(target, arguments) =>
+          target.resolvedSym.flatMap(_.asPat).foreach: symbol =>
+            symbol.defn.foreach: definition =>
+              // Only supplied pattern arguments contribute edges. Extraction arguments follow them.
+              arguments.getOrElse(Nil).lazyZip(definition.patternParams).foreach: (argument, formal) =>
+                dependencies(argument, false).foreach: (parameter, grows) =>
+                  if parameters.contains(parameter) then
+                    edges += Edge(parameter, formal.sym, grows, symbol, pattern)
+              if visited.add(symbol) then
+                visit(definition.pattern, definition.patternParams.iterator.map(_.sym).toSet)
+        case _ => ()
+      children(pattern).foreach(visit(_, parameters))
+    roots.foreach(visit(_, Set.empty))
+    val outgoing = edges.groupMap(_.from)(_.to)
+    def reaches(start: VarSymbol, target: VarSymbol): Bool =
+      val seen = collection.mutable.Set.empty[VarSymbol]
+      val pending = collection.mutable.Stack(start)
+      while pending.nonEmpty do
+        val current = pending.pop()
+        if current is target then return true
+        if seen.add(current) then outgoing.get(current).foreach(_.foreach(pending.push(_)))
+      false
+    edges.find(edge => edge.grows && reaches(edge.to, edge.from)) match
+      case S(edge) =>
+        error(
+          msg"Recursive specialization grows the arguments of pattern `${edge.callee.nme}`." -> edge.site.toLoc,
+          msg"Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation." -> N,
+          msg"Requested by this compiled pattern." -> site)
+        true
+      case N => false
+
   /** Select a calling convention from the definition alone, independent
     * of its callers' arguments. A pattern parameter can supply a transformation
     * even if a particular match passes a literal. Traverse each reachable
@@ -19,6 +87,106 @@ private[hkmc2] object PatternAnalysis:
   def deferredOutputs(using codegen.Erasure): PatternSymbol => Bool =
     reachable[PatternSymbol]: (symbol, visit) =>
       symbol.defn.exists(d => d.extractionParams.nonEmpty || !preservesInput(d.pattern, S(visit)))
+
+  /** Definitions which a multi-matcher must call through unapply. The
+    * prefix and chain splitters control backtracking, and an explicit
+    * opt-out also applies when compiling callers. Cache across definitions
+    * so mutual recursion and shared dependencies need one graph walk.
+    */
+  def requiresDirectMatch(using codegen.Erasure, Ctx, State): PatternSymbol => Bool =
+    reachable[PatternSymbol]: (symbol, visit) =>
+      symbol.defn.forall: d =>
+        d.naiveMatching || needsDirect(d.pattern, visit, d.patternParams, allowRootCall = true)
+
+  /** A named matcher returns one result even when it uses a chain or a
+    * prefix internally. Call it through its original receiver, preserving
+    * the scope of private names and the choice of matching strategy.
+    */
+  private[ups] def ordinaryCall(name: PatternSymbol, args: Opt[Ls[SP]], explicit: Bool)(using Ctx, State): Bool =
+    // Both Step >> (Repeat | Last) and Step >> Repeat | Last can
+    // run in their own loop. A chain in either alternative needs its
+    // enclosing matcher to choose the next alternative on failure.
+    def separate(p: SP, alternative: Bool): Bool = p match
+      case _: SP.Chain => true
+      case SP.Composition(true, left, right) => separate(left, true) || separate(right, true)
+      case _: (SP.Concatenation | SP.Annotated | SP.Negation) => !alternative
+      // A transformation or a guard reads the result of a chain through an
+      // alias, as in ((Step >> Last) as result) => f(result).
+      case SP.Alias(inner, _) => separate(inner, alternative)
+      case SP.Transform(inner, _, _) => separate(inner, alternative)
+      case SP.Guarded(inner, _) => separate(inner, alternative)
+      case _ => false
+    // No pattern arguments to close over and no extraction arguments
+    // whose bindings would have to escape the ordinary matcher.
+    args.isEmpty && name.defn.exists: d =>
+      d.patternParams.isEmpty && (!localPattern(name) || (!explicit && d.naiveMatching) || separate(d.pattern, alternative = false))
+
+  // A matcher puts a copy of the definition of a local pattern in the place of a use,
+  // which can lie anywhere in the file, so the copy must be able to name there every
+  // value that the definition reads from around itself. A member of a module or an
+  // object declared at the top level, or in modules that are, meets this: paths name
+  // these modules (see `SplitCompiler.ownerPath`) and the use selects the instance of
+  // the object (see `Instantiator.enclosing`).
+  // A member of an object or a module that a class, an object or a function declares
+  // can also read the members of an instance of that class or object, or the variables
+  // of a call of that function. A use outside of them has no name for these values, and
+  // a use inside of them can select the pattern from another instance or call than its
+  // own. A member of a class is not local either: the direct matcher of a definition
+  // selects no instance, and each instance can give other values to the definition.
+  // An imported body can also use names private to its compilation unit.
+  def localPattern(symbol: PatternSymbol)(using State): Bool =
+    (symbol.getState is State) && symbol.defn.forall(_.owner.forall:
+      case _: ClassSymbol => false
+      case owner: ModuleOrObjectSymbol => AccessPath.hasStaticPath(owner)
+      case _: PatternSymbol => true)
+
+  /** The multi-matcher specializes each named reference it encounters.
+    * Keep calls that need prefix, extraction or chaining semantics in
+    * the ordinary splitter, which already handles these constructs.
+    * A whole step or final alternative must itself qualify. Its arguments
+    * and the bodies of named patterns can contain independent calls.
+    */
+  def needsDirect(pattern: SP, visit: PatternSymbol => Bool, parameters: Ls[Param],
+      allowRootCall: Bool)(using codegen.Erasure, Ctx, State): Bool =
+    import SP.*
+    def argument(p: SP): Bool = p match
+      // Forwarded parameters and fixed arguments such as Step(1 => 2)
+      // give a finite set of instances. Wrapping a parameter in a new
+      // pattern or capturing it in a transformation can grow that set
+      // on every call. Once independent, nested arguments are independent too.
+      case Constructor(_, N) => loop(p)
+      case _ if parameters.isEmpty => loop(p)
+      case _ =>
+        val references = SplitCompiler.referencedSymbols(p.subTerms)
+        parameters.exists(param => references.contains(param.sym)) || needsDirect(p, visit, Nil, allowRootCall = true)
+    def loop(p: SP): Bool = p match
+      case ctor @ Constructor(_, args) =>
+        ctor.isErroneous || (ctor.classOperand.resolvedSym match
+          case S(sym: VarSymbol) => args.isDefined
+          case S(sym) => sym.asClsLike match
+            case S(name: PatternSymbol) if (allowRootCall || (p isnt pattern)) && ordinaryCall(name, args, explicit = false) => false
+            case S(name: PatternSymbol) =>
+              !localPattern(name) || visit(name) || name.defn.forall: d =>
+                d.useArguments(args) match
+                  case PatternDef.UseArguments.Accepted(patterns, N) => patterns.exists(argument)
+                  case _ => true
+            case S(cls: ClassSymbol) => args.exists: fields =>
+              fields.exists(loop) || cls.defn.flatMap(_.paramsOpt).forall: ps =>
+                ps.params.size != fields.size || ps.params.exists(!_.flags.isVal)
+            case S(_: ModuleOrObjectSymbol) => args.nonEmpty
+            case N => true
+          case N => true)
+      case Composition(_, l, r) => loop(l) || loop(r)
+      case Tuple(fields, spread) => fields.exists(loop) || spread.exists:
+        case (_, mid, end) => loop(mid) || end.exists(loop)
+      case Record(fields) => fields.exists((_, p) => loop(p))
+      case Alias(p, _) => loop(p)
+      case Transform(p, _, _) => loop(p)
+      case Guarded(p, _) => loop(p)
+      case _: (Chain | Concatenation | Negation | Annotated) => true
+      case _: (Literal | Range | Wildcard) => false
+    loop(pattern)
+
 
   /** Conservatively checks whether a source-level pattern preserves its own
     * scrutinee as the produced output.
@@ -43,7 +211,7 @@ private[hkmc2] object PatternAnalysis:
     // scope so a recursive call cannot bind a free parameter of the query.
     lazy val pending = HashMap.empty[VarSymbol, Ls[(SP, Set[VarSymbol])]]
     def loop(pattern: SP, parameters: Set[VarSymbol]): Bool = pattern match
-      case Constructor(target, arguments) => target.resolvedSym match
+      case ctor @ Constructor(_, arguments) => ctor.classOperand.resolvedSym match
         case S(symbol: VarSymbol) =>
           if arguments.nonEmpty || !parameters.contains(symbol) then false
           else if !seen.add(symbol) then true

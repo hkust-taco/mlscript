@@ -21,11 +21,15 @@ final class PatternHelpers(using State) extends TermSynthesizer:
   private def symbol(name: Str) = PatternHelper(name, {
     val symbols = ctx.builtins.SymbolModule
     val symbolFor = symbols.`for`.asTrm.getOrElse(lastWords("Expected the builtin Symbol.for method"))
-    app(sel(ref(symbols.module), symbolFor), tup(fld(str("mlscript." + name))), "pattern worker key")
+    internalCall(sel(ref(symbols.module), symbolFor), tup(fld(str("mlscript." + name))), "pattern worker key")
   })
   private lazy val whole = symbol("matchPattern")
   private lazy val prefix = symbol("matchPrefix")
   def key(isPrefix: Bool): PatternHelper = if isPrefix then prefix else whole
+
+  // An eager matcher can return any user value. Only this private object
+  // denotes failure, and all calls in a compilation unit share it.
+  lazy val noStep = PatternHelper("noStep", Term.Rcd(true, Nil))
 
   /** Wrap an already evaluated input in a nullary function that returns it. */
   lazy val suspendInput = PatternHelper("suspendPatternInput", {
@@ -47,7 +51,7 @@ final class PatternHelpers(using State) extends TermSynthesizer:
     // Finish building the bindings before calling the transformation. A
     // thunk around the entire call would keep an extra frame on the stack
     // while the transformation forces the results of recursive matches.
-    val call = app(transform.safeRef, tup(fld(force(bindings.safeRef))), "the transform's result")
+    val call = internalCall(transform.safeRef, tup(fld(force(bindings.safeRef))), "the transform's result")
     memoizer(paramList(param(transform), param(bindings)), call)
   })
 
