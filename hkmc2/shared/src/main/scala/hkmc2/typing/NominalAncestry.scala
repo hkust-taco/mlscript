@@ -131,16 +131,22 @@ final class NominalTag(val sym: TypeSymbol, prim: PrimCtx) extends ClsTag:
     * Project to the declaring class before reading its parameters. */
   private[logicsub] def property(label: FieldLabel, instance: ClassLikeType): Opt[(TermSymbol, Opt[FieldType])] =
     member(label).map: (owner, symbol) =>
-      val sign = symbol.decl match
-        case S(Param(sign = t)) => t
-        case _ => symbol.defn.filter(_.k.isInstanceOf[syntax.Val]).flatMap(_.sign)
-      val field = sign.map: t =>
-        val params = owner.definition.get.tparams
-        val view = instance.atAncestor(owner, checkingHeader = false).get
-        val slots = view.args.padTo(params.length, Wildcard.empty)
-        val env = params.lazyZip(slots).map((p, a) => p.sym -> a).toMap
-        new ParentArguments(prim, env, checkingHeader = false).property(t, symbol.k === syntax.MutVal)
-      symbol -> field
+      symbol -> owner.storageType(symbol, instance.atAncestor(owner, checkingHeader = false).get)
+
+  /** The storage type of a field that this class declares with a written type, as a parameter
+    * or as a `val` of its body. The arguments of `view`, a type of this class, replace the
+    * class's type parameters in the written type. The result is empty for a field without a
+    * written type, whose type the constructor infers (see Receiver.guarantee). This method
+    * evaluates `view` only when the field has a written type. */
+  private[logicsub] def storageType(field: TermSymbol, view: => ClassLikeType): Opt[FieldType] =
+    val sign = field.decl match
+      case S(Param(sign = t)) => t
+      case _ => field.defn.filter(_.k.isInstanceOf[syntax.Val]).flatMap(_.sign)
+    sign.map: t =>
+      val params = definition.get.tparams
+      val slots = view.args.padTo(params.length, Wildcard.empty)
+      val env = params.lazyZip(slots).map((p, a) => p.sym -> a).toMap
+      new ParentArguments(prim, env, checkingHeader = false).property(t, field.k === syntax.MutVal)
 
   /** Interprets the arguments written on the direct parent under this instance's
     * parameter bounds. An unavailable argument leaves both endpoints unrestricted.

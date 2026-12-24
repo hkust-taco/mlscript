@@ -616,7 +616,13 @@ case class ClassLikeType(
             case _ if required.presence => S(FieldType.present)
             case call: InfCtx => cc.methods.read(view, owner, method)(using call, cc)
             case _ => N
-          case _ => ctx.receiver(owner).filter(_.hasInput(label)).flatMap(_.guarantee(label, view.args))
+          case _ => ctx.receiver(owner).filter(_.hasInput(label)).flatMap(_.guarantee(label, view.args)).orElse:
+            // A private field is its own label, which no lookup by name reaches (see NominalTag.member).
+            // The constructor guarantees nothing about a private field with a written type, as it
+            // infers no type for it. The written type then describes the storage of every instance.
+            label match
+              case field: TermSymbol => tag.storageType(field, view)
+              case _ => N
       yield bound
       val member = label match
         case privateField: TermSymbol => S(privateField)
