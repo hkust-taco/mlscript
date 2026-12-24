@@ -478,10 +478,15 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     * before its body is checked. Its argument must flow into the parameter
     * through a slot owned by the initializer's scope. */
   private def sharedInput(v: InfVar, shared: InfCtx)(using ctx: InfCtx, cc: CCtx): InfVar =
-    if v.lvl <= shared.lvl then v else
+    val input = if v.lvl <= shared.lvl then v else
       val slot = freshVar(v.sym, "")(using shared)
       ctx.unguarded.constrain(SubOr(slot, v, N))
       slot
+    // A call on an inferred receiver can expose this input directly
+    // in the caller's parameter bounds. The declaring receiver supplies
+    // it to its own methods, but a cousin must bind it at the call.
+    shared.constraintScope.callRoots += input
+    input
 
   /** The type available to recursive calls until every body in a component
     * has contributed its constraints. Each definition binds its parameters
