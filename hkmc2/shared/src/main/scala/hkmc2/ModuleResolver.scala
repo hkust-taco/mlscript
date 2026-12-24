@@ -30,12 +30,12 @@ trait ModuleResolver:
   final def jsTarget(file: io.Path): io.Path =
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
 
-  /** The location of a compiled JS module or Wasm loader. A standalone build keeps its
+  /** The location of a compiled JS module or Wasm loader given its standalone
+    * deployment path `out`. A standalone build keeps its
     * usual URL. Group variants by profile under the owning output root, independently
     * of the entry point. Mirror the standalone path within `baseDir`, the session's base
     * directory. Outputs outside that tree use their own parent as the output root. */
-  final def moduleTarget(file: io.Path, profile: CompilationProfile, standalone: CompilationProfile, baseDir: io.Path): io.Path =
-    val out = jsTarget(file)
+  final def moduleTarget(out: io.Path, profile: CompilationProfile, standalone: CompilationProfile, baseDir: io.Path): io.Path =
     if profile == standalone then out
     else
       out.relativeTo(baseDir) match

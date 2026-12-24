@@ -198,6 +198,28 @@ class CompilerTest extends AnyFunSuite:
     fs.write(lib, "#lang(0.3.x)\n#config(effectHandlers: EffectHandlers(debug: true))\n" + src)
     assert(compiler.compile("/A.mls").diagnostics.isEmpty)
 
+  test("configured runtime and quotation modules keep one deployed path per JS profile"):
+    // The browser host can place compiler support files outside the standard library tree.
+    val fs = new InMemoryFileSystem(loadStandardLibrary())
+    val custom = new Paths("/std/Prelude.mls", "/host/runtime.mjs", "/std/Runtime.mls", "/host/terms.mjs")
+    val compiler = new BrowserCompiler(fs, custom)
+    for (name, directive, prefix) <- ("Main", "", "") ::
+        ("Other", "#config(noOpt: true)", ".mls-build/abi1_js_noopt/") :: Nil do
+      val file = s"/$name.mls"
+      fs.write(file, s"""#lang(0.3.x)
+                        |$directive
+                        |import "./std/Predef.mls"
+                        |fun $name() = `1
+                        |""".stripMargin)
+      val result = compiler.compile(file)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+      val main = fs.read(s"/$name.mjs")
+      val predef = fs.read(s"/${prefix}std/Predef.mjs")
+      for path <- "host/runtime.mjs" :: "host/terms.mjs" :: Nil do
+        assert(fs.exists(Path(s"/$prefix$path")))
+        assert(main.contains(s"from \"./$prefix$path\""), main)
+        assert(predef.contains(s"from \"./../$path\""), predef)
+
   test("a JS entry point cannot replace a dependency with the same deployed path"):
     // Only a custom resolver can assign two distinct source files one output URL.
     val fs = new CountingFileSystem(loadStandardLibrary())

@@ -104,7 +104,7 @@ class Importer:
       case "mls" if dynamic =>
         // Binding this symbol requires no elaboration of the target. The linker will
         // select its deployed URL after the current file has published its symbols.
-        val binding = dynamicImport(file, cctx.moduleResolver.jsTarget(file).toString)
+        val binding = dynamicImport(file, cctx.standaloneTarget(file).toString)
         cctx.deferImport(binding)
         binding
 

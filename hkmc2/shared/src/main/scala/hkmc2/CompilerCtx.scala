@@ -130,6 +130,15 @@ class CompilerCtx(
       buildRecorder.foreach(_.noteFile(path, target))
     target
 
+  // Compiler support files have host-configured deployment paths. Explicit source
+  // imports and the implicit imports inserted by lowering must use the same URLs.
+  private def termSourceFile: io.Path = paths.runtimeSourceFile.up / "Term.mls"
+
+  private[hkmc2] def standaloneTarget(file: io.Path): io.Path =
+    if file == paths.runtimeSourceFile then moduleResolver.targetPathForSource(file).getOrElse(paths.runtimeFile)
+    else if file.last === "Term.mls" && file == termSourceFile then moduleResolver.targetPathForSource(file).getOrElse(paths.termFile)
+    else moduleResolver.jsTarget(file)
+
   private def lookupImportFile(path: io.Path): Opt[io.Path] =
     // Generated .mjs files may not exist yet when compilation jobs run in parallel.
     // Check for a missing output first. An existing directory at either path cannot
@@ -138,7 +147,7 @@ class CompilerCtx(
       val source = path.up / io.RelPath(path.baseName + ".mls")
       // The emitter assigns the output by the source's path, which may move it
       // away from the .mjs path written in this import.
-      sourceTimestamp(source).map(_ => moduleResolver.jsTarget(source))
+      sourceTimestamp(source).map(_ => standaloneTarget(source))
     else if sourceTimestamp(path).isEmpty then N
     else path.ext match
       case "mjs" | "js" => S(moduleResolver.targetPathForSource(path).getOrElse(path))
@@ -303,13 +312,13 @@ class CompilerCtx(
         case Term.Quoted(_) | Term.Unquoted(_) => true
         case Term.Ref(sym) => sym === State.termSymbol
         case _ => t.subTerms.exists(findQuote)
-      val output = moduleResolver.moduleTarget(file, source.profile, source.standalone, rootConfig.baseDir)
+      val output = moduleResolver.moduleTarget(standaloneTarget(file), source.profile, source.standalone, rootConfig.baseDir)
       val runtime = if file == paths.runtimeSourceFile then output else state.runtimeArtifact.compilationUnit.outputPath
       // Quotations need Term's default export, but never require its declarations.
       // Keep the configured host URL when the host supplies no Term source.
       val stats = if findQuote(blk0) then
         val path = paths.termFile
-        val termSource = path.up / io.RelPath(path.baseName + ".mls")
+        val termSource = termSourceFile
         val binding = Import(State.termSymbol, path.toString, termSource, ImportKind.Default)(N)
         if source.profile.backend == Backend.JS then
           sourceTimestamp(termSource) match
