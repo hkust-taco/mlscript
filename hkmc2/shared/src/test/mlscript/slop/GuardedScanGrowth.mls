@@ -2,6 +2,7 @@
 :js
 :checkIR
 
+open annotations.{ refocus }
 import "../../mlscript-compile/Stack.mls"
 open Stack.{ ::, Nil }
 
@@ -35,5 +36,33 @@ Stack.toReverseArray(Find.apply(0 :: 0 :: 0 :: 0 :: 0 :: 9 :: Nil))
 :fixme
 :expect true
 boundedTests(Find, 6)
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
+//│ = false
+
+
+// The outer guards give the one-step matcher shared failure paths.
+// The loop compiles the same rules again after separating the descent.
+pattern Step =
+  | (1 :: (Positive as x) :: _ :: _ :: _ :: _ :: _ :: xs where x > 1) => 2 :: xs
+  | (1 :: _ :: (Positive as x) :: _ :: _ :: _ :: _ :: xs where x > 1) => 3 :: xs
+  | (1 :: _ :: _ :: (Positive as x) :: _ :: _ :: _ :: xs where x > 1) => 4 :: xs
+  | (1 :: _ :: _ :: _ :: (Positive as x) :: _ :: _ :: xs where x > 1) => 5 :: xs
+  | (1 :: _ :: _ :: _ :: _ :: (Positive as x) :: _ :: xs where x > 1) => 6 :: xs
+  | (1 :: _ :: _ :: _ :: _ :: _ :: (Positive as x) :: xs where x > 1) => 7 :: xs
+  | 0 :: Step
+
+@refocus pattern Run = Step >> Run | _
+
+:expect [0, 7]
+Stack.toReverseArray(Run.apply(0 :: 1 :: 1 :: 1 :: 1 :: 1 :: 1 :: 9 :: Nil))
+//│ = [0, 7]
+
+:expect true
+boundedTests(Step, 6)
+//│ = true
+
+:fixme
+:expect true
+boundedTests(Run, 6)
 //│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
 //│ = false
