@@ -44,6 +44,9 @@ object MLsCompiler:
     def runtimeFile: io.Path
     def runtimeSourceFile: io.Path
     def termFile: io.Path
+    /** The module resolver of a compilation session that uses these paths. The given file
+      * system is the session's, for resolvers that check which files exist. */
+    def moduleResolver(using io.FileSystem): ModuleResolver
 
 /**
   * Compiles an MLscript source module using its configured JavaScript or WASM target.
@@ -68,9 +71,9 @@ class MLsCompiler
     * The reserved `RuntimeWasm.mjs` host library is never replaced by a diagnostic loader.
     * Callers must check the result before automatically loading output, since existing files may be stale.
     *
-    * The request reports the diagnostics of the artifacts that it builds, but not those of the artifacts that it
-    * reuses from the cache (see `CompilerCtx.getElaboratedBlock`). So a request for an unchanged WASM source with
-    * errors reports nothing and returns `false`.
+    * The request reports the diagnostics of `file` and of the sources it imports, transitively, whether it builds
+    * their artifacts or reuses them from the cache (see `CompilerCtx.getElaboratedBlock`). So a request for an
+    * unchanged source reports what the previous request for it reported.
     */
   def compileModule(file: io.Path): Bool =
     
@@ -79,8 +82,8 @@ class MLsCompiler
     
     val compilerTL = TraceLogger.silent
     
-    val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, summon[Raise]).ctx
-    val artifact = cctx.getElaboratedBlock(file, preludeCtx)(using compilerTL)
+    val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, mkRaise(preludeFile)).ctx
+    val artifact = cctx.requestArtifact(file, preludeCtx, mkRaise)(using compilerTL)
     val exportedSymbol = artifact.compilationUnit.defaultExport
     
     given Elaborator.State = artifact.state
@@ -94,16 +97,16 @@ class MLsCompiler
       return new codegen.wasm.WasmCompiler(using cctx, compilerTL).compile(file, artifact, mkRaise).isDefined
     given Elaborator.Ctx = artifact.ctx
     val jsb = compilerTL.givenIn:
-      codegen.js.JSBuilder()
+      codegen.js.JSBuilder(artifact.ir)
     val baseScp: utils.Scope =
       utils.Scope.empty(utils.Scope.Cfg.default)
     // * This line serves for `import.meta.url`, which retrieves directory and file names of mjs files.
     // * Having `module id"import" with ...` in `prelude.mls` will generate `globalThis.import` that is undefined.
     baseScp.addToBindings(Elaborator.State.importSymbol, "import", shadow = false)
     val nestedScp = baseScp.nest
-    val out = file.up / io.RelPath(file.baseName + ".mjs")
+    val out = cctx.moduleResolver.jsTarget(file)
     val je = nestedScp.givenIn:
-      jsb.program(artifact.ir, exportedSymbol, out)
+      jsb.program(exportedSymbol, out)
     val jsStr = je.stripBreaks.mkString(100)
     cctx.fs.write(out, jsStr)
     true

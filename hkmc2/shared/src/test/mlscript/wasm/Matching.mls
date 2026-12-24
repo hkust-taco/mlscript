@@ -165,11 +165,17 @@ if Bar(true) is
 //│                       (local.get $arg$Bar$0$)))
 //│                   (block $match1
 //│                     (if
-//│                       (i32.eq
-//│                         (i31.get_s
-//│                           (ref.cast (ref null i31)
-//│                             (local.get $a)))
-//│                         (i32.const 1))
+//│                       (if (result i32)
+//│                         (ref.test (ref i31)
+//│                           (local.get $a))
+//│                         (then
+//│                           (i32.eq
+//│                             (i31.get_s
+//│                               (ref.cast (ref i31)
+//│                                 (local.get $a)))
+//│                             (i32.const 1)))
+//│                         (else
+//│                           (i32.const 0)))
 //│                       (then
 //│                         (block $arm1
 //│                           (return

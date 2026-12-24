@@ -1,0 +1,35 @@
+#lang(0.3.x)
+
+import "../../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Lexer.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/apps/parsing/Parser.mls"
+
+module ParsingBench with ...
+
+// A program in the language of the parsing app, made of the examples of its tests,
+// repeated so that one run takes a measurable amount of time.
+let snippets = [
+  "let x: int -> int = function | 0 -> 1 | x -> x",
+  "let square x = x *. x",
+  "let zero = 0 in zero",
+  "square (sin pi) +. square (cos pi)",
+  "type sign = Positive | Negative",
+  "if f x then if g x then z else w else if h x then y else w",
+  "id (if f x then y else z)",
+  "1 + 2 ** 5 * 4",
+]
+
+fun source(copies) =
+  let lines = mut []
+  let i = 0
+  while i < copies do
+    snippets.forEach((s, _, _) => lines.push(s))
+    set i += 1
+  lines.join("\n;;\n")
+
+let input = source(200)
+
+/** Lexes and parses `input`; returns the trees, so that the work is not dead code. */
+fun run() =
+  let tokens = Lexer.lex(input, noWhitespace: true)
+  let trees = Parser.parse(tokens)
+  trees

@@ -27,5 +27,5 @@ handled().answer
 //│ ║        	^^^^^^^^^^^^
 //│ ║  l.+7: 	  {answer: 0}
 //│ ╙──      	^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value undefined is not a constructor or null
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '42', got: 'undefined'

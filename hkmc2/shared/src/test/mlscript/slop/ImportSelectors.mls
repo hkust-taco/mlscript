@@ -1,0 +1,70 @@
+:.
+
+module Parts {
+  val left = 2
+  val right = 3
+  module Inner {
+    val value = 4
+  }
+}
+
+// Local selectors are legal in nested scopes. A rename excludes the original from this wildcard.
+:expect [2, 3, 4]
+fun read() = {
+  import Parts.{ *, left as first, Inner.{ value as last } }
+  [first, right, last]
+}
+read()
+//│ = [2, 3, 4]
+
+:e
+fun excluded() = {
+  import Parts.{ *, left as _ }
+  left
+}
+//│ ╔══[COMPILATION ERROR] Name not found: left
+//│ ║  l.+3: 	  left
+//│ ╙──      	  ^^^^
+
+// Both keywords update the same set of imported bindings, leaving local definitions intact.
+:expect [2, 4]
+fun aliases() = {
+  open Parts.right as chosen
+  import Parts.left as chosen
+  import Parts.Inner.value as other
+  [chosen, other]
+}
+aliases()
+//│ = [2, 4]
+
+:w
+:expect 42
+fun local() = {
+  let left = 42
+  import Parts.{ left }
+  left
+}
+local()
+//│ ╔══[WARNING] Imported name 'left' is shadowed by a name already defined in the same scope
+//│ ║  l.+3: 	  import Parts.{ left }
+//│ ╙──      	                 ^^^^
+//│ = 42
+
+// The captured receiver determines which member the alias reads.
+:expect 42
+fun captured(value: Int) = {
+  let receiver = { field: value }
+  fun use() = {
+    import receiver.field as answer
+    answer
+  }
+  use
+}
+captured(42)()
+//│ = 42
+
+// Selected constructors keep their roles in both expressions and patterns.
+:expect 42
+import "../../mlscript-compile/Option.mls".{ Some as Wrap }
+if Wrap(42) is Wrap(n) then n else 0
+//│ = 42

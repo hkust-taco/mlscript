@@ -11,7 +11,7 @@ import hkmc2.document.*
 import hkmc2.document.Document.*
 
 import Elaborator.State
-import hkmc2.typing.Type
+import legacy.Type
 import hkmc2.semantics.Elaborator.{Ctx, ctx}
 import hkmc2.Message.MessageContext
 import hkmc2.codegen.{ErasedValueType, Erasure, HasDelayedErasedType}
@@ -38,6 +38,10 @@ enum Annot extends Located:
   // it only affects whether a warning is thrown if the function/call is not actually tail-recursive.
   case TailRec()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@tailrec")
   case TailCall()(val toLoc: Opt[Loc])
+  // Compiler-only. Generated calls use the result directly, without checking
+  // for JavaScript undefined or converting it to Unit. On a helper definition
+  // this also applies to calls generated when merging recursive functions.
+  case InternalCall()(val toLoc: Opt[Loc])
   case Inline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@inline")
   case NoInline()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@noInline")
   case Generator()(val toLoc: Opt[Loc]) extends Annot, Annot.RequiresFunctionBody("@generator")
@@ -67,7 +71,7 @@ enum Annot extends Located:
   def subTerms: Vector[Term] = this match
     case Trm(trm) => Vector.single(trm)
     case JsSymbol(key) => Vector.single(key.term)
-    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | Inline() | NoInline()
+    case Fresh() | _: Modifier | Untyped() | Unsafe() | PlainField() | TailRec() | TailCall() | InternalCall() | Inline() | NoInline()
       | Generator() | Async() | RaiseEffects() | Pure() | _: Bufferable | _: Config | _: Debug | _: Affine => Vector.empty
   
   def show(using Scope, ShowCfg, Raise): Document = this match
@@ -78,6 +82,7 @@ enum Annot extends Located:
     case Unsafe() => doc"@unsafe"
     case PlainField() => doc"@js.plainField"
     case TailCall() => doc"@tailcall"
+    case InternalCall() => doc"@internalCall"
     case Affine(n) => doc"@affine($n)"
     case Modifier(mod) => doc"@${mod.name}"
     case Pure() => doc"@pure"
@@ -91,6 +96,7 @@ enum Annot extends Located:
 object Annot:
   
   val Private = Modifier(Keyword.`private`)(N)
+  val Internal = InternalCall()(N)
   
   /** The `declare` modifier in `annotations`, if present. */
   def declareModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
@@ -336,11 +342,16 @@ sealed trait LambdaImpl:
   val resultSlot = new LambdaResultSlot
 
 enum Term extends Statement, AutoLocated, ShapePublisher:
-  /** Filled by the type interpreter during elaboration; erasure validates the completed result. */
+  /** The type interpreter records candidates during elaboration. The resolver checks
+    * the written type at block completion, before erasure reads its interpretation.
+    */
   private[hkmc2] var typeInterpretation: Opt[TypeResolution] = N
 
   case Error()
   case UnitVal()
+  /** End of a block with no result expression in a context that discards
+    * its value. Its source type is unit and lowering may omit the return. */
+  case OmittedResult()
   case DynTy()
   case Missing // Placeholder terms that were not elaborated due to the "lightweight" elaboration mode `Mode.Light`
   case Lit(lit: Literal)
@@ -353,7 +364,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   case Super(receiver: Term, owner: InnerSymbol, id: Tree.Ident)(val resSym: FlowSymbol) extends Term, NewResolvableImpl, ShapeHost
   /** An optional class selection fixes the lookup scope for an explicit member projection. */
   case NewSel(prefix: Term, id: Tree.Ident, cls: Opt[NewSel])(val resSym: FlowSymbol) extends Term, NewSelImpl, ShapeHost
-  /** A name without an explicit binding, looked up in the wildcard opens visible where it is written
+  /** A name without an explicit binding, looked up in the wildcard imports visible where it is written
     * (`prefixes`, possibly none) or in implicit namespaces, as `lookup` specifies. */
   case UnresolvedRef(prefixes: Ls[Term], id: Tree.Ident)(val resSym: FlowSymbol, val lookup: NameLookup)
     extends Term, UnresolvedRefImpl, ShapeHost
@@ -383,7 +394,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
   /** `checked` asks resolution to validate the receiver and determine the element
     * interface (`obj.[idx]`); it does not require a compile-time index value.
     * `arrayIdx` independently selects array indexing in the generated code. */
-  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool)
+  case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool) extends Term, PossiblyErroneous
   case Tup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
   case Mut(underlying: Tup | Rcd | New | DynNew)
   case CtxTup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
@@ -526,6 +537,14 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     case app: TyApp => app.lhs.resolvedSymImpl
     case _ => N
   
+  /** The type selected by a completed reference. Ancestor queries can
+    * outlive the erasure pass for the block that declared the class. */
+  private[hkmc2] def completedTypeSymbol: Opt[TypeSymbol] = classHead match
+    case ref: NewResolvable =>
+      assert(ref.originalData.completed, "Type lookup before resolution completed")
+      ref.resolvedSymImpl.flatMap(_.asTpe)
+    case _ => N
+
   /** The old resolver may inspect its own expansions while resolving legacy terms,
     * and completed references in imported new-resolution signatures. Never observe
     * a new reference while its defining block can still change its selected targets.
@@ -576,7 +595,7 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
       val bodyFree = body.freeVars
       if bodyFree(result.nme) then bodyFree - result.nme else bodyFree
     case Forall(_, _, body) => body.freeVars
-    case Error | Missing | _: Lit | _: DynTy | _: UnitVal | _: LeadingDotSel | _: Continue => Set.empty
+    case Error | Missing | _: Lit | _: DynTy | _: UnitVal | _: OmittedResult | _: LeadingDotSel | _: Continue => Set.empty
     case Break(_, result, value) => value.iterator.flatMap(_.freeVars).toSet + result.nme
     case _ => subTerms.iterator.flatMap(_.freeVars).toSet
 
@@ -796,10 +815,10 @@ final case class SetConfig(modify: hkmc2.Config => hkmc2.Config)(val toLoc: Opt[
 
 /** Where an UnresolvedRef looks up its name (see NewResolver.unresolvedRef). */
 enum NameLookup:
-  /** Only in wildcard opens. */
-  case Opens
-  /** In the implicit namespaces that flow reveals, and otherwise in wildcard opens. */
-  case NamespacesThenOpens
+  /** Only in wildcard imports. */
+  case Wildcards
+  /** In the implicit namespaces that flow reveals, and otherwise in wildcard imports. */
+  case NamespacesThenWildcards
   /** Only in implicit namespaces, for a leading-dot selection `.name`, which never
     * consults the scope where it is written. */
   case LeadingDot
@@ -1017,13 +1036,35 @@ case class ObjBody(blk: Term.Blk):
 end ObjBody
 
 
-/** `sym` is a `BlockMemberSymbol` or a `VarSymbol` when the import is made by the user
-  * and can be referred to by name (it's either the BMS of the imported module
-  * or the VarSymbol of the alias, in an aliased import `import "..." as alias`),
-  * in which case it is a `BlockMemberSymbol` when importing files explicitly
-  * and a `TermSymbol` when the import is made implicitly by the compiler (eg, importing "Predef").
-  * Note that the `file` Path may not represent a real file; eg when importing "fs". */
-case class Import(sym: ImportSymbol, str: Str, file: io.Path)(val toLoc: Opt[Loc]) extends Statement
+/** Which value of a JavaScript module an import binds.
+  * The compiler knows the exports of the modules that it compiles from MLscript sources.
+  * The exports of any other module are only known to the JavaScript loader. */
+enum ImportKind:
+  /** The default export, which the module must have.
+    * Imports of MLscript sources and of the compiler's runtime modules use this kind. */
+  case Default
+  /** The default export if the module has one, including one whose value is `null` or `undefined`,
+    * and the module namespace object otherwise.
+    * Imports of JavaScript files and of host modules use this kind. */
+  case DefaultOrNamespace
+  /** The module namespace object, whose members are the named exports and `default`.
+    * Imports whose path ends with the namespace marker (a slash followed by a star) use this kind,
+    * including those of MLscript sources. */
+  case Namespace
+
+/** The import of one JavaScript module, whose value of kind `kind` the symbol `sym` denotes.
+  *
+  * `sym` is the `BlockMemberSymbol` of the definition that an MLscript source exports when `kind` is
+  * `Default`, so that resolution and WASM linking reach that definition, and aliases of one source
+  * denote the same definition. An import of the runtime modules uses the symbol that the compiler
+  * predefines for it. Any other import has its own `VarSymbol`, named after the alias or the module.
+  *
+  * `str` is the JavaScript module specifier to emit: the path of the JavaScript file to load,
+  * where a module resolver deploys it, or a host specifier such as `"fs"` or a URL.
+  *
+  * `file` is the MLscript source or the JavaScript file that the program imports.
+  * For a host specifier, it is a path made from the module name, which names no file. */
+case class Import(sym: ImportSymbol, str: Str, file: io.Path, kind: ImportKind)(val toLoc: Opt[Loc]) extends Statement
 
 
 /** Declaration spans come from the syntax that introduced them, never from semantic
@@ -1136,24 +1177,111 @@ case class PatternDef(
     /** The extraction parameters, for example, `x` in
      *  `pattern PairLike(x, y) = [x, y] | Pair(x, y)`. */
     extractionParams: Ls[Param],
+    /** The declared input and successful output, when the definition has a signature. */
+    signature: Opt[PatternDef.Signature],
     /** The elaborated pattern on the right-hand side, for example,
      *  `[x, y] | Pair(x, y)` in `pattern PairLike(x, y) = [x, y] | Pair(x, y)`.
      */
     pattern: Pattern,
+    /** The parent of the class of a pattern object (see `isPatternObject`): an instantiation of the `Pattern`
+     *  class of the runtime, which declares the methods `unapply` and `unapplyStringPrefix` and implements
+     *  the method `apply` with them. It is `N` for a definition with pattern parameters. */
+    ext: Opt[New],
+    /** The method `apply` of the object of a definition with pattern parameters, which uses the pattern as
+     *  a partial function. It takes one pattern object per pattern parameter, in declaration order, followed
+     *  by the value to match, and returns the output of the pattern. It raises a match error when the value
+     *  does not match. For example, `Nullable.apply(Positive, null)`. It is `N` for a pattern object, which
+     *  inherits `apply` from the `Pattern` class of the runtime, as in `Positive.apply(1)`. */
+    applyMethod: Opt[TermDefinition],
+    /** The type that the name of the pattern denotes where a type is expected, as in `fun f(x: P): P`: the
+     *  type of the values that the pattern matches. It is an abstract type declaration, so resolution knows
+     *  neither the members nor the representation of these values, and accepts any value where the type is
+     *  written. The declaration is a statement of the block that defines the pattern, where it shares the
+     *  pattern's `bsym`. It is `N` under legacy resolution, where a pattern's name is not a type. */
+    matchedType: Opt[TypeDef],
     annotations: Ls[Annot],
-)(val toLoc: Opt[Loc], val headerLoc: Opt[Loc]) extends ClassLikeDef:
+)(
+    /** The enclosing instances and local bindings that a copy of this pattern needs,
+      * innermost first. See `PatternDef.Enclosing`. */
+    val enclosing: Ls[PatternDef.Enclosing],
+    val toLoc: Opt[Loc],
+    val headerLoc: Opt[Loc],
+) extends ClassLikeDef:
   self =>
   val kind: ClsLikeKind = Pat
-  val ext: Opt[New] = N
-  /** Each pattern definition should contain two methods: `unapply` and
-   *  `unapplyStringPrefix`, which are generated in `Lowering`. Hence, there
-   *  is no need to make `body` a parameter. */
-  val body: ObjBody = ObjBody(Blk(Nil, Term.Lit(syntax.Tree.UnitLit(false))))
+  private def naive(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.naiveMatching)
+  private def requiresRefocusing(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.refocus)
+  private def waivesRefocusing(annot: Annot)(using Ctx): Bool =
+    annot.symbol.contains(ctx.builtins.annotations.unfocused)
+  def naiveMatching(using Ctx): Bool = annotations.exists(naive)
+  def refocusAnnotation(using Ctx): Opt[Annot] = annotations.find(requiresRefocusing)
+  /** The `@unfocused` annotation of the definition, if any. It states that a fixed-point pattern
+    * can search from the root of the value for each step, which is what a matcher does when it
+    * cannot refocus. The compiler then does not warn about a matcher that cannot refocus. */
+  def unfocusedAnnotation(using Ctx): Opt[Annot] = annotations.find(waivesRefocusing)
+  override def extraAnnotations(using Ctx): Ls[Annot] =
+    super.extraAnnotations.filterNot(a => naive(a) || requiresRefocusing(a) || waivesRefocusing(a))
+  /** Whether the object of this pattern is a pattern object, i.e., implements the `Pattern` interface of
+    * the runtime: its `unapply` and `unapplyStringPrefix` methods then take the value to match alone, and a
+    * match can pass the object as a pattern argument. The methods of a definition with pattern parameters
+    * take the pattern objects of these parameters first, so its object is no pattern object: a match has
+    * to supply its pattern arguments. */
+  def isPatternObject: Bool = patternParams.isEmpty
+  /** The members that the object of the pattern declares, as opposed to those that it inherits: the
+   *  method `apply` of a definition with pattern parameters. `Lowering` generates the methods `unapply`
+   *  and `unapplyStringPrefix` from `pattern` under the symbols of `sym` (see `PatternSymbol.Method`),
+   *  so the body does not declare them. */
+  val body: ObjBody = ObjBody(Blk(applyMethod.toList, Term.OmittedResult()))
   /** Pattern definitions do not need parameter lists. */
   val paramsOpt: Opt[ParamList] = N
   val auxParams: Ls[ParamList] = Nil
   val companion: Opt[CompanionSymbol] = N // TODO support
   val ctorSym: Option[ClassCtorSymbol] = N
+  /** Classify the arguments of a use of this pattern, `P(arguments...)`, by the parameters that receive
+    * them. The use supplies one pattern argument per pattern parameter. It can also supply one sub-pattern
+    * per extraction parameter, which the arguments then list together with the pattern arguments in the
+    * order of the parameters. A use of a definition without parameters can supply a single sub-pattern,
+    * which matches the output of the definition. `arguments` is `N` for a use without an argument list. */
+  def useArguments[A](arguments: Opt[Ls[A]]): PatternDef.UseArguments[A] =
+    import PatternDef.UseArguments.*
+    val count = arguments.fold(0)(_.length)
+    if count < patternParams.length then MissingPatternArguments
+    else arguments match
+      case N => Accepted(Nil, N)
+      case S(arguments) if count == patternParams.length => Accepted(arguments, N)
+      // The arguments are as many as the parameters, which the zipping below relies on.
+      case S(arguments) if count == parameters.length =>
+        val classified = arguments.lazyZip(parameters).map: (argument, parameter) =>
+          if parameter.flags.pat then L(argument) else R(argument)
+        val (patterns, extractions) = classified.partitionMap(identity)
+        Accepted(patterns, S(extractions))
+      case S(output :: Nil) if parameters.isEmpty => Accepted(Nil, S(output :: Nil))
+      case S(_) => MismatchedExtractionArguments
+
+object PatternDef:
+  /** An instance on the path to the declaring scope, or a reference to a binding
+    * of an enclosing function, block or pattern. One such reference per scope
+    * suffices to explain why a copy needs the same activation.
+    */
+  type Enclosing = ClassSymbol | ModuleOrObjectSymbol | Term.SimpleRef | Term.MemberRef
+
+  /** The interface of a whole-value match. The output includes any transformations
+    * or extraction parameters. The name of the pattern as a type remains independent. */
+  final case class Signature(input: Term, output: Term)
+
+  /** How a use of a pattern definition distributes its arguments (see `PatternDef.useArguments`). */
+  enum UseArguments[+A]:
+    /** `patterns` holds the pattern arguments in the order of the pattern parameters. `extractions` holds
+      * the sub-patterns that match the values that the definition extracts, in the order of the extraction
+      * parameters, or the single sub-pattern that matches the output of a definition without parameters.
+      * It is `N` when the use supplies no such sub-pattern. */
+    case Accepted(patterns: Ls[A], extractions: Opt[Ls[A]])
+    /** The use supplies fewer arguments than the definition has pattern parameters. */
+    case MissingPatternArguments
+    /** The arguments that follow the pattern arguments are not as many as the extraction parameters. */
+    case MismatchedExtractionArguments
 
 
 sealed abstract class ClassDef extends ClassLikeDef:

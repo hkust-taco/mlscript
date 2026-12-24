@@ -68,10 +68,24 @@ Bar.y
 //│     (return
 //│       (local.get $this)))
 //│   (func $entry (export "entry") (type $entry) (result (ref null i31))
-//│     (global.set $Foo$inst
-//│       (call $Foo_ctor))
-//│     (global.set $Bar$inst
-//│       (call $Bar_ctor))
+//│     (block
+//│       (global.set $Foo$inst
+//│         (struct.new $Foo
+//│           (global.get $Foo_typeinfo)
+//│           (ref.null i31)))
+//│       (drop
+//│         (call $Foo_init
+//│           (ref.cast (ref $Foo)
+//│             (global.get $Foo$inst)))))
+//│     (block
+//│       (global.set $Bar$inst
+//│         (struct.new $Bar
+//│           (global.get $Bar_typeinfo)
+//│           (ref.null i31)))
+//│       (drop
+//│         (call $Bar_init
+//│           (ref.cast (ref $Bar)
+//│             (global.get $Bar$inst)))))
 //│     (return
 //│       (struct.get $Bar $y@1
 //│         (global.get $Bar$inst))))
@@ -98,3 +112,12 @@ object O with
 O.gy
 //│ Wasm result:
 //│ = 1
+
+// A reference by name must see the singleton during its own initialization.
+:expect 42
+object Self with
+  val x = 41
+  val y = Self.x + 1
+Self.y
+//│ Wasm result:
+//│ = 42

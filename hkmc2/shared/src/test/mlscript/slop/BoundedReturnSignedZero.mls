@@ -1,0 +1,19 @@
+:.
+
+open annotations.{ naiveMatching, refocus }
+
+data class Cell(head, tail)
+
+// The search fails on the positive zero in the tail. The last rule
+// returns negative zero at the root, where the guard must run again.
+pattern Step =
+  | Cell(2, rest) => rest
+  | Cell(1, Step)
+  | Cell(1, _) => -0.0
+  | (Num as x where 1 / x < 0) => 42
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Fast = Step >> Fast | _
+
+:expect [42, 42]
+[Ordinary.apply(Cell(1, 0.0)), Fast.apply(Cell(1, 0.0))]
+//│ = [42, 42]

@@ -5,6 +5,7 @@ import "../../../mlscript-compile/Char.mls"
 import "../../../mlscript-compile/Iter.mls"
 import "../../../mlscript-compile/Stack.mls"
 
+open annotations.{ compile }
 open Iter.{ joined }
 
 // To match simple email addresses matched by the following regular expressions:
@@ -79,7 +80,7 @@ let emails = [
 ]
 
 emails
-  |> Iter.mapping(_) \ _ is Email
+  |> Iter.mapping(_) \ _ is @compile Email
   |. Iter.folded(true) \ _ && _
 //│ = true
 
@@ -90,8 +91,53 @@ pattern CommaSep(pattern S) =
   | (S as head) => head :: Nil
   | "" => Nil
 
+:soir
 fun parseEmails(input) =
-  if input is CommaSep(Email) as emails then emails else Nil
+  if input is @compile CommaSep(Email) as emails then emails else Nil
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ define parseEmails⁰ as fun parseEmails¹(input) {
+//│   let matched, inlinedVal, parseResult, stringOutput, lambda, lambda1, lambda2, tmp;
+//│   match input
+//│     Str⁰ =>
+//│       match input
+//│         Str⁰ =>
+//│           define lambda as fun lambda⁰(head, tail) {
+//│             return Stack⁰.Cons⁰(head, (tail as! Base⁰))
+//│           };
+//│           define lambda1 as fun lambda¹(head) {
+//│             return Stack⁰.Cons⁰(head, Stack⁰.Nil⁰)
+//│           };
+//│           define lambda2 as fun lambda²() {
+//│             return Stack⁰.Nil⁰
+//│           };
+//│           set tmp = mut [lambda⁰, lambda¹, lambda²];
+//│           set parseResult = parseWholeString⁰(tmp, input);
+//│           match parseResult
+//│             Array(1+) =>
+//│               set stringOutput = (@internalCall runtime⁰.Tuple⁰.get⁰(parseResult, 0) as!! Function⁰);
+//│               set inlinedVal = stringOutput;
+//│               end
+//│             else
+//│               set inlinedVal = false;
+//│               end
+//│           end
+//│         else
+//│           set inlinedVal = false;
+//│           end
+//│       end
+//│     else
+//│       set inlinedVal = false;
+//│       end
+//│   set matched = !==⁰(inlinedVal, false);
+//│   match matched
+//│     true =>
+//│       return (@internalCall inlinedVal() as! Base⁰)
+//│     else
+//│       return Stack⁰.Nil⁰
+//│   end
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 parseEmails(emails.join(",")) Iter.fromStack() Iter.toArray()
 //│ = [

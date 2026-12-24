@@ -145,7 +145,7 @@ fun skipFirst(first, ...tail) = readSpread(...tail)
 skipFirst(...([0, {value: 15}] as dyn))
 //│ = 15
 
-// A known and a dynamic alternative for one open still name one runtime receiver.
+// A known and a dynamic alternative for one wildcard import still name one runtime receiver.
 :expect 16
 fun mixedOpen() =
   let source = if hide(true) then ({value: 16} as dyn) else {value: 17}
@@ -158,4 +158,13 @@ mixedOpen()
 :re
 (1 as dyn)()
 //│ ═══[RUNTIME ERROR] TypeError: 1 is not a function
+
+// Resolution does not follow a call through a dynamic selection. The method receives an integer
+// that its only static call does not supply, and fails at run time.
+:re
+private class Trimmer {
+  fun trim(text) = text.trim()
+}
+[new Trimmer().trim('ok), new Trimmer().("trim")(1)]
+//│ ═══[RUNTIME ERROR] TypeError: text.trim is not a function
 

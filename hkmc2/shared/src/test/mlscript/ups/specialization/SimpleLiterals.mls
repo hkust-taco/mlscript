@@ -49,10 +49,43 @@ fun checkSomeZeroOneTwo(x) = if x is
 
 pattern ManyZero = ("0" ~ (ManyZero | "")) | ""
 
-:e
-:todo
 let res = "1" is @compile ManyZero
-//│ ╔══[COMPILATION ERROR] String concatenation is not supported in pattern compilation.
-//│ ║  l.XX: 	pattern ManyZero = ("0" ~ (ManyZero | "")) | ""
-//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^
 //│ res = false
+
+
+// A literal and its class can both match a single input, in either order.
+pattern LiteralFirst = 1 & Int
+pattern ClassFirst = Int & 1
+pattern Numbers = Num & Int
+
+:expect [true, true, true, false]
+[1 is @compile LiteralFirst, 1 is @compile ClassFirst, 1 is @compile Numbers, 1.5 is @compile Numbers]
+//│ = [true, true, true, false]
+
+// The first field matcher supplies both labels. Only the second alternative
+// can succeed after the second field rejects the first.
+pattern Choice = [1, 0] | [Int, 1]
+
+:expect [true, true, false]
+[[1, 1] is @compile Choice, [2, 1] is @compile Choice, [2, 0] is @compile Choice]
+//│ = [true, true, false]
+
+// Dispatching on Child must preserve the original alternative order and
+// let the parent read its own field even when the child names it differently.
+class Parent(val a)
+class Child(val b) extends Parent(b)
+pattern ChildFirst = Child(0) => "child" | Parent(1) => "parent"
+pattern ParentFirst = Parent(0) => "parent" | Child(1) => "child"
+pattern Both = Parent => "parent" | Child => "child"
+
+:expect "parent"
+if Child(1) is @compile ChildFirst as output then output
+//│ = "parent"
+
+:expect "child"
+if Child(1) is @compile ParentFirst as output then output
+//│ = "child"
+
+:expect "parent"
+if Child(1) is @compile Both as output then output
+//│ = "parent"

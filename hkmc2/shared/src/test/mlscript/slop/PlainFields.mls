@@ -131,15 +131,15 @@ object PlainObject with
 //│ let PlainObject1;
 //│ globalThis.Object.freeze(class PlainObject {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
+//│     if (PlainObject1 !== void 0) throw globalThis.Error("Object 'PlainObject' has already been initialized.");
 //│     PlainObject1 = this;
-//│     this.value = 1;
 //│     Object.defineProperty(this, "class", {
 //│       value: PlainObject
 //│     });
-//│     globalThis.Object.freeze(this);
+//│     this.value = 1;
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["object", "PlainObject"];

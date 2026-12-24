@@ -1,0 +1,54 @@
+:.
+:js
+:checkIR
+
+
+// Identical patterns at separate sites must keep the shapes of their
+// unchanged fields independent.
+:expect ["A", 42]
+if [0, 'a] is [0 => 1, _] as left and [0, 41] is [0 => 1, _] as right then
+  [left.1.toUpperCase(), right.1 + 1]
+//│ = ["A", 42]
+
+
+import "../../mlscript-compile/FingerTreeList.mls"
+data class Box(value)
+
+// A transformation inside the constructor rebuilds the enclosing tuple.
+let boxes = FingerTreeList.mk(Box(1))
+//│ boxes = [Box(1)]
+
+:expect [Box(2)]
+if boxes is [Box(1 => 2)] as result then result
+//│ = [Box(2)]
+
+:expect 1
+if boxes is [Box(1 => 2)] as result then result.length
+//│ = 1
+
+:expect 1
+if boxes is [..., Box(1 => 2)] as result then result.length
+//│ = 1
+
+// A transformation directly under an alternative does force reconstruction.
+:expect 1
+if FingerTreeList.mk(1) is [1 | 2 => 3] as result then result.length
+//│ = 1
+
+// A conjunction produces a pair even when neither side contains an arrow.
+:expect [[1, 1]]
+if FingerTreeList.mk(1) is [(1 & 1)] as result then result
+//│ = [[1, 1]]
+
+:expect 1
+if FingerTreeList.mk(1) is [(1 & 1)] as result then result.length
+//│ = 1
+
+// A transformation in a record field also rebuilds the enclosing tuple.
+:expect [{a: 2}]
+if FingerTreeList.mk({a: 1}) is [(a: 1 => 2)] as result then result
+//│ = [{a: 2}]
+
+:expect 1
+if FingerTreeList.mk({a: 1}) is [(a: 1 => 2)] as result then result.length
+//│ = 1

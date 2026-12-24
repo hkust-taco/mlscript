@@ -30,6 +30,7 @@ sealed trait Literal extends AutoLocated:
       .mkString("\"", "", "\"")
     case UnitLit(value) => if value then "null" else "undefined"
     case BoolLit(value) => value.toString
+    case MachineNumLit(num) => num.show
   
   def describeLit: Str =
     this.match
@@ -38,9 +39,44 @@ sealed trait Literal extends AutoLocated:
       case _: StrLit => "string"
       case UnitLit(isNull) => if isNull then "null" else "undefined"
       case _: BoolLit => "boolean"
+      case MachineNumLit(num) => num.tpe.name
     + " literal"
   
+  /** Whether structural equality suffices to compare this literal with others that pass this test.
+    * A decimal can equal an integer, and distinct large integers can round to the same number.
+    * Fixed-size numbers can also overlap other kinds. For example, `Int31(5)` and `5` are the
+    * same `i31ref` in Wasm and the same number in JS.
+    */
+  def comparesStructurally: Bool = this match
+    case IntLit(value) => Literal.isSafeInteger(value)
+    case _: DecLit | _: MachineNumLit => false
+    case _ => true
+  
   // def children: List[Located] = Nil
+
+object Literal:
+  /** Whether binary64 represents this integer exactly and no other integer rounds to it.
+    * JavaScript represents ordinary integer literals as numbers, so proofs about exact
+    * integer comparisons apply directly only within this range.
+    */
+  def isSafeInteger(value: BigInt): Bool = value.abs.bitLength <= 53
+
+  /** Whether the literals `l1` and `l2` denote the same value, or `N` when comparing them does not decide it, which is
+    * the case when only one of them, or both but of different types, are literals of fixed-size number types
+    * (see [[Literal.comparesStructurally]]). Ordinary numeric literals compare by their
+    * binary64 values on JS. All ordinary integers supported by Wasm fit exactly in binary64.
+    */
+  def sameValue(l1: Literal, l2: Literal): Opt[Bool] = (l1, l2) match
+    // Numeric comparisons equate the two signs of zero, even though substitution must preserve the sign.
+    case (Tree.MachineNumLit(MachineNum.Float32(x)), Tree.MachineNumLit(MachineNum.Float32(y))) => S(x == y)
+    case (Tree.MachineNumLit(MachineNum.Float64(x)), Tree.MachineNumLit(MachineNum.Float64(y))) => S(x == y)
+    case (Tree.MachineNumLit(n1), Tree.MachineNumLit(n2)) => Option.when(n1.tpe == n2.tpe)(n1 == n2)
+    case (_: Tree.MachineNumLit, _) | (_, _: Tree.MachineNumLit) => N
+    case (Tree.IntLit(x), Tree.IntLit(y)) => S(x == y || !isSafeInteger(x) && x.toDouble == y.toDouble)
+    case (Tree.IntLit(x), Tree.DecLit(y)) => S(x.toDouble == y.toDouble)
+    case (Tree.DecLit(x), Tree.IntLit(y)) => S(x.toDouble == y.toDouble)
+    case (Tree.DecLit(x), Tree.DecLit(y)) => S(x.toDouble == y.toDouble)
+    case _ => S(l1 == l2)
 
 enum SpreadKind:
   case Eager, Lazy
@@ -69,6 +105,10 @@ enum Tree extends AutoLocated:
   case StrLit(value: Str)                extends Tree with Literal
   case UnitLit(isNullNotUndefined: Bool) extends Tree with Literal
   case BoolLit(value: Bool)              extends Tree with Literal
+  /** A literal of a fixed-size number type, written as an application of the type's class, as in `Int32(42)`.
+    * The parser never produces this tree: the elaborator creates it for an application of the builtin class to
+    * a numeric literal after checking its kind and range (see [[MachineNumType.fromLiteral]]). */
+  case MachineNumLit(num: MachineNum)    extends Tree with Literal
   case Bra(k: BracketKind, inner: Tree)
   case Block(stmts: Ls[Tree])(using State) extends Tree with semantics.BlockImpl
   case LetLike(kw: Keywrd[Keyword.LetLike], lhs: Tree, rhs: Opt[Tree], body: Opt[Tree])
@@ -78,7 +118,7 @@ enum Tree extends AutoLocated:
   case TypeDef(k: TypeDefKind, head: Tree, rhs: Opt[Tree])(using State)
     extends Tree with TypeDefImpl
   case Open(opened: Tree)
-  case OpenIn(opened: Tree, body: Tree)
+  case ImportIn(imported: Tree, body: Tree)
   /** `dynamic` is false only for `obj.[idx]`, an array index checked during resolution. */
   case DynAccess(obj: Tree, fld: Tree, dynamic: Bool)
   case Modified(modifier: Keywrd[Keyword.Modifier], body: Tree)
@@ -175,7 +215,7 @@ enum Tree extends AutoLocated:
     case Sel(prefix, name) => Vector.double(prefix, name)
     case DynAccess(prefix, fld, _) => Vector.double(prefix, fld)
     case Open(bod) => Vector.single(bod)
-    case OpenIn(opened, body) => Vector.double(opened, body)
+    case ImportIn(imported, body) => Vector.double(imported, body)
     case Def(lhs, rhs) => Vector.double(lhs, rhs)
     case Spread(kw, body) => Vector.single(kw) ++ body.toVector
     case Optional(body) => Vector.single(body)
@@ -200,6 +240,7 @@ enum Tree extends AutoLocated:
     case StrLit(value) => "string literal"
     case BoolLit(value) => s"$value literal"
     case UnitLit(value) => if value then "null" else "undefined"
+    case MachineNumLit(num) => s"${num.tpe.name} literal"
     case Unt() => "unit"
     case Bra(k, _) => k.name + " section"
     case Block(stmts) => "block"
@@ -246,7 +287,7 @@ enum Tree extends AutoLocated:
     case Pun(eql, id) => "pun"
     case SplitPoint() => "split point"
     case OpSplit(lhs, ops_rhss) => "operator split"
-    case OpenIn(opened, body) => "open-in"
+    case ImportIn(imported, body) => "local import"
     case Assert(_, _, _, _) => "assertion"
     case TryFinally(_, _) => "try-finally"
     case Trm(t) => t.describe + " term"
@@ -573,7 +614,11 @@ object OuterKind:
 // Please don't put any of these on the same line...
 case object BlockKind extends OuterKind("block")
 sealed abstract class DeclKind(val str: Str, desc: Str)(using Line) extends OuterKind(desc)
-sealed abstract class TermDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc)
+sealed abstract class TermDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc):
+  /** Whether this kind guarantees that a member stores a value that cannot be reassigned.
+    * Record fields can be mutable, and getters can compute a fresh value on each read.
+    */
+  def isImmutable: Bool = (this is ImmutVal) || (this is Ins)
 sealed abstract class ValLike(str: Str, desc: Str)(using Line) extends TermDefKind(str, desc)
 sealed abstract class Val(str: Str, desc: Str)(using Line) extends ValLike(str, desc)
 case object ImmutVal extends Val("val", "value")

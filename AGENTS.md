@@ -47,6 +47,10 @@ Before adding new diff tests, make sure they are not already covered by existing
 All new diff-test files you create should go into `hkmc2/shared/src/test/mlscript/slop/`
 unless there is a good reason to put them elsewhere.
 
+When reporting or documenting a compiler finding from a temporary example, check that
+a committed diff test exercises the same observable behavior. If coverage is missing,
+retain the example and its golden output. Link the regression when reporting the finding.
+
 The legacy resolver (the `0.2.x` language, used whenever new resolution is disabled,
 including diff tests that do not import their directory's `.mls` configuration with `:.`)
 will be sunset soon. Do not spend effort fixing, extending, or adding tests for behavior
@@ -66,11 +70,21 @@ Do not change repository-local or global Git identity configuration.
 
 ## Design Philosophy
 
+Resolution is a heuristic for finding the targets of selections and calls.
+Prioritize speed and predictable behavior. Keep strict resolution opt-in.
+When inference loses precision, make sure an explicit type annotation can
+provide the missing interface before adding more inference machinery.
+
 **Confirm language-design decisions before implementing them.** Propose changes
 to source syntax, language semantics, or public library contracts and obtain the
 user's confirmation unless that specific design is already explicitly approved.
 Authorization to fix compiler behavior does not by itself authorize introducing
 annotations, changing member naming or dispatch rules, or extending public APIs.
+
+**Ask before making major design changes**, including removing or replacing a
+core abstraction. Explain which invariants the existing design maintains and how
+the proposed change would preserve them. Obtain the user's approval before
+implementing the change unless they have already approved that specific design.
 
 You are working on an industry-strength compiler codebase.
 Although its test suite is extensive, tests alone are not enough to determine the quality of a change;
@@ -113,6 +127,8 @@ Long positional patterns containing `_, _, _, ...` are a code smell.
 Use named field patterns when matching a few fields of a case class or extractor,
 and preserve named patterns when refactoring the representation they match.
 
+When writing MLscript code, including diff tests, follow the style guide in `doc/mlscript-style-guide.md`.
+
 
 ## Comments and Documentation
 
@@ -154,6 +170,23 @@ and use clear language and terminology.
 
 
 ## Performance Gotchas
+
+**Justify every addition to resolver state**, including workspaces, graph nodes and listener captures.
+Give a concrete failure or a demonstrated complexity problem. Check existing syntax and graph facts
+for duplication, review the simplest design and its worst-case cost, and identify the last reader.
+Keep only data needed by future consumers in cached units. Verify reachability from finished artifacts.
+See [the resolver state review checklist](doc/new-resolution-design.md#reviewing-resolver-state).
+
+**Consider worst-case time and space complexity** when choosing or changing an
+algorithm. Compare the proposed approach with the existing one and avoid
+asymptotic regressions, especially exponential blowups. Account for repeated
+visits to shared subproblems and for the size of intermediate and final results.
+
+Also be mindful of the constant factors, and especially memory usage:
+avoid allocating objects and closures needlessly and creating redundant graph structures.
+
+Use pattern matching directly rather than chains of `map`/`flatMap`/`filter`
+unless the latter make the code significantly clearer or shorter.
 
 Be careful not to materialize intermediate collections needlessly:
 instead of `someCollection.toList.map(...).filter(...)` or `someList.map(...).filter(...)`,

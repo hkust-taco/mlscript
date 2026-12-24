@@ -125,6 +125,12 @@ do lbl:
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
+// * Calling an ordinary member named break binds each argument placeholder once.
+:expect 7
+let target = { break: id } in 7 |> target.break(id(_))
+//│ = 7
+
+
 // * Nested labels in a plain `do` block should be handled; later labels are nested in earlier ones.
 let i = 3 in do
   label1:

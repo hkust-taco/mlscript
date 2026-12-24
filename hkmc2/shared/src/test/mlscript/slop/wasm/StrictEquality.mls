@@ -1,0 +1,33 @@
+:.
+:noInline
+
+// Strict equality compares integers and Booleans by value, and class instances and tuples by identity.
+
+:expect 1
+fun same(a: Any, b: Any) = a === b
+if same(1, 1) and same(true, true) and not same(1, 2) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+:expect 1
+class Point(val x: Int)
+fun samePoint(a: Any, b: Any) = a === b
+fun otherPoint(a: Any, b: Any) = a !== b
+let p = new Point(1)
+if samePoint(p, p) and otherPoint(p, new Point(1)) and not samePoint(p, 1) then 1 else 0
+//│ Wasm result:
+//│ = 1
+
+:expect 0
+fun sameTuple(a: Any, b: Any) = a === b
+if sameTuple([1, 2], [1, 2]) then 1 else 0
+//│ Wasm result:
+//│ = 0
+
+// FIXME: A string is no Wasm reference that supports identity comparison.
+:fixme
+:expect 1
+fun sameString(a: Any, b: Any) = a === b
+if sameString("ab", "ab") then 1 else 0
+//│ Wasm result:
+//│ ═══[RUNTIME ERROR] RuntimeError: illegal cast

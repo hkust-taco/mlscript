@@ -1,0 +1,5 @@
+#lang(0.3.x)
+
+import "../js/ImportBindings.mjs/*".{ ready }
+
+val ImportedPromise = ready

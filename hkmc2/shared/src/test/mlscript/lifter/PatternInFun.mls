@@ -2,12 +2,89 @@
 :.
 
 
-// TODO: Improve warning messages
-:w
+// Definition lifting keeps the object of a pattern where it is defined and rejects the patterns
+// defined in a function.
+:e // TODO: allow?
 fun foo() =
   pattern P = Int
   x => x is P
-//│ ═══[WARNING] Cannot yet lift class `P` as it is used as a first-class class.
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `P`.
+//│ ║  l.+2: 	  pattern P = Int
+//│ ║        	          ^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+
+
+// An unused local pattern is rejected like any other.
+:e // TODO: allow?
+fun unused() =
+  pattern Local = 1
+  42
+unused()
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Local`.
+//│ ║  l.+2: 	  pattern Local = 1
+//│ ║        	          ^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 42
+
+// The object of a local pattern and its function belong to the invocation that defines them.
+:e // TODO: allow?
+fun make(addend) =
+  pattern Add = (Int as n) => addend + n
+  Add.lift
+let addTen = make(10)
+let addTwenty = make(20)
+[addTen(1), addTwenty(1)]
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Add`.
+//│ ║  l.+2: 	  pattern Add = (Int as n) => addend + n
+//│ ║        	          ^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = [11, 21]
+//│ addTen = fun
+//│ addTwenty = fun
+
+// Re-entering the same definition allocates another pattern for the inner call.
+:e // TODO: allow?
+fun reenter(level) =
+  pattern Current = _ => level
+  if level == 0 then Current.lift(0)
+  else
+    let inner = reenter(0)
+    [inner, Current.lift(0)]
+reenter(1)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `Current`.
+//│ ║  l.+2: 	  pattern Current = _ => level
+//│ ║        	          ^^^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = [0, 1]
+
+// A local pattern reads the current value of a variable assigned after the pattern's definition.
+:e // TODO: allow?
+fun patternThenAssign(x) =
+  let y = x
+  pattern AtLeast = (Int as n) where n >= y
+  set y = y + 1
+  fun current() = y
+  [AtLeast.apply(2), 1 is AtLeast, current()]
+patternThenAssign(1)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `AtLeast`.
+//│ ║  l.+3: 	  pattern AtLeast = (Int as n) where n >= y
+//│ ║        	          ^^^^^^^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = [2, false, 2]
+
+// The constructor code that follows a pattern definition can use the variables of an enclosing function.
+:e // TODO: allow?
+fun patternThenUse(x) =
+  class C with
+    pattern P = 0
+    val y = x
+  new C().y
+patternThenUse(1)
+//│ ╔══[COMPILATION ERROR] Cannot yet lift pattern `P`.
+//│ ║  l.+3: 	    pattern P = 0
+//│ ║        	            ^
+//│ ╙── Definition lifting only supports the patterns defined at the top level or in a module.
+//│ = 1
 
 
 module ScratchPrelude with ...

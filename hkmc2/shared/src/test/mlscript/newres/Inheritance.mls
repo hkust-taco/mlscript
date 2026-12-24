@@ -115,7 +115,7 @@ object Derived extends Outer.Inner1
 :sir
 object Derived extends Outer.Inner1(11)
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
-//│   object Derived⁰::Derived¹ extends new Outer⁰.Inner1⁰(11) {  }
+//│   object Derived⁰::Derived¹ extends new Outer⁰^Derived¹.Inner1⁰(11) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Derived⁰ as object Derived¹ extends Outer⁰.Inner1⁰ {}; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -137,7 +137,7 @@ object Derived extends Outer.Inner2
 :sir
 object Derived extends Outer.Inner2(12)
 //│ ————————————————| Resolved |————————————————————————————————————————————————————————————————————————
-//│   object Derived²::Derived³ extends new Outer⁰.Inner2⁰(12) {  }
+//│   object Derived²::Derived³ extends new Outer⁰^Derived³.Inner2⁰(12) {  }
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define Derived² as object Derived³ extends Outer⁰.Inner2⁰ {}; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

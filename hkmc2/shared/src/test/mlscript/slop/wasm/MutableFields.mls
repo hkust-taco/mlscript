@@ -131,7 +131,7 @@ named()
 //│ Wasm result:
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// ...and here, a wildcard open.
+// ...and here, a wildcard import.
 :ge
 private class Opened(mut val value)
 private fun openAndSet() =

@@ -39,7 +39,7 @@ foo(Pair(4, 0))
 //│ = false
 
 
-// Should we report `a` and `b` as inconsistent variables?
+// The guard sees both bindings in its own alternative.
 fun bar(p) = p is
   (Pair(a, b) where a > b) | Int
 
@@ -53,15 +53,29 @@ bar(Pair(4, 3))
 //│ = true
 
 
+// The enclosing guard cannot see names local to the Pair alternative.
 :e
+:w
 fun baz(p) = p is
   (Pair(a, b) | Int) where a > b
+//│ ╔══[WARNING] Unused pattern binding: a.
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
+//│ ╙──      	        ^
+//│ ╔══[WARNING] Unused pattern binding: b.
+//│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
+//│ ╙──      	           ^
 //│ ╔══[COMPILATION ERROR] Name not found: a
 //│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
 //│ ╙──      	                           ^
 //│ ╔══[COMPILATION ERROR] Name not found: b
 //│ ║  l.+2: 	  (Pair(a, b) | Int) where a > b
 //│ ╙──      	                               ^
+
+fun baz(p) = p is
+  (Pair(a, b) where a > b) | Int
+
+[baz(4), baz(Pair(4, 5)), baz(Pair(4, 3))]
+//│ = [true, false, true]
 
 
 pattern Positive = ((Int as x) where x > 0) => x
@@ -76,7 +90,7 @@ pattern Positive = ((Int as x) where x > 0) => x
 pattern OrderedPair = (Pair(a, b) where a < b) => b - a
 
 :expect true
-Pair(1, 2) is OrderedPair as 1
+Pair(1, 2) is OrderedPair >> 1
 //│ = true
 
 :expect false
@@ -84,7 +98,7 @@ Pair(3, 2) is OrderedPair
 //│ = false
 
 :expect true
-Pair(42, 96) is OrderedPair as 54
+Pair(42, 96) is OrderedPair >> 54
 //│ = true
 
 
@@ -92,16 +106,16 @@ pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 
 :expect [true, false, true]
 tuple of
-  Pair(1, 2) is OrderedPairLike as 1
+  Pair(1, 2) is OrderedPairLike >> 1
   Pair(3, 2) is OrderedPairLike
-  Pair(42, 96) is OrderedPairLike as 54
+  Pair(42, 96) is OrderedPairLike >> 54
 //│ = [true, false, true]
 
 :expect [true, false, true]
 tuple of
-  [1, 2] is OrderedPairLike as 1
+  [1, 2] is OrderedPairLike >> 1
   [3, 2] is OrderedPairLike
-  [42, 96] is OrderedPairLike as 54
+  [42, 96] is OrderedPairLike >> 54
 //│ = [true, false, true]
 
 
@@ -145,10 +159,10 @@ let m0 = {get: => _ + 1}
 class C1(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is w and v === w
 
-C1(m0).P.'unapply(Pair(3, 4))
+C1(m0).P.unapply(Pair(3, 4))
 //│ = MatchSuccess(Pair(3, 4), null)
 
-C1(m0).P.'unapply(Pair(3, 5))
+C1(m0).P.unapply(Pair(3, 5))
 //│ = MatchFailure(null)
 
 
@@ -160,21 +174,21 @@ class C2(m) with
 //│ ╙──      	                                                             ^
 
 :re
-C2(m0).P.'unapply(Pair(3, 4))
+C2(m0).P.unapply(Pair(3, 4))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :re
-C2(m0).P.'unapply(Pair(3, 5))
+C2(m0).P.unapply(Pair(3, 5))
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 class C3(m) with
   pattern P = Pair(k, v) where m.Map#get(k) is (w where v === w)
 
-C3(m0).P.'unapply(Pair(3, 4))
+C3(m0).P.unapply(Pair(3, 4))
 //│ = MatchSuccess(Pair(3, 4), null)
 
-C3(m0).P.'unapply(Pair(3, 5))
+C3(m0).P.unapply(Pair(3, 5))
 //│ = MatchFailure(null)
 
 

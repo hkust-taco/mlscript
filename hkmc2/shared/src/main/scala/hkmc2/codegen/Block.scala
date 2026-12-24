@@ -67,10 +67,11 @@ also disabled by default for performance reasons.
 */
 
 
-case class Program(
-  imports: Ls[ImportSymbol -> Str],
-  main: Block,
-)
+/** An import of a lowered program: in the program's blocks, `local` denotes the value of kind `kind`
+  * of the JavaScript module that `specifier` names (see `semantics.Import`, whose `str` it is). */
+case class ImportSpec(local: ImportSymbol, specifier: Str, kind: ImportKind)
+
+case class Program(imports: Ls[ImportSpec], main: Block)
 
 
 /** Symbol that can be used in a `SimpleRef`. */
@@ -95,6 +96,16 @@ type ValueSymbol = SimpleSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol
   * Analyses needing individual definitions must instead inspect the reference's `disamb`.
   */
 type FreeSymbol = SimpleSymbol | BlockMemberSymbol | LabelSymbol
+
+
+/** Union two immutable sets of symbols, letting the result share structure
+  * with the larger set. Either a nested block or its continuation can be larger.
+  */
+private[codegen] def unionBySize[A](left: Set[A], right: Set[A]): Set[A] =
+  // Scala's small sets implement ++ by inserting every element of the right
+  // operand. Rebuilding the larger set at each step costs quadratic time and
+  // space in analyses that cache the result for every suffix of a block.
+  if left.size <= right.size then right ++ left else left ++ right
 
 
 sealed abstract class Block extends Product:
@@ -223,21 +234,28 @@ sealed abstract class Block extends Product:
   
   lazy val freeVars: Set[FreeSymbol] = this match
     case Match(scrut, arms, dflt, rest) =>
-      scrut.freeVars ++ dflt.iterator.flatMap(_.freeVars) ++ rest.freeVars
-      ++ arms.iterator.flatMap:
-        (pat, arm) => arm.freeVars ++ pat.freeVars
+      // Keep each arm's set intact so a deeply nested arm can supply the
+      // larger set even when the match has no continuation.
+      val initial = rest.freeVars ++ scrut.freeVars
+      val withDefault = dflt match
+        case S(body) => unionBySize(initial, body.freeVars)
+        case N => initial
+      arms.foldLeft(withDefault):
+        case (vars, (pat, arm)) => unionBySize(vars, arm.freeVars) ++ pat.freeVars
     case Return(res) => res.freeVars
     case Throw(exc, _) => exc.freeVars
-    case Label(label, _, body, rest) => (body.freeVars - label) ++ rest.freeVars 
+    case Label(label, _, body, rest) => unionBySize(body.freeVars - label, rest.freeVars)
     case Break(label) => Set.single(label)
     case Continue(label) => Set.single(label)
-    case Begin(sub, rest) => sub.freeVars ++ rest.freeVars
-    case TryBlock(sub, finallyDo, rest) => sub.freeVars ++ finallyDo.freeVars ++ rest.freeVars
-    case Assign(NoSymbol, rhs, rest) => rhs.freeVars ++ rest.freeVars
-    case Assign(lhs: LocalVarSymbol, rhs, rest) => Set.single(lhs) ++ rhs.freeVars ++ rest.freeVars
-    case AssignField(lhs, nme, rhs, rest) => lhs.freeVars ++ rhs.freeVars ++ rest.freeVars
-    case AssignDynField(lhs, fld, kind, rhs, rest) => lhs.freeVars ++ fld.freeVars ++ rhs.freeVars ++ rest.freeVars
-    case Define(defn, rest) => defn.freeVars ++ rest.freeVars
+    case Begin(sub, rest) => unionBySize(sub.freeVars, rest.freeVars)
+    case TryBlock(sub, finallyDo, rest) => unionBySize(unionBySize(sub.freeVars, finallyDo.freeVars), rest.freeVars)
+    // Long runs of assignments and lifted definitions cache a set for every
+    // suffix. Extend the remaining block's set so successive suffixes share it.
+    case Assign(NoSymbol, rhs, rest) => rest.freeVars ++ rhs.freeVars
+    case Assign(lhs: LocalVarSymbol, rhs, rest) => rest.freeVars + lhs ++ rhs.freeVars
+    case AssignField(lhs, nme, rhs, rest) => rest.freeVars ++ lhs.freeVars ++ rhs.freeVars
+    case AssignDynField(lhs, fld, kind, rhs, rest) => rest.freeVars ++ lhs.freeVars ++ fld.freeVars ++ rhs.freeVars
+    case Define(defn, rest) => rest.freeVars ++ defn.freeVars
     case Scoped(syms, body) => body.freeVars -- syms
     case End(msg) => Set.empty
     case Unreachable(msg) => Set.empty
@@ -1041,7 +1059,7 @@ final case class ClsLikeDefn(
     case sym: ClassLikeSymbol =>
       val parent = parentPath match
         case N => ClassHeader.Parent.Root
-        case S(parent) => parent.targetSymbol.flatMap(_.asTpe)
+        case S(parent) => parent.classSymbol
           .fold(ClassHeader.Parent.Unknown)(ClassHeader.Parent.Known(_))
       sym.irClassHeader = S(ClassHeader(parent, N, termCompanion))
     case _ => ()
@@ -1052,6 +1070,9 @@ final case class ClsLikeDefn(
     c.methods.foreach: m =>
       m.dSym.irDefn = S(m)
   val defnSym = S(isym)
+  /** Whether the definition creates an instance and binds its name to that instance. An open
+    * object's class can also have other instances, which do not replace this binding. */
+  def isSingleton: Bool = (k is syntax.Obj) || (k is syntax.Pat)
   override def equals(obj: Any): Bool = obj match
     case that: ClsLikeDefn => productIterator.sameElements(that.productIterator) &&
       configOverride == that.configOverride && annotations == that.annotations
@@ -1182,10 +1203,20 @@ sealed abstract class Result extends Located:
     case sel @ SuperSelect(q, base, key) => q.isPure && base.isPure && key.isPure && sel.symbol.isAccessPure
     case c @ Call(fun, ass) if c.isKnownUnsaturatedCall =>
       fun.isPure && ass.forall(_.forall(a => a.spread.isEmpty && a.value.isPure))
-    case Call(Value.SimpleRef(bs: BuiltinSymbol), ass) if bs.isPure =>
-      ass.forall(_.forall(_.value.isPure))
-    case Record(mut, args) => args.forall(_.value.isPure)
-    case Tuple(mut, elems) => elems.forall(_.value.isPure)
+    case Call(Value.SimpleRef(bs: BuiltinSymbol), args :: Nil) if bs.isPure =>
+      // Arithmetic, relational comparisons and loose equality can invoke valueOf or
+      // Symbol.toPrimitive on an operand. Even a plain variable read can then lead
+      // to a write to a captured local between two tests of that local.
+      bs.nme match
+        case "===" | "!==" | "!" | "typeof" | "&&" | "||" | "," =>
+          args.forall(a => a.spread.isEmpty && a.value.isPure)
+        case _ => args.forall(a => a.spread.isEmpty && a.value.litThroughUncheckedCasts.isDefined)
+    // A spread reads properties or iterates its operand, which can run user code
+    // even when the operand itself is a simple reference.
+    // Computing a record key can also call a getter or coerce an object to a
+    // property key. A literal key needs neither operation.
+    case Record(mut, args) => args.forall(a => a.idx.exists(_.litThroughUncheckedCasts.isDefined) && a.value.isPure)
+    case Tuple(mut, elems) => elems.forall(a => a.spread.isEmpty && a.value.isPure)
     // * A *checked* cast throws on failure, which is observable under either reading below.
     case Cast(value, _, check) => !check && value.isPure
     // case Instantiate(mut, cls, args) => // TODO?
@@ -1282,10 +1313,7 @@ sealed abstract class Result extends Located:
     // * `Instantiate` always yields an instance of the class, since the constructor is guaranteed to be fully-applied
     // * after lowering.
     case Instantiate(_, cls, _) =>
-      val clsSym = cls.targetSymbol.flatMap:
-        case ctor: ClassCtorSymbol => S(ctor.associatedCls)
-        case sym => sym.asCls
-      clsSym.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
+      cls.classSymbol.map(sym => ErasedType.ValueLike(rsc = S(false), sym))
     // A lazy spread calls Tuple.lazyConcat, which constructs a lazy collection.
     case tuple: Tuple => S(if tuple.hasLazySpread then ErasedType.Unknown else ErasedType.Array)
     // The whole record has the same reference representation regardless of its fields.
@@ -1476,12 +1504,21 @@ object Call:
     case ("*", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.IntLit(v1 * v2))(toLoc))
     // * For "/", should check for 0 and return a DecLit.
     case ("%", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) if v2 =/= 0 => k(Lit(Tree.IntLit(v1 % v2))(toLoc))
-    case ("===", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 == l2))(toLoc))
-    case ("!==", Lit(l1), Lit(l2)) => k(Lit(Tree.BoolLit(l1 != l2))(toLoc))
-    case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
-    case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
-    case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
-    case (">=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+    case ("===", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(same))(toLoc))
+      case N =>
+    case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
+      case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
+      case N =>
+    // Inlining can expose both operands of a range test here. Leave comparisons that
+    // depend on rounding to the target, just as the pattern specializer does.
+    case (op, Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2)))
+        if Literal.isSafeInteger(v1) && Literal.isSafeInteger(v2) => op match
+      case "<" => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
+      case "<=" => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
+      case ">" => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
+      case ">=" => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+      case _ =>
     case ("&&", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 && v2))(toLoc))
     case ("||", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 || v2))(toLoc))
     case _ =>
@@ -1639,7 +1676,7 @@ sealed abstract class Path extends TrivialResult:
   lazy val isStable: Bool =
     def stableMember(sym: DefinitionSymbol[?]): Bool = sym match
       case _: ClassLikeSymbol => true
-      case sym: TermSymbol => (sym.k is syntax.ImmutVal) || (sym.k is syntax.Ins)
+      case sym: TermSymbol => sym.k.isImmutable
       case _ => false
     this match
     case _: Value.This | _: Value.Lit => true
@@ -1669,6 +1706,12 @@ sealed abstract class Path extends TrivialResult:
   def sel(sym: DefinitionSymbol[?]): Select = Select(this, Tree.Ident(sym.nme))(S(sym), N)(false)
   def selSN(id: Str): Path = selN(new Tree.Ident(id))
   def asArg = Arg(spread = N, this)
+  /** The nominal class of a constructor or parent operand, when statically known. */
+  def classSymbol: Opt[BaseTypeSymbol] = this match
+    case ObjectClass(obj) => obj.targetSymbol.flatMap(_.asObj)
+    case _ => targetSymbol.flatMap:
+      case ctor: ClassCtorSymbol => S(ctor.associatedCls)
+      case sym => sym.asCls
   def targetSymbol: Opt[DefinitionSymbol[?]] = this match
     case ref: Value.MemberRef => S(ref.disamb)
     case sel: Select => sel.symbol
@@ -1682,6 +1725,33 @@ sealed abstract class Path extends TrivialResult:
 case class Select(qual: Path, name: Tree.Ident)(val symbol: Opt[DefinitionSymbol[?]], val toLoc: Opt[Loc])(val sanitize: Boolean) extends Path with ProductWithExtraInfo:
   def withLoc(loc: Opt[Loc]): Select = if loc == toLoc then this else copy()(symbol, loc)(sanitize)
   def extraInfo(using DebugPrinter): Str = symbol.map(s => s"sym=${s.showAsPlain}").mkString
+
+/** The class stored on an object's instance. Keep the selection explicit so that saving or
+  * substituting the object path preserves the distinction between the instance and its class.
+  * The object declaration belongs to the qualifier, including for a private nested object.
+  */
+object ObjectClass:
+  /** The name of the property of an object that holds the class of the object. */
+  val propertyName: Str = "class"
+  def apply(obj: Path): Path = obj.selSN(propertyName)
+  def unapply(path: Path): Opt[Path] = path match
+    case sel @ Select(obj, id) if id.name == propertyName && sel.symbol.isEmpty && obj.targetSymbol.exists(_.asObj.isDefined) => S(obj)
+    case _ => N
+
+/** A read of the `value` field of the class of a fixed-size number type, as in `x.value` where `x` has type `Int32`.
+  *
+  * The values of these types are not objects, so this selection does not load a stored field: it converts the number
+  * to the `Int` or `Num` that the field declares (see [[sem.Elaborator.Ctx.builtins]]'s `machineNumValueField`).
+  * The backends implement the conversion; on Wasm, it traps when the number is outside the range of `Int`.
+  * Like other field reads, this read counts as pure (see `Path.isPure`), so the compiler can remove it when its
+  * result is unused, along with its trap.
+  */
+object MachineNumValueRead:
+  def unapply(sel: Select)(using Ctx): Opt[(syntax.MachineNumType, Path)] = sel.symbol match
+    case S(field: TermSymbol) => sem.Elaborator.ctx.builtins.machineNumValueField(field) match
+      case S(tpe) => S(tpe -> sel.qual)
+      case N => N
+    case _ => N
 
 /** Direct lookup on the lexical parent's prototype, with the original receiver as `this`.
   * `base` is the same stable parent operand used by the class definition: a direct class

@@ -1,0 +1,111 @@
+:.
+:js
+
+let state = 0
+//│ state = 0
+
+// The right-hand side is a literal, but obtaining the receiver calls a getter.
+class Cell {
+  mut val value = 0
+}
+let cell = new mut Cell
+class Holder {
+  fun target: Cell =
+    set state = 2
+    cell
+  fun key: Str =
+    set state = 2
+    'value
+}
+let holder = new Holder
+//│ cell = Cell
+//│ holder = Holder
+
+:sjs
+:noInline
+fun writeField(h: Holder) =
+  if state is 0 do
+    set state = 1
+    set h.target.value = 1
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let writeField;
+//│ writeField = function writeField(h) {
+//│   if (state === 0) {
+//│     state = 1;
+//│     h.target.value = 1;
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+set state = 0
+writeField(holder)
+//│ = "other"
+
+// Computing the key can also change state, even on a path ending in continue.
+:sjs
+:noInline
+fun writeInLoop(h: Holder, i) =
+  let =i
+  if state is 0 do
+    set state = 1
+    while i is 0 do
+      set i = 1
+      set cell.(h.key) = 1
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let writeInLoop;
+//│ writeInLoop = function writeInLoop(h, i) {
+//│   let i1;
+//│   i1 = i;
+//│   if (state === 0) {
+//│     state = 1;
+//│     lbl: while (true) {
+//│       if (i1 === 0) {
+//│         i1 = 1;
+//│         cell[h.key] = 1;
+//│         continue lbl
+//│       }
+//│       break;
+//│     }
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+set state = 0
+writeInLoop(holder, 0)
+//│ = "other"
+
+:noInline
+:expect "one"
+set state = 0
+writeInLoop(holder, 1)
+//│ = "one"
+
+// A write through a dynamic receiver can run a setter even with a constant key.
+:noInline
+fun writeDynamic(obj: dyn) =
+  if state is 0 do
+    set state = 1
+    set obj.value = 1
+  if state is 1 do return 'one
+  'other
+
+:noInline
+:expect "other"
+let box = mut {}
+Object.defineProperty(box, 'value, ("set": v => set state = 2))
+set state = 0
+writeDynamic(box)
+//│ = "other"
+//│ box = {}

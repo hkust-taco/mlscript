@@ -169,15 +169,14 @@ object Example {
 //│ let Example1;
 //│ (class Example {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     Example1 = this;
-//│     this.#x = 1;
 //│     Object.defineProperty(this, "class", {
 //│       value: Example
 //│     });
-//│     globalThis.Object.freeze(this);
+//│     this.#x = 1;
 //│   }
 //│   #x;
 //│   get test() {

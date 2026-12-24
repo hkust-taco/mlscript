@@ -1,0 +1,77 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+class Holder(val n: Int) {
+  object Inner {
+    pattern Add(pattern P) = (P as x) => x + n
+    pattern Grow(pattern P) = (P => n) | [0, Grow([P])]
+    pattern Mixed(pattern P) = ((P ~ "c") => n) | [P]
+  }
+}
+
+// Both matches can call Add on the selected object. A copy of Add
+// would need the enclosing Holder instance.
+let held = new Holder(5).Inner
+//│ held = Inner { Add: pattern Add, Grow: pattern Grow, Mixed: pattern Mixed }
+
+:expect 12
+if 7 is @compile held.Add(Int) as r then r
+//│ = 12
+
+fun nested(x) = if x is @compile [held.Add(Int)] as r then r
+
+:expect [12]
+nested([7])
+//│ = [12]
+
+// The callee owns its recursion. The tuple matcher never specializes Grow.
+:expect [[0, 5]]
+if [[0, [7]]] is @compile [held.Grow(Int)] as r then r
+//│ = [[0, 5]]
+
+// Only the first element depends on P. The call to Add can pass its
+// complete argument, including the transformation.
+pattern Pair(pattern P) = [P, held.Add((Int as v) => v + 1)]
+
+:expect [0, 13]
+if [0, 7] is @compile Pair(0) as r then r
+//│ = [0, 13]
+
+// A call cannot pass the formal P after Forward has been specialized.
+// It must never emit a reference to P outside its scope.
+pattern Forward(pattern P) = [held.Add(P)]
+
+:e
+fun forward(x) = if x is @compile Forward(Int) as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Add` to this use.
+//│ ║  l.XX: 	pattern Forward(pattern P) = [held.Add(P)]
+//│ ║        	                              ^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Holder`, and the use does not tell which instance of `Holder` the pattern belongs to.
+//│ ║  l.XX: 	class Holder(val n: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Add`.
+
+// Matching a sequence with a pattern argument needs the definition at
+// the use, even when another alternative can match a tuple.
+:e
+fun mixed(x) = if x is @compile [held.Mixed("a")] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Mixed` to this use.
+//│ ║  l.+1: 	fun mixed(x) = if x is @compile [held.Mixed("a")] as r then r
+//│ ║        	                                 ^^^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Holder`, and the use does not tell which instance of `Holder` the pattern belongs to.
+//│ ║  l.XX: 	class Holder(val n: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Mixed`.
+
+// Inside a compiled tuple a string sequence also needs a joint split.
+:e
+fun sequence(x) = if x is @compile [held.Add("a") ~ "c"] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Add` to this use.
+//│ ║  l.+1: 	fun sequence(x) = if x is @compile [held.Add("a") ~ "c"] as r then r
+//│ ║        	                                    ^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Holder`, and the use does not tell which instance of `Holder` the pattern belongs to.
+//│ ║  l.XX: 	class Holder(val n: Int) {
+//│ ║        	      ^^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Inner.Add`.

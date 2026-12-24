@@ -1,0 +1,40 @@
+:.
+
+
+// An assignment cannot replace a method (see `slop/MethodAssignments.mls`).
+
+class Counter with
+  fun next(x) = x + 1
+class Slot with
+  mut val next: (Int -> Int) = x => x
+
+:e
+private fun replace(c: Counter) = set c.next = x => x
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'next'
+//│ ║  l.+1: 	private fun replace(c: Counter) = set c.next = x => x
+//│ ║        	                                       ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun next(x) = x + 1
+//│ ╙──      	      ^^^^
+
+// Strict resolution first rejects a selection whose receivers have different members.
+:e
+private fun install(target: Counter | Slot) = set target.next = x => x * 10
+//│ ╔══[COMPILATION ERROR] This selection of member 'next' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+1: 	private fun install(target: Counter | Slot) = set target.next = x => x * 10
+//│ ║        	                                                  ^^^^^^^^^^^
+//│ ╟── target: mutable value 'next' in class 'Slot'
+//│ ║  l.XX: 	  mut val next: (Int -> Int) = x => x
+//│ ║        	          ^^^^
+//│ ╟── target: function 'next' in class 'Counter'
+//│ ║  l.XX: 	  fun next(x) = x + 1
+//│ ╙──      	      ^^^^
+
+private fun installSlot(target: Slot) = set target.next = x => x * 10
+
+:expect 20
+let slot = new mut Slot
+installSlot(slot)
+slot.next(2)
+//│ = 20
+//│ slot = Slot

@@ -12,6 +12,7 @@ declare open class Object {
 }
 declare fun Object(value?): Object
 declare module Object {
+  fun keys(target): Array[Str]
   fun entries(target): Array[[Str, Any]]
   fun getOwnPropertyDescriptor(target, key): Object | ()
   fun getOwnPropertyDescriptors(target): Object
@@ -28,6 +29,7 @@ declare module Object {
 declare class JSON
 declare module JSON {
   fun
+    parse(text, reviver?): dyn
     stringify(value, replacer?, space?)
 }
 
@@ -44,6 +46,7 @@ declare module Number {
     MAX_SAFE_INTEGER: Int
     NEGATIVE_INFINITY: Num
     POSITIVE_INFINITY: Num
+  fun isFinite(value): Bool
 }
 
 declare class BigInt {
@@ -60,6 +63,8 @@ declare open class Function[A /* extends Array */, B]: ((...A) -> B) {
   fun bind(thisArg: Object | null | (), ...args: Array[Any]): Function
   fun apply(thisArg: Object | null | (), args: A): B
 }
+// The last argument supplies arbitrary JavaScript code with no static call signature.
+declare fun Function(...strings: Array[Str]): dyn
 declare module Function
 
 declare class String {
@@ -91,6 +96,7 @@ declare class Set[V] {
   fun delete(value: V): Bool
   fun clear(): ()
   fun values(): IterableIterator[V]
+  fun forEach(f: (V, drop V, drop Set[V]) -> Any, thisArg?): ()
   fun union(other: Set[V]): Set[V]
   fun difference(other: Set[V]): Set[V]
 }
@@ -150,8 +156,16 @@ declare class RangeError extends Error(message, options) {
 }
 declare fun RangeError(message?, options?): RangeError
 
-declare class Date
-declare module Date
+declare val Intl: dyn
+declare class Date {
+  fun getTime(): Num
+  fun toISOString(): Str
+  fun toLocaleString(locales?, options?): Str
+  fun toLocaleTimeString(locales?, options?): Str
+}
+declare module Date {
+  fun now(): Int
+}
 
 declare class ArrayBuffer
 declare module ArrayBuffer
@@ -159,43 +173,43 @@ declare module ArrayBuffer
 declare class TypedArray
 declare module TypedArray
 
-declare class Int8Array
+declare class Int8Array extends TypedArray
 declare module Int8Array
 
-declare class Uint8Array {
+declare class Uint8Array extends TypedArray {
   // The first argument can be a length, an array-like/iterable, or a buffer.
   constructor(lengthOrValuesOrBuffer?, byteOffset?: Int, length?: Int)
 }
 declare module Uint8Array
 
-declare class Uint8ClampedArray
+declare class Uint8ClampedArray extends TypedArray
 declare module Uint8ClampedArray
 
-declare class Int16Array
+declare class Int16Array extends TypedArray
 declare module Int16Array
 
-declare class Uint16Array
+declare class Uint16Array extends TypedArray
 declare module Uint16Array
 
-declare class Int32Array
+declare class Int32Array extends TypedArray
 declare module Int32Array
 
-declare class Uint32Array
+declare class Uint32Array extends TypedArray
 declare module Uint32Array
 
-declare class Float16Array
+declare class Float16Array extends TypedArray
 declare module Float16Array
 
-declare class Float32Array
+declare class Float32Array extends TypedArray
 declare module Float32Array
 
-declare class Float64Array
+declare class Float64Array extends TypedArray
 declare module Float64Array
 
-declare class BigInt64Array
+declare class BigInt64Array extends TypedArray
 declare module BigInt64Array
 
-declare class BigUint64Array
+declare class BigUint64Array extends TypedArray
 declare module BigUint64Array
 
 // Awaited recursively unwraps promises, as JavaScript's promise resolution does.
@@ -248,6 +262,10 @@ declare class Str {
   fun toLowerCase(): Str
   fun localeCompare(other: Str, ...localesAndOptions): Int
   fun trim(): Str
+  fun trimStart(): Str
+  fun padStart(length: Int, fill?: Str): Str
+  // An unmatched capture occupies a slot containing JavaScript undefined.
+  fun id"match"(regexp?: Str | RegExp): Array[Str | unsafe.undefined] | null
 }
 declare class Class
 
@@ -328,12 +346,13 @@ declare module Symbol {
   @annotations.fresh val iterator: Symbol
 }
 
-// MLwasm-specific types
-declare class Int32
-declare class Int64
-declare class Float32
-declare class Float64
-declare class Int31 extends Int  // `i31ref`
+// MLwasm-specific types.
+// Their literals are written as in `Int32(42)`, and their `value` field converts their values to `Int` or `Num`.
+declare class Int32(val value: Int) { private constructor }
+declare class Int64(val value: Int) { private constructor }
+declare class Float32(val value: Num) { private constructor }
+declare class Float64(val value: Num) { private constructor }
+declare class Int31(val value: Int) extends Int { private constructor }  // `i31ref`
 
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Math
 declare module Math {
@@ -395,7 +414,8 @@ declare module Reflect {
     has(target, key)
     ownKeys(target)
     apply(target, receiver, args)
-    construct(target, args, newTarget?)
+    construct(target, args, newTarget?): dyn
+    deleteProperty(target, key): Bool
 }
 
 declare module console {
@@ -601,6 +621,9 @@ declare module annotations {
   object inline
   object noInline
   object compile
+  object naiveMatching
+  object refocus
+  object unfocused
   object buffered
   object bufferable
   object generator

@@ -1,0 +1,145 @@
+:.
+:js
+
+
+// A method is not a field, so an assignment cannot replace it: resolution would give the assigned
+// function to no call of the method.
+
+class Counter with
+  fun next(x) = x + 1
+  mut val step = 1
+
+object Constants with
+  fun zero() = 0
+
+module Functions with
+  fun id(x) = x
+
+:e
+let counter = new mut Counter
+set counter.next = x => x + 2
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'next'
+//│ ║  l.+2: 	set counter.next = x => x + 2
+//│ ║        	           ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun next(x) = x + 1
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ counter = Counter
+
+:e
+set Constants.zero = () => 1
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'zero'
+//│ ║  l.+1: 	set Constants.zero = () => 1
+//│ ║        	             ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun zero() = 0
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+set Functions.id = x => x + 1
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'id'
+//│ ║  l.+1: 	set Functions.id = x => x + 1
+//│ ║        	             ^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun id(x) = x
+//│ ╙──      	      ^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun replace(c: Counter) = set c.next = x => x
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'next'
+//│ ║  l.+1: 	fun replace(c: Counter) = set c.next = x => x
+//│ ║        	                               ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun next(x) = x + 1
+//│ ╙──      	      ^^^^
+
+:e
+class Self with
+  fun f() = 1
+  fun g() = set this.f = () => 2
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'f'
+//│ ║  l.+3: 	  fun g() = set this.f = () => 2
+//│ ║        	                    ^^
+//│ ╟── Defined here:
+//│ ║  l.+2: 	  fun f() = 1
+//│ ╙──      	      ^
+
+// A member without a parameter list is computed on each access and is no field either.
+
+class Computed with
+  fun value = 1
+
+:e
+set new mut Computed().value = 2
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'value'
+//│ ║  l.+1: 	set new mut Computed().value = 2
+//│ ║        	                      ^^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun value = 1
+//│ ╙──      	      ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// An inherited or overriding method is a method.
+
+abstract class Shape with
+  fun area(): Num
+class Square(val side: Num) extends Shape with
+  fun area() = side * side
+
+:e
+set Square(2).area = () => 0
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'area'
+//│ ║  l.+1: 	set Square(2).area = () => 0
+//│ ║        	             ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun area() = side * side
+//│ ╙──      	      ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:e
+fun flatten(shape: Shape) = set shape.area = () => 0
+//│ ╔══[COMPILATION ERROR] Cannot assign to method 'area'
+//│ ║  l.+1: 	fun flatten(shape: Shape) = set shape.area = () => 0
+//│ ║        	                                     ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.XX: 	  fun area(): Num
+//│ ╙──      	      ^^^^
+
+// A mutable field that holds a function is assigned as any field.
+
+class Handler with
+  mut val callback: (Int -> Int) = x => x
+
+:expect 4
+let handler = new mut Handler
+set handler.callback = x => x * 2
+handler.callback(2)
+//│ = 4
+//│ handler = Handler
+
+// Without eager resolution, an assignment through a receiver of several classes is permitted when one of
+// them has a mutable field of that name (`slop/strictres/MethodAssignments.mls` has the eager case).
+
+class Slot with
+  mut val next: (Int -> Int) = x => x
+
+private fun install(target: Counter | Slot) = set target.next = x => x * 10
+
+:expect 20
+let slot = new mut Slot
+install(slot)
+slot.next(2)
+//│ = 20
+//│ slot = Slot
+
+// `@unsafe` permits the assignment, as for an immutable field. The receiver must not be frozen.
+
+:expect 3
+let unsafeCounter = new mut Counter
+@unsafe set unsafeCounter.next = x => x + 2
+unsafeCounter.next(1)
+//│ = 3
+//│ unsafeCounter = Counter { next: fun }

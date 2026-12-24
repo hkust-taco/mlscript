@@ -1,0 +1,240 @@
+:.
+
+// The body of a written signature must work on either side of a constraint.
+// Preserve each operand's summary even when the type itself simplifies.
+:e
+fun collapsedUnion: [A, B] -> () -> ((Any | A) | B)
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun collapsedUnion: [A, B] -> () -> ((Any | A) | B)
+//│ ╙──      	                                      ^^^^^^^^^^^^
+
+:e
+fun collapsedIntersection: [A, B] -> ((Nothing & A) & B) -> ()
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun collapsedIntersection: [A, B] -> ((Nothing & A) & B) -> ()
+//│ ╙──      	                                       ^^^^^^^^^^^^^^^^
+
+:e
+fun mixed[A](x: A & (Int -> Str)) = x
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun mixed[A](x: A & (Int -> Str)) = x
+//│ ╙──      	                ^^^^^^^^^^^^^^^
+//│ Signature of mixed: (‹error›) -> ‹error›
+
+:e
+fun negative[A](x: A | (Str -> Str)) = x
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun negative[A](x: A | (Str -> Str)) = x
+//│ ╙──      	                   ^^^^^^^^^^^^^^^
+//│ Signature of negative: (‹error›) -> ‹error›
+
+:e
+fun invalidBound: [A, B, C extends (A | B)] -> C -> Int
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun invalidBound: [A, B, C extends (A | B)] -> C -> Int
+//│ ╙──      	                                    ^^^^^
+
+:e
+fun invalidEffect: [A, B] -> () ->{A & B} Int
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun invalidEffect: [A, B] -> () ->{A & B} Int
+//│ ╙──      	                                   ^^^^^
+
+fun patternBound: [A] -> ((A | Int) & ~Str) -> (A | (Bool & ~false))
+fun functionTag: [A] -> (A & (Nothing -> Any)) -> A
+
+// Neither argument alone is a complete discriminator for every pair.
+fun tuples: ((Int, 1) -> 1) & ((Int, 2) -> 2) & ((Str, Any) -> 3)
+tuples(1, 2)
+//│ Type: 2
+
+// Disjointness can require both Boolean exclusions or a nested union.
+fun splitBool: ((Bool & ~true) -> 1) & ((Bool & ~false) -> 2)
+fun splitUnion: (((Int | Str) & ~Int) -> 1) & ((Bool | Int) -> 2)
+
+:e
+fun nestedOverlap: (((Int | Str) & ~Int) -> 1) & ((Str | Bool) -> 2)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun nestedOverlap: (((Int | Str) & ~Int) -> 1) & ((Str | Bool) -> 2)
+//│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+class Parent[X]()
+
+// The inherited view and the direct view meet at Parent's slot.
+class Child[X]() extends Parent[X]()
+
+:e
+fun throughBase: [A, B] -> (Child[A] & Parent[B]) -> ()
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun throughBase: [A, B] -> (Child[A] & Parent[B]) -> ()
+//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun writeBounds: [A, B] -> (Parent[in A] & Parent[in B]) -> ()
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun writeBounds: [A, B] -> (Parent[in A] & Parent[in B]) -> ()
+//│ ╙──      	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun nestedSlot: [A, B] -> (Parent[out Parent[out A]] & Parent[out Parent[out B]]) -> ()
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun nestedSlot: [A, B] -> (Parent[out Parent[out A]] & Parent[out Parent[out B]]) -> ()
+//│ ╙──      	                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fun allowed: [A] -> (Parent[A] | (Int -> Bool) | Str) -> (Parent[A] & Parent[Int])
+
+// Checking a parent lookup must never rebuild the rejected union from
+// the original header. Doing so would send 1 & ~A into the guard below.
+:e
+class Carrier[A, B](val b: B) extends Parent[A | B]()
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	class Carrier[A, B](val b: B) extends Parent[A | B]()
+//│ ╙──      	                                             ^^^^^
+
+fun make[A]() = {
+  fun unknown: [B] -> () -> Carrier[A, B]
+  let pair = unknown()
+  let req = pair as Parent[in 1]
+  pair.Carrier#b
+}
+//│ Signature of make: () -> ⊥
+
+fun check(y) = {
+  let z = make()
+  y as Int
+}
+//│ Signature of check: (⊤) -> ⊥
+
+// A recursive appearance of the subclass in a parent argument must not
+// recursively expand that same header while checking the intersection.
+class Recursive[A]() extends Parent[Recursive[A] & Parent[Int]]()
+
+class View[out T]()
+
+// These parent views meet at the same pair of arguments after two steps.
+class Loop[A]() extends View[View[Loop[A]]]()
+fun recursiveView: (Loop[Int] & View[Loop[Int]]) -> ()
+
+// A second visit with smaller arguments is ordinary nesting.
+fun nestedView: (Child[Child[Int]] & Parent[out Parent[Int]]) -> ()
+
+// The parent alone is expansive. No intersection is needed to reject it.
+:e
+class Growing[A]() extends View[View[Growing[View[A]]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Growing' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Growing[A]() extends View[View[Growing[View[A]]]]()
+//│ ║        	                                             ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Growing[A]() extends View[View[Growing[View[A]]]]()
+//│ ╙──      	              ^
+
+// An invalid parent must not expand during later comparisons.
+fun growingView: (Growing[Int] & View[Growing[Int]]) -> ()
+
+// A subclass and its parent can describe the same value.
+:e
+fun overlappingTags: (Child[Int] | Parent[Str]) -> ()
+//│ ╔══[COMPILATION ERROR] Class types with constrained arguments in a negative union must have disjoint runtime tags.
+//│ ║  l.+1: 	fun overlappingTags: (Child[Int] | Parent[Str]) -> ()
+//│ ╙──      	                      ^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A bidirectional check supplies the lambda parameter type independently
+// of the written annotation. Check that annotation for well-formedness.
+:e
+fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
+//│ ╙──      	                                 ^^^^^
+//│ Signature of checkedBinder: () -> (Int) -> Int
+
+// A permutation can revisit the same pair of classes with different arguments.
+class Swap[A, B]() extends View[View[Swap[B, A]]]()
+fun swapView: (Swap[Int, Str] & View[Swap[Int, Str]]) -> ()
+
+// Wrapping one parameter is safe when the next step replaces it with a constant.
+class Reset[A, B]() extends View[View[Reset[View[B], Int]]]()
+fun resetView: (Reset[Str, Bool] & View[Reset[Str, Bool]]) -> ()
+
+// A cycle can cross class declarations, including a forward reference.
+:e
+class Left[A]() extends View[Right[View[A]]]()
+class Right[B]() extends View[Left[B]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Left' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Left[A]() extends View[Right[View[A]]]()
+//│ ║        	                                   ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Left[A]() extends View[Right[View[A]]]()
+//│ ║        	           ^
+//│ ╟── The cycle goes through parameter 'B' of 'Right'.
+//│ ║  l.+2: 	class Right[B]() extends View[Left[B]]()
+//│ ╙──      	            ^
+
+// Different parameters of one class can form a cycle too.
+:e
+class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Rotate' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ║        	                                            ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ║        	             ^
+//│ ╟── The cycle goes through parameter 'B' of 'Rotate'.
+//│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
+//│ ╙──      	                ^
+
+// The expansive step can be the parameter passed to a direct parent.
+:e
+class Middle[A]() extends View[Lower[A]]()
+class Lower[B]() extends Middle[View[B]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Lower' wraps 'B' in a larger type.
+//│ ║  l.+2: 	class Lower[B]() extends Middle[View[B]]()
+//│ ║        	                                ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+2: 	class Lower[B]() extends Middle[View[B]]()
+//│ ║        	            ^
+//│ ╟── The cycle goes through parameter 'A' of 'Middle'.
+//│ ║  l.+1: 	class Middle[A]() extends View[Lower[A]]()
+//│ ╙──      	             ^
+
+// A signature can request the inherited view before the class body is checked.
+:e
+fun forwardView: (Later[Int] & View[Later[Int]]) -> ()
+class Later[A]() extends View[View[Later[A -> Int]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Later' wraps 'A' in a larger type.
+//│ ║  l.+2: 	class Later[A]() extends View[View[Later[A -> Int]]]()
+//│ ║        	                                         ^^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+2: 	class Later[A]() extends View[View[Later[A -> Int]]]()
+//│ ╙──      	            ^
+
+// Projecting an endpoint can pass a parameter through unchanged.
+class Project[A]() extends View[View[Project[out A]]]()
+fun projectView: (Project[Int] & View[Project[Int]]) -> ()
+
+// A growing argument under a projection still creates a dependency.
+:e
+class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'ProjectGrowth' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
+//│ ║        	                                                        ^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
+//│ ╙──      	                    ^
+
+// A qualified class reference can wrap a parameter too.
+module Types {
+  class Box[A]()
+}
+
+:e
+class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
+//│ ╔══[COMPILATION ERROR] Expansive inheritance in class 'Qualified' wraps 'A' in a larger type.
+//│ ║  l.+1: 	class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
+//│ ║        	                                            ^^^^^^^^^^^^
+//│ ╟── Following the parent arguments would repeatedly grow this type parameter.
+//│ ║  l.+1: 	class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
+//│ ╙──      	                ^
+
+// The overload domains are disjoint by tag. Reading the parent's argument
+// to prove that fact would start checking this same overload again.
+class Tagged() extends View[(Tagged -> Int) & (~View[out Any] -> Str)]()

@@ -1,0 +1,65 @@
+:.
+
+// The compiler does not know the members of a JavaScript module. A wildcard import of such a
+// module is therefore a candidate for every name that has no explicit binding.
+// Each test below depends on the wildcard imports and explicit bindings of the blocks above it.
+
+
+import "../../js/ImportBindings.mjs".{ * }
+import "../../mlscript-compile/Example.mls".{ * }
+
+// `Example.mls` defines no `greet`, which leaves the JavaScript module as the only candidate.
+:expect "default member"
+greet
+//│ = "default member"
+
+// A wildcard import does not bind the name of its module, so the JavaScript module is also
+// the only candidate for `Example`.
+:re
+Example
+//│ ═══[RUNTIME ERROR] Error: Access to required field 'Example' yielded 'undefined'
+
+
+// The JavaScript module may have a member named `inc`, as `Example.mls` does.
+:e
+inc(1)
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'inc' is ambiguous
+//│ ║  l.+1: 	inc(1)
+//│ ║        	^^^
+//│ ╟── The wildcard import here imports member 'inc'
+//│ ║  l.XX: 	import "../../mlscript-compile/Example.mls".{ * }
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'inc' is defined here
+//│ ║  in ../../mlscript-compile/Example.mls
+//│ ║  l.XX: 	fun inc(x) = x + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── The wildcard import here may import member 'inc' from a value of unknown shape
+//│ ║  in ImportWildcardCandidates.mls:XX
+//│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A second JavaScript module is a second candidate for every name without an explicit binding.
+import "../../js/Test.mjs".{ * }
+
+:e
+Example
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'Example' is ambiguous
+//│ ║  l.+1: 	Example
+//│ ║        	^^^^^^^
+//│ ╟── The wildcard import here may import member 'Example' from a value of unknown shape
+//│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The wildcard import here may import member 'Example' from a value of unknown shape
+//│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// An explicit binding takes precedence over every wildcard.
+import "../../mlscript-compile/Example.mls"
+
+:expect 2
+Example.inc(1)
+//│ = 2

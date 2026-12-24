@@ -284,6 +284,9 @@ object Instructions:
 
     /** Creates an `i32.reinterpret_f32` instruction, which reads the bits of an `f32` as an `i32`. */
     def reinterpret_f32(value: Expr): FoldedInstr = conversion("reinterpret_f32")(value)
+
+    /** Creates an `i32.wrap_i64` instruction, which keeps the low 32 bits of an `i64`. */
+    def wrap_i64(value: Expr): FoldedInstr = conversion("wrap_i64")(value)
   end i32
 
   object i64 extends IntInstrs(I64Type):

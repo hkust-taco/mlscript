@@ -119,6 +119,27 @@ loses enclosing binders, while allocating per-call hole instances violates ordin
 inference. Regressions: `newres/InferenceHoles.mls`, `PartialSignatures.mls`, and
 `AnnotationContexts.mls`.
 
+## Intersections of function types
+
+A call selects the arrows of an intersection by argument layout (see
+[instance types and parameter constraints](new-resolution-type-value-flow.md)).
+Two limitations remain, pinned in the "Limitations" section of
+`slop/strictres/OverloadArity.mls`.
+
+Constraints do not select arrows. `constrainFunction` compares every arrow of an
+actual intersection with every expected arrow, reports each pair whose arities
+differ, and sends the result of every actual arrow to every expected result.
+Passing a value of type `(() -> Int) & (Int -> Str)` to a parameter of the same
+type, or of type `Int -> Str`, is therefore an error. Selecting, for each expected
+arrow, the actual arrows whose parameter list fits it requires the constraint to
+observe the arrows of one intersection together, whereas `TypeView.Provided`
+delivers the components of an intersection separately.
+
+A call applies the components of an intersection other than its arrows separately.
+Under eager resolution, a record type, a class, or a type parameter next to an
+arrow, as in `(Int -> Str) & { name: Str }` or `F & (() -> Int)`, is reported as a
+value that cannot be called.
+
 ## More precise regularity analysis
 
 The current conservative check rejects some finite structural types. The

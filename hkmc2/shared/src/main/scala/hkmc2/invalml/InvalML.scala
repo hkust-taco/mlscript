@@ -52,6 +52,14 @@ object InvalCtx:
   def strTy(using ctx: InvalCtx): Type = ClassLikeType(ctx.getCls("Str"), Nil)
   def boolTy(using ctx: InvalCtx): Type = ClassLikeType(ctx.getCls("Bool"), Nil)
   def errTy(using ctx: InvalCtx): Type = ClassLikeType(ctx.getCls("Error"), Nil)
+  /** The type of the value of literal `lit`. */
+  def litTy(lit: syntax.Literal)(using ctx: InvalCtx): Type = lit match
+    case _: IntLit => intTy
+    case _: DecLit => numTy
+    case _: StrLit => strTy
+    case _: UnitLit => unitTy
+    case _: BoolLit => boolTy
+    case MachineNumLit(num) => ClassLikeType(ctx.getCls(num.tpe.name), Nil)
   private def codeBaseTy(ct: TypeArg, cr: TypeArg, isVar: TypeArg)(using ctx: InvalCtx): Type =
     ClassLikeType(ctx.getCls("CodeBase"), ct :: cr :: isVar :: Nil)
   def codeTy(ct: Type, cr: Type)(using ctx: InvalCtx): Type =
@@ -259,12 +267,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
     given CCtx = CCtx.init(code, N)
     code match
     case UnitVal() => (Top, Bot, Bot)
-    case Lit(lit) => ((lit match // TODO dedup with other `case Lit(lit)`
-      case _: IntLit => InvalCtx.intTy
-      case _: DecLit => InvalCtx.numTy
-      case _: StrLit => InvalCtx.strTy
-      case _: UnitLit => InvalCtx.unitTy
-      case _: BoolLit => InvalCtx.boolTy), Bot, Bot)
+    case Lit(lit) => (InvalCtx.litTy(lit), Bot, Bot)
     case Ref(sym: Symbol) if sym.nme === "error" => (Bot, Bot, Bot)
     case Ref(sym: Symbol) if InvalCtx.builtinOps(sym.nme) => ctx.get(sym) match
       case S(ty) => (tryMkMono(ty, code), Bot, Bot)
@@ -476,12 +479,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
           case N =>
             error(msg"Not a valid class: ${pat.constructor.describe}" -> pat.constructor.toLoc :: Nil)
             Bot
-      case FlatPattern.Lit(lit) => lit match
-        case _: Tree.BoolLit => InvalCtx.boolTy
-        case _: Tree.IntLit => InvalCtx.intTy
-        case _: Tree.DecLit => InvalCtx.numTy
-        case _: Tree.StrLit => InvalCtx.strTy
-        case _: Tree.UnitLit => InvalCtx.unitTy
+      case FlatPattern.Lit(lit) => InvalCtx.litTy(lit)
       case (_: FlatPattern.Tuple) | (_: FlatPattern.Record) => TODO(s"tuple/record patterns in invalml split typing: $pattern")
       constrain(tryMkMono(scrutineeTy, scrutinee), patTy)
       val (consTy, consEff) = typeSplit(cons, sign)(using nestCtx1)
@@ -523,6 +521,33 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
         (res, eff)
       else typeSplit(split, sign)
 
+  /** Compares an ascription's written type with the surrounding expectation.
+    * Under higher-rank arrows each expected quantifier introduces its own
+    * rigid scope before the supplied type can be instantiated there. */
+  private def subsume(supplied: GeneralType, expected: GeneralType)
+      (using ctx: InvalCtx, cc: CCtx, scope: Scope): Unit =
+    def arrow(t: GeneralType): Opt[PolyFunType] = t match
+      case fn: PolyFunType => S(fn)
+      case FunType(args, result, effect) => S(PolyFunType(args, result, effect))
+      case _ => N
+    (supplied, expected) match
+      case (_, p: PolyType) =>
+        p.outer.fold(ctx.nextLevel)(ctx.nestWithOuter).givenIn:
+          subsume(supplied, skolemize(p))
+      case (p: PolyType, _) => subsume(instantiate(p), expected)
+      case (Bot, _) | (_, Top) => ()
+      case _ if !supplied.isPoly && !expected.isPoly =>
+        constrain(monoOrErr(supplied, cc.origin), monoOrErr(expected, cc.origin))
+      case _ => (arrow(supplied), arrow(expected)) match
+        case (S(x), S(y)) if x.args.length === y.args.length =>
+          x.args.lazyZip(y.args).foreach((a, b) => subsume(b, a))
+          subsume(x.ret, y.ret)
+          constrain(x.eff, y.eff)
+        case _ =>
+          error(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."
+            -> cc.origin.toLoc :: Nil)
+          ()
+
   // * Note: currently, the returned type is not used or useful, but it could be in the future
   private def ascribe(lhs: Term, rhs: GeneralType)(using ctx: InvalCtx, scope: Scope): (GeneralType, Type) =
   trace[(GeneralType, Type)](dbg"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res._2.showDbg}"):
@@ -552,8 +577,10 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       typeAllSplits(split.getExpandedSplit, S(ty))
     case (Term.Asc(term, ty), rhs) =>
-      ascribe(term, typeType(ty))
-      ascribe(term, rhs)
+      val written = typeType(ty)
+      val (_, effect) = ascribe(term, written)
+      subsume(written, rhs)
+      (rhs, effect)
     case _ =>
       val (lhsTy, eff) = typeCheck(lhs)
       rhs match
@@ -698,7 +725,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
           case (modDef: ModuleOrObjectDef) :: stats =>
             typeNames.add(modDef.sym.nme)
             goStats(stats)
-          case Import(sym, str, pth) :: stats =>
+          case Import(sym, str, pth, _) :: stats =>
             goStats(stats) // TODO:
           case stat :: _ =>
             TODO(stat)
@@ -710,13 +737,8 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
         goStats(stats)
         val (ty, eff) = typeCheck(res)
         (ty, effBuff.foldLeft(eff)((res, e) => res | e))
-      case UnitVal() => (InvalCtx.unitTy, Bot)
-      case Lit(lit) => ((lit match
-        case _: IntLit => InvalCtx.intTy
-        case _: DecLit => InvalCtx.numTy
-        case _: StrLit => InvalCtx.strTy
-        case _: UnitLit => InvalCtx.unitTy
-        case _: BoolLit => InvalCtx.boolTy), Bot)
+      case UnitVal() | OmittedResult() => (InvalCtx.unitTy, Bot)
+      case Lit(lit) => (InvalCtx.litTy(lit), Bot)
       case Lam(PlainParamList(params), body) =>
         val nestCtx = ctx.nest
         given InvalCtx = nestCtx

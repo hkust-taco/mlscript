@@ -9,10 +9,73 @@ This note describes the resolver's implementation contracts. User-facing rules
 are in the [language reference](reference.md#resolution-interfaces); outstanding
 ports and implementation gaps belong in the [migration worklist](new-resolution-suite-migration.md).
 
+## Reviewing resolver state
+
+**Every table needs a reason to exist.** Apply this review to `NewResolverState`,
+`ResolutionWorkspace`, source metadata, and anything a listener or deferred
+diagnostic retains. Moving an unnecessary table into temporary storage still
+pays for every insert, lookup and allocation.
+
+1. **What breaks without it?** Give a reproducer, an invariant with a counterexample,
+   or a shared input on which recomputation has unacceptable cost. A worksheet
+   quirk alone cannot justify compiler state.
+2. **Who already knows the answer?** Check the syntax, symbol, producer, candidate
+   key and existing graph edges. A node that already records an erroneous application
+   can suppress another arity diagnostic. Tracking every previously reported count,
+   as `reportedArities` did, adds no useful distinction. Continue to propagate later
+   valid candidates. See [ArityDiagnostics.mls](../hkmc2/shared/src/test/mlscript/slop/ArityDiagnostics.mls).
+3. **What distinguishes two entries?** Vary the receiver, source site, import path
+   and activation independently. Keep only the dimensions that change the answer.
+   Explain when a result must exist before replay, who can write it and how many
+   entries a shared DAG or recursive definition can create.
+4. **When is the last read?** Choose the shortest lifetime below. Review both the
+   simple implementation and its worst-case time and space. Check the whole path
+   from a cached artifact, including closures, method references, lazy values,
+   implicit arguments, keys and synthetic outer links.
+
+| Lifetime | Examples and boundary |
+| --- | --- |
+| Traversal | Visited nodes, exposure work queues and watches. Cancel observers even on failure. |
+| Block | Settle references, collect distinct diagnostic witnesses, check access and validate written types. Seal original non-symbol hosts and the block's erasure observations. |
+| Compilation | Keep the consumer's memoized answers, type builders, pending forward work and erasure inputs through their last use. Lowering forces erasure and uses its results. `CompilerCtx.withUnitState` releases the workspace before publishing a module or prelude, including an erroneous one. It also runs cleanup if the build throws. |
+| Artifact | Consumers need source facts, completed decisions, producer and binding identities, ordered candidates, live inference edges and intermediate exporters' private host copies. The compiler also keeps erased signatures, IR, ABI, dependencies and replayable diagnostics. |
+
+Record a declaration's lexical scope once in its defining unit. For a reference
+or selection, use the flow symbol as the key for both the site and its syntax.
+A type node knows whether it needs validation as a written type. Probing the
+type of a parent selection alone creates no such obligation. A foreign legacy
+annotation without a stored interpretation needs a consumer-owned node.
+
+Review diagnostic suppression separately from inference. In the defining
+block, the first unsupported receiver sets the checked index's error flag.
+Later valid receivers must still supply element shapes. A consumer
+can report a new failure without changing completed syntax.
+[CheckedIndexDiagnostics.mls](../hkmc2/shared/src/test/mlscript/slop/CheckedIndexDiagnostics.mls)
+shows why activation identity is a poor test for new evidence. Making an
+unrelated tag parameter generic can create two activations even when both
+calls pass the same invalid value. Reporting once per activation would
+point to the same definition twice.
+
+A cache hit must work with no active workspace. Recompute member lookups,
+type dependencies, regularity and spread summaries in the consumer. Within
+that compilation, memoization bounds repeated traversal of shared inputs.
+Retaining a memo across units requires evidence that reuse pays for its retained
+keys, values and lookup machinery. Weak references are suitable only if eviction
+at any time preserves correctness and acceptable worst-case work. Recreating a
+producer or replaying a recursively installed edge can change inference.
+
+The [retention test](../hkmc2/jvm/src/test/scala/hkmc2/ResolverRetentionTest.scala)
+walks strong references by identity from real cache entries and reports a
+retaining path. It also compares the exporter's graph before and after imports.
+Use growth tests for asymptotic claims. Measure retained bytes with a live
+cache separately from allocations, peak memory and runtime.
+
 ## Inference ownership and completed references
 
 [`NewResolverState`](../hkmc2/shared/src/main/scala/hkmc2/semantics/NewResolverState.scala)
-owns the inference graph and caches, once per compilation unit. Listeners have
+owns one reusable graph per compilation unit.
+[`ResolutionWorkspace`](../hkmc2/shared/src/main/scala/hkmc2/semantics/ResolutionWorkspace.scala)
+holds its temporary work. Listeners have
 type `TermShape => ResolutionContext ?=> Unit`. An immutable `ResolutionContext`
 selects the consuming state, import path, and active substitution; changing the
 substitution never creates another resolver state. Imported callbacks access hosts
@@ -22,8 +85,9 @@ not copy or enumerate an exporter's entire resolver maps.
 
 Type-parameter references retain their originating host. This lets exporter-private
 inference on third-party parameters survive re-exporting. Legacy annotation
-interpretations also remain local, rather than attaching consumer callbacks to
-shared prelude syntax.
+interpretations also remain local. Consumer callbacks must leave shared prelude
+syntax untouched. The process-wide `Term.Missing` placeholder has no defining
+unit. Each consumer uses its own host copy, including the first consumer.
 
 Completion seals each file or diff-test block's recorded decisions and original
 host data read by erasure/lowering. Symbol flow and elimination listeners remain
@@ -32,17 +96,49 @@ This applies even between worksheet blocks sharing an elaborator state. An unkno
 reaching a sealed elimination can still report an error without changing its target.
 
 The values that erasure reads for a block's declarations (`ResolvedValues`) are local to
-the resolution of that block. Their subscriptions stay in the inference graph, but a
-delivery after the block completes, or in an importing unit, is not recorded and copies
-no observation host into that unit. Other units only supply values through the exposed
-interface, which `InterfaceExposure` accounts for with unknown inputs before completion.
+the resolution of that block. Their subscriptions carry the slot and a block identity.
+Before expanding a candidate and before recording a view, each callback checks that
+identity in the active consumer. This also rejects views delivered after completion
+without a new source value. Only the workspace holds the collected candidates.
+`InterfaceExposure` accounts for values from other units by supplying unknown
+inputs through the exposed interface before completion.
 `ResolvedValuesTest` checks this isolation.
+
+Erasure takes annotated member and lambda results from the signature.
+`registerDefinitionSignature` and `checkDeclaredResult` already constrain the
+body, including explicit returns, so these results need no erasure subscription.
+Parameters differ. A separate signature supplies the incoming representation,
+and expanding an unused inline parameter's type can diagnose an invalid
+tuple spread, including through a forward or generic alias
+([examples](../hkmc2/shared/src/test/mlscript/slop/SpreadTupleAnnotations.mls)).
 
 [`PublisherTest`](../hkmc2/jvm/src/test/scala/hkmc2/PublisherTest.scala)
 checks independent consumers and unchanged source candidates and listeners,
 cycles, reentrant replay, transitive private inference, and bounded copying
 in the presence of unrelated exporter hosts. `newres/GenericMethods.mls` covers
 exported mapped arrays and imported generic functions and methods.
+
+## Resolution is not type checking
+
+Resolution determines what each selection, call, and other reference denotes: the member
+that a selection reads, the function or method that a call invokes, and the overload that
+applies. It does not establish type safety, which is the job of the type checker, and it
+does not try to prevent the runtime errors of programs that the type checker rejects:
+
+- It takes written types as given. It does not check that a value has the written type of
+  the parameter, field, or variable that receives it, or that an override agrees with the
+  signature it overrides.
+- An ill-typed program can compile and misbehave at run time. In `VarianceSoundness.mls`,
+  resolution honors a written `Array[Child]` interface while the execution inserts a `Base`
+  into the array; the type checker must reject that program.
+
+Resolution reports errors for some ill-typed programs: a selection whose candidates include
+a value without the selected member has no target for that value. These errors follow from
+resolving the selection; resolution does not owe them. A resolution bug therefore shows in a
+well-typed program, as a selection or call that resolution rejects, leaves without a target,
+or resolves to the wrong definition. A runtime error of an ill-typed program that compiles is
+no such evidence. Diff tests that keep such a program pin its runtime error with `:re`, without
+`:breakme` or `:fixme`.
 
 ## Flow insensitivity
 
@@ -127,6 +223,14 @@ Receiver reconstruction and omitted-argument context precision are
 ## Declared interfaces and exposure checking
 
 Type interpretations retain arrows, type arguments, and lexical captures.
+At block completion the resolver checks each written type after its operands.
+A forward declaration can supply a missing constructor, and a second wildcard
+import can make a name ambiguous. Only a unique constructor determines how
+many arguments an application accepts. For an alias, its own parameters
+determine that count. The resolver checks the alias body once at its declaration.
+[TypeApplicationResolution.mls](../hkmc2/shared/src/test/mlscript/slop/TypeApplicationResolution.mls)
+exercises these checks with code generation disabled.
+
 Generic aliases and inherited declared interfaces substitute their arguments;
 declared member selections carry those contexts without reading implementation
 value flow. An unannotated member read through a declared interface produces an
@@ -139,17 +243,25 @@ separate signatures, tuple constraints, and distinct generic instantiations.
 
 [`InterfaceExposure`](../hkmc2/shared/src/main/scala/hkmc2/semantics/InterfaceExposure.scala)
 checks values reachable through a file's exposed interface before completion.
-Worksheet blocks run this pass only under strict resolution. It seeds unannotated
-parameters with `UnknownValueShape` and follows returned functions, record/tuple
-contents, public instance members, and both interpretations of exposed overloads.
+Each worksheet block using new resolution starts its own pass from its public
+definitions, top-level bindings and result. This runs even with strict resolution
+disabled. The pass seeds unannotated parameters with `UnknownValueShape`
+and follows returned functions, record and tuple contents, public instance
+members, and both interpretations of exposed overloads.
 Callable result annotations constrain returned implementations through their
 declared domains. Private helpers retain local inference unless their values escape.
 
-Discovery uses a queue and temporary observers of shape publishers. Each reached
-shape is processed once, with listeners discovering subsequent candidates;
-there is no repeated whole-graph scan. Observers detach before completion and
-are never copied into consumer states. Imported new-resolution definitions have
-already had their interfaces checked and are not recursively checked by importers.
+Discovery uses a queue and temporary observers of shape publishers. Each pass
+processes each distinct shape once, with listeners discovering subsequent
+candidates. Observers detach before completion and are never copied into
+consumer states. Imported new-resolution definitions have already had their
+interfaces checked and are not recursively checked by importers.
+
+A later block can expose an earlier function again without scanning every
+earlier definition. In [Records.mls](../hkmc2/shared/src/test/mlscript/basics/Records.mls), several
+blocks return the variadic function from `t`. Each result lets an external caller
+supply a non-callable child. Each diagnostic points to the same call to `child`
+and identifies the result that exposed the function in that block.
 
 Unknown values and unresolved spreads carry shared, lazy provenance. Messages,
 locations, and diagnostic chains are materialized only on error; provenance does
@@ -215,7 +327,7 @@ and provenance for unannotated fields instead of specializing them from local ca
 
 Dynamic selections have no fabricated nominal definition. Lowering retains the
 runtime receiver and property name. Dynamic values propagate through record/tuple
-spreads and unique wildcard opens; competing wildcard receivers still need
+spreads and unique wildcard imports; competing wildcard receivers still need
 disambiguation. Class projections, constructor patterns, and type references require
 known, unambiguous identities. See `newres/Dynamic.mls`, `Records.mls`,
 `SpreadCalls.mls`, and `loose/Targets.mls`.
@@ -269,10 +381,17 @@ marks, while the `finally` clause runs for effects. `throw` and `continue` suppl
 no normal result. `newres/ControlFlowResults.mls` checks these contracts, including
 backtracking assignment and independent calls through cleanup blocks.
 
+For example, `try read() finally close()` returns the result of `read()`
+when both calls succeed. The JavaScript backend also runs `close()` when
+`read()` throws or the protected body returns early. A cleanup that throws
+replaces any pending result or exception. Enclosing cleanup blocks then
+run from innermost to outermost. See `slop/SourceFinally.mls` for executable
+examples using the source syntax.
+
 ## Overloads, foreign declarations, and lowering
 
 Ordinary values select function/constructor overloads; selection receivers select
-companion modules. Preserve this distinction through nested captures and opens.
+companion modules. Preserve this distinction through nested captures and wildcard imports.
 `newres/OverloadedCalls.mls` covers direct, generic, stored-function, module-member,
 and captured uses.
 
@@ -315,10 +434,10 @@ and diagnoses the resulting candidates. The probe travels along ordinary value e
 through the operations of the chains rooted at the reference, which derive their result
 from an operand: selections (including projections and checked or dynamic accesses),
 applications, type applications, and instantiations (with `new` or `new!`).
-Elaboration's interpretation roles decide where implicit namespacing applies: chained
-selection receivers (`Receiver(chained = true)`) and the classes instantiated by `new`
-(`Clss(instantiated = true)`) use it, whereas types, `extends` clauses, and annotations
-only consult explicit bindings and wildcard opens.
+Chained selection receivers (`Rcvr(chained = true)`) and the class operand of an ordinary
+`new` expression (`Clss(allowImplicitNamespaces = true)`) can use an implicit namespace.
+For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` uses
+explicit bindings and wildcard imports, as do types and annotations.
 
 The probe is not a value, wherever it arrives: as a value, or as the view of a type
 variable that it reached. `ShapeObserver` dispatches observed shapes to distinct value
@@ -374,7 +493,7 @@ or found late.
 
 `settleUnboundReferences` runs before interface exposure and block completion, and takes
 the references of the current block from `accessSites`. It lets capitalized references
-without namespaces fall back to their wildcard opens in source order, then diagnoses
+without namespaces fall back to their wildcard imports in source order, then diagnoses
 missing and ambiguous names. Namespaces revealed afterwards are reported against the
 settled candidates and never change them; `AccessPath.reachable` checks their paths
 without building them. `LeadingDotSelections.mls` and the `ImplicitNamespace*.mls` files

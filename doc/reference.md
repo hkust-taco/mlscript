@@ -79,7 +79,8 @@ Some of the other available commands are documented in
 // This is a regular comment (source code)
 ```
 
-Multi-line comments are not supported; use consecutive `//` lines.
+Block comments begin with `/*` and end with `*/`. They can span lines and nest.
+Each `*/` closes the most recent open block comment.
 
 MLscript is **indentation-sensitive**. An indented block creates a continuation of the enclosing expression. Explicit blocks use `{}`. Semicolons `;` sequence *expressions* (not statements) on one line:
 
@@ -117,6 +118,19 @@ false       // Boolean literal
 null        // Null
 undefined   // Undefined: an unspecified value (see Runtime Representations)
 ```
+
+**Fixed-size number literals** apply the class of a fixed-size number type to a numeric literal
+(see Runtime Representations):
+```mlscript
+Int32(42)       // an `Int32`; `Int31`, `Int64`, `Float32`, and `Float64` work the same way
+Int32(-1)       // the numeric literal can be negated
+Float64(1.5e3)
+```
+An integer literal must be within the range of its type. A float literal is rounded to the precision
+of its type and must not round to an infinity. These classes have private constructors, so they cannot
+be applied to anything else, nor instantiated with `new`.
+On the JavaScript backend, `Int64` literals are `BigInt`s and the others are numbers;
+on the Wasm backend, `Int31` literals are `i31ref`s and the others are unboxed constants.
 
 **String escape sequences:**
 ```mlscript
@@ -239,6 +253,25 @@ fun foo() =
 
 Type annotations can require a particular runtime representation, including the unboxed
 Wasm types `Int32`, `Int64`, `Float32`, and `Float64`.
+
+A value of an unboxed type can only be used at its own type (see Inferred Runtime Representations).
+In particular, the builtin operators, such as `+`, take boxed operands, so `Int32(1) + Int32(2)` is a
+compilation error; use the `wasm` instructions of the type instead, as in `wasm.i32.add(Int32(1), Int32(2))`.
+Pattern matching uses this to decide statically whether a value of an unboxed type, or a pattern of an
+unboxed type, matches, and warns about such redundant matches: `x is Int32` holds exactly when `x` has
+type `Int32`, and a value of an unboxed type matches no pattern of another type.
+Only a literal pattern of the scrutinee's own unboxed type, as in `x is Int32(42)` where `x` has type `Int32`,
+is tested at runtime.
+
+The `value` field of the fixed-size number types converts a number to an `Int`, or a `Num` for
+`Float32` and `Float64`: `(x: Int32) => x.value` and `case Int32(v) then v` both produce an `Int`.
+On the Wasm backend, `Int` values are 31-bit, so converting an `Int32` or `Int64` outside their range traps,
+and converting a `Float32` or `Float64` is not implemented yet.
+On the JavaScript backend, converting an `Int64` is inexact beyond 2^53.
+
+The compiler must know when a `value` selection requires this conversion. For example, if `Box` stores
+a field named `value`, then `x.value` is a compilation error for `x: Int31 | Box` or `x: Int31 | dyn`,
+even with lenient resolution. The same restriction applies to `value` accessed through a wildcard import.
 
 `undefined` denotes an unspecified value of any representation. It can be stored in or passed
 to any slot, but reading it back is undefined behavior: the JavaScript backend produces JS
@@ -827,6 +860,27 @@ annotations. This exemption includes members of private and local classes that r
 an exported function can expose such a class by returning its constructor.
 Private members cannot be overridden at all, so marking one `open` causes a warning.
 
+Only functions and values can be overridden. A class, an object or a pattern that a class defines
+for its instances cannot be redefined by a subclass, and cannot be given the name of an inherited
+function, value or parameter, since the code of the parent class would then run with a definition
+that it was not compiled against. A subclass cannot define a function, a value or a parameter
+under the name of an inherited class, object or pattern either. Private members and type aliases
+are not concerned: a private member is distinct from the members of the same name in other
+classes, and a type alias does not exist at run time.
+
+```mlscript
+class Base with
+  pattern Small = 0 | 1
+  fun test(x) = x is Small
+class Child extends Base with
+  pattern Small = 2             // error: cannot override non-open member 'Small'
+```
+
+An object can be extended within its compilation unit. The `open` modifier also permits
+external subclasses and direct construction with `new`. A subclass of the enclosing class
+cannot replace the object itself.
+The compiler rejects `open` on patterns.
+
 ### Covariant/Contravariant Type Parameters
 
 ```mlscript
@@ -859,6 +913,20 @@ It is an unsafe escape hatch: optimizations may still assume that non-`mut` `val
 immutable, so an update through `@unsafe set` could be missed if the program optimizes away a `val` read.
 Use `mut val` for fields whose updates must be observed by ordinary code.
 
+A method (a `fun` member of a class, an object, a module or a pattern) cannot be assigned either:
+the compiler binds each use of the method to its definition, so it would not see the assigned
+value, and the assignment would fail at run time on a frozen object. `@unsafe set` permits such an
+assignment under the same caveats, for example to replace a method of a JavaScript prototype.
+
+```mlscript
+class Counter {
+  fun next = 1
+}
+let counter = new mut Counter
+set counter.next = 2            // error: cannot assign to method 'next'
+@unsafe set Array.prototype.toString = () => "array"
+```
+
 ---
 
 ## 8. Objects, Modules, and Companions
@@ -868,9 +936,40 @@ Use `mut val` for fields whose updates must be observed by ordinary code.
 ```mlscript
 object Foo
 object Foo extends Bar
-object Foo with
+object Foo {
   val x = 42
   fun greet() = "Hello!"
+}
+class Bar(val x: Int) extends Foo // allowed
+```
+
+An object declaration defines a class and a singleton instance of it.
+The object's class can still be extended further within the same compilation unit.
+Only an `open object` allows external subclasses and direct construction with `new Foo`.
+
+The pattern `x is Foo` matches all instances of `Foo`, including instances of subclasses.
+
+The object definition binds its name to the singleton after the parent initializer returns
+and before the object's own field initializers run.
+
+On JavaScript, `new!` bypasses the restriction on constructing a sealed object.
+With sanity checks enabled in that unit, using `new!` throws an error at runtime.
+
+WebAssembly supports direct construction, including `new C` for a class without
+parameters, `new (D.class)(arg)` for a parameterized class, and `new (Default.class)`
+for an open object. Using any of these classes as a runtime value, such as storing
+`C`, `D.class`, or `Default.class` in a variable, produces a compilation error.
+
+```mlscript
+open object Default {
+  open fun size: Int = 1
+}
+class Larger extends Default {
+  override fun size = super.size + 1
+}
+new Default === Default     // false
+new Larger().size           // 2
+Default.size                // 1
 ```
 
 ### Module
@@ -1051,10 +1150,14 @@ See [Variadic Parameters](#variadic-parameters).
 
 Under new resolution, an annotation on a rest parameter describes the whole rest
 array. Tuple values support precise zero-based projections such as `xs.0` and
-inherit the declared Array interface.
+expose `Array[out E]`, where `E` is the union of their element types.
+A tuple type spread uses only the source's output bound. For example, the
+elements of `[...Array[in Child out Base]]` have type `Base`. The source's
+restriction on writes does not apply to the copied elements.
 
-Mutable array literals collect element shapes from their initializer and later
-writes. Statically resolved element reads are checked against all those shapes.
+Mutable array literals retain an invariant element type. The resolver collects
+element shapes from the initializer and later writes. It checks statically
+resolved element reads against all those shapes.
 For example,
 after `let xs = mut [First(1)]` followed by `xs.push(Second(2))`, resolution
 considers both `First` and `Second` when checking `xs.0`, even though the runtime
@@ -1291,6 +1394,30 @@ if x is
   false then "no"
 ```
 
+### Range Patterns
+
+Both bounds must be literals of the same kind. Integer bounds match only
+integers. Decimal bounds match numbers, including integers and fractions.
+Character bounds match a single character. Both operators include the lower
+bound. `..<` excludes the upper bound and `..=` includes it.
+A character is one UTF-16 code unit, as in JavaScript string indexing, unless
+a bound lies outside the Basic Multilingual Plane, as an emoji does. Such a
+range matches one whole Unicode character.
+
+```mlscript
+1.5 is (0 ..< 3)        // false
+1.5 is (0.0 ..< 3.0)    // true
+1 is (0.0 ..< 3.0)      // true
+3.0 is (0.0 ..< 3.0)    // false
+1.5 is (0 ..< 3.0)      // error, mixed integer and decimal bounds
+"z" is ("a"..="z")      // true
+"ab" is ("a"..="z")     // false
+"😀" is ("z"..="😀")    // true
+```
+
+The same rules apply to `@compile`. For example, `1.5 is @compile (0.0 ..< 3.0)`
+succeeds, and `1.5 is @compile (0 ..< 3)` fails.
+
 ### Wildcard Pattern
 
 ```mlscript
@@ -1317,6 +1444,71 @@ if xs is
   [..]         then "non-empty"
 ```
 
+A tuple pattern matches a spread against the entire middle slice, once.
+The tuple result contains the leading outputs, the elements of the spread
+output, and the trailing outputs. The spread follows the corresponding
+tuple expression rules for `...` or `..`. The result can change length.
+
+```mlscript
+pattern Duplicate = [x, y] => [x, x, y]
+pattern Grow = [0 => 5, ...Duplicate, 9 => 4]
+Grow.apply([0, 1, 2, 9])    // [5, 1, 1, 2, 4]
+```
+
+The `...` spread requires an iterable result. Here `Total` matches
+the middle slice `[1, 2]` and returns the number `3`.
+
+```mlscript
+pattern Total = [x, y] => x + y
+pattern Broken = [0, ...Total, 9]
+Broken.apply([0, 1, 2, 9])    // error, 3 is not iterable
+```
+
+The spread `...Total` is ill-typed. If unchecked code tries to spread
+`3`, tuple construction throws an error. The matcher cannot recover by
+trying another alternative. An enclosing transformation can use a binding
+from the middle without constructing the surrounding tuple. This does not
+make an ill-typed spread valid.
+
+A recursive spread can check whether a tuple is a palindrome. The empty
+tuple and any singleton match immediately. For a longer tuple, `..Palindrome`
+matches the middle recursively, then the guard checks that the endpoints
+agree. The guard preserves the tuple, so the pattern needs no transformation.
+
+A `..` capture is an iterable, indexable shallow snapshot. Replacing an
+element of the source array after the match leaves the capture unchanged.
+Objects stored as elements retain their identity. Use `[...middle]` to
+obtain an array. The capture need not provide a `materialize()` method.
+
+The JavaScript runtime uses a native slice for short arrays. It converts
+large arrays and other iterables to persistent finger trees and shares
+structure when slicing a tree. The first snapshot can take linear time.
+Removing a fixed number of elements from either end of a tree takes
+amortized constant time. With constant-time element comparisons, the
+whole palindrome match takes linear time. Using `...` on an array copies
+each remaining middle and takes quadratic time.
+
+```mlscript
+pattern Palindrome = [] | [_] | MatchingEnds
+pattern MatchingEnds = [first, ..Palindrome, last] where first == last
+
+Palindrome.apply([1, 2, 1])    // [1, 2, 1]
+[1, 2, 3, 1] is Palindrome    // false
+```
+
+The same spread rules apply to `@compile`. For example,
+`if [0, 1, 2, 9] is @compile Grow as result then result` produces
+`[5, 1, 1, 2, 4]`. The guard in `MatchingEnds` runs on each recursive
+match, so `Palindrome` can also be compiled as a whole.
+
+```mlscript
+open annotations.{ compile }
+pattern CompiledPalindrome = @compile Palindrome
+
+CompiledPalindrome.apply([1, 2, 2, 1])    // [1, 2, 2, 1]
+[1, 2, 3, 1] is CompiledPalindrome        // false
+```
+
 ### Record Patterns
 
 ```mlscript
@@ -1336,13 +1528,17 @@ if r is { "x": x } then x
 if r is { 'x: x } then x
 ```
 
-### `as` Pattern Alias
+### Pattern Binding (`as`) and Chaining (`>>`)
+
+In a pattern, `p >> q` matches the result of `p` against `q`. Use `as` to
+name the result or unpack a known shape. For example, `Half >> Half as n`
+applies `Half` twice and binds the final result to `n`.
 
 With `newResolution` enabled, capitalization distinguishes binding from matching:
 `p as name` binds the result of `p` to the lowercase name, even if that name is
 already in scope. `p as Name` matches the result of `p` against the uppercase
 constructor name; it does not introduce a binding. Constructor names follow the
-usual lookup rules, including selective and wildcard opens. An unknown uppercase
+usual lookup rules, including selective and wildcard imports. An unknown uppercase
 name is an error.
 
 ```mlscript
@@ -1368,6 +1564,70 @@ fun suffixes(l) = if l is
 
 ### Disjunction Pattern (`|`)
 
+A name bound by every alternative denotes one binding after `|`. The
+first successful alternative supplies its value. For example, both
+alternatives in `[x, _] | [_, x]` match `[1, 2]`, so the first one wins
+and `x` is `1`.
+
+Each alternative can use its other bindings in its own `where` guard.
+Those names stay local to the alternative. The compiler warns about
+unused local bindings. A declared extraction parameter must have a value
+on every successful path.
+
+```mlscript
+pattern Pick(value) = ([value, right] where value > right) | ([left, value] where value > left)
+Pick.apply([1, 2])    // 2
+```
+
+Here both alternatives bind `value`, each at a different position.
+The first guard can read `right` and the second can read `left`.
+
+To extract both elements, bind the same two names in each alternative.
+For a pair of numbers, `StrictlySorted` returns the larger number first.
+If the numbers are equal, both guards fail.
+
+```mlscript
+pattern StrictlySorted(value, other) =
+  ([value, other] where value > other) | ([other, value] where value > other)
+
+StrictlySorted.apply([1, 2])      // [2, 1]
+StrictlySorted.apply([2, 1])      // [2, 1]
+StrictlySorted.unapply([1, 1])    // MatchFailure(null)
+```
+
+Here the extraction parameters `(value, other)` are syntactic sugar for
+explicitly extracting `[value, other]` with `=>` on the whole disjunction.
+The second alternative matches `[1, 2]` and the first matches `[2, 1]`.
+Both bind `value` to `2` and `other` to `1`, so returning the bindings in
+declaration order gives `[2, 1]` either way.
+
+```mlscript
+pattern StrictlySorted =
+  (([value, other] where value > other) | ([other, value] where value > other)) => [value, other]
+
+StrictlySorted.apply([1, 2])      // [2, 1]
+StrictlySorted.apply([2, 1])      // [2, 1]
+StrictlySorted.unapply([1, 1])    // MatchFailure(null)
+```
+
+The first successful alternative supplies the result. Once an alternative
+succeeds, the matcher must skip transformations in later alternatives.
+Likewise, if an earlier field fails, the matcher must skip transformations
+in subsequent fields of that alternative. A transformation can be necessary
+to decide a match, for example when a guard tests its output, even if the
+guard ultimately fails.
+
+```mlscript
+pattern Zero = 0
+pattern Choice = [1] | [x => Zero.apply(x)]
+Choice.apply([1])    // [1]
+Choice.apply([0])    // [0]
+if [1] is @compile Choice as result then result    // [1]
+```
+
+On `[1]`, evaluating `Zero.apply(1)` would raise a match error. The first
+alternative succeeds without that call in both ordinary and compiled matching.
+
 ```mlscript
 fun foo(x) = x is Pair | Int
 // matches if x is either a Pair or an Int
@@ -1388,6 +1648,23 @@ fun foo(p) = p is
     a == 0
 ```
 
+A pattern guard must be **observationally pure**. For the same inputs
+and captured values it must give the same answer without observable
+side effects. For example, after rewriting the right child of a pair,
+a matcher may skip a guard it already tried on the unchanged left child.
+Do not rely on how often a guard runs. Put effects that must happen on
+success in the selected `then` branch.
+
+A guard on a disjunction checks the bindings of its first successful
+alternative. If the guard fails, the whole guarded pattern fails. To let
+the next alternative run when a condition fails, put the guard inside
+the alternative. Ordinary matching and `@compile` follow the same rule.
+
+```mlscript
+[0, 2] is (([x, _] | [_, x]) where x > 0)    // false
+0 is ((0 where false) | 0)                   // true
+```
+
 ### Named Pattern (`is t` Capture)
 
 ```mlscript
@@ -1404,13 +1681,344 @@ pattern Bin = | 0 | 1
 
 The `=> result` part is the *extractor* — what gets bound when the pattern succeeds:
 ```mlscript
-Pair(1, 2) is OrderedPair as 1    // true, and result = 1
+Pair(1, 2) is OrderedPair >> 1    // true, the result matches 1
 ```
 
 Patterns with combined constructors:
 ```mlscript
 pattern OrderedPairLike = (Pair(a, b) | [a, b] where a < b) => b - a
 ```
+
+#### Pattern Signatures
+
+In 0.3.x, a pattern can declare the input it matches and the output of a
+successful match with `pattern P: Input -> Output = …`. Resolution uses
+`Input` for the value matched by the body and `Output` at uses of the
+pattern, including recursive uses and calls to `P.apply`. The annotation
+does not insert a runtime test or change which inputs match.
+
+```mlscript
+class Directory(val name: Str)
+class File(val name: Str)
+pattern Path: Array[Str] -> [...Array[Directory], File] =
+  | [Str as file] => [File(file)]
+  | [Str as dir, "/", ..Path as rest] => [Directory(dir), ..rest]
+
+if ["src", "/", "Main.mls"] is Path([_, file]) then file.name
+```
+
+Here the output ends in a `File` after zero or more directories. In the
+two-element match, the second position therefore selects `File.name`.
+
+A pattern matches one input. Write `([Int, Str]) -> Str` for a tuple
+input. With one extraction parameter, the output describes its value.
+With several, it describes their tuple in declaration order.
+
+#### Match Results and Object Identity
+
+For a given input,
+[ordinary and compiled matching](#ordinary-and-compiled-matching) must
+agree on whether a pattern matches, which alternative succeeds, and the
+values of the bindings and the result. This includes the fields of a
+record result and the grouping of nested pairs produced by `&`.
+
+The object identity of pattern results is implementation-defined. A matcher
+may reuse an input object when its value is unchanged. Two uses of the same
+transformation on the same input may also share a result. For example, if
+`P` produces a box containing `0`, both boxes in the result of `P & P` must
+contain `0`. Programs should not depend on whether the boxes compare equal
+by reference or whether mutating one affects the other.
+
+The sign of zero is part of the result. On JavaScript, `0.0` and `-0.0`
+compare equal with `===`, but dividing `1` by them gives opposite signs.
+A matcher that changes a field from `0.0` to `-0.0` must preserve that
+change. A guard that failed on one zero can succeed on the other.
+
+#### When a Pattern Rebuilds Its Result
+
+A constructor, tuple or record pattern returns the matched input when all
+its components are known to preserve their inputs. Otherwise it builds a
+result from the component outputs. A rebuilt constructor uses the named
+class, a rebuilt record has the fields in the pattern, and a rebuilt tuple
+follows the [tuple spread rules](#tuple--array-patterns).
+
+The decision belongs to the pattern **where it is defined**. A wildcard
+preserves its input. An unconstrained pattern parameter can transform it,
+even if a particular caller supplies a wildcard.
+
+```mlscript
+pattern Fields(pattern P) = (a: P)
+let record = {a: 0, b: 1}
+
+if record is (a: _) as r then r.b            // 1
+if record is Fields(_) as r then r           // {a: 0}
+if record is @compile Fields(_) as r then r  // {a: 0}
+```
+
+The same rule applies to classes. Given a subclass of `Pair` with an extra
+field, `Pair(_, _)` retains that field. With the definition
+`pattern Parts(pattern P) = Pair(P, _)`, even `Parts(_)` returns a `Pair`
+without the extra field. The class and fields are observable regardless
+of how the matcher allocates or shares results.
+
+#### When Transformations Run
+
+The expression after `=>` in a pattern must be observationally pure.
+Its result must depend only on its inputs and captured values. Programs
+cannot rely on effects such as logging or changing a counter, or on the
+order in which independent transformations run. Put effects that must
+happen on success in the selected `then` branch.
+
+A matcher evaluates a transformation only when it needs its value to
+decide a match or supply a requested result or binding. In particular,
+it skips transformations in alternatives it never tries. If a later field
+fails, the matcher must also skip earlier transformations whose only
+purpose was to construct the enclosing result.
+
+```mlscript
+pattern Next = (Int as x) => x + 1
+pattern PairEndingInZero = [Next, 0]
+pattern Small = (Next as n where n < 5)
+
+[1, 2] is PairEndingInZero    // false, no need to compute 1 + 1
+5 is Small                   // false, the guard needs 5 + 1
+Small.apply(1)               // 2, the guard and the result use the same sum
+```
+
+The matcher evaluates a transformation **at most once at each position in
+one match**. A guard, aliases and the returned value can all use the same
+result. In `[Next, Next]` on `[1, 1]`, the two elements are different
+positions even though their values are equal. The matcher may compute
+the sum once and share it, or compute it once per element. A new match
+or a new recursive step can require a new evaluation.
+
+These rules apply even when a transformation is expensive or can throw.
+They apply to both ordinary and compiled matching, including transformations
+inside a named pattern such as `Next`.
+
+Ordinary matching does not yet follow these rules for the extraction
+arguments of a named pattern. It computes every extraction output before
+matching the arguments, even when an argument rejects the match or is `_`.
+This behavior is a bug.
+
+#### Applying a Pattern
+
+A pattern definition creates an object. The object's method `apply` uses the pattern as a
+partial function: it returns the output of the pattern for a value that matches, and raises
+a match error for any other value.
+
+```mlscript
+Positive.apply(3)       // 3
+Positive.apply(-3)      // match error
+OrderedPair.apply(Pair(1, 3))   // 2
+```
+
+The result is what `value is P as output` binds to `output`: the transformed value, or the
+extraction parameters of the pattern when it declares some (a single one as such, several
+ones as a tuple). Every successful alternative must bind each declared extraction parameter.
+For example, `pattern Unbound(x) = Int` is an error because the body never binds `x`.
+
+```mlscript
+pattern PairLike(x, y) = [x, y] | Pair(x, y)
+PairLike.apply(Pair(1, 2))      // [1, 2]
+```
+
+For a pattern with pattern parameters, `apply` takes one pattern object per parameter, in
+declaration order, before the value. A class is only a pattern in pattern syntax, as in
+`x is Nullable(Int)`.
+
+```mlscript
+pattern Nullable(pattern T) = null | T
+Nullable.apply(Positive, null)  // null
+Nullable.apply(Positive, 3)     // 3
+```
+
+A pattern cannot be called directly: `Positive(3)` is an error.
+
+The name of a pattern cannot be shared with another definition or declaration of the same
+scope, such as a companion module or a function signature.
+
+#### Pattern Types
+
+The name of a pattern is also a type: the type of the values that the pattern matches.
+Type checking patterns is not yet implemented, so this is not yet checked or used for resolution.
+
+```mlscript
+fun keep(x: Positive): Positive = x
+keep(3)                         // 3
+fun bad(x: Positive) = x.sign   // error: the type has no member interface
+```
+
+#### Pattern Objects
+
+A *pattern object* is an instance of the abstract class `Pattern[A, B]` of the `Runtime`
+module, which matches values of type `A` and outputs values of type `B`:
+
+```mlscript
+abstract class Pattern[A, B] with
+  fun unapply(input: A): MatchResult[B]                 // matches a whole value
+  fun unapplyStringPrefix(input: Str): MatchResult[Any] // matches a prefix of a string
+  fun apply(input: A): B                                // the output of `unapply`, or a match error
+  fun lift: (A -> B)                                    // `apply` as a function value
+```
+
+A match result is either `MatchSuccess(output, bindings)` or `MatchFailure(errors)`.
+`unapplyStringPrefix` always takes a string, regardless of the whole-value input type `A`.
+On success, its output pairs the matched prefix's output with the rest of the string.
+
+The object of a pattern definition **without pattern parameters** is a pattern object. Its
+class extends `Pattern`, so these members are members of the object, and the object is
+accepted where a `Pattern` is expected:
+
+```mlscript
+Positive is Runtime.Pattern          // true
+Positive.unapply(3)                  // MatchSuccess(3, null)
+fun matches(p: Runtime.Pattern[Int, Int], x: Int) = p.unapply(x) is Runtime.MatchSuccess
+matches(Positive, 3)                 // true
+```
+
+`apply` is inherited from `Pattern` and reaches `unapply` through its receiver. Like any
+method of an object, it loses that receiver when it is taken as a value and passed to other
+code. The member `lift` returns a function that keeps the object: write
+`xs.map(Positive.lift)`, not `xs.map(Positive.apply)`.
+
+The object of a pattern definition **with pattern parameters** is not a pattern object, and
+has neither an `unapply` nor a `lift` member: its methods take the pattern objects of its
+pattern parameters first, and `apply` is the one that source code can call. Such a pattern
+needs its pattern arguments wherever it is used as a pattern, so `xs is Twice(Twice)` is an
+error while `xs is Twice(Twice(Zero))` is accepted.
+
+A pattern parameter holds a pattern object. In `xs is Nullable(P)`, a pattern argument that
+names a pattern parameter or a pattern definition without pattern parameters is passed as
+that object. For any other pattern argument, such as `0 | 1` or `Twice(Zero)`, the compiler
+defines an anonymous subclass of `Pattern` that implements `unapply` and
+`unapplyStringPrefix`, and passes an instance of it. The class is defined where the argument
+is evaluated, like a written `new Pattern with ...`, so the argument can refer to the
+variables in scope there.
+
+The pattern that takes a pattern argument matches it as many times as it needs to, possibly
+never: `Nullable(Int as n)` does not match `Int as n` against `null`. A variable that a
+pattern argument binds is therefore local to the argument, where its guards can use it. Using
+it anywhere else is an error: in the branch of the match, in the conditions that follow the
+pattern, in a guard or a transformation around the constructor pattern, or as an extraction
+parameter of a pattern definition. A transformation in the argument passes a value out
+instead.
+
+```mlscript
+x is Nullable((Int as n) where n > 0)                // accepted: the guard is in the argument
+if x is Nullable(Int as n) then n else 0             // error: `n` is used outside of the argument
+if x is Nullable((Int as n) => n + 1) as m then m    // accepted: `m` is the output of the match
+```
+
+The members that a pattern object gets from the compiler, such as `unapply`, `apply` and
+`lift`, are methods, which cannot be assigned (see Instantiation).
+
+A class or an object that extends `Pattern` defines pattern objects too. They can be passed
+to the method `apply` of a pattern with pattern parameters. In pattern syntax, the name of
+such an object keeps its usual meaning (a pattern that matches that object).
+
+```mlscript
+object Anything extends Runtime.Pattern[Any, Any] with
+  fun unapply(input: Any): Runtime.MatchResult[Any] = Runtime.MatchSuccess(input, null)
+  fun unapplyStringPrefix(input: Str): Runtime.MatchResult[Any] = Runtime.MatchFailure(null)
+Nullable.apply(Anything, 1)          // 1
+```
+
+Limitations:
+
+* Definition lifting does not yet support a pattern defined in a function, a class or an
+  object: such a definition is a compilation error where lifting is enabled. Patterns
+  defined at the top level or in a module are not affected.
+* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
+  its function: converted code cannot call that function, while unconverted code, such as
+  `map`, can.
+
+### String Sequence Patterns
+
+`P ~ Q` matches a string whose beginning matches `P` and whose remainder
+matches `Q`. Sequences are built from string literals, character ranges, the
+patterns of the `Char` module, and other patterns that match strings.
+
+```mlscript
+pattern Digits = Char.Digit ~ (Digits | "")
+pattern Version = Digits ~ "." ~ Digits
+
+"1.20" is Version       // true
+"1." is Version         // false
+1.2 is Version          // false, since 1.2 is not a string
+```
+
+A sequence matches when there is some way to cut the string into its parts.
+If one choice for an earlier part leaves the later parts stuck, the match
+uses another choice.
+
+```mlscript
+"ab" is ("a" | "ab") ~ "b"      // true, with "a" then "b"
+"abb" is ("a" | "ab") ~ "b"     // true, with "ab" then "b"
+```
+
+When several cuts work, the match prefers earlier alternatives. A pattern
+that tries to continue before it tries to stop, such as `Name` below, takes
+as much of the string as the later parts allow.
+
+```mlscript
+pattern Name = Char.Letter ~ (Name | "")
+pattern Words = ((Name as first) ~ (Name as second)) => [first, second]
+if "abc" is Words as words then words     // ["ab", "c"]
+```
+
+The output of a sequence joins the outputs of its parts with `+`. A part can
+be bound with `as`, and a transformation can use the bindings.
+
+```mlscript
+pattern Setting = ((Name as key) ~ "=" ~ (Digits as value)) => [key, value]
+if "width=120" is Setting as pair then pair                             // ["width", "120"]
+if "width=120" is (Name ~ ("=" => "") ~ Digits) as joined then joined   // "width120"
+```
+
+In a sequence, `Str` and `_` match any string, including the empty one.
+`Char.AnyChar` matches one UTF-16 code unit. A supplementary character
+such as `😀` occupies two code units.
+
+```mlscript
+"ab!" is Str ~ "!"              // true
+"ab!" is Char.AnyChar ~ "!"     // false
+"a!" is Char.AnyChar ~ "!"      // true
+```
+
+Recursive calls at the end of a sequence, as in `Digits` and `Name`, can
+use a finite matcher. A recursive call between delimiters needs to return
+to its caller to check the closing delimiter. For ordinary matching, the
+compiler warns and uses recursive prefix calls when it can establish that
+each cycle consumes input before returning to the same definition. This also
+applies to mutually recursive definitions. Deep nesting can exhaust the
+call stack. An explicit `@compile` requires a finite matcher.
+
+```mlscript
+pattern Parens = ("(" ~ Parens ~ ")") | ""
+"(())" is Parens              // true
+"" is Parens                  // true
+"()()" is Parens              // false, these are two adjacent groups
+Parens.unapplyStringPrefix("(())()!").output  // ["(())", "()!"]
+"(())" is @compile Parens     // compilation error
+```
+
+The ordinary matcher also handles sequences containing a `where` guard,
+a chained pattern (`>>`), or a named pattern with extraction arguments.
+Each part commits to the first prefix it accepts. The match fails when
+the rest does not fit, even where another prefix would have worked.
+The compiler warns about such a sequence.
+
+```mlscript
+"ab" is Name ~ "b"                      // true
+"ab" is Name ~ ("b" where true)         // false, with a warning: `Name` takes both letters
+```
+
+A transformation inside a sequence cannot install an effect handler or
+perform an effect (see [Algebraic Effects and Handlers](#12-algebraic-effects-and-handlers)).
+The compiler reports the uses that it can see, including those in the
+functions that the transformation calls directly. An effect that reaches the
+match in another way is a runtime error.
 
 ### Coverage Checking
 
@@ -1432,9 +2040,153 @@ if term is refined(Term) and term is
   App(_, _) then false
 ```
 
-### `@compile` Annotation on Patterns
+### Ordinary and Compiled Matching
 
-The `@compile` annotation forces compile-time expansion of a pattern:
+The compiler can turn a pattern definition into a matcher in two ways.
+Both give the same results, within the limits stated under
+[Match Results and Object Identity](#match-results-and-object-identity).
+They differ in speed.
+
+*Ordinary matching* translates each definition on its own. The matcher of
+a definition tries its alternatives one after the other. Where the
+definition uses another named pattern, it calls the matcher of that
+pattern.
+
+*Compiled matching* generates one matcher for a definition and the named
+patterns that it uses. Where it can, it replaces a named pattern with the
+definition of that pattern. The matcher then tests each part of the value
+once for all the alternatives that ask about it. Compiled matching also
+turns a [fixed-point pattern](#fixed-point-patterns) into a loop.
+
+With the new resolver, named patterns use compiled matching by default.
+The compiler keeps ordinary matching where compiled matching does not
+apply. An example is a definition that uses `>>` outside of a fixed-point
+pattern.
+
+A compiled matcher calls the matchers of the named patterns that it does
+not replace, as ordinary matching does. These are the patterns defined
+as a `>>` chain, as alternatives that include a `>>` chain, or as a
+string sequence, the patterns marked `@naiveMatching`, and the patterns
+defined in a class or in another file. A pattern of an object or a
+module counts as defined in a class when this object or module is itself
+defined in a class, in an object or in a function. The matcher calls
+such a pattern where it is used without arguments.
+
+```mlscript
+pattern Word = "a" ~ "b"
+pattern Code = Word >> ("ab" => 1)
+pattern Parse = [Code] | Box(Parse)
+Parse.apply(Box(["ab"]))    // Box([1])
+```
+
+`Code` is a chain, so it uses ordinary matching. `Parse` uses compiled
+matching: its matcher handles the box and the tuple, and calls the
+matcher of `Code` on the element of the tuple. The same applies
+when the element pattern has its own loop. For example, given
+`pattern Peel = (Box(x) => x) >> Peel | _`, the matcher for `[Peel]`
+calls that loop, which strips zero or more boxes.
+
+A pattern defined in a class belongs to an object, and its definition
+can use the fields of that object. The matcher calls the pattern of the
+object that the use names.
+
+```mlscript
+class Offset(val n: Int) {
+  pattern Shift = (Int as x) => x + n
+}
+let low = Offset(2)
+let high = Offset(5)
+pattern Shifts = [low.Shift, high.Shift]
+Shifts.apply([7, 7])    // [9, 12]
+```
+
+`Shifts` uses compiled matching. Its matcher handles the tuple, and
+calls `low.Shift` on the first element and `high.Shift` on the second
+one.
+
+An object defined in a class exists once for each instance of the class,
+so its patterns can use the fields of this instance in the same way. So
+does an object or a module defined in an object, since the class of an
+object can have subclasses. The patterns of an object defined in a
+function can use the variables of the function.
+
+```mlscript
+class Scale(val factor: Int) {
+  object Unit {
+    pattern Times = (Int as x) => x * factor
+    pattern ScaleBy(pattern P) = (P as x) => x * factor
+    pattern Word = ("a" ~ "b") => factor
+  }
+}
+let double = Scale(2)
+pattern Doubled = [double.Unit.Times]
+Doubled.apply([7])    // [14]
+```
+
+A pattern defined in a class or in another file that is given arguments
+keeps ordinary matching by default. Under `@compile`, the matcher uses a
+copy of the definition where the copy can read the same fields and
+variables as the definition. Where it cannot, the matcher calls the
+pattern. Both give the same result.
+
+```mlscript
+open annotations.{ compile }
+let unit = double.Unit
+if [7] is @compile [double.Unit.ScaleBy(Int)] as ys then ys  // [14]
+if [7] is @compile [unit.ScaleBy(Int)] as ys then ys         // [14]
+```
+
+The first match copies `ScaleBy`, and the copy reads `factor` from
+`double`. In the second match, `unit` holds the object but does not show
+which `Scale` it belongs to, so the matcher calls `unit.ScaleBy`.
+
+A copy cannot read:
+
+- a field of an instance that the use does not show, as with `unit`
+  above;
+- a variable of the function call that made the object;
+- a private member or a variable of another file;
+- a field of an object that the use computes, as in
+  `Scale(2).Unit.ScaleBy(Int)`. A call of the pattern computes this
+  object once, and a copy would compute it each time it reads a field.
+
+Two kinds of uses need a copy. They are errors when the copy cannot read
+one of these values:
+
+- A use whose arguments mention a parameter of the definition around
+  it. Given `pattern Pair(pattern P) = [P, unit.ScaleBy(P)]`, the match
+  `x is @compile Pair(0)` is an error.
+- A named part of a [string sequence](#string-sequence-patterns). A
+  sequence has one matcher, which decides how to cut the string among
+  all its parts at once, so it needs the definition of each named part.
+
+```mlscript
+pattern Tagged = double.Unit.Word ~ "c"
+Tagged.apply("abc")              // "2c"
+pattern Lost = unit.Word ~ "c"   // error
+```
+
+`Tagged` reads `factor` from `double`. `Lost` has no instance of `Scale`
+to read it from.
+
+Mark a definition with `@naiveMatching` to use ordinary matching for it.
+
+```mlscript
+open annotations.{ naiveMatching }
+pattern Unbox = Box(x) => x
+@naiveMatching pattern Peel = Unbox >> Peel | _
+```
+
+A match such as `x is Peel` calls the ordinary matcher of `Peel` above.
+An explicit `x is @compile Peel` asks the compiler to turn that definition
+into a loop at this use. In `x is @compile [Peel]`, the compiler generates
+a matcher for the tuple, which calls the ordinary matcher of `Peel` on
+its element, because `Peel` has a chain among its alternatives. An
+explicit `@compile` replaces the other patterns marked `@naiveMatching`
+with their definitions.
+
+Place `@compile` on a pattern in a match or on the right-hand side of a
+definition to ensure that it is compiled.
 
 ```mlscript
 open annotations.{ compile }
@@ -1442,7 +2194,485 @@ fun foo(x) = if x is @compile Box then "yes" else "no"
 fun foo(x) = if x is @compile 42 then "yes" else "no"
 ```
 
+A `where` guard can appear inside or outside `@compile`. It runs only
+after its pattern succeeds. A guard on a whole disjunction checks the
+bindings from the first successful alternative. If it rejects them, the
+disjunction does not try a different binding.
+
+```mlscript
+fun firstPositive(p) = if p is @compile (([x, _] | [_, x]) where x > 0) then x else false
+firstPositive([0, 2])    // false
+
+fun eitherPositive(p) = if p is @compile (([x, _] where x > 0) | ([_, x] where x > 0)) then x else false
+eitherPositive([0, 2])   // 2
+```
+
+#### Fixed-Point Patterns
+
+A pattern can feed its result back into itself by using its own name
+after `>>`. Such a pattern is called a *fixed-point pattern*. It applies
+a step again and again, until it reaches a value that the step leaves
+alone.
+
+```mlscript
+data class Box(value)
+pattern Unbox = Box(x) => x
+pattern Peel = Unbox >> Peel | _
+
+Peel.apply(Box(Box(3)))    // 3
+Peel.apply(3)              // 3
+```
+
+`Peel` first tries `Unbox`. If it matches, `Peel` matches its result in
+the same way. Once `Unbox` no longer matches, the alternative `_` accepts
+the value. So `Peel` removes boxes until none is left.
+
+There are two ways to write a fixed-point pattern. `Step` is the pattern
+to repeat, and `Last` stands for the alternatives that finish the match.
+`Step as S` is an older spelling of `Step >> S`.
+
+```text
+pattern S = Step >> S | Last        zero or more steps
+pattern S = Step >> (S | Last)      at least one step
+```
+
+In the first form, a value that `Step` does not match goes to `Last`
+directly. In the second form, such a value does not match `S`.
+
+`Last` does not have to be `_`. When it rejects the value that the steps
+end on, matching goes back to the value before the most recent step and
+tries `Last` there, then one step earlier, and so on.
+
+```mlscript
+pattern Half = ((Int as n) where n % 2 == 0) => n / 2
+pattern Halving = Half >> Halving | ((Int as n) where n > 4)
+
+Halving.apply(20)    // 5: 20 → 10 → 5, and 5 is greater than 4
+Halving.apply(12)    // 6: 12 → 6 → 3, but 3 is too small, so back to 6
+```
+
+A definition can have several steps, as in `P >> S | Q >> S | Last`. If
+`P` matches but the rest of the match then fails, `Q` is tried on the
+same value. The single step `(P | Q) >> S` behaves differently. As in any
+disjunction, the first alternative that matches wins, so `Q` is never
+tried on a value that `P` matches.
+
+The [rules on when transformations run](#when-transformations-run) apply
+to each step.
+
+#### Steps That Search Inside a Value
+
+A step often has to find the place to change first. A recursive pattern
+can do the search.
+
+```mlscript
+data class Lit(value)
+data class Add(left, right)
+
+pattern Sum = Add(Lit(a), Lit(b)) => Lit(a + b)
+pattern Step = Sum | Add(Step, _) | Add(_, Step)
+pattern Simplify = Step >> Simplify | _
+
+Simplify.apply(Add(Add(Lit(1), Lit(2)), Lit(4)))    // Lit(7)
+```
+
+`Step` performs one addition. It tries `Sum` on the whole value, then
+looks for an addition inside the left operand, then inside the right one.
+When it changes an operand, its result is a new `Add` around the changed
+operand. `Simplify` repeats `Step` until no addition is left.
+
+**Each step starts at the root of the previous result.** The root is
+the outermost object, here the outermost `Add`. At each level, matching
+tries the alternatives in the order they are written. A rule
+at the root takes priority over a descent that follows it. The difference
+shows when a change inside a value makes a rule match around it.
+
+```mlscript
+pattern Count = 0 => 1 | 1 => 2 | Box(1) => "won" | Box(Count)
+pattern Counting = Count >> Counting | _
+
+Counting.apply(Box(0))    // "won"
+```
+
+The first step turns `Box(0)` into `Box(1)`. The second step starts from
+the root, where `Box(1) => "won"` matches. It does not continue inside
+the box, which would give `Box(2)`.
+
+Swapping the last two alternatives changes the result. The second step
+still starts at `Box(1)`, but it tries the descent first. The child can
+change to `2`, so the rule for `Box(1)` never runs.
+
+```mlscript
+pattern Down = 0 => 1 | 1 => 2 | Box(Down) | Box(1) => "won"
+pattern Descend = Down >> Descend | _
+
+Descend.apply(Box(0))    // Box(2)
+```
+
+#### Loops, Refocusing and `@unfocused`
+
+A fixed-point pattern can run in three ways. They give the same result.
+
+1. With ordinary matching, each step is a nested call of the matcher. A
+   long sequence of steps can exhaust the call stack.
+2. Compiled matching generates a loop, which takes any number of steps.
+   Each step searches from the root, so in a deep value most steps walk
+   down to the place where the step before them made its change.
+3. *Refocusing* removes these repeated walks. The loop usually continues
+   at the place of the last change. For rules that read the first few
+   elements of a list, it first goes back a fixed distance towards the
+   root, where another rule may now match.
+
+Refocusing is correct only when the next step is always found at the same
+place as a search from the root would find it. This is the case for
+`Simplify`, and the compiler refocuses it by default. It is not the case
+for `Counting`, because of the rule `Box(1) => "won"`. There the compiler
+generates the loop of the second kind and warns that it cannot refocus.
+The warning gives the reason and names `@unfocused`, the annotation that
+accepts this. Annotations on the definition say what you expect.
+
+* With no annotation, the pattern refocuses when it can, and the compiler
+  warns when a step that searches cannot.
+* `@unfocused` accepts a search from the root for each step. The pattern
+  is compiled in the same way and still refocuses when it can, but the
+  compiler does not warn when it cannot.
+* `@refocus` makes it an error not to refocus. Use it where the speed
+  matters, so that a later edit to the rules cannot silently lose it.
+* `@naiveMatching` asks for ordinary matching, with no loop at all.
+
+```mlscript
+open annotations.{ refocus, unfocused }
+@refocus pattern Simplify = Step >> Simplify | _
+@unfocused pattern Counting = Count >> Counting | _
+```
+
+These annotations go on a definition, not on a pattern in a match. No
+two of them can be combined.
+
+**Conditions for a loop.** A loop that keeps only the latest result
+must be able to finish without trying a final alternative on an earlier
+value or going back to try a different step. In `Halving`, for example,
+keeping only the final value `3` would lose the answer `6`.
+
+To resume the search near the last change, the loop also needs two
+guarantees.
+
+* **The next step has the same priority.** Along the part of the path
+  the loop skips, a search from the root would make the same choices.
+  If a rule on a parent or an earlier alternative in a sibling could
+  take precedence, the loop must return far enough to reconsider it.
+* **The loop can rebuild the result locally.** At each level it can
+  put the changed part back into its surroundings using the information
+  saved on the way down. The parts it skips must remain valid.
+
+The compiler uses the following checks to establish these properties.
+It generates a loop for a definition `S` that meets the conditions below.
+Otherwise `S` keeps ordinary
+matching. The compiler warns about this when the step searches, unless
+`S` is marked `@unfocused`. It also warns when the body of `S` is marked
+`@compile`, with or without `@unfocused`.
+
+* `S` is not defined in a class, in the sense given
+  [above](#ordinary-and-compiled-matching), and has no extraction
+  parameters. If `S` has pattern parameters, each use of `S` after `>>`
+  passes exactly these parameters, in the same order, as in
+  `pattern S(pattern P) = Step(P) >> S(P) | _`.
+* No final alternative contains `>>`, and `_` can only be the last one.
+* The final alternatives accept every value, or reject every value that
+  the step matches. A loop keeps only the latest value, so it cannot go
+  back to an earlier one in the way that `Halving` does. Ending with `_`
+  is the simplest way to accept every value, and a pattern with a
+  `where` guard never counts as doing so. `Step >> S | Lit(_)` also
+  qualifies, since no step applies to a `Lit`.
+* If the final alternatives can fail and there are several steps, no
+  two steps match the same value.
+* The step and the final alternatives contain no `>>` and no annotation.
+  A [pattern that the matcher calls](#ordinary-and-compiled-matching)
+  can appear inside them, as `Word` does in a rule
+  `Wrap(Word as w) => w`. It cannot be the whole step or a whole final
+  alternative.
+* Where a pattern with pattern parameters uses itself, it passes its
+  parameters on unchanged, or passes arguments that do not mention them.
+  `pattern Growing(pattern P) = P | Box(Growing([P]))` does not qualify,
+  since each level of the value would need a new version of the pattern.
+
+**Further conditions for refocusing.** A loop refocuses when `S` has a
+single step that meets the conditions below, or the conditions at the
+end of this section for rules that read several elements of a list.
+Several steps,
+and two definitions that continue with each other, as in
+`pattern A = P >> B | _` and `pattern B = Q >> A | _`, always search from
+the root.
+
+* The step is a recursive pattern, or a name for one, with two groups of
+  alternatives. The *rules* come first and do not use the step. The
+  *recursive alternatives* come after them and apply the step to one
+  field, as `Add(Step, _)` does.
+* A recursive alternative is a class pattern, or a tuple pattern without
+  a spread, in which exactly one argument contains the step. This
+  argument is the step itself, as in `Add(Step, _)`, or again a class or
+  tuple pattern of this kind, as in `Add([Step], _)`. That alternative
+  matches an `Add` whose left operand is a tuple of one element. It
+  applies the step to the element, and never to the tuple. The other
+  arguments only test their values. They contain no `=>` and no use of
+  the step. What the conditions below say about a class and its fields
+  also holds for the tuples of a given length and their elements.
+* Two recursive alternatives that go into the same field of the same
+  class use the same pattern for that field.
+  `Add([Step], 1) | Add([Step], 2)` qualifies, and
+  `Add([Step], _) | Add([Step, _], _)` does not.
+* No rule matches a value in which a recursive alternative can still
+  find a step. In `Counting`, `Box(1) => "won"` matches `Box(1)` while
+  `Box(Count)` can still change the `1`. In `Simplify`, the rule needs
+  both operands to be `Lit`, and no step applies to a `Lit`.
+* When two recursive alternatives on the same class go into different
+  fields, the earlier one does not depend on the field that the later one
+  changes. Its pattern for that field is `_`. Where the later alternative
+  applies the step to the field itself, as `Add(_, Step)` does, this
+  pattern can also be one that rejects every value that the step
+  matches. `Add(Step, _) | Add(_, Step)` is fine, since its first
+  alternative accepts any right operand. With the rules `0 => 1` and
+  `1 => 2`, `Pair(Step, 1) | Pair(_, Step)` is not: once the right field
+  becomes `1`, a search from the root goes back to the left field,
+  although the right field can still change.
+* Recursive alternatives on different classes never match the same
+  object. Those on a class and its subclass can, since an instance of the
+  subclass is also an instance of the class. A tuple pattern and a class
+  pattern never match the same object when the class is a data class
+  that extends no other class. The compiler assumes that they can for
+  any other class.
+
+The search can be written once and take the rules as a pattern parameter.
+`Step` is then a name for the recursive pattern `Inside(Sum)`, which
+meets the conditions above just as the earlier `Step` does.
+
+```mlscript
+pattern Inside(pattern Rule) =
+  | Rule
+  | Add(Inside(Rule), _)
+  | Add(_, Inside(Rule))
+pattern Step = Inside(Sum)
+```
+
+A fixed-point pattern can have pattern parameters of its own. The
+compiler does not know which patterns its uses will pass. It checks the
+conditions with each parameter standing for a pattern that could match
+any value.
+
+```mlscript
+data class Wrap(value)
+pattern Unwrap(pattern P) = Wrap(P as v) => v | Box(Unwrap(P))
+@refocus pattern Run(pattern P) = Unwrap(P) >> Run(P) | _
+```
+
+`Run` refocuses. In its step, the rule only matches a `Wrap` and the
+recursive alternative only matches a `Box`, whatever `P` is. The
+definition below does not refocus, and the compiler warns about it. The
+rule of its step is `P` itself, and `P` could match a value in which the
+search can still go on, as `Box(1) => "won"` does in `Counting`.
+
+```mlscript
+pattern Normalize(pattern P) = Inside(P) >> Normalize(P) | _
+```
+
+At a use marked `@compile`, the compiler knows the arguments and checks
+the conditions for them. `x is @compile Normalize(Sum)` refocuses, as
+`Simplify` does. A use without `@compile` calls the matcher of
+`Normalize`, which searches from the root for each step.
+
+Several of these conditions ask whether two patterns can match the same
+value. The compiler answers that they cannot when it finds a place where
+the two patterns disagree:
+
+* They accept different classes, literals or number ranges. A class and
+  its subclass do not count as different.
+* Both are patterns on the same class, and their patterns for one of the
+  fields disagree.
+* Both are tuple patterns without a spread, and they have different
+  lengths or their patterns for one of the elements disagree. So
+  `Node([0])` and `Node([_, _])` never match the same value.
+* Both are record patterns, and their patterns for a field that both
+  name disagree.
+
+The compiler looks through named patterns, takes every alternative of
+`|` into account, and ignores `where` guards. It does not look into a
+pattern parameter, or into a
+[pattern that the matcher calls](#ordinary-and-compiled-matching). Each
+of these counts as a pattern that could match any value. A rule
+`Wrap(Word as w) => w` and a recursive alternative `Box(Step)` still
+never match the same value, whatever `Word` is.
+
+When the compiler finds no such place, it assumes that both patterns can
+match. It also stops looking after a bounded amount of work, with the
+same assumption, which can happen on recursive or very large patterns.
+
+`@refocus` is an error on every definition that does not refocus. This
+includes a definition whose step does not search, such as `Peel`.
+
+An explicit `@compile` at a use of a fixed-point pattern goes through the
+same checks. It can give the same warnings at the use, unless the
+definition is marked `@unfocused`. If the step or a final alternative is
+a definition marked `@naiveMatching`, the fixed-point pattern uses
+ordinary matching even under `@compile`. A fixed-point pattern defined
+in a class or in another file keeps its own matcher, and the compiler
+does not check it again at the use.
+
+**Rules that read several elements of a list.** A parser can work on a
+`Stack` of tokens. Its rules read the first few elements of the list,
+and a recursive alternative skips some elements to continue in the rest
+of the list. The step below recognizes one-letter names and sums.
+
+```mlscript
+import "./Stack.mls"
+open Stack.{ ::, Nil }
+
+data class Id(name)
+data class Op(left, op, right)
+pattern Expr = Id | Op
+
+pattern Reduce =
+  | ((("a" ..= "z") as name) :: rest)           => Id(name) :: rest
+  | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
+  | Expr :: "+" :: Reduce
+@refocus pattern Parse = Reduce >> Parse | _
+
+let sum = "a" :: "+" :: "b" :: "+" :: "c" :: Nil
+if sum is Parse(e :: Nil) then e
+// Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+```
+
+`Reduce` does not meet the conditions above. Its second rule matches a
+list that starts with `Id("a") :: "+" :: Id("b")`, in which the recursive
+alternative can still find a step after the first `"+"`. The tokens of
+`a + b + c` show the difference. After the step that turns `"b"` into
+`Id("b")`, a search from the root finds the sum `a + b` at the start of
+the list. A loop that continued at `Id("b")` would go on to `"c"` and
+build `b + c` first, which gives `a + (b + c)`.
+
+For a step of this kind, the loop goes back towards the root after each
+change and searches from there. The compiler works out from the patterns
+how far back a rule could match because of the change. Here the loop
+goes back over one use of the recursive alternative, to `Id("a")`. Going
+back over two would skip four elements, and no rule reads more than
+three. The distance depends only on the patterns, not on the length of
+the list.
+
+The compiler refocuses a step in this way when all of the following
+hold.
+
+* The recursive alternatives have the form given above. They are all
+  patterns on the same data class and continue in the same field of it,
+  after one or more objects of the class. `Expr :: "+" :: Reduce`
+  continues in the rest of the list after two elements.
+* At least one rule comes before the last recursive alternative. Each
+  rule before it is a pattern on that class too. Along that field, it
+  reads one or more objects and then ends in one of three ways: with
+  `_`, with a name, as `rest` above, or with a pattern that matches no
+  object of the class, as `Nil` does in `(x :: Nil) => x`. The result of
+  the rule can use the name.
+* A `where` guard on such a rule reads only names from the other
+  fields, such as the operator between two operands. It does not read
+  a name for the rest of the list or for the whole input of the rule.
+* No two recursive alternatives match the same first element. More
+  precisely, their patterns for the other fields of the outermost object
+  never all match the same values. A rule between two recursive
+  alternatives differs from each earlier one in the same way. For
+  example, a rule that starts with `"("` can follow a recursive
+  alternative that starts with `Expr`.
+
+The rules after the last recursive alternative can be any patterns. As
+in a search from the root, the loop tries them on a value only when no
+earlier rule matches it and the search inside it finds no step.
+
+```mlscript
+pattern Shorten =
+  | (0 :: rest)      => 1 :: rest
+  | 7 :: Shorten
+  | (7 :: 7 :: rest) => 8 :: rest
+@refocus pattern Shortened = Shorten >> Shortened | _
+
+Shortened.apply(7 :: 7 :: 0 :: Nil)    // 8 :: 1 :: Nil
+```
+
+The last rule matches the whole list `7 :: 7 :: 0 :: Nil`. It comes
+after the recursive alternative, so the `0` changes to `1` first. The
+rule then runs on `7 :: 7 :: 1 :: Nil`, in which no other step applies.
+
+With rules after the last recursive alternative, the loop remembers
+suffixes on which the entire step failed. Before searching a suffix it
+checks a fixed number of recent failures. If it finds the same suffix
+there, it skips that search. Suppose the earlier rules do not apply to
+the input. With `Int :: Step` followed by `(0 :: rest) => 1 :: rest`, the
+loop changes the zeros from right to left. After each change it can skip
+`rest`, where it already found no step.
+
+Keeping `rest` alone does not guarantee this saving. Suppose the recursive
+alternative is `Int :: Int :: Step` and the last rule is
+`(0 :: rest) => rest`. The search tries the step at every other position.
+Removing one zero shifts the search onto the positions it skipped. On a
+list of *n* zeros followed by *n* ones, remembering only the last search
+path makes the loop walk the ones after each removal. Earlier rules can
+also take the search past a remembered suffix by reading further into
+the list.
+
+On JavaScript, when the loop reaches the end of a search without using
+the failures from a previous descent, it starts remembering failed steps
+on list cells across searches. It uses a weak set local to the match, so
+discarded prefixes can be collected. In the example, the loop learns
+both sets of positions in the ones and the total search takes linear
+time. WebAssembly keeps only the recent path and can take quadratic time
+in this example.
+
+Refocusing avoids restarting every search at the root. It does not
+change the number of steps or the cost of each rule.
+
 ---
+
+#### Compilation Limits
+
+Some patterns need a very large matcher. The compiler reports an error when
+building a matcher takes more work than a fixed limit. It never produces a
+partial matcher, and it never switches to another way of matching on its own.
+Reaching a limit means that the matcher is too costly to build. The pattern
+itself can be fine.
+
+`#config` changes the limits. These are the defaults:
+
+```mlscript
+#config(patternSpecializationLimit: 1024, stringPatternStateLimit: 8192)
+#config(patternCompilationWorkLimit: 2000000, patternMatcherWorkLimit: 2000000)
+```
+
+* `patternSpecializationLimit` bounds the number of different uses of
+  parametric patterns that one match expands. A use is a definition together
+  with its pattern arguments.
+* `stringPatternStateLimit` bounds the number of states in each automaton
+  for a [string sequence](#string-sequence-patterns) before minimization.
+* `patternCompilationWorkLimit` bounds the work of expanding the patterns
+  that one match uses, and the work of building the matcher of one string
+  sequence.
+* `patternMatcherWorkLimit` bounds the work of generating the matcher of one
+  compiled match. A fixed-point pattern shares this budget across its
+  step, side and post matchers. This includes estimating how many failed
+  searches to check for reuse. That analysis counts each specialization
+  of a named pattern once, even when several rules use it.
+
+The work limits count compiler operations. The counts can change as
+the compiler evolves. Each match site has its own budget.
+
+A parametric pattern that calls itself with a larger pattern argument each
+time would never finish expanding. The compiler reports it on its own,
+whatever the limits are:
+
+```mlscript
+pattern Duplicate(pattern P) = (P ~ Duplicate(P | P)) | ""
+"" is Duplicate("a")        // error, recursive specialization grows the arguments of `Duplicate`
+```
+
+The compiler checks for growth across mutually recursive definitions too.
+It allows passing parameters unchanged, swapping them and replacing them
+with fixed patterns. It rejects wrapping a parameter in a larger pattern
+on a recursive cycle, even if simplification would remove the wrapper.
 
 ## 12. Algebraic Effects and Handlers
 
@@ -1939,6 +3169,14 @@ Resolution uses these approximations to collect member targets without searching
 alternative constraint sets. Ordinary member
 lookup still combines the fields of record intersections.
 
+A call through an intersection of function types uses the components whose parameter
+lists accept its number of arguments, and has the results of these components only.
+With `f: (() -> Int) & (Int -> Str)`, `f()` has the members of `Int` and `f(1)` those
+of `Str`. Components that accept the same number of arguments all contribute their
+results, whatever the types of the arguments. A spread of unknown length selects every
+component that some length fits. A call that no component accepts is an error, and
+each alternative of a union must accept the call by itself.
+
 ### Structural Record Types
 
 ```mlscript
@@ -2051,7 +3289,28 @@ declare fun parseInt(str: Str, radix: Int): Int
 
 ## 15. Modules, Imports, and Namespaces
 
-### Importing Files
+### Importing Names
+
+`import` takes a selector. An identifier at its root refers to a name in scope.
+A string at its root loads a file or host module. In either case, the same rules
+govern member selection, aliases, wildcards, and exclusions. For example, these
+two statements together
+
+```mlscript
+import "./Option.mls" as Opt
+import Opt.{ Some as Wrap, None }
+```
+
+give `Wrap` and `None` the same meanings as this single statement, which keeps
+the intermediate module out of scope.
+
+```mlscript
+import "./Option.mls".{ Some as Wrap, None }
+```
+
+A file import must occur at the top level. It loads one module even for an empty
+group or a group with several members. An MLscript file supplies the definition
+named after the file. A bare file import binds it under that name.
 
 ```mlscript
 import "./Option.mls"
@@ -2059,21 +3318,37 @@ import "./Stack.mls"
 import "../../mlscript-compile/Iter.mls"
 ```
 
-### Opening Modules
+For a JavaScript module, the root denotes its default export if present, even
+when that value is `null` or `undefined`. Without a default, the root denotes the
+module namespace. Append `/*` inside the path to request the namespace explicitly.
 
-Bring module members into scope:
+```mlscript
+import "./Foo.js".{ greet as hello }
+import "./Foo.js/*".{ greet as namedGreeting }
+```
+
+If `Foo.js` exports both a default object and a named `greet`, `hello` selects
+the object's `greet` and `namedGreeting` selects the named export. Each selection
+uses ordinary member lookup on its receiver. An absent member of the default
+object does not trigger a second lookup in the namespace.
+
+### Selecting Members
+
+For compatibility, `open` is a synonym for `import` in selector statements.
+The examples below also work with `import`. The declaration modifier in
+`open class` and the expression syntax `Stack.{ ... }` have separate meanings.
 
 ```mlscript
 open Option.{ * }
-open Stack.{ Cons, Nil }           // selective `open`
-open Iter.{ * }                    // open all members
+open Stack.{ Cons, Nil }           // selective import
+open Iter.{ * }                    // import all members
 
-Stack.{ print(Nil) }               // local `open`
+Stack.{ print(Nil) }               // local import
 type AnyList =
   Stack.{ Cons | Nil }
 ```
 
-Selective opens accept dotted paths and nested groups. Each selected leaf becomes
+Selective imports accept dotted paths and nested groups. Each selected leaf becomes
 a binding in the enclosing scope; intermediate path segments do not introduce bindings:
 
 ```mlscript
@@ -2098,7 +3373,7 @@ members; `(*)` selects the multiplication operator. These forms work in every
 language version:
 
 ```mlscript
-open M.{ * }                      // wildcard open
+open M.{ * }                      // wildcard import
 open M.{ (*) }                    // import only the * operator
 ```
 
@@ -2127,13 +3402,13 @@ or imports from earlier statements. Hidden names must still exist in the source.
 The old `open Foo { a, b }` form, its indentation-only equivalent, and the bare
 wildcard form `open Foo` remain supported. From `0.3.2`, they warn and suggest
 the dotted forms. Earlier versions also retain `open Foo` for wildcards and treat
-`*` as an operator name in undotted selective opens. `open Foo.Bar` imports `Bar` itself.
+`*` as an operator name in undotted selective imports. `open Foo.Bar` imports `Bar` itself.
 
-With `newResolution` enabled, wildcard opens are consulted only when a name has
+With `newResolution` enabled, wildcard imports are consulted only when a name has
 no explicit binding in the current scope or any enclosing scope. Explicit
-bindings include local variables, parameters, member definitions, imports, and
-selective opens such as `open Stack.{ Cons, Nil }`. An inner wildcard open does
-not shadow an explicit binding in an outer scope. Moving a wildcard open before
+bindings include local variables, parameters, member definitions, file imports, and
+selective imports such as `open Stack.{ Cons, Nil }`. An inner wildcard import does
+not shadow an explicit binding in an outer scope. Moving a wildcard import before
 or after an explicit binding does not give it priority over that binding.
 
 For example, inside the function below, `x` refers to the explicitly bound `x`,
@@ -2147,13 +3422,13 @@ fun example() =
   x + y                            // explicit x; y from M
 ```
 
-When no explicit binding exists, lookup considers the wildcard opens visible at
+When no explicit binding exists, lookup considers the wildcard imports visible at
 that occurrence. These rules apply to the name itself, before choosing its term,
 class, or pattern interpretation, so an explicit binding also takes precedence
-over an overloaded class or function supplied by a wildcard open.
+over an overloaded class or function supplied by a wildcard import.
 
 If wildcard lookup finds several distinct members with the requested name, the
-reference is ambiguous; the order of the opens does not choose a winner.
+reference is ambiguous; the order of the imports does not choose a winner.
 Capitalized values first consult their [implicit namespaces](#implicit-namespaces).
 
 ### Implicit Namespaces
@@ -2194,7 +3469,7 @@ and applications; the type required of the result of the chain determines the
 namespace. For instance, `Some` in `get(Some(1))`, `Red` in `paint(Red.lighter)`,
 and `Hex` in `paint(Hex("f00").lighter)` name members of the namespaces of the
 parameter types of `get` and `paint`. Types, their selection paths, and `extends`
-clauses only consult explicit bindings and wildcard opens.
+clauses only consult explicit bindings and wildcard imports.
 So do annotations, which are interpreted as soon as they are elaborated.
 
 In a pattern, the values that reach the scrutinee determine the namespaces of the
@@ -2208,31 +3483,31 @@ a chain of selections whose root names the member, as `Plain` in `t is Plain.Gra
 
 A *leading-dot selection* `.name` explicitly requires an implicit namespace: it
 never consults the scope where it is written, neither its explicit bindings nor
-its wildcard opens, and its name need not be capitalized. For instance, with
+its wildcard imports, and its name need not be capitalized. For instance, with
 `module Color with val red = ...`, `paint(.red)` selects `Color.red`, even where
 another `red` is in scope, and `get(.None)` selects `Option.None`. Leading-dot
 selections can start chains too, as in `paint(.red.lighter)`, and they can head
 constructor patterns, as in `if x is .None then 0 else 1`.
 
-Implicit namespaces take precedence over wildcard opens, but not over explicit
-bindings, including selective opens such as `open AltOption.{ Some }`. A name
+Implicit namespaces take precedence over wildcard imports, but not over explicit
+bindings, including selective imports such as `open AltOption.{ Some }`. A name
 whose value flows into types whose namespaces provide distinct members, such as
 `Option[Int]` and `AltOption[Int]`, is ambiguous.
 
 Resolution looks up implicit namespaces as flow reveals them, immediately
 propagating the candidates they supply. It settles each such name once the rest
 of its block (a file or a worksheet block) is resolved. If no namespace supplies
-a candidate for the name by then, its wildcard opens supply it. Names are settled
+a candidate for the name by then, its wildcard imports supply it. Names are settled
 in source order, so the definitions
 supplied to earlier names can reveal the namespaces of later ones: in
-`Wrap(Some(1))`, where an open supplies `Wrap`, its parameter type can be the
+`Wrap(Some(1))`, where a wildcard import supplies `Wrap`, its parameter type can be the
 namespace of `Some`. A namespace revealed later, for instance by a later
 worksheet block, cannot change the definition already selected; resolution
 reports it as an error instead, which qualifying the name resolves.
 Names without explicit bindings that are not found at all are reported at the
 same point, whether or not they are capitalized.
 
-### `open M in` Scope
+### Local Import Scope
 
 ```mlscript
 M.{expr}                     // evaluate expr with M in scope
@@ -2255,12 +3530,12 @@ Unbound method reference (like `Class.method` in other languages):
 Foo::method                  // unbound method reference
 Foo::method(instance, args)  // call with explicit receiver
 instance Foo::method(args)   // receiver-first syntax
-instance.Foo#method()        // hash syntax (inside open scope)
+instance.Foo#method()        // hash syntax (inside a local import)
 ```
 
 ### `open annotations.{ compile }`
 
-Open the `annotations` module to use the `@compile` annotation in patterns:
+Import `compile` from the `annotations` module to use the `@compile` annotation in patterns:
 
 ```mlscript
 open annotations.{ compile }
@@ -2501,7 +3776,7 @@ fun
   max(x, y) = if x > y then x else y
 ```
 
-Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile` annotation for patterns is meaningful.
+Currently, most user-defined annotations have no effect (they produce a warning). The built-in `@compile`, `@naiveMatching`, `@refocus` and `@unfocused` annotations control pattern compilation.
 
 ### The `forall`/`virtual`/`abstract` Modifiers
 
@@ -2510,7 +3785,7 @@ virtual fun area: Num            // must be overridden
 abstract class Shape             // cannot be instantiated
 ```
 
-### `open ... in ...` (Explicit Selections)
+### Local Imports (Explicit Selections)
 
 ```mlscript
 M.{expr}                 // evaluate expr with M's members in scope
