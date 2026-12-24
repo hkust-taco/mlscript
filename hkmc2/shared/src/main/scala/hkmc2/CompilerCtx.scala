@@ -360,8 +360,8 @@ class CompilerCtx(
         CompilationUnitAbi:
           CompilerCtx.allocateModulePrivateExportNames(ir)(using state, summon[Raise])
       // Checking is a property of a root request. An import can build this
-      // artifact first, so retain the completed erasure for a later check.
-      val checking = Option.when(artifactConfig.language.typeCheck.isDefined)(erasure)
+      // artifact first. Keep only evidence of completion for a later check.
+      val checking = Option.when(artifactConfig.language.typeCheck.isDefined)(erasure.completed)
       Artifact(parsed, blk0, ir, artifactConfig, prelude, state, compilationUnit, rootConfig,
         dependencies.result, source.sourceImports, dependencies.buildLog, reporter.hasErrors, lastMod, checking)
     
@@ -624,14 +624,14 @@ object CompilerCache:
       * compiles too: the IR of an artifact with errors may be incomplete. */
     val hasErrors: Bool,
     val lastChangedTimestamp: Long,
-    checking: Opt[codegen.Erasure],
+    checking: Opt[codegen.Erasure.Completed],
   ):
     /** Diagnostics for compiling this source directly. Keep these separate
       * from the build log that an importer replays, regardless of which
       * request built the shared artifact. */
     private[hkmc2] lazy val typeDiagnostics: Ls[Diagnostic] = checking match
       case None => Nil
-      case Some(erasure) =>
+      case Some(completed) =>
         import Message.MessageContext
         if !config.language.useNewResolution then
           ErrorReport(msg"Logic subtyping requires the new resolver. Set 'useNewResolution' to true." -> term.toLoc :: Nil) :: Nil
@@ -641,7 +641,7 @@ object CompilerCache:
           given Config = config
           given Elaborator.State = state
           given Elaborator.Ctx = ctx
-          given codegen.Erasure = erasure
+          given codegen.Erasure = completed.open
           given DebugPrinter = new DebugPrinter(N)
           given TL = TraceLogger.silent
           given utils.Scope = utils.Scope.empty(utils.Scope.Cfg.default)
