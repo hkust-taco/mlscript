@@ -873,9 +873,13 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
   private def directReference(term: Term, member: BlockMemberSymbol, definition: PatternDef): Bool =
     term.withoutCaptures match
       case Term.MemberRef(sym) => sym is member
-      case sel @ Term.NewSel(Term.SelfRef(owner: ModuleOrObjectSymbol), _, N) =>
+      case sel @ Term.NewSel(prefix, _, N) if !sel.hasDynamicTarget =>
         sel.resolvedMembers match
-          case selected :: Nil => (selected is member) && definition.owner.contains(owner) && !sel.hasDynamicTarget
+          case selected :: Nil if selected is member => prefix match
+            case Term.SelfRef(owner: ModuleOrObjectSymbol) => definition.owner.contains(owner)
+            // A portable body replaces a module's `this` with this exact path.
+            // A user selection can evaluate code even when it resolves to the same member.
+            case _ => definition.owner.flatMap(ownerPath).exists(_ is prefix)
           case _ => false
       case _ => false
 
@@ -953,7 +957,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     else if inlinePredicates && newResolution && arguments.isEmpty && canInlinePredicate(patternTerm, defn) then
       // The same guarded test can occur twice in one rule. Give its alias
       // a fresh scope each time, even when the caller uses the same name.
-      val body = defn.pattern match
+      val body = portableBody(defn) match
         case p: Guarded => Cloner(SymbolSubst.Id).pattern(p)
         case p => p
       val predicate = makeMatchSplit(scrutinee, body, outputNeeded = false)

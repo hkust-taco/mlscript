@@ -198,3 +198,29 @@ pattern Visit =
 :expect 4
 visits
 //│ = 4
+
+
+// A copy of a module pattern refers to its owner through the module path.
+// The guard and the transformation need that same owner outside the module.
+// Keep the public scan within a budget that rules out specializing every suffix.
+#config(patternMatcherWorkLimit: 500)
+module Limit {
+  val threshold = 2
+  pattern Large = Int as n where n > threshold
+  pattern Scan =
+    | ((Large as x) :: (Large as y) :: rest where x < y) => (x + y + threshold) :: rest
+    | 0 :: Scan
+    | (Large :: rest) => threshold :: rest
+}
+
+@refocus pattern Reduce = Limit.Scan >> Reduce | _
+
+:expect [[0, 9], [0, 2], [0, 2]]
+let input = 0 :: 3 :: 4 :: Nil
+[
+  Stack.toReverseArray(Limit.Scan.apply(input))
+  Stack.toReverseArray(Reduce.apply(input))
+  if input is @compile Reduce(xs) then Stack.toReverseArray(xs)
+]
+//│ = [[0, 9], [0, 2], [0, 2]]
+//│ input = Cons(0, Cons(3, Cons(4, Nil)))
