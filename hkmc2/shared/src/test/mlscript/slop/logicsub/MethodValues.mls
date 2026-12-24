@@ -1,0 +1,84 @@
+:.
+
+// A method read as a value loses its receiver when other code calls it.
+// codegen/ObjectMethodDebinding.mls shows this behavior and plans to make such a read a type error.
+// The checker gives the read the type of a function,
+// so each `:breakme` program below type-checks and fails at run time.
+
+:js
+class Acc(val base: Int) {
+  fun size() = base + 1
+}
+fun call(f: () -> Int) = f()
+let acc = new Acc(1)
+//│ acc = Acc(1)
+//│ class Acc: (Int) -> Acc with {
+//│   val base: Int
+//│   fun size: () -> Int
+//│ }
+//│ fun Acc: (Int) -> Acc
+//│ Signature of call: (() -> Int) -> Int
+
+// A call on the selection keeps the receiver.
+:js
+:expect 2
+acc.size()
+//│ = 2
+//│ Type: Int
+
+:js
+:breakme // TODO: reject a method read as a value, or keep its receiver
+:e
+:re
+call(acc.size)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ Type: Int
+
+// A nominal annotation gives the same function type.
+:js
+:breakme // TODO: reject a method read as a value, or keep its receiver
+:e
+:re
+fun taken(x: Acc): () -> Int = x.size
+call(taken(acc))
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ Signature of taken: (Acc) -> () -> Int
+//│ Type: Int
+
+// A structural type accepts the method both as a method and as a field holding a function.
+:js
+:expect [3, 3]
+fun viaMethod(x: { size: () -> Int }) = call(x.size)
+fun viaField(x: { size: (() -> Int) }) = call(x.size)
+[viaMethod({ size: () => 3 }), viaField({ size: () => 3 })]
+//│ = [3, 3]
+//│ Signature of viaMethod: (Object & {size: () -> Int}) -> Int
+//│ Signature of viaField: (Object & {size: () -> Int}) -> Int
+//│ Type: [Int, Int]
+
+:js
+:breakme // TODO: reject a method read as a value, or keep its receiver
+:e
+:re
+viaMethod(acc)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ Type: Int
+
+:js
+:breakme // TODO: a method is not a field holding a function
+:e
+:re
+viaField(acc)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ Type: Int
+
+// A record pattern reads the method in the same way.
+:js
+:breakme // TODO: reject a method read as a value, or keep its receiver
+:e
+:re
+fun extracted(x: { size: () -> Int }) = if x is { size: s } then s()
+extracted(acc)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ Signature of extracted: (Object & {size: () -> Int}) -> Int
+//│ Type: Int
