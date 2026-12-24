@@ -3260,11 +3260,12 @@ New resolution propagates these constraints for type-argument inference and call
 It does not perform complete structural subtyping checks; InvalML does not yet support record types.
 
 With new resolution, a record following a base type refines that type's fields.
-The refinement can specify both existing and additional fields.
+A plain field such as `position: Int` must name a public member of the base type.
+A field written with `val`, `mut` or `fun` can also add a member that the base type does not declare.
 
 ```mlscript
 open class Buffer(mut val position: Int)
-type Labeled = Buffer { mut position: in 1 out Int, label: Str }
+type Labeled = Buffer { mut position: in 1 out Int, val label: Str }
 ```
 
 The logic-subtyping checker combines the field bounds with those of the base,
