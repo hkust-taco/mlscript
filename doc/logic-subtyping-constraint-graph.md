@@ -515,6 +515,21 @@ that the constructor establishes in terms of the written class parameters
 remain available. For example, if a class checks `val checked: A = x`,
 reading `x` through an instance with argument `out Int` guarantees `Int`.
 
+A method can depend on a constructor input through a bound stored only
+on that input. In the `Store` example, `val kept = id(x)` can leave
+`x <: kept` on the variable for the constructor input `x`. Following
+bounds from the result of `fun read() = kept` alone would miss that
+edge. Once the class body finishes, `MemberTypes` follows the bounds of
+inferred constructor inputs and mutable field variables once. Each
+member's traversal stops at variables in that graph. All members share
+its list of binders. For an input graph of size `G` and `m` methods with
+constant-size remaining traversals, publishing the methods costs
+`O(G + m)`. Early selections repeat the traversal while bounds can grow.
+Each selection can still instantiate a scheme proportional in size to
+the number of inputs.
+
+[Input dependencies](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Growth test](../hkmc2/jvm/src/test/scala/hkmc2/GuardedSolvingTest.scala)
+
 Recursive constructions check their arguments against a fresh copy of the
 inferred input requirements. Otherwise a method that constructs `new Box(1)`
 would add `1` to the possible values of its own receiver's `x`. Public fields

@@ -18,6 +18,61 @@ import utils.Scope
 import hkmc2.syntax.Keyword.out
 
 
+/** Visit free variables even in the bounds of a nested polymorphic
+  * member. Return true from follow to include a free variable's own
+  * bounds. Each binder has a unique identity in the constraint graph. */
+private abstract class FreeVariables(using InfCtx) extends BoundTraverser:
+  private val bound = HashSet.empty[InfVar]
+  override def visitType(t: InfType): Unit = t match
+    case p: PolyType =>
+      bound ++= p.tvs
+      bound ++= p.outer
+      super.visitType(p)
+    case t => super.visitType(t)
+  final override def visitVariable(v: InfVar): Unit =
+    if bound(v) || follow(v) then super.visitVariable(v)
+  protected def follow(v: InfVar): Bool
+
+/** Collect the free variables owned by this level. Bounds and fallbacks can
+  * mention variables absent from the result. Each instantiation needs
+  * fresh copies of those variables as well. */
+private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], parameters: InfVar => Bool)
+    (using ctx: InfCtx): Ls[InfVar] =
+  val vars = List.newBuilder[InfVar]
+  object Collect extends FreeVariables:
+    protected def follow(v: InfVar): Bool =
+      // A recursive call can carry a sibling's rigid parameter into
+      // this definition. Abstract it here too. Only this header's own
+      // parameters already have binders in the resulting scheme.
+      if v.lvl === ctx.lvl && !parameters(v) then
+        vars += v
+        true
+      else false
+  Collect.visitType(ty)
+  inputs.foreach(Collect.visitType)
+  bounds.foreach(Collect.visitBound)
+  vars.result()
+
+/** Build the member schemes of a single receiver at one level. Each
+  * selection instantiates their class-level variables and relates
+  * the constructor inputs to the refinements of that receiver. Use
+  * one builder only while the receiver's bounds remain unchanged. */
+private[logicsub] final class MemberTypes(inputs: Ls[InfVar], explicit: InfVar => Bool)(using InfCtx):
+  // A constraint seed <: copy can live only on seed. Starting a walk at
+  // a method that returns copy would miss it. Every member therefore needs
+  // the closure of the constructor inputs, even if its own body does not
+  // mention the inputs directly. Compute that closure once per publication.
+  private val common = if inputs.isEmpty then Nil else quantify(Top, Nil, inputs, explicit)
+  private val included = common.toSet
+  private def supplied(v: InfVar): Bool = explicit(v) || included(v)
+
+  def apply(binding: Binding): MemberType =
+    val ty = memberValue(binding)
+    // Stop at the common graph and share its immutable binder list as
+    // a suffix. Opening the scheme freshens both parts together.
+    val own = quantify(ty, Nil, Nil, supplied)
+    MemberType(PolyType(own ::: common, N, Nil, ty), binding.isInstanceOf[Getter])
+
 /** Infer types and check uses against their declarations. Clients that
   * inspect declarations after inference can retain the original schemes
   * and class body scopes alongside the types used at call sites. */
@@ -627,21 +682,6 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     // xbds.foreach(k => ctx.constrain(rename(k)))
     rename.body(body, true)
 
-  /** Visit free variables even in the bounds of a nested polymorphic
-    * member. Return true from follow to include a free variable's own
-    * bounds. Each binder has a unique identity in the constraint graph. */
-  private abstract class FreeVariables(using InfCtx) extends BoundTraverser:
-    private val bound = HashSet.empty[InfVar]
-    override def visitType(t: InfType): Unit = t match
-      case p: PolyType =>
-        bound ++= p.tvs
-        bound ++= p.outer
-        super.visitType(p)
-      case t => super.visitType(t)
-    final override def visitVariable(v: InfVar): Unit =
-      if bound(v) || follow(v) then super.visitVariable(v)
-    protected def follow(v: InfVar): Bool
-
   /** Follows the bounds that a use of a value can change. Visiting a type at positive polarity
     * stands for a use that gives the type an upper bound, and at negative polarity for one that
     * gives it a lower bound: the type `(A) -> B` of a function lets a call supply an argument,
@@ -698,26 +738,6 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
                 apply(false)(bound.y)
                 bound.cs.foreach(_.foreach(apply)))
         case _ => super.apply(pol)(ty)
-
-  /** Collect the free variables owned by this level. Bounds and fallbacks can
-    * mention variables absent from the result. Each instantiation needs
-    * fresh copies of those variables as well. */
-  private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], parameters: InfVar => Bool)
-      (using ctx: InfCtx): Ls[InfVar] =
-    val vars = List.newBuilder[InfVar]
-    object Collect extends FreeVariables:
-      protected def follow(v: InfVar): Bool =
-        // A recursive call can carry a sibling's rigid parameter into
-        // this definition. Abstract it here too. Only this header's own
-        // parameters already have binders in the resulting scheme.
-        if v.lvl === ctx.lvl && !parameters(v) then
-          vars += v
-          true
-        else false
-    Collect.visitType(ty)
-    inputs.foreach(Collect.visitType)
-    bounds.foreach(Collect.visitBound)
-    vars.result()
 
   private def generalize(ty: InfType, outer: Opt[InfVar], explicit: Ls[InfVar])
       (using ctx: InfCtx, cc: CCtx): InferredSignature =
@@ -1103,14 +1123,6 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
   /** A resolved declaration that supplies a type for an instance selection.
     * A constructor annotation is available even for an imported class.
     * Inferred members use the receiver scheme checked in the defining block. */
-  private def memberType(binding: Binding, receiver: Receiver)(using InfCtx): MemberType =
-    val ty = memberValue(binding)
-    // Bounds can point from a constructor input to a returned variable.
-    // Include the input roots even when the member type mentions only the
-    // other endpoint, and reopen them with the receiver's refinements.
-    val variables = quantify(ty, Nil, receiver.roots, receiver.explicit)
-    MemberType(PolyType(variables, N, Nil, ty), binding.isInstanceOf[Getter])
-
   private final case class Projection(owner: BaseTypeSymbol, member: TermSymbol, sign: Opt[Term])
 
   private def foreign(d: TermDefinition | ClassLikeDef): Bool =
@@ -1230,7 +1242,9 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
               // before the enclosing class has collected its captures.
               // Only the end of the class body tells which variables type
               // storage of the instance, so this selection shares them all.
-              val member = memberType(binding, info)(using declaring)
+              // Bounds may grow before the next early selection.
+              val current = new MemberTypes(info.roots, info.explicit)(using declaring)
+              val member = current(binding)
               member.scheme.tvs.foreach(v => info.capture(v, shared = true)(using declaring))
               member
           available match
@@ -2643,9 +2657,11 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       val staged = if lists.sizeIs <= 1 then inferred.scheme else inferred.scheme.stageConstructor(explicit.length)
       val scheme = if retainSignatures then new ConstructorScheme(inferred.raw, staged) else staged
       enclosing.constructors(symbol) = () => scheme
+      // All bodies have finished and publishing members only reads bounds.
+      lazy val memberTypes = new MemberTypes(receiver.roots, receiver.explicit)
       body.stats.foreach:
         case td: TermDefinition if !generated(td) =>
-          local.get(td.sym).foreach(binding => receiver.members(td.tsym) = memberType(binding, receiver))
+          local.get(td.sym).foreach(binding => receiver.members(td.tsym) = memberTypes(binding))
         case _ => ()
 
     def initializeObject(): Unit = cls match
