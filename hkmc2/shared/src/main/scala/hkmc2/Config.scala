@@ -9,8 +9,8 @@ import Message.MessageContext
 
 /** Choices shared by the source modules of one program. Each file keeps its own
   * language version and local options, including whether to emit JS cast comments. */
-final case class CompilationProfile(backend: Backend, binaryVersion: Int):
-  def directory: Str = s"abi${binaryVersion}_${backend.id}"
+final case class CompilationProfile(backend: Backend, binaryVersion: Int, preset: Optimizer.Preset):
+  def directory: Str = s"abi${binaryVersion}_${backend.id}_${preset.id}"
 
 object CompilationProfile:
   // All supported source languages, including a missing #lang, share this binary interface.
@@ -19,8 +19,6 @@ object CompilationProfile:
 enum Backend(val displayName: Str, val id: Str):
   case JS extends Backend("JavaScript", "js")
   case Wasm extends Backend("Wasm", "wasm")
-
-  val profile = CompilationProfile(this, CompilationProfile.currentBinaryVersion)
 
 /** The compilation target of a program, with a name for diagnostics independent of its backend options. */
 enum CompilationTarget(val backend: Backend):
@@ -67,16 +65,17 @@ case class Config(
   checkInvariants: Bool,
 ):
   
+  /** The profile selected by this configuration when compiling an entry point. */
+  def profile: CompilationProfile = CompilationProfile(target.backend, CompilationProfile.currentBinaryVersion, optimizer.preset)
+
   /** Initial options for a file requested under `profile`, before its own directives.
     * The importer's other settings never affect an imported file. */
   def forProfile(profile: CompilationProfile): Config =
-    if target.backend == profile.backend then
-      if targetDirective.isEmpty then this else copy(targetDirective = N)
-    else
-      val requested = profile.backend match
-        case Backend.Wasm => CompilationTarget.Wasm
-        case Backend.JS => CompilationTarget.JS(emitCastComments = false)
-      copy(target = requested, targetDirective = N)
+    val requested = if target.backend == profile.backend then target else profile.backend match
+      case Backend.Wasm => CompilationTarget.Wasm
+      case Backend.JS => CompilationTarget.JS(emitCastComments = false)
+    val initial = if optimizer.preset == profile.preset then optimizer else profile.preset.options
+    copy(target = requested, targetDirective = N, optimizer = initial)
 
   def stackSafety: Opt[StackSafety] = effectHandlers.flatMap(_.stackSafety)
 
@@ -408,6 +407,8 @@ object Config:
     configModify(config)
   
   case class Optimizer(
+    // Fine-grained overrides preserve the identity of the preset that initialized them.
+    preset: Optimizer.Preset,
     deforest: Opt[Deforest],
     tailRecOpt: Bool,
     inlining: Opt[Inliner],
@@ -420,7 +421,16 @@ object Config:
   )
   
   object Optimizer:
+    enum Preset(val id: Str):
+      case FastOpt extends Preset("fastopt")
+      case NoOpt extends Preset("noopt")
+
+      def options: Optimizer = this match
+        case Preset.FastOpt => Optimizer.FastOpt
+        case Preset.NoOpt => Optimizer.NoOpt
+
     val NoOpt = Optimizer(
+      Preset.NoOpt,
       N,
       false,
       N,
@@ -432,6 +442,7 @@ object Config:
     )
     
     val FastOpt = Optimizer(
+      preset = Preset.FastOpt,
       deforest = N,
       tailRecOpt = true,
       inlining = S(Inliner(default.inlineThreshold)),

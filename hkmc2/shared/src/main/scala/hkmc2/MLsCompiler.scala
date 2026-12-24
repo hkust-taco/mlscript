@@ -86,7 +86,7 @@ class MLsCompiler
     val compilerTL = TraceLogger.silent
     
     val preludeCtx = cctx.getPrelude(preludeFile)(using compilerTL, mkRaise(preludeFile)).ctx
-    val artifact = cctx.requestArtifact(file, preludeCtx, cctx.rootConfig.target.backend.profile, mkRaise)(using compilerTL)
+    val artifact = cctx.requestArtifact(file, preludeCtx, N, mkRaise)(using compilerTL)
     
     given Config = artifact.config
     if config.language.version.isEmpty then

@@ -128,10 +128,10 @@ class CompilerTest extends AnyFunSuite:
     compile("/Library.mls")
     val original = fs.read("/Library.mjs")
     val wat = fs.read("/Library.wat")
-    val library = "/.mls-build/abi1_js/Library.mjs"
-    val bridge = "/.mls-build/abi1_js/Bridge.mjs"
+    val library = "/.mls-build/abi1_js_fastopt/Library.mjs"
+    val bridge = "/.mls-build/abi1_js_fastopt/Bridge.mjs"
     compile("/Main.mls")
-    assert(fs.read("/Main.mjs").contains("./.mls-build/abi1_js/Bridge.mjs"))
+    assert(fs.read("/Main.mjs").contains("./.mls-build/abi1_js_fastopt/Bridge.mjs"))
     assert(fs.read(bridge).contains("./Library.mjs"))
     val jsLibrary = fs.read(library)
     assert(jsLibrary.contains("export default Library"))
@@ -328,7 +328,7 @@ class CompilerTest extends AnyFunSuite:
         assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
 
       val jsPath = Path("/dist/vendor/lib #1.mjs")
-      val dir = "/.mls-build/abi1_wasm/dist/vendor/"
+      val dir = "/.mls-build/abi1_wasm_fastopt/dist/vendor/"
       val loader = Path(dir + "lib #1.mjs")
       val wat = Path(dir + "lib #1.wat")
       if wasmFirst then
@@ -343,7 +343,7 @@ class CompilerTest extends AnyFunSuite:
       val originalLoader = fs.read(loader)
       assert(originalJs.contains("export default Library"))
       assert(originalLoader.contains("wat: \"./lib%20%231.wat\""))
-      assert(fs.read("/dist/app.mjs").contains("../.mls-build/abi1_wasm/dist/vendor/lib%20%231.mjs"))
+      assert(fs.read("/dist/app.mjs").contains("../.mls-build/abi1_wasm_fastopt/dist/vendor/lib%20%231.mjs"))
       assert(fs.exists(wat) && !fs.exists(Path("/dist/vendor/lib #1.wat")))
       fs.write(loader, "stale")
       compile(main)

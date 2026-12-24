@@ -110,7 +110,7 @@ class Importer:
             
             val artifact = tl.trace(dbg">>> Importing $file"):
               given TL = tl
-              cctx.requestArtifact(file, prelude, cfg.target.backend.profile, _ => raise)
+              cctx.requestArtifact(file, prelude, S(cctx.importProfile(cfg)), _ => raise)
             
             // A target directive can constrain the dependency. Charge the error to this
             // importer even if the constrained artifact came from a successful standalone build.

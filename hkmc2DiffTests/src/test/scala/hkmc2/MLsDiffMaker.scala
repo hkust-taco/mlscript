@@ -190,6 +190,7 @@ abstract class MLsDiffMaker extends DiffMaker:
       aggressive = aggressive.isSet && noAggressive.isUnset,
       debug = Config.Debug.default,
       optimizer = Optimizer(
+        preset = Optimizer.Preset.FastOpt,
         deforest = Opt.when(deforest.isSet):
           val flags = parseFlags(deforest.get)
           reportUnknownFlags(":deforest", flags, DeforestKnownFlags)

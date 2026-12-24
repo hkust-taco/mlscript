@@ -470,7 +470,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
       val start = new CountDownLatch(2)
       def request(backend: Backend): CompilerCache.Artifact =
-        cctx.requestArtifact(file, prelude, backend.profile, _ => summon[Raise])
+        cctx.requestArtifact(file, prelude, Some(cctx.rootConfig.profile.copy(backend = backend)), _ => summon[Raise])
       val jobs = List(Backend.Wasm, Backend.JS, Backend.JS, Backend.Wasm).map: backend =>
         Future:
           start.countDown()
@@ -482,7 +482,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       assert(artifacts == List(wasm, js, js, wasm))
       assert(js.state ne wasm.state)
       assert(js.compilationUnit.outputPath == (file.up / "PortableCounter.mjs"))
-      assert(wasm.compilationUnit.outputPath == (file.up / ".mls-build" / "abi1_wasm" / "PortableCounter.mjs"))
+      assert(wasm.compilationUnit.outputPath == (file.up / ".mls-build" / "abi1_wasm_fastopt" / "PortableCounter.mjs"))
     finally os.remove.all(dir)
 
   test("JavaScript and WASM compilation preserve the shared runtime IR"):
