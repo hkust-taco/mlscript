@@ -179,3 +179,25 @@ fun First() = Second()""")
       assert(rebuilt.copiedVendorFiles == clean.copiedVendorFiles)
       assert(!clean.vendoredSources.exists(_.source == lib / "Unused.mls"))
       assert(rebuilt.vendoredSources.toSet == clean.vendoredSources.toSet)
+
+  test("a vendor containing another package skips the nested package's generated vendors"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val inner = root / "lib" / "inner"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(inner / "Entry.mls", "fun Entry() = 42")
+      manifest(inner, "Entry.mls", "Entry")
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "**/*.mls"))
+      os.write(inner / "Asset.js", "export default 1")
+      val old = inner / "vendors" / "old"
+      source(old / "Stale.mls", "fun Stale() = 0")
+      os.write(old / "StaleAsset.mjs", "export default 0")
+      val ordinary = root / "lib" / "ordinary" / "vendors" / "Keep.js"
+      os.write(ordinary, "export default 2", createFolders = true)
+
+      val resolver = resolve(app)
+      val assets = resolver.copiedVendorFiles.map(_.source).toSet
+      assert(assets == Set(inner / "Asset.js", ordinary))
+      val sources = resolver.vendoredSources.map(_.source)
+      assert(sources.contains(inner / "Entry.mls"))
+      assert(!sources.contains(old / "Stale.mls"))

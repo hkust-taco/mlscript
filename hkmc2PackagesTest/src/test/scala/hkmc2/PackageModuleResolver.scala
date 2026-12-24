@@ -152,9 +152,13 @@ class PackageModuleResolver(
   // generated vendors/ tree must influence neither glob expansion nor asset discovery.
   private def vendorFiles(vendor: VendorRoot): Iterator[os.Path] =
     val generated = vendor.root / "vendors"
+    // Below the root, only a package manifest identifies vendors/ as build output.
+    def skip(path: os.Path): Bool =
+      path === generated || (path.lastOpt.contains("vendors") && os.isFile(path / os.up / "manifest.json"))
+
     // A glob matching a generated .mjs would select its source only after a prior build.
     // Explicit imports can name the module on either a clean or a built checkout.
-    os.walk(vendor.root, skip = _ === generated).iterator.filter: file =>
+    os.walk(vendor.root, skip = skip).iterator.filter: file =>
       os.isFile(file) && (file.ext =/= "mjs" || sourceForModule(file).isEmpty)
 
   /** Expand manifest file patterns under a vendor root. */

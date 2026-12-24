@@ -40,7 +40,9 @@ The build also includes the runtime and quotation support from `std/`.
 It copies static `.js` and `.mjs` files from declared roots without scanning
 JavaScript for dependencies. Globs and asset discovery skip an `.mjs` file
 when a sibling `.mls` source has the same basename. This keeps the selection
-independent of earlier builds. Both scans also skip nested `vendors/` directories.
+independent of earlier builds. Both scans skip `vendors/` at the vendor root
+and in nested directories containing a `manifest.json`. Other directories
+named `vendors/` can hold ordinary source files or assets.
 
 The build fails if a manifest lists a file that does not exist, if two
 vendored files would be written to the same path, as when two packages
