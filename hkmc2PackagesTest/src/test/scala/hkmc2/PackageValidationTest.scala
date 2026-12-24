@@ -201,3 +201,27 @@ fun First() = Second()""")
       val sources = resolver.vendoredSources.map(_.source)
       assert(sources.contains(inner / "Entry.mls"))
       assert(!sources.contains(old / "Stale.mls"))
+
+  test("a dependency manifest must reject missing files even when no import names them"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", """import "lib/Lib.mls"
+fun Main() = Lib()""")
+      source(lib / "Lib.mls", """import "dep/Other.mls"
+fun Lib() = Other()""")
+      source(root / "dep" / "Other.mls", "fun Other() = 2")
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Lib.mls"))
+      manifest(lib, "Lib.mls", "Lib", vendor("dep/", "../dep", "Other.mls", "Missing.mls"))
+
+      // A dependency can live outside the runner’s direct children. It then has no
+      // separate build to check the files that its own imports do not reach.
+      val error = intercept[Exception](resolve(app))
+      assert(error.getMessage.contains("Missing.mls"))
+      assert(!os.exists(app / "vendors"))
+
+      // Validation must not select an unimported file for compilation.
+      source(root / "dep" / "Missing.mls", "fun Missing() = 3")
+      val sources = resolve(app).vendoredSources.map(_.source)
+      assert(sources.contains(root / "dep" / "Other.mls"))
+      assert(!sources.contains(root / "dep" / "Missing.mls"))

@@ -161,15 +161,18 @@ class PackageModuleResolver(
     os.walk(vendor.root, skip = skip).iterator.filter: file =>
       os.isFile(file) && (file.ext =/= "mjs" || sourceForModule(file).isEmpty)
 
+  /** Resolve a literal manifest entry to an existing file inside its vendor root. */
+  private def literalVendorFile(vendor: VendorRoot, pattern: Str): os.Path =
+    val file = underRoot(vendor.root, pattern)
+    // Skipping a missing file delays the error until an import names it, if any does.
+    if !os.isFile(file) then
+      throw new Exception(s"Vendor '${vendor.prefix}' lists a file that does not exist: $file")
+    file
+
   /** Expand manifest file patterns under a vendor root. */
   private def matchedVendorFiles(vendor: VendorRoot): Ls[os.Path] =
     val (literalPatterns, globPatterns) = vendor.patterns.partition(pattern => !hasGlobMeta(pattern))
-    val literalFiles = literalPatterns.map: pattern =>
-      val file = underRoot(vendor.root, pattern)
-      // Skipping the file would only show later, as an import that cannot be resolved.
-      if !os.isFile(file) then
-        throw new Exception(s"Vendor '${vendor.prefix}' lists a file that does not exist: $file")
-      file
+    val literalFiles = literalPatterns.map(literalVendorFile(vendor, _))
     if globPatterns.isEmpty then literalFiles
     else
       import java.nio.file.FileSystems
@@ -244,12 +247,18 @@ class PackageModuleResolver(
     
     def mkVendorRoot(ownerRoot: os.Path, vendor: VendorManifest): VendorRoot =
       val sourceRoot = resolvePackagePath(ownerRoot, vendor.path)
-      VendorRoot(
+      val resolved = VendorRoot(
         vendor.prefix,
         sourceRoot,
         canonicalTarget(sourceRoot, vendorTargetRoot(packageDir, vendor.prefix)),
         vendor.files,
       )
+      // Only the root package expands its patterns to select initial sources. Check
+      // dependency literals here without adding unimported files to that selection.
+      if ownerRoot =/= packageDir then
+        vendor.files.foreach: pattern =>
+          if !hasGlobMeta(pattern) then literalVendorFile(resolved, pattern)
+      resolved
     
     def withCompilerSupport(roots: Ls[VendorRoot]): Ls[VendorRoot] =
       val supportFiles = Ls(RuntimeSourceFile, TermSourceFile)
