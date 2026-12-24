@@ -350,36 +350,10 @@ fun render(target, ...args): Str =
       let lengthIfBreakParent = parentIndent.length + (singleLineLength - startPos + keyLength)
       lengthIfBreakParent <= breakLength then layoutSingleLine()
       else layoutMultiLine()
-  fun renderValue(arg: Any, level: Int, keyLength: Int, startPos: Int): Str = if
-    arg is // Primitive values
-      unsafe.undefined then "undefined"
-      null      then "null"
-      Str       then JSON.stringify(arg)
-      BigInt as arg then arg.toString() + "n"
-      Symbol as arg and
-        arg.description is unsafe.undefined then "Symbol()"
-        else "Symbol(\"" + arg.description + "\")"
-      Num as arg then arg.toString()
-      RegExp as arg then arg.toString()
-      true      then "true"
-      false     then "false"
-    arg === ()  then "()"
-    // Reuse the cached result if the display mode is inline.
-    visitedObjects.has(arg) and indent is null then visitedObjects.get(arg)
-    visitingObjects.has(arg) and visitingObjects.get(arg) is
-      // We have already found this circular reference before
-      Int as index then "ref'" + index
-      // The first time we find a circular reference
-      else
-        let index = circularCounter
-        set circularCounter += 1
-        visitingObjects.set(arg, index)
-        "ref'" + index
-    else...
-    // Otherwise, add this object to the visited objects
-    // `null` is a marker for visited objects
-    visitingObjects.set(arg, null)
-    let rendered = if
+  // Keep object traversal separate from primitive and cycle detection. Nesting
+  // these matches exhausts the normal JavaScript stack when compiling Rendering.
+  fun renderCompound(arg: Any, level: Int, keyLength: Int, startPos: Int): Str = {
+    if
       arg is
         Array then renderArray of arg, level, keyLength, startPos
         Set then renderSet of arg, level, keyLength, startPos
@@ -444,6 +418,37 @@ fun render(target, ...args): Str =
           proto.hasOwnProperty("toString") then arg!toString() indentText(level)
           // Otherwise, treat the input as a normal object.
           else renderObject(arg, level, keyLength, startPos, false)
+  }
+  fun renderValue(arg: Any, level: Int, keyLength: Int, startPos: Int): Str = if
+    arg is // Primitive values
+      unsafe.undefined then "undefined"
+      null      then "null"
+      Str       then JSON.stringify(arg)
+      BigInt as arg then arg.toString() + "n"
+      Symbol as arg and
+        arg.description is unsafe.undefined then "Symbol()"
+        else "Symbol(\"" + arg.description + "\")"
+      Num as arg then arg.toString()
+      RegExp as arg then arg.toString()
+      true      then "true"
+      false     then "false"
+    arg === ()  then "()"
+    // Reuse the cached result if the display mode is inline.
+    visitedObjects.has(arg) and indent is null then visitedObjects.get(arg)
+    visitingObjects.has(arg) and visitingObjects.get(arg) is
+      // We have already found this circular reference before
+      Int as index then "ref'" + index
+      // The first time we find a circular reference
+      else
+        let index = circularCounter
+        set circularCounter += 1
+        visitingObjects.set(arg, index)
+        "ref'" + index
+    else...
+    // Otherwise, add this object to the visited objects
+    // `null` is a marker for visited objects
+    visitingObjects.set(arg, null)
+    let rendered = renderCompound(arg, level, keyLength, startPos)
     // We have finished visiting this object.
     let postfix = if visitingObjects.has(arg) and visitingObjects.get(arg) is
       Int as index then " as ref'" + index

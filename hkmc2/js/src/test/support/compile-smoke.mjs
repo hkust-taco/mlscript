@@ -16,6 +16,11 @@ assert.equal(result.compiled, true);
 assert.ok(writes.includes("/Main.mjs"));
 assert.match(files.get("/Main.mjs"), /export default Main/);
 
+// Compiling the renderer must fit the host's default JS stack, even on a cold build.
+const renderer = compiler.compile("/std/Rendering.mls");
+assert.deepEqual(renderer.diagnostics, []);
+assert.equal(renderer.compiled, true);
+
 // Synchronous spread callbacks can exhaust the JavaScript stack even
 // when the JVM resolves this parser with its larger stack.
 const parser = new URL("../../../../shared/src/test/mlscript-compile/slop/FunctionParser.mls", import.meta.url);
