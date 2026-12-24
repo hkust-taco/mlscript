@@ -470,7 +470,7 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
       val start = new CountDownLatch(2)
       def request(backend: Backend): CompilerCache.Artifact =
-        cctx.requestArtifact(file, prelude, Some(cctx.rootConfig.profile.copy(backend = backend)), _ => summon[Raise])
+        cctx.requestArtifact(file, prelude, Some(cctx.rootConfig.profile.copy(backend = backend)), cctx.outermostRequest(_ => summon[Raise]))
       val jobs = List(Backend.Wasm, Backend.JS, Backend.JS, Backend.Wasm).map: backend =>
         Future:
           start.countDown()

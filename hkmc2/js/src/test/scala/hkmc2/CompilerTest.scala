@@ -143,6 +143,33 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.readCount(Path("/Library.mls")) == 2)
     assert(fs.readCount(Path("/Bridge.mls")) == 1)
 
+  test("dynamic source bindings follow profile changes and restore edited output across a cycle"):
+    // A worksheet cannot remove outputs, edit a dependency's preset or count source reads.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val compiler = compilerWithResolver(fs, new ModuleResolver.StandardLibrary(Path("/std")))
+    val a = Path("/A.mls")
+    val b = Path("/B.mls")
+    val standalone = Path("/B.mjs")
+    val variant = Path("/.mls-build/abi1_js_noopt/B.mjs")
+    fs.write(a, "#lang(0.3.x)\n#config(noOpt: true)\nimport dyn \"./B.mls\"\nfun A() = B()")
+    val source = "import \"./A.mls\"\nfun B() = A"
+    fs.write(b, "#lang(0.3.x)\n" + source)
+    fs.write(standalone, "existing")
+    def compile(): Unit =
+      val result = compiler.compile(a.toString)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    compile()
+    assert(fs.read("/A.mjs").contains("./.mls-build/abi1_js_noopt/B.mjs"))
+    assert(fs.read(standalone) == "existing")
+    val output = fs.read(variant)
+    fs.write(variant, "stale")
+    compile()
+    assert(fs.read(variant) == output && fs.readCount(a) == 1 && fs.readCount(b) == 1)
+    fs.write(b, "#lang(0.3.x)\n#config(noOpt: true)\n" + source)
+    compile()
+    assert(fs.read("/A.mjs").contains("from \"./B.mjs\""))
+    assert(fs.read(standalone) != "existing")
+
   test("a JS entry point cannot replace a dependency with the same deployed path"):
     // Only a custom resolver can assign two distinct source files one output URL.
     val fs = new CountingFileSystem(loadStandardLibrary())

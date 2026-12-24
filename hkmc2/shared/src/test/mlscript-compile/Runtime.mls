@@ -2,9 +2,10 @@
 // Wasm uses the symbols of this JS library to generate its separate system module.
 #config(target: JS)
 import "./RuntimeJS.mjs"
-import "./Rendering.mjs"
-import "./LazyFingerTree.mjs"
-import "./Iter.mjs"
+// Each helper uses Runtime's symbols. Defer linking until this module has published them.
+import dyn "./Rendering.mls"
+import dyn "./LazyFingerTree.mls"
+import dyn "./Iter.mls"
 
 open annotations.{ pure }
 

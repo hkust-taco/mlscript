@@ -47,7 +47,7 @@ class Importer:
     * An explicit alias takes precedence over the resolver's suggested name.
     * An import of a path that names no file, or of a file with an unsupported extension, is
     * reported as an error and has no statement. */
-  def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
+  def importPath(rawPath: StrLit, alias: Opt[Ident], dynamic: Bool)(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Ident, Opt[Import]) =
     // The namespace marker belongs to the import clause. Strip it before resolving
     // vendor prefixes, URLs and source paths so all forms share one cache key.
@@ -74,6 +74,13 @@ class Importer:
       if newResolution then sym.currentShapes.add(DynShape())
       Import(sym, specifier, file, kind)(loc)
     
+    if dynamic then resolved match
+      case ModuleResolver.ResolvedModule.File(file, _) if file.ext === "mls" && cfg.target.backend == Backend.JS =>
+      case _ =>
+        raise(ErrorReport(msg"'import dyn' requires an MLscript source and a JavaScript target" -> loc :: Nil,
+          source = Diagnostic.Source.Compilation))
+        return (id, N)
+
     val stmt = resolved match
     case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
       dynamicImport(wd / io.RelPath(name), specifier)
@@ -94,6 +101,13 @@ class Importer:
         // the asset's own path unless the resolver relocates it.
         dynamicImport(file, target.toString)
         
+      case "mls" if dynamic =>
+        // Binding this symbol requires no elaboration of the target. The linker will
+        // select its deployed URL after the current file has published its symbols.
+        val binding = dynamicImport(file, cctx.moduleResolver.jsTarget(file).toString)
+        cctx.deferImport(binding)
+        binding
+
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
           cctx.recordImportCycle()
@@ -110,7 +124,7 @@ class Importer:
             
             val artifact = tl.trace(dbg">>> Importing $file"):
               given TL = tl
-              cctx.requestArtifact(file, prelude, S(cctx.importProfile(cfg)), _ => raise)
+              cctx.requestArtifact(file, prelude, S(cctx.importProfile(cfg)), cctx.outermostRequest(_ => raise))
             
             // A target directive can constrain the dependency. Charge the error to this
             // importer even if the constrained artifact came from a successful standalone build.

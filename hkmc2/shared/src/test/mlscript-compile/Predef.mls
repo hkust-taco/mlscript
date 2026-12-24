@@ -2,13 +2,10 @@
 
 import "./RuntimeJS.mjs"
 
-// * Importing the mjs for now to avoid reparsing/re-elaborating these files Runtime all the time
-// * TODO: proper caching of parsed/elaborated files
-import "./Runtime.mjs"
-import "./Rendering.mjs"
-import "./Term.mjs"
-// import "./Runtime.mls"
-// import "./Rendering.mls"
+// Term imports Predef. These helpers must share the application's module instances.
+import dyn "./Runtime.mls"
+import dyn "./Rendering.mls"
+import dyn "./Term.mls"
 
 open annotations.{ noInline }
 

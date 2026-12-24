@@ -1,0 +1,19 @@
+:.
+
+// The return edge needs the root's symbols. Only the dynamic edge can defer linking.
+import "../../mlscript-compile/slop/DynamicRoot.mjs"
+
+:expect true
+DynamicRoot.check()
+//│ = true
+
+// Runtime's dynamic Iter and the application's static Iter must recognize the same class.
+:expect true
+DynamicRoot.shared()
+//│ = true
+
+:ge
+import dyn "../../mlscript-compile/RuntimeJS.mjs"
+//│ ╔══[COMPILATION ERROR] 'import dyn' requires an MLscript source and a JavaScript target
+//│ ║  l.+1: 	import dyn "../../mlscript-compile/RuntimeJS.mjs"
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

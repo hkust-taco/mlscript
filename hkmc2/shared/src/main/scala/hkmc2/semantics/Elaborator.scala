@@ -870,7 +870,7 @@ object Elaborator:
       cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(blk, N))
     def initRuntimeSymbolsFromFile(file: io.Path, prelude: Ctx)(using TL, Raise, CompilerCtx): Unit =
       if cachedRuntimeSymbols.isEmpty then
-        val artifact = CompilerCtx.get.getElaboratedBlock(file, prelude)
+        val artifact = CompilerCtx.get.runtimeArtifact(file, prelude)
         cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(artifact.term, S(artifact)))
     /** The runtime dependency of a unit that links against the runtime. */
     def runtimeArtifact: CompilerCache.Artifact =
@@ -2625,7 +2625,13 @@ extends Importer:
   /** Bring selected paths into scope and return the one file dependency, if present.
     * A string supplies a receiver directly, without exposing an intermediate binding.
     * All selectors retain their receivers, including aliases for methods and types. */
-  private def importSelector(keyword: Keyword, tree: Tree, loc: Opt[Loc]): Ctxl[(Ctx, Opt[Import])] =
+  private def importSelector(keyword: Keyword, arg: Tree, loc: Opt[Loc]): Ctxl[(Ctx, Opt[Import])] =
+    val (tree, dynamic) = arg match
+      case Jux(Keywrd(Keyword.`dyn`), body) => (body, true)
+      case _ => (arg, false)
+    if dynamic && (keyword != Keyword.`import` || ImportSelection.fileRoot(tree).isEmpty) then
+      raise(ErrorReport(msg"Expected a source file after 'import dyn'" -> loc :: Nil))
+      return (ctx, N)
     tree match
     case id: Ident =>
       if lang.warnLegacyImportSyntax then
@@ -2640,7 +2646,7 @@ extends Importer:
         val alias = tree match
           case InfixApp(_: StrLit, Keywrd(Keyword.`as`), id: Ident) => S(id)
           case _ => N
-        val (id, file) = importPath(path, alias)(loc)
+        val (id, file) = importPath(path, alias, dynamic)(loc)
         def selectFrom(sym: RefSymbol): Ctx =
           select(S(SelectorPath(Ctx.RefElem(sym)(S(id)), id, N)))
         val imported = file match

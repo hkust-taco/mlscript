@@ -1,0 +1,5 @@
+#lang(0.3.x)
+
+import "./DynamicRoot.mls"
+
+fun DynamicHelper(value) = value is DynamicRoot.Item
