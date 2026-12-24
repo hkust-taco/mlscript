@@ -185,45 +185,45 @@ bar(1, new C(2)) as [Int, Int]
 //│   'x <: Num | Str | BigInt
 //│ class C: [A] -> (A) -> C[A] with {
 //│   val y: A
-//│   fun foo: ['x, 'app, 'eff, 'res, 'eff1, 'eff2, 'reach, 'eff3, 'eff4, 'reach1, 'eff5, 'tmp, 'app1, 'foo, 'x1, 'app2, 'app3, 'eff6, 'o, 'A1, 'app4, 'x2, 'app5, 'app6, 'eff7] -> ('x2) ->{'eff7} ['app6, A] where {
-//│     ('x, 'o) ->{'eff} 'res <: (('app2, C[A]) ->{'eff6} 'app3) & (('app5, C[A]) ->{'eff7} 'app6)
-//│     'x >:< Num => Bool <: 'app
-//│     'app <: true ∨ [0, 0] <: 'res
-//│     'app >:< true =>
-//│         'eff1 | 'eff4 | 'eff2 <: 'eff
+//│   fun foo: ['x, 'app, 'app1, 'eff, 'x1, 'app2, 'eff1, 'res, 'eff2, 'eff3, 'reach, 'eff4, 'eff5, 'reach1, 'eff6, 'tmp, 'app3, 'foo, 'x2, 'app4, 'app5, 'eff7, 'o, 'A1, 'app6] -> ('x) ->{'eff} ['app1, A] where {
+//│     'x >:< Int => Int <: 'app
+//│     'x <: ¬Num | Int ∨ Num <: 'app
+//│     'x <: Num
+//│     'x <: Num | BigInt
+//│     'x <: Num | Str
+//│     'x <: Num | BigInt | Str
+//│     ('x1, 'o) ->{'eff1} 'res <: (('app4, C[A]) ->{'eff7} 'app5) & (('app, C[A]) ->{'eff} 'app1)
+//│     'x1 >:< Num => Bool <: 'app2
+//│     'app2 <: true ∨ [0, 0] <: 'res
+//│     'app2 >:< true =>
+//│         'eff2 | 'eff5 | 'eff3 <: 'eff1
 //│         'reach <: ⊥ ∨
-//│             'eff3 <: 'eff2
+//│             'eff4 <: 'eff3
 //│             'tmp <: 'res
-//│             'app1 <: Object & {0: 'tmp ! 'eff3}
+//│             'app3 <: Object & {0: 'tmp ! 'eff4}
 //│         'reach1 <: ⊥ ∨
-//│             'eff5 <: 'eff1
-//│             ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) <: ('x, 2) ->{'eff5} 'app4
-//│         'app1 <: ⊥ ∨ ⊤ <: 'reach
-//│         'foo <: ('app4) ->{'eff4} 'app1
+//│             'eff6 <: 'eff2
+//│             ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) <: ('x1, 2) ->{'eff6} 'app6
+//│         'app3 <: ⊥ ∨ ⊤ <: 'reach
+//│         'foo <: ('app6) ->{'eff5} 'app3
 //│         'foo <: ⊥ ∨ ⊤ <: 'reach1
 //│         'o <: C[out 'A1]
-//│     ('x1) ->{'eff6} ['app3, 'A1] <: 'foo
-//│     'x1 <: ¬Num | Int ∨ Num <: 'app2
-//│     'app2 <: ⊥ ∨
-//│         'res <: 'app3
-//│         'eff <: 'eff6
+//│     ('x2) ->{'eff7} ['app5, 'A1] <: 'foo
+//│     'x2 <: ¬Num | Int ∨ Num <: 'app4
+//│     'app4 <: ⊥ ∨
+//│         'res <: 'app5
+//│         'eff1 <: 'eff7
 //│         C[A] <: 'o
-//│     'app2 <: 'x
-//│     'x1 >:< Int => Int <: 'app2
-//│     'x1 <: Num | BigInt | Str
+//│     'app4 <: 'x1
+//│     'x2 >:< Int => Int <: 'app4
+//│     'x2 <: Num | BigInt | Str
+//│     'x2 <: Num | Str
+//│     'x2 <: Num | BigInt
+//│     'x2 <: Num
+//│     'x1 <: Num
 //│     'x1 <: Num | Str
 //│     'x1 <: Num | BigInt
-//│     'x1 <: Num
-//│     'x <: Num
-//│     'x <: Num | Str
-//│     'x <: Num | BigInt
-//│     'x <: Num | Str | BigInt
-//│     'x2 >:< Int => Int <: 'app5
-//│     'x2 <: ¬Num | Int ∨ Num <: 'app5
-//│     'x2 <: Num
-//│     'x2 <: Num | BigInt
-//│     'x2 <: Num | Str
-//│     'x2 <: Num | BigInt | Str
+//│     'x1 <: Num | Str | BigInt
 //│   }
 //│ }
 //│ fun C: [A] -> (A) -> C[A]

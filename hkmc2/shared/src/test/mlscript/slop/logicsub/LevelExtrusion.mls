@@ -12,24 +12,24 @@ class Right() {
 [new Left().run(1, false), new Right().run('s, false)]
 //│ = [1, "s"]
 //│ class Left: () -> Left with {
-//│   fun run: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} 'x1 | 'app2 where {
-//│     ('x, Bool) ->{'eff1} 'x | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
-//│     'x <: ⊥ ∨
-//│         'x | 'app <: 'app1
-//│         'eff <: 'eff1
-//│         'x | 'app1 <: 'app
-//│         'eff1 <: 'eff
+//│   fun run: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app where {
+//│     ('x1, Bool) ->{'eff2} 'x1 | 'app2 <: (('x1, true) ->{'eff1} 'app1) & (('x, true) ->{'eff} 'app)
+//│     'x1 <: ⊥ ∨
+//│         'x1 | 'app1 <: 'app2
+//│         'eff1 <: 'eff2
+//│         'x1 | 'app2 <: 'app1
+//│         'eff2 <: 'eff1
 //│   }
 //│ }
 //│ fun Left: () -> Left
 //│ class Right: () -> Right with {
-//│   fun run: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} 'x1 | 'app2 where {
-//│     ('x, Bool) ->{'eff1} 'x | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
-//│     'x <: ⊥ ∨
-//│         'x | 'app <: 'app1
-//│         'eff <: 'eff1
-//│         'x | 'app1 <: 'app
-//│         'eff1 <: 'eff
+//│   fun run: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app where {
+//│     ('x1, Bool) ->{'eff2} 'x1 | 'app2 <: (('x1, true) ->{'eff1} 'app1) & (('x, true) ->{'eff} 'app)
+//│     'x1 <: ⊥ ∨
+//│         'x1 | 'app1 <: 'app2
+//│         'eff1 <: 'eff2
+//│         'x1 | 'app2 <: 'app1
+//│         'eff2 <: 'eff1
 //│   }
 //│ }
 //│ fun Right: () -> Right
@@ -63,27 +63,27 @@ object Pong {
 }
 Pong.send(42, false)
 //│ class Ping: () -> Ping with {
-//│   fun send: ['app, 'eff, 'x, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} Int | 'app2 where {
-//│     ('x, Bool) ->{'eff} 'x | 'app <: (('x, true) ->{'eff1} 'app1) & (('x1, true) ->{'eff2} 'app2)
-//│     'x <: ⊥ ∨
-//│         Int | 'app1 <: 'app
-//│         'eff1 <: 'eff
-//│         'x | 'app <: 'app1
-//│         'eff <: 'eff1
+//│   fun send: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} Int | 'app where {
 //│     'x <: Int
+//│     ('x1, Bool) ->{'eff1} 'x1 | 'app1 <: (('x1, true) ->{'eff2} 'app2) & (('x, true) ->{'eff} 'app)
+//│     'x1 <: ⊥ ∨
+//│         Int | 'app2 <: 'app1
+//│         'eff2 <: 'eff1
+//│         'x1 | 'app1 <: 'app2
+//│         'eff1 <: 'eff2
 //│     'x1 <: Int
 //│   }
 //│ }
 //│ object Ping: Ping
 //│ class Pong: () -> Pong with {
-//│   fun send: ['x, 'app, 'eff, 'app1, 'eff1, 'x1, 'app2, 'eff2] -> ('x1, Bool) ->{'eff2} 'x1 | 'app2 where {
-//│     ('x, Bool) ->{'eff1} Int | 'app1 <: (('x, true) ->{'eff} 'app) & (('x1, true) ->{'eff2} 'app2)
-//│     'x <: Int
-//│     'x <: ⊥ ∨
-//│         'x | 'app <: 'app1
-//│         'eff <: 'eff1
-//│         Int | 'app1 <: 'app
-//│         'eff1 <: 'eff
+//│   fun send: ['x, 'app, 'eff, 'x1, 'app1, 'eff1, 'app2, 'eff2] -> ('x, Bool) ->{'eff} 'x | 'app where {
+//│     ('x1, Bool) ->{'eff2} Int | 'app2 <: (('x1, true) ->{'eff1} 'app1) & (('x, true) ->{'eff} 'app)
+//│     'x1 <: Int
+//│     'x1 <: ⊥ ∨
+//│         'x1 | 'app1 <: 'app2
+//│         'eff1 <: 'eff2
+//│         Int | 'app2 <: 'app1
+//│         'eff2 <: 'eff1
 //│   }
 //│ }
 //│ object Pong: Pong
@@ -136,7 +136,7 @@ class Node(val x) {
 //│ Signature of make: ['x] -> ('x) -> Node {x: 'x}
 //│ class Node: ['x] -> ('x) -> Node {x: 'x} with {
 //│   val x: 'x
-//│   fun next: ['x1, 'y, 'app, 'eff] -> ('y) ->{'eff} 'app where {
+//│   fun next: ['y, 'app, 'eff, 'x1] -> ('y) ->{'eff} 'app where {
 //│     ('x1) -> Node {x: 'x1} <: ('y) ->{'eff} 'app
 //│   }
 //│ }
@@ -191,14 +191,14 @@ class Peer() {
 new Peer().ask(new Part('s))
 //│ class Part: (⊤) -> Part with {
 //│   val value: ⊤
-//│   fun run: ['eff, 'app, 'eff1] -> (Bool) ->{'eff1} ⊤ where {
-//│     (Part) ->{'eff} ⊤ <: ((Part) ->{'eff} ⊤) & ((Part) ->{'eff1} 'app)
+//│   fun run: ['app, 'eff, 'eff1] -> (Bool) ->{'eff} ⊤ where {
+//│     (Part) ->{'eff1} ⊤ <: ((Part) ->{'eff1} ⊤) & ((Part) ->{'eff} 'app)
 //│   }
 //│ }
 //│ fun Part: (⊤) -> Part
 //│ class Peer: () -> Peer with {
-//│   fun ask: ['eff, 'app, 'eff1] -> (Part) ->{'eff1} 'app where {
-//│     (Bool) ->{'eff} ⊤ <: ((true) ->{'eff} ⊤) & ((true) ->{'eff1} 'app)
+//│   fun ask: ['app, 'eff, 'eff1] -> (Part) ->{'eff} 'app where {
+//│     (Bool) ->{'eff1} ⊤ <: ((true) ->{'eff1} ⊤) & ((true) ->{'eff} 'app)
 //│   }
 //│ }
 //│ fun Peer: () -> Peer
@@ -295,22 +295,22 @@ class Target() {
 new Target().read(new Source(1)) as Int
 //│ class Source: [A] -> (A) -> Source[A] with {
 //│   val x: A
-//│   fun run: ['eff, 'read, 'app, 'A1, 'A2, 'app1, 'eff1, 'eff2] -> (Bool) ->{'eff1 | 'eff2} A | 'app1 where {
-//│     (Source[Int]) ->{'eff} 'app <: 'read
-//│     Int <: 'app
+//│   fun run: ['A1, 'app, 'eff, 'eff1, 'eff2, 'read, 'app1, 'A2] -> (Bool) ->{'eff | 'eff1} A | 'app where {
+//│     (Source[Int]) ->{'eff2} 'app1 <: 'read
+//│     Int <: 'app1
+//│     'read <: (Source['A2]) ->{'eff2} 'app1
+//│     1 <: 'A2
+//│     Int <: 'A2
+//│     'A2 <: Int
+//│     'read <: ⊥ ∨ 1 <: 'A1
 //│     'read <: (Source['A1]) ->{'eff} 'app
-//│     1 <: 'A1
-//│     Int <: 'A1
-//│     'A1 <: Int
-//│     'read <: ⊥ ∨ 1 <: 'A2
-//│     'read <: (Source['A2]) ->{'eff1} 'app1
 //│   }
 //│ }
 //│ fun Source: [A] -> (A) -> Source[A]
 //│ class Target: () -> Target with {
-//│   fun read: ['app, 'eff, 'app1, 'eff1] -> (Source[Int]) ->{'eff1} 'app1 where {
-//│     (Bool) ->{'eff} Int | 'app <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│     Int <: 'app
+//│   fun read: ['app, 'eff, 'app1, 'eff1] -> (Source[Int]) ->{'eff} 'app where {
+//│     (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff1} 'app1) & ((true) ->{'eff} 'app)
+//│     Int <: 'app1
 //│   }
 //│ }
 //│ fun Target: () -> Target
@@ -395,16 +395,16 @@ class Restricted() {
 //│ ╙── because: cannot constrain  Int  <:  A
 //│ class Caller: [A] -> (A) -> Caller[A] with {
 //│   val x: A
-//│   fun run: ['eff, 'app, 'app1, 'eff1] -> (Bool) ->{'eff1} A | 'app1 where {
-//│     (Caller[Int]) ->{'eff} 'app <: ((Caller[A]) ->{'eff} 'app) & ((Caller[A]) ->{'eff1} 'app1)
-//│     Int <: 'app
+//│   fun run: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} A | 'app where {
+//│     (Caller[Int]) ->{'eff1} 'app1 <: ((Caller[A]) ->{'eff1} 'app1) & ((Caller[A]) ->{'eff} 'app)
+//│     Int <: 'app1
 //│   }
 //│ }
 //│ fun Caller: [A] -> (A) -> Caller[A]
 //│ class Restricted: () -> Restricted with {
-//│   fun read: ['app, 'eff, 'app1, 'eff1] -> (Caller[Int]) ->{'eff1} 'app1 where {
-//│     (Bool) ->{'eff} Int | 'app <: ((true) ->{'eff} 'app) & ((true) ->{'eff1} 'app1)
-//│     Int <: 'app
+//│   fun read: ['app, 'eff, 'app1, 'eff1] -> (Caller[Int]) ->{'eff} 'app where {
+//│     (Bool) ->{'eff1} Int | 'app1 <: ((true) ->{'eff1} 'app1) & ((true) ->{'eff} 'app)
+//│     Int <: 'app1
 //│   }
 //│ }
 //│ fun Restricted: () -> Restricted
@@ -424,31 +424,31 @@ class Deeper() {
 }
 new Deep().call(1, false) as Int
 //│ class Deep: () -> Deep with {
-//│   fun call: ['app, 'eff, 'x, 'app1, 'eff1, 'x1, 'eff2, 'eff3, 'app2, 'res] -> ('x1, Bool) ->{'eff3} 'res where {
-//│     ('x, Bool) ->{'eff} Int | 'app <: (('x, true) ->{'eff1} 'app1) & (('x1, true) ->{'eff2} 'app2)
-//│     'x <: Int
+//│   fun call: ['x, 'eff, 'eff1, 'app, 'res, 'x1, 'app1, 'eff2, 'app2, 'eff3] -> ('x, Bool) ->{'eff1} 'res where {
 //│     'x <: ⊥ ∨
-//│         'app1 | 'x <: 'app
-//│         'eff1 <: 'eff
-//│         Int | 'app <: 'app1
 //│         'eff <: 'eff1
+//│         'app <: 'res
+//│     'x <: 'res
+//│     ('x1, Bool) ->{'eff2} Int | 'app1 <: (('x1, true) ->{'eff3} 'app2) & (('x, true) ->{'eff} 'app)
+//│     'x1 <: Int
 //│     'x1 <: ⊥ ∨
+//│         'app2 | 'x1 <: 'app1
+//│         'eff3 <: 'eff2
+//│         Int | 'app1 <: 'app2
 //│         'eff2 <: 'eff3
-//│         'app2 <: 'res
-//│     'x1 <: 'res
 //│   }
 //│ }
 //│ fun Deep: () -> Deep
 //│ class Deeper: () -> Deeper with {
-//│   fun use: ['res, 'eff, 'x, 'app, 'eff1, 'x1, 'app1, 'eff2] -> ('x1, Bool) ->{'eff2} Int | 'app1 where {
-//│     ('x, Bool) ->{'eff} 'res <: (('x, true) ->{'eff1} 'app) & (('x1, true) ->{'eff2} 'app1)
-//│     'x <: ⊥ ∨
-//│         Int | 'app <: 'res
-//│         'eff1 <: 'eff
-//│         'res <: 'app
-//│         'eff <: 'eff1
-//│     'x <: 'res
+//│   fun use: ['x, 'app, 'eff, 'x1, 'res, 'eff1, 'app1, 'eff2] -> ('x, Bool) ->{'eff} Int | 'app where {
 //│     'x <: Int
+//│     ('x1, Bool) ->{'eff1} 'res <: (('x1, true) ->{'eff2} 'app1) & (('x, true) ->{'eff} 'app)
+//│     'x1 <: ⊥ ∨
+//│         Int | 'app1 <: 'res
+//│         'eff2 <: 'eff1
+//│         'res <: 'app1
+//│         'eff1 <: 'eff2
+//│     'x1 <: 'res
 //│     'x1 <: Int
 //│   }
 //│ }

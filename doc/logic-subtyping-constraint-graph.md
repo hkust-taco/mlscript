@@ -504,30 +504,45 @@ their shared bindings directly. Top-level modules also share a level.
 An object needs its own receiver because a subclass or another construction
 can run the object body again.
 
-For `class Box(val x)`, a constructor call chooses a fresh input type and
-stores it in the result's field refinement. Thus `new Box(1).x` has type
-`1` and `Box` takes no written type arguments. A method scheme can mention
-the same input, so selecting the method opens its class-level variables
-against the receiver's refinements before a call opens its method-level
-variables. Widening to `Box` forgets the argument. Only unconditional bounds
-that the constructor establishes in terms of the written class parameters
-remain available. For example, if a class checks `val checked: A = x`,
-reading `x` through an instance with argument `out Int` guarantees `Int`.
+A class has one scope for the constructor and the free variables of its
+members. For example, these signatures bind `'x` at the class and `'y`
+inside `pair`.
 
-A method can depend on a constructor input through a bound stored only
-on that input. In the `Store` example, `val kept = id(x)` can leave
-`x <: kept` on the variable for the constructor input `x`. Following
-bounds from the result of `fun read() = kept` alone would miss that
-edge. Once the class body finishes, `MemberTypes` follows the bounds of
-inferred constructor inputs and mutable field variables once. Each
-member's traversal stops at variables in that graph. All members share
-its list of binders. For an input graph of size `G` and `m` methods with
-constant-size remaining traversals, publishing the methods costs
-`O(G + m)`. Early selections repeat the traversal while bounds can grow.
-Each selection can still instantiate a scheme proportional in size to
-the number of inputs.
+```
+class Box: ['x] -> ('x) -> Box {x: 'x, copy: 'x} with {
+  val x: 'x
+  val copy: 'x
+  fun read: () -> 'x
+  fun pair: ['y] -> ('y) -> ['x, 'y]
+}
+```
 
-[Input dependencies](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Growth test](../hkmc2/jvm/src/test/scala/hkmc2/GuardedSolvingTest.scala)
+Construction instantiates the class scope once. The refinement of
+`new Box(1)` supplies the type of `x` to both methods. Two calls to
+`pair` on this instance can choose different `'y`s. Widening to `Box`
+forgets the input. Only unconditional bounds the constructor establishes
+in terms of written class parameters remain available. For example, if
+the class checks `val checked: A = x`, reading `x` through an instance
+with argument `out Int` guarantees `Int`.
+
+In `Store`, `val kept = id(x)` can leave the only edge `x <: kept` on
+the constructor input `x`. Traversing from the result of `fun read() = kept`
+alone misses it. The checker collects constraints from the whole class
+and solves positive field aliases using the same polarity analysis as
+generalization. Method constraints contribute uses of class variables.
+They cannot establish facts that hold for every instance.
+
+Each member records which receiver variables occur in its type or its
+local bounds. Selection substitutes the corresponding field projections
+and type arguments. A private intermediate with an incoming constraint
+from the instance can use a read-only witness in the private row.
+Selection never copies the constructor's bound graph. In particular, a
+method reading one of many inferred inputs requires just that input,
+even if the constructor imposes constraints on the others. Deferred
+recursive calls can leave temporary variables at the common level of the
+component. The method binds its own call variables after linking.
+
+[Class scope](../hkmc2/shared/src/test/mlscript/slop/logicsub/ClassScope.mls) · [Input dependencies](../hkmc2/shared/src/test/mlscript/slop/logicsub/InferredMembers.mls) · [Growth test](../hkmc2/jvm/src/test/scala/hkmc2/GuardedSolvingTest.scala)
 
 Recursive constructions check their arguments against a fresh copy of the
 inferred input requirements. Otherwise a method that constructs `new Box(1)`

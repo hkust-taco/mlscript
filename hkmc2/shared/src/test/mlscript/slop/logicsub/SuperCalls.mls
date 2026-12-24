@@ -24,9 +24,7 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ Where:
 //│   'value <: Int
 //│ class Child: () -> Child {value: 1} with {
-//│   fun get: ['app] -> () -> 'app where {
-//│     1 <: ⊥ ∨ Int <: 'app
-//│   }
+//│   fun get: () -> Int
 //│ }
 //│ Type: [Int, Int, Int]
 

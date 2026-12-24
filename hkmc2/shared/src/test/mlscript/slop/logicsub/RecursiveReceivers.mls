@@ -38,23 +38,19 @@ class Cell(val thunk) {
   val value = 42
 }
 new ValCycle().get() as Int
-//│ class ValCycle: ['thunk, 'app, 'cell, 'res] -> () -> 'res with {
+//│ class ValCycle: ['thunk, 'cell, 'res] -> () -> 'res with {
 //│   val cell: 'cell
-//│   fun get: () -> 42 where {
-//│     42 <: 'app
-//│   }
+//│   fun get: () -> 42
 //│ }
 //│ Where:
 //│   Cell {thunk: 'thunk, value: 42} <: 'cell
-//│   () -> 'app <: 'thunk
-//│   42 <: 'app
+//│   () -> 42 <: 'thunk
 //│   'cell <: Cell
 //│   'thunk <: ⊥ ∨ (ValCycle {cell: 'cell}) <: 'res
-//│ fun ValCycle: ['thunk, 'app, 'cell, 'res] -> () -> 'res
+//│ fun ValCycle: ['thunk, 'cell, 'res] -> () -> 'res
 //│ Where:
 //│   Cell {thunk: 'thunk, value: 42} <: 'cell
-//│   () -> 'app <: 'thunk
-//│   42 <: 'app
+//│   () -> 42 <: 'thunk
 //│   'cell <: Cell
 //│   'thunk <: ⊥ ∨ (ValCycle {cell: 'cell}) <: 'res
 //│ class Cell: ['thunk] -> ('thunk) -> Cell {thunk: 'thunk, value: 42} with {

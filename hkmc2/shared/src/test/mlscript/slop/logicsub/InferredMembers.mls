@@ -348,7 +348,7 @@ new Forward('bad).read() as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'reach  <:  ⊥
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╟── because: cannot constrain  'seed  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
 

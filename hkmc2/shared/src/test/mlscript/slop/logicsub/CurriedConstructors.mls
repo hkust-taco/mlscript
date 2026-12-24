@@ -173,10 +173,7 @@ new Node('s)(true).next(1).y as Int
 //│ class Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {x: 'x, y: 'y} with {
 //│   val x: 'x
 //│   val y: 'y
-//│   fun next: ['z] -> ('z) -> Node {x: 'y, y: 'z} where {
-//│     'z <: ⊤
-//│     'y <: ⊤
-//│   }
+//│   fun next: ['z] -> ('z) -> Node {x: 'y, y: 'z}
 //│ }
 //│ fun Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {x: 'x, y: 'y}
 //│ Type: Int

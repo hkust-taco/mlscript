@@ -135,28 +135,28 @@ private[logicsub] object TypeSimplifier:
       case f: PolyFunType => f.copy(args = f.args.map(body), ret = body(f.ret), eff = apply(true)(f.eff))
       case p: PolyType => p // Nested quantifiers have their own scope.
 
-  private def visitBody(t: InfType, pol: Bool, scan: TypeTraverser): Unit = t match
+  private def visitBody(t: InfType, pol: Bool, scan: TypeTraverser, nested: PolyType => Unit): Unit = t match
     case w: WhenInhabited[InfType] =>
       w.domain.types.foreach(scan(pol))
-      visitBody(w.value, pol, scan)
+      visitBody(w.value, pol, scan, nested)
     case t: Type => scan(pol)(t)
     case PolyFunType(args, ret, eff, _) =>
-      args.foreach(visitBody(_, !pol, scan))
-      visitBody(ret, pol, scan)
+      args.foreach(visitBody(_, !pol, scan, nested))
+      visitBody(ret, pol, scan, nested)
       scan(pol)(eff)
-    case _: PolyType => ()
+    case p: PolyType => nested(p)
 
   // An enclosing substitution sees all the uses in the interface at once.
   // Member constraints count as uses, never as defining bounds for the
   // enclosing variables. They need only hold under the member's binder.
   private def visitInterface(view: Result, scan: TypeTraverser): Unit =
-    visitBody(view.body, true, scan)
+    visitBody(view.body, true, scan, _ => ())
     def visit(m: Member): Unit =
       val ty = m.signature.body match
         case p: PolyType => p.body
         case t => t
-      visitBody(ty, true, scan)
-      if m.writable then visitBody(ty, false, scan)
+      visitBody(ty, true, scan, _ => ())
+      if m.writable then visitBody(ty, false, scan, _ => ())
       m.signature.bounds.foreach(b => scan(b.c))
       m.signature.members.foreach(visit)
     view.members.foreach(visit)
@@ -339,6 +339,14 @@ private[logicsub] object TypeSimplifier:
     * prefers a smaller type. The dual uses the intersection of upper bounds.
     * An operand inside a fallback is a use, never a defining bound. */
   private def eliminate(view: Result, eligible: Set[InfVar], positive: Bool)(using ctx: InfCtx): Result =
+    val (sub, remove) = solutions(view.bounds, eligible, positive)(visitInterface(view, _))
+    if sub.isEmpty then view else rewrite(view, sub, remove)
+
+  /** Find the substitutions and the obligations discharged by them.
+    * The caller supplies every use of a variable in the interface,
+    * including those in methods whose binders have a nested scope. */
+  private def solutions(bounds: Ls[Bound], eligible: Set[InfVar], positive: Bool)(observe: TypeTraverser => Unit)
+      : (collection.Map[InfVar, Type], SubOr => Bool) =
     val blocked = mutable.HashSet.empty[InfVar]
     val uses = mutable.HashMap.empty[InfVar, Int]
     val defs = mutable.LinkedHashMap.empty[InfVar, mutable.LinkedHashSet[Type]]
@@ -355,13 +363,13 @@ private[logicsub] object TypeSimplifier:
         case AliasName(_) => super.apply(pol)(t)
         case v: InfVar => use(v, pol)
         case _ => super.apply(pol)(t)
-    visitInterface(view, Scan)
+    observe(Scan)
     def definition(c: SubOr): Opt[(InfVar, Type)] =
       val (v, t) = if positive then (c.y, c.x) else (c.x, c.y)
       v match
         case v: InfVar if c.cs.isEmpty && eligible(v) => Some(v -> t)
         case _ => None
-    view.bounds.foreach: b =>
+    bounds.foreach: b =>
       definition(b.c) match
         case Some((v, t)) => defs.getOrElseUpdate(v, mutable.LinkedHashSet.empty) += t
         case None => Scan(b.c)
@@ -445,8 +453,31 @@ private[logicsub] object TypeSimplifier:
             discharged += v -> w
           case _ => ()
       case _ => () // A structural recursive bound has no finite unfolding here.
-    if sub.isEmpty then view
-    else rewrite(view, sub, c => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
+    sub -> ((c: SubOr) => definition(c).exists((v, t) => sub.contains(v) || dischargedEdge(t, v)))
+
+  /** Resolve immutable field results that have a least solution in the
+    * complete class signature. An initializer such as id(x) can leave
+    * its only defining edge on the constructor parameter x. A method's
+    * local obligations count as uses, never as class-level definitions. */
+  def fieldSolutions(ctor: PolyType, fields: Set[InfVar], methods: Iterator[InfType])
+      (using ctx: InfCtx): collection.Map[InfVar, Type] =
+    if fields.isEmpty then return Map.empty
+    val raw = Result(ctor.body, ownedBounds(ctor.tvs, ctor.xbds), Nil)
+    val normalized = rewrite(raw, Map.empty, _ => false)
+    val (sub, _) = solutions(normalized.bounds, fields, positive = true): scan =>
+      // A nested forall can refer to a class variable in either
+      // polarity. Keep it opaque as in ordinary scheme simplification.
+      def protect(p: PolyType): Unit =
+        memberSnapshot(p)(v => scan(false)(v))
+        ()
+      visitBody(ctor.body, true, scan, protect)
+      methods.foreach: method =>
+        val body = method match
+          case p: PolyType => p.body
+          case t => t
+        visitBody(body, true, scan, protect)
+        memberSnapshot(method)(_ => ()).bounds.foreach(b => scan(b.c))
+    sub
 
   /** Read-only premises for simplifying a guarded RHS. Failure of X <: T makes
     * the RHS of (X <: S) ∨ B available whenever S <: T. Each conjunction
@@ -794,8 +825,8 @@ private[logicsub] object TypeSimplifier:
           case p: PolyType =>
             locals ++= p.tvs
             locals ++= p.outer
-            visitBody(p.body, true, this)
-          case t => visitBody(t, true, this)
+            visitBody(p.body, true, this, _ => ())
+          case t => visitBody(t, true, this, _ => ())
         s.bounds.foreach(b => visitBound(b.c))
         s.members.foreach(observe)
       override def visitVariable(v: InfVar): Unit =
@@ -874,17 +905,20 @@ private[logicsub] object TypeSimplifier:
       case _ => None
     new DisplayResult(result, binders, eligible, local)
 
+  private def ownedBounds(tvs: Ls[InfVar], extruded: Ls[SubOr])(using ctx: InfCtx): Ls[Bound] =
+    val bounds = tvs.flatMap: v =>
+      ctx.varSt.get(v.sym).toList.flatMap: st =>
+        st.lowerBounds.map(t => Bound(SubOr(t, v, N), Some(v))) :::
+          st.upperBounds.iterator.map(Bound(_, Some(v))).toList
+    bounds ::: extruded.map(Bound(_, None))
+
   /** Returns the original quantified signature and a private simplified scheme
     * for calls. Only quantified flexible variables are eligible for elimination.
     * Captured variables retain their enclosing bindings and levels. */
   def scheme(body: Type, tvs: Ls[InfVar], outer: Opt[InfVar], extruded: Ls[SubOr])
       (using ctx: InfCtx, state: Elaborator.State): InferredSignature =
     require(tvs.forall(!_.isSkolem))
-    val bounds = tvs.flatMap: v =>
-      ctx.varSt.get(v.sym).toList.flatMap: st =>
-        st.lowerBounds.map(t => Bound(SubOr(t, v, N), Some(v))) :::
-          st.upperBounds.iterator.map(Bound(_, Some(v))).toList
-    val raw = Result(body, bounds ::: extruded.map(Bound(_, None)), Nil)
+    val raw = Result(body, ownedBounds(tvs, extruded), Nil)
     val view = simplify(raw, tvs.toSet)
     val used = live(view)
     val vars = tvs.filter(used)

@@ -1,0 +1,195 @@
+:.
+
+// An input constraint stored on limit belongs to construction. Neither
+// selection should demand a new copy of that obligation.
+:js
+:ns
+fun identity(x) = x
+class Choice(val seed, val limit) {
+  val checked: Int = limit
+  val copy = identity(seed)
+  fun read() = copy
+  fun choose(other, flag: Bool) = if flag then copy else other
+}
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ Raw signature of identity: [outer, 'x] -> ('x) -> 'x
+//│ Simplified signature of identity: ['x] -> ('x) -> 'x
+//│ class Choice: ['seed, 'limit] -> ('seed, 'limit) -> Choice {seed: 'seed, limit: 'limit, copy: 'seed} with {
+//│   val seed: 'seed
+//│   val limit: 'limit
+//│   val checked: Int
+//│   val copy: 'seed
+//│   fun read: () -> 'seed
+//│   fun choose: ['other] -> ('other, Bool) -> 'other | 'seed
+//│ }
+//│ Where:
+//│   'limit <: Int
+//│ fun Choice: ['seed, 'limit] -> ('seed, 'limit) -> Choice {seed: 'seed, limit: 'limit, copy: 'seed}
+//│ Where:
+//│   'limit <: Int
+//│ Raw class Choice: ['seed, 'x, 'limit] -> ('seed, 'limit) -> Choice {val seed: 'seed, val limit: 'limit, val copy: 'x} with {
+//│   val seed: 'seed
+//│   val limit: 'limit
+//│   val checked: Int
+//│   val copy: 'x
+//│   fun read: [outer] -> () -> 'x
+//│   fun choose: [outer, 'other, 'res, 'eff] -> ('other, Bool) ->{'eff} 'res where {
+//│     'other <: 'res
+//│     'x <: 'res
+//│   }
+//│ }
+//│ Where:
+//│   'seed <: 'x
+//│   'limit <: Int
+//│ Simplified class Choice: ['seed, 'limit] -> ('seed, 'limit) -> Choice {val seed: 'seed, val limit: 'limit, val copy: 'seed} with {
+//│   val seed: 'seed
+//│   val limit: 'limit
+//│   val checked: Int
+//│   val copy: 'seed
+//│   fun read: () -> 'seed
+//│   fun choose: ['other] -> ('other, Bool) -> 'other | 'seed
+//│ }
+//│ Where:
+//│   'limit <: Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+:js
+:ns
+fun read(c) = c.Choice#read()
+fun access(c: Choice { seed: Int }) = c.read() as Int
+//│ Signature of read: ['seed] -> (Choice {seed: 'seed}) -> 'seed
+//│ Raw signature of read: [outer, 'c, 'seed] -> ('c) -> 'seed
+//│ Where:
+//│   'c <: Choice {val seed: 'seed}
+//│ Simplified signature of read: ['seed] -> (Choice {val seed: 'seed}) -> 'seed
+//│ Signature of access: (Choice {seed: Int}) -> Int
+//│ Raw signature of access: [outer] -> (Choice {val seed: Int}) -> Int
+//│ Simplified signature of access: (Choice {val seed: Int}) -> Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+:js
+:expect [1, "other", 1, true]
+let left = new Choice(1, 0)
+let right = new Choice('other, 2)
+[read(left), read(right), left.choose('no, true), left.choose(true, false)]
+//│ = [1, "other", 1, true]
+//│ left = Choice(1, 0)
+//│ right = Choice("other", 2)
+//│ Type: [1, "other", "no" | 1, true | 1]
+
+:e
+fun wrong(c: Choice { seed: Str }) = c.read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	fun wrong(c: Choice { seed: Str }) = c.read() as Int
+//│ ║        	                                     ^^^^^^^^
+//│ ╟── because: cannot constrain  'seed  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of wrong: (Choice {seed: Str}) -> Int
+
+// A private intermediate can also depend on a public input through
+// an incoming bound. Both method results come from the same instance.
+:js
+class Private(val seed) {
+  let saved = identity(seed)
+  fun get() = saved
+  fun inspect(other) = [saved, other]
+}
+//│ class Private: ['seed] -> ('seed) -> Private {seed: 'seed} with {
+//│   val seed: 'seed
+//│   fun get: () -> 'seed
+//│   fun inspect: ['other] -> ('other) -> ['seed, 'other]
+//│ }
+//│ fun Private: ['seed] -> ('seed) -> Private {seed: 'seed}
+
+:js
+:expect ["text", [1, true], [1, "word"]]
+let one = new Private(1)
+[(new Private('text)).get(), one.inspect(true), one.inspect('word)]
+//│ = ["text", [1, true], [1, "word"]]
+//│ one = Private(1)
+//│ Type: ["text", [1, true], [1, "word"]]
+
+:e
+new Private('text).get() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Private('text).get() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'seed  <:  ⊥
+//│ ╟── because: cannot constrain  "text"  <:  ⊥
+//│ ╟── because: cannot constrain  'seed1  <:  Int
+//│ ╙── because: cannot constrain  "text"  <:  Int
+//│ Type: Int
+
+:e
+new Private('text) as {get: () -> Int}
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation with expected type Object & {get: () -> Int}
+//│ ║  l.+1: 	new Private('text) as {get: () -> Int}
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Private {seed: 'seed}  <:  Object & {get: () -> Int}
+//│ ╟── because: cannot constrain  'seed  <:  ⊥
+//│ ╟── because: cannot constrain  "text"  <:  ⊥
+//│ ╟── because: cannot constrain  () -> 'seed  <:  () -> Int
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╟── because: cannot constrain  'seed  <:  Int
+//│ ╙── because: cannot constrain  "text"  <:  Int
+//│ Type: Object & {get: () -> Int}
+
+// The choice belongs to construction, even when its defining constraint
+// has a fallback and cannot be replaced by an unconditional alias.
+:js
+:expect [1, "fallback"]
+class Pick(val seed) {
+  let saved = if seed is Int then seed else 'fallback
+  fun get() = saved
+}
+[(new Pick(1)).get(), (new Pick(false)).get()]
+//│ = [1, "fallback"]
+//│ class Pick: ['seed, 'res] -> ('seed) -> Pick {get: () -> 'res, seed: 'seed} with {
+//│   val seed: 'seed
+//│   fun get: () -> 'res
+//│ }
+//│ Where:
+//│   'seed <: Int ∨ "fallback" <: 'res
+//│   'seed >:< Int => 'seed <: 'res
+//│ fun Pick: ['seed, 'res] -> ('seed) -> Pick {get: () -> 'res, seed: 'seed}
+//│ Where:
+//│   'seed <: Int ∨ "fallback" <: 'res
+//│   'seed >:< Int => 'seed <: 'res
+//│ Type: [1, "fallback"]
+
+:e
+new Pick(false).get() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Pick(false).get() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'seed  <:  ⊥
+//│ ╟── because: cannot constrain  false  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "fallback"  <:  Int
+//│ Type: Int
+
+:js
+:expect 1
+fun asInt(p: {get: () -> Int}) = p.get()
+asInt(new Pick(1))
+//│ = 1
+//│ Signature of asInt: (Object & {get: () -> Int}) -> Int
+//│ Type: Int
+
+:e
+asInt(new Pick(false))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	asInt(new Pick(false))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Pick {get: () -> 'res, seed: 'seed}  <:  Object & {get: () -> Int}
+//│ ╟── because: cannot constrain  'seed  <:  ⊥
+//│ ╟── because: cannot constrain  false  <:  ⊥
+//│ ╟── because: cannot constrain  () -> 'res  <:  () -> Int
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "fallback"  <:  Int
+//│ Type: Int

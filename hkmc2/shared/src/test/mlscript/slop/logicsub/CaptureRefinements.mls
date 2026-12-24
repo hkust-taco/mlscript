@@ -222,10 +222,10 @@ new Reload().next()
 //│ Where:
 //│   1 <: 'A
 //│ Raw class Reload: ['A] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})} with {
-//│   fun next: [outer, 'Reload, 'A1, 'eff, 'Reload1] -> () ->{'eff} Reload {val @Reload: (() -> 'Reload1)} where {
-//│     Object & {mut @A: (() -> 'A1)} <: 'Reload
+//│   fun next: [outer, 'Reload, 'Reload1, 'A1, 'eff] -> () ->{'eff} Reload {val @Reload: (() -> 'Reload)} where {
+//│     'Reload1 <: 'Reload
+//│     Object & {mut @A: (() -> 'A1)} <: 'Reload1
 //│     1 <: 'A1
-//│     'Reload <: 'Reload1
 //│   }
 //│   fun get: [outer] -> () -> Box[in out 'A]
 //│ }
@@ -348,11 +348,11 @@ new TwoBoxes().pick()
 //│ Raw class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {val @TwoBoxes: (() -> Object & {mut @A: (() -> 'A), mut @A1: (() -> 'A1)})} with {
 //│   fun first: [outer] -> () -> Box[in out 'A1]
 //│   fun second: [outer] -> () -> Box[in out 'A]
-//│   fun pick: [outer, 'eff, 'TwoBoxes, 'A2, 'A3, 'A4, 'A5] -> () ->{'eff} Box[in 'A4 out 'A5] where {
-//│     Object & {mut @A: (() -> 'A2), mut @A1: (() -> 'A3)} <: 'TwoBoxes
-//│     "right" <: 'A2
-//│     1 <: 'A3
-//│     'TwoBoxes <: Object & {mut @A: in () -> 'A4 out () -> 'A5}
+//│   fun pick: [outer, 'A2, 'A3, 'eff, 'TwoBoxes, 'A4, 'A5] -> () ->{'eff} Box[in 'A2 out 'A3] where {
+//│     Object & {mut @A: (() -> 'A4), mut @A1: (() -> 'A5)} <: 'TwoBoxes
+//│     "right" <: 'A4
+//│     1 <: 'A5
+//│     'TwoBoxes <: Object & {mut @A: in () -> 'A2 out () -> 'A3}
 //│   }
 //│ }
 //│ Where:
@@ -361,10 +361,10 @@ new TwoBoxes().pick()
 //│ Simplified class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {val @TwoBoxes: (() -> Object & {mut @A: (() -> 'A), mut @A1: (() -> 'A1)})} with {
 //│   fun first: () -> Box[in out 'A1]
 //│   fun second: () -> Box[in out 'A]
-//│   fun pick: ['A2, 'A3, 'A4, 'A5] -> () -> Box[in 'A4 out 'A5] where {
-//│     "right" <: 'A2
-//│     1 <: 'A3
-//│     Object & {mut @A: (() -> 'A2), mut @A1: (() -> 'A3)} <: Object & {mut @A: in () -> 'A4 out () -> 'A5}
+//│   fun pick: ['A2, 'A3, 'A4, 'A5] -> () -> Box[in 'A2 out 'A3] where {
+//│     "right" <: 'A4
+//│     1 <: 'A5
+//│     Object & {mut @A: (() -> 'A4), mut @A1: (() -> 'A5)} <: Object & {mut @A: in () -> 'A2 out () -> 'A3}
 //│   }
 //│ }
 //│ Where:

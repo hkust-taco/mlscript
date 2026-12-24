@@ -174,9 +174,7 @@ class Copy(val x) {
 new Copy(1) as Steps
 //│ class Copy: ['x] -> ('x) -> Copy {x: 'x} with {
 //│   val x: 'x
-//│   fun next: () -> Copy {x: 'x} where {
-//│     'x <: ⊤
-//│   }
+//│   fun next: () -> Copy {x: 'x}
 //│ }
 //│ fun Copy: ['x] -> ('x) -> Copy {x: 'x}
 //│ Type: Steps

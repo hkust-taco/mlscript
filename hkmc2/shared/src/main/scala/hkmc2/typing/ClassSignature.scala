@@ -22,7 +22,7 @@ private[logicsub] object ClassSignature:
       local <- receiver.bodyContext
       ctor <- ctx.constructor(sym).collect { case c: ConstructorScheme => c.original }
     yield
-      val entries = collect(cls, ctor, receiver, raw)(using local)
+      val entries = collect(cls, receiver, raw)(using local)
       val signature = if nested then TypeSimplifier.memberSnapshot(ctor)(_ => ()).copy(members = entries)
         else TypeSimplifier.interface(ctor, entries)
       // A body-only constructor also has a symbol, but the elaborator only
@@ -40,10 +40,9 @@ private[logicsub] object ClassSignature:
       case _ => N
     constructor.toList ::: singleton.toList
 
-  private def collect(cls: ClassDef | ModuleOrObjectDef, ctor: PolyType, receiver: Receiver, raw: Bool)
+  private def collect(cls: ClassDef | ModuleOrObjectDef, receiver: Receiver, raw: Bool)
       (using ctx: InfCtx): Ls[Member] =
     val entries = List.newBuilder[Member]
-    val outer = ctor.tvs.toSet
     def add(member: Member): Unit =
       // A monomorphic component has no local variables or bounds to
       // simplify. Its uses participate directly in the enclosing pass.
@@ -73,15 +72,13 @@ private[logicsub] object ClassSignature:
             td.sym.tsym.contains(td.tsym) && td.tsym.defn.forall(_ is td) =>
           ctx.completed(td.sym).foreach: (_, binding) =>
             val label = FieldLabel.of(td.tsym)
-            val ty = memberValue(binding) match
-              case d: DefinitionScheme => if raw then d.signature.raw else d.signature.scheme
-              case t => t
-            // Variables quantified on selection alone are local to the
-            // member. Constructor variables must stay shared across uses.
-            val locals = receiver.members.get(td.tsym).toList.flatMap(_.scheme.tvs.filterNot(outer))
-            val scheme = if locals.isEmpty then ty else ty match
-              case p: PolyType => p.copy(tvs = locals ::: p.tvs)
-              case _ => PolyType(locals, N, Nil, ty)
+            val ty = memberValue(binding)
+            val scheme = if raw then
+              val original = ty match
+                case d: DefinitionScheme => d.signature.raw
+                case t => t
+              MemberVariables.bindCalls(original, receiver)
+            else receiver.members.get(td.tsym).fold(ty)(_.value)
             term(prefix + FieldLabel.display(label), td.k, binding.isInstanceOf[Getter], scheme)
         case mod: ModuleOrObjectDef if mod.kind is syntax.Mod =>
           declarations(mod.body.blk, prefix + mod.sym.nme + ".")

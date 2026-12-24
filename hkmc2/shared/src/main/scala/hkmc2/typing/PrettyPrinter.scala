@@ -438,14 +438,10 @@ object PrettyPrinter:
         val stored = instance.fieldsByLabel.contains(FieldLabel.of(sym))
         if !stored && !sym.isPrivate && instance.sym != tag && !instance.member(sym.id).contains(sym) then N
         else
-          val local = member.localVariables(receiver)
-          val scheme = member.scheme.body match
-            case p: PolyType => p.copy(tvs = local ::: p.tvs)
-            case body => PolyType(local, N, Nil, body)
           // Check relevance before simplifying the local graph. Most
           // declarations do not mention a slot of this particular row.
           var relevant = false
-          val snapshot = TypeSimplifier.memberSnapshot(scheme)(v => if captures.contains(v.sym) then relevant = true)
+          val snapshot = TypeSimplifier.memberSnapshot(member.value)(v => if captures.contains(v.sym) then relevant = true)
           if !relevant then N else
             val (signature, bounds) = TypeSimplifier.forMember(snapshot).projectStorage.view(projectBounds = true)
             val project = new MemberProjection(names, captures.keySet, outer, if revisiting then path else Nil)

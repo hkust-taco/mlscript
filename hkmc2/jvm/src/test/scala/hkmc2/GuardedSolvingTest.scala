@@ -41,34 +41,31 @@ class GuardedSolvingTest extends AnyFunSuite:
     assert(CallDomain.of(Iterator.single(nested(128))).contains(Bot))
     assert(visits == 128)
 
-  test("publishing many members shares the work and storage for receiver inputs"):
-    // A diff test can check the inferred types but cannot detect a walk
-    // and a copy of the whole input graph for each individual member.
+  test("projecting one field per member never follows the entire input graph"):
+    // Diff tests cannot tell how many unrelated fields the projection
+    // visits. A cycle makes every input reachable from each single use.
     given Elaborator.State = new Elaborator.State
     given ctx: InfCtx = InfCtx.init
-    def variable(name: Str) =
-      InfVar(ctx.lvl, InfVarSymbol(TempSymbol(None, None, name), ""), isSkolem = false)
     for width <- List(8, 32, 128) do
-      val inputs = List.tabulate(width)(i => variable(s"input$i"))
-      val results = List.tabulate(width)(i => variable(s"copy$i"))
-      // The only edge to each result lives on its constructor input.
-      inputs.lazyZip(results).foreach: (seed, copy) =>
+      val inputs = List.tabulate(width)(i =>
+        InfVar(ctx.lvl, InfVarSymbol(TempSymbol(None, None, s"input$i"), ""), isSkolem = false))
+      inputs.lazyZip(inputs.tail ::: inputs.head :: Nil).foreach: (seed, copy) =>
         val state = new InfVarState
         state.upperBounds.prepend(SubOr(seed, copy, N))
         ctx.varSt(seed.sym) = state
-      var visits = 0
-      val publish = new MemberTypes(inputs, _ =>
-        visits += 1
-        false)
-      val retained = mutable.HashSet.empty[Identity[Ls[InfVar]]]
-      results.foreach: copy =>
-        val own = variable("local")
-        val member = publish(WhenInhabited.always(InfCtx.tupTy(copy :: own :: Nil)))
-        var rest = member.scheme.tvs
-        while rest.nonEmpty && retained.add(new Identity(rest)) do rest = rest.tail
-      info(s"width $width, $visits variable visits, ${retained.size} retained binder nodes")
-      assert(visits <= 4 * width)
-      assert(retained.size <= 4 * width)
+      val fields = inputs.map(v => Tree.Ident(v.sym.nme) -> v)
+      val receiver = new Receiver(Nil, fields, Nil, Nil, mutable.HashMap.empty, Set.empty, N, N, N)
+      // Count the total size of the per-member interfaces. Any copied
+      // slice of the cycle contains every input and makes this quadratic.
+      val size = inputs.iterator.map: v =>
+        val body = InfCtx.tupTy(v :: Nil)
+        val method = MemberVariables.bindCalls(PolyType(Nil, N, Nil, body), receiver)
+        val binders = method match
+          case p: PolyType => p.tvs.size
+          case _ => 0
+        binders + MemberVariables(method).size
+      .sum
+      assert(size <= 2 * width)
 
   test("a bounded snapshot retains the obligations beyond the sixteenth round"):
     given Elaborator.State = new Elaborator.State

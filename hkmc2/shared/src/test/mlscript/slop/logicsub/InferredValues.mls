@@ -66,21 +66,30 @@ class StrictCycle(val n) {
 }
 new StrictCycle(1).call()
 //│ Signature of keep: ['f] -> ('f) -> 'f
-//│ class StrictCycle: ['n, 'retret, 'thunk, 'effeff] -> ('n) -> StrictCycle {n: 'n, thunk: 'thunk} with {
+//│ class StrictCycle: ['n, 'retret, 'effeff, 'thunk] -> ('n) -> StrictCycle {
+//│   call: (⊤?, Bool?) -> 'n where {
+//│     'n <: ⊥
+//│   },
+//│   n: 'n,
+//│   thunk: 'thunk
+//│ } with {
 //│   val n: 'n
 //│   val thunk: 'thunk
-//│   fun call: ['res] -> (⊤?, Bool?) ->{'effeff} 'res where {
-//│     'retret <: 'res
-//│     'n <: 'res
-//│     'res <: 'retret
-//│     'effeff <: 'effeff
+//│   fun call: (⊤?, Bool?) -> 'n where {
+//│     'n <: 'retret
 //│   }
 //│ }
 //│ Where:
 //│   'n <: 'retret
 //│   () ->{'effeff} 'retret <: 'thunk
 //│   'thunk <: () ->{'effeff} 'retret
-//│ fun StrictCycle: ['n, 'retret, 'thunk, 'effeff] -> ('n) -> StrictCycle {n: 'n, thunk: 'thunk}
+//│ fun StrictCycle: ['n, 'retret, 'effeff, 'thunk] -> ('n) -> StrictCycle {
+//│   call: (⊤?, Bool?) -> 'n where {
+//│     'n <: ⊥
+//│   },
+//│   n: 'n,
+//│   thunk: 'thunk
+//│ }
 //│ Where:
 //│   'n <: 'retret
 //│   () ->{'effeff} 'retret <: 'thunk
@@ -95,6 +104,6 @@ new StrictCycle('bad).call() as Int
 //│ ╟── because: cannot constrain  'reach  <:  ⊥
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'res  <:  Int
-//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╟── because: cannot constrain  'n  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int

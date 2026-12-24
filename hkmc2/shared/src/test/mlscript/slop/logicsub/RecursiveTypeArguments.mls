@@ -145,9 +145,9 @@ new Left[Str]('ok).child('bad).checked
 //│ class Left: [A, 'x] -> ('x) -> Left[A] {x: 'x} with {
 //│   val x: 'x
 //│   val checked: A
-//│   fun child: ['y, 'y1, 'app, 'eff] -> ('y1) ->{'eff} 'app where {
-//│     'y <: Int
-//│     ('y) -> Left[Int] {x: 'y} <: ('y1) ->{'eff} 'app
+//│   fun child: ['y, 'app, 'eff, 'y1] -> ('y) ->{'eff} 'app where {
+//│     'y1 <: Int
+//│     ('y1) -> Left[Int] {x: 'y1} <: ('y) ->{'eff} 'app
 //│   }
 //│ }
 //│ Where:

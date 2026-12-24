@@ -83,7 +83,6 @@ class Bad(val x) {
 //│     'x1 <: 'x2
 //│     "bad" <: 'x2
 //│     'x2 <: Int
-//│     "bad" <: 'x1
 //│   }
 //│   val checked: Int
 //│ }

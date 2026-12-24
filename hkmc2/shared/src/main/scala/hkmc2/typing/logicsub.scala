@@ -36,7 +36,7 @@ private abstract class FreeVariables(using InfCtx) extends BoundTraverser:
 /** Collect the free variables owned by this level. Bounds and fallbacks can
   * mention variables absent from the result. Each instantiation needs
   * fresh copies of those variables as well. */
-private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], parameters: InfVar => Bool)
+private def quantify(ty: InfType, bounds: Ls[SubOr], roots: IterableOnce[InfType], parameters: InfVar => Bool)
     (using ctx: InfCtx): Ls[InfVar] =
   val vars = List.newBuilder[InfVar]
   object Collect extends FreeVariables:
@@ -49,29 +49,35 @@ private def quantify(ty: InfType, bounds: Ls[SubOr], inputs: Ls[InfVar], paramet
         true
       else false
   Collect.visitType(ty)
-  inputs.foreach(Collect.visitType)
+  roots.iterator.foreach(Collect.visitType)
   bounds.foreach(Collect.visitBound)
   vars.result()
 
-/** Build the member schemes of a single receiver at one level. Each
-  * selection instantiates their class-level variables and relates
-  * the constructor inputs to the refinements of that receiver. Use
-  * one builder only while the receiver's bounds remain unchanged. */
-private[logicsub] final class MemberTypes(inputs: Ls[InfVar], explicit: InfVar => Bool)(using InfCtx):
-  // A constraint seed <: copy can live only on seed. Starting a walk at
-  // a method that returns copy would miss it. Every member therefore needs
-  // the closure of the constructor inputs, even if its own body does not
-  // mention the inputs directly. Compute that closure once per publication.
-  private val common = if inputs.isEmpty then Nil else quantify(Top, Nil, inputs, explicit)
-  private val included = common.toSet
-  private def supplied(v: InfVar): Bool = explicit(v) || included(v)
+/** A member refers to its receiver through free variables. Visit the
+  * bounds of method-local binders, stopping as soon as we enter the
+  * enclosing class. A bound stored on a class variable belongs to the
+  * class as a whole, even when it mentions another member's result. */
+private[logicsub] object MemberVariables:
+  def apply(ty: InfType)(using ctx: InfCtx): Ls[InfVar] =
+    val free = List.newBuilder[InfVar]
+    object Collect extends FreeVariables:
+      protected def follow(v: InfVar): Bool =
+        if v.lvl === ctx.lvl then free += v
+        false
+    Collect.visitType(ty)
+    free.result()
 
-  def apply(binding: Binding): MemberType =
-    val ty = memberValue(binding)
-    // Stop at the common graph and share its immutable binder list as
-    // a suffix. Opening the scheme freshens both parts together.
-    val own = quantify(ty, Nil, Nil, supplied)
-    MemberType(PolyType(own ::: common, N, Nil, ty), binding.isInstanceOf[Getter])
+  /** After linking an SCC, put the auxiliaries of a deferred call under
+    * the method's own binder. A call to another provisional constructor
+    * may leave those variables at the common level. Never cross a free
+    * receiver variable to reach them. Written binders stay first for
+    * explicit specialization. */
+  def bindCalls(ty: InfType, receiver: Receiver)(using InfCtx): InfType =
+    val locals = quantify(ty, Nil, Nil, receiver.supplies)
+    if locals.isEmpty then ty else ty match
+      case p: PolyType => p.copy(tvs = p.tvs ::: locals)
+      case f: PolyFunType => PolyType(locals, N, Nil, f)
+      case _ => ty
 
 /** Infer types and check uses against their declarations. Clients that
   * inspect declarations after inference can retain the original schemes
@@ -559,7 +565,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
             inferred
 
     def publish(ty: InfType, outer: InfVar): Unit =
-      val signature = generalize(ty, S(outer), explicit)
+      val signature = generalize(ty, S(outer), explicit, Nil)
       // Callers only need the simplified scheme. Keep the original binders
       // with the declaration when a client will inspect generalization.
       val scheme = if retainSignatures then new DefinitionScheme(td, signature) else signature.scheme
@@ -610,30 +616,29 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     .toMap
     val map = enclosing ++ fresh.iterator.map((v, copy) => v.sym -> copy)
     val rename = SchemeRenaming(map, level + 1, positive)
-    copyBounds(p.tvs, fresh, rename, N, N)
+    copyBounds(p.tvs, fresh, rename, N)
     PolyType(p.tvs.map(fresh), p.outer.map(fresh), p.xbds.map(rename.apply), rename.body(p.body, true)) -> fresh
 
   /** Copies live scheme bounds onto fresh variables, preserving their order.
     * An open instance registers its guarded bounds in the caller's scope.
     * A frozen scheme keeps private entries until a caller opens it. */
   private def copyBounds(tvs: Ls[InfVar], fresh: InfVar => InfVar, rename: SchemeRenaming,
-      active: Opt[ConstraintScope], receiver: Opt[Receiver])
+      active: Opt[ConstraintScope])
       (using ctx: InfCtx, cc: CCtx): Unit =
     tvs.foreach: v =>
       ctx.varSt.get(v.sym).foreach: st =>
         val ns = new InfVarState
         ns.location = st.location
         ctx.varSt += fresh(v).sym -> ns
-        st.upperBounds.reverseIterator.filterNot(c => receiver.exists(_.established(c))).foreach: c =>
+        st.upperBounds.reverseIterator.foreach: c =>
           val bound = rename(c)
           active match
             case S(scope) => scope.store(bound, ns.upperBounds)
             case N => ns.upperBounds.prepend(bound)
         ns.lowerBounds = st.lowerBounds.map(rename(true))
 
-  private def openScheme(x: PolyType, projection: Opt[(Receiver, Map[InfVarSymbol, TypeArg])])
+  private def openScheme(x: PolyType, captures: Map[InfVarSymbol, TypeArg])
       (using ctx: InfCtx, cctx: CCtx) =
-    val captures = projection.fold(Map.empty[InfVarSymbol, TypeArg])(_._2)
     val PolyType(tvs, outer, xbds, body) = x
     val map = tvs.iterator.map(v =>
       val nv = InfVar(ctx.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
@@ -650,18 +655,18 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     // make Y eliminable by choosing its least solution X. Keep the
     // original interval when the scheme itself specifies different bounds.
     val rename = SchemeRenaming(captures ++ bindings, ctx.lvl + 1, positive = true)
-    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope), projection.map(_._1))
+    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
     xbds.foreach(k => ctx.demand(rename(k)))
     val result = rename.body(body, true)
     (result, map)
 
-  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, N)._1
+  private def instantiate(x: PolyType)(using InfCtx, CCtx) = openScheme(x, Map.empty)._1
 
   /** Open a callable scheme and identify parameters free to take their
     * least admissible type. A bound on any variable may constrain the
     * others, including through the alternatives of a guarded bound. */
   private def openCallable(p: PolyType)(using ctx: InfCtx, cc: CCtx): (InfType, Set[InfVar]) =
-    val (body, renaming) = openScheme(p, N)
+    val (body, renaming) = openScheme(p, Map.empty)
     val free = p.xbds.isEmpty && p.tvs.forall(v => ctx.varSt.get(v.sym).forall(st =>
       st.lowerBounds.isEmpty && !st.upperBounds.iterator.hasNext))
     (body, if free then renaming.valuesIterator.toSet else Set.empty)
@@ -678,7 +683,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       if names.length === tvs.length then names.lazyZip(tvs).foreach((name, v) => ctx += name -> map(v.sym))
       else error(msg"Type parameter count does not match the signature." -> cctx.origin.toLoc :: Nil, N)
     val rename = SchemeRenaming(map, ctx.lvl + 1, positive = true)
-    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope), N)
+    copyBounds(tvs, v => map(v.sym), rename, S(ctx.constraintScope))
     // xbds.foreach(k => ctx.constrain(rename(k)))
     rename.body(body, true)
 
@@ -739,10 +744,10 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
                 bound.cs.foreach(_.foreach(apply)))
         case _ => super.apply(pol)(ty)
 
-  private def generalize(ty: InfType, outer: Opt[InfVar], explicit: Ls[InfVar])
+  private def generalize(ty: InfType, outer: Opt[InfVar], explicit: Ls[InfVar], members: IterableOnce[InfType])
       (using ctx: InfCtx, cc: CCtx): InferredSignature =
     val bounds = ctx.constraintScope.extruded.reverseIterator.toList
-    val quantified = explicit ::: quantify(ty, bounds, Nil, explicit.toSet ++ outer)
+    val quantified = explicit ::: quantify(ty, bounds, members, explicit.toSet ++ outer)
     ty match
       case t: Type if !quantified.exists(_.isSkolem) => TypeSimplifier.scheme(t, quantified, outer, bounds)
       case _ =>
@@ -1152,15 +1157,18 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           for
             receiver <- ctx.receiver(owner)
             member <- receiver.members.get(symbol)
-            names = receiver.memberBindings(view)
-            locals = member.scheme.tvs.filterNot(v => names.contains(v.sym))
-            // A pending private row supplies no independent witnesses. Freshening
-            // a missing slot here would separate two views of the same location.
-            if !locals.exists(receiver.shared)
-            scheme = member.scheme.copy(tvs = locals)
-            value = openScheme(scheme, S(receiver -> names))._1
+            names <- receiver.memberBindings(view, member)
+            value = projectMember(member, names)
             field <- member.readType(open(value))
           yield field
+
+  /** Substitute the receiver once throughout a member, including the
+    * constraints inside its method quantifier. Class constraints have
+    * already been checked by the construction that supplied the receiver. */
+  private def projectMember(member: MemberType, names: Map[InfVarSymbol, TypeArg])
+      (using ctx: InfCtx, cc: CCtx): InfType =
+    if names.isEmpty then member.value
+    else SchemeRenaming(names, ctx.lvl + 1, positive = true).body(member.value, true)
 
   private def projectableField(declaration: DefinitionSymbol[?])(using ctx: InfCtx): Opt[Projection] =
     declaration match
@@ -1191,6 +1199,34 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
               ctx.prim.classTag(q).isSubtagOf(ctx.prim.classTag(field.owner))) => fields
           case _ => Nil
         case N => fields
+
+  /** Request only the fields and private witnesses mentioned in this
+    * signature. A read needs an upper bound. A writable location asks for
+    * both endpoints, which the receiver relates to the same location. */
+  private def projectReceiver(info: Receiver, member: MemberType, args: Ls[TypeArg])(using ctx: InfCtx)
+      : (Ls[(FieldLabel, FieldType)], Map[InfVarSymbol, TypeArg]) =
+    val fields = List.newBuilder[(FieldLabel, FieldType)]
+    val names = Map.newBuilder[InfVarSymbol, TypeArg]
+    names ++= info.bindings(args)
+    val slots = List.newBuilder[(InfVar, TypeArg)]
+    member.dependencies.foreach: v =>
+      if !info.explicit(v) then info.label(v) match
+        case S(label) =>
+          if info.writable(label) then
+            val arg = freshWildcard(v.sym)
+            names += v.sym -> arg
+            fields += label -> Writable(arg.in, arg.out)
+          else
+            val read = freshVar(v.sym, "")
+            names += v.sym -> Wildcard(Bot, read)
+            fields += label -> read
+        case N =>
+          require(info.shared(v))
+          val arg = if info.captures.exists(_.readOnly(v)) then Wildcard(Bot, freshVar(v.sym, "")) else freshWildcard(v.sym)
+          names += v.sym -> arg
+          slots += v -> arg
+    CapturedLocations.row(slots.result().iterator).foreach(row => fields += info.captures.get.field(row))
+    fields.result() -> names.result()
 
   /** Project each member against fresh bounds for the receiver. Use the
     * receiver's runtime tag to guard each read when several classes declare
@@ -1237,16 +1273,17 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         case N =>
           val info = ctx.receiver(owner).get
           val available = info.members.get(field.member).orElse:
-            field.member.defn.flatMap(td => ctx.completed(td.sym)).map: (declaring, binding) =>
-              // This member is already available inside the component,
-              // before the enclosing class has collected its captures.
-              // Only the end of the class body tells which variables type
-              // storage of the instance, so this selection shares them all.
-              // Bounds may grow before the next early selection.
-              val current = new MemberTypes(info.roots, info.explicit)(using declaring)
-              val member = current(binding)
-              member.scheme.tvs.foreach(v => info.capture(v, shared = true)(using declaring))
-              member
+            field.member.defn.flatMap(td => ctx.completed(td.sym)).flatMap: (declaring, binding) =>
+              // During a cycle the storage row can still grow. Reserve
+              // the free variables of this already checked declaration
+              // before another receiver can select it.
+              val value = memberValue(binding)
+              val deps = MemberVariables(value)(using declaring)
+              deps.foreach(v => info.capture(v, shared = true)(using declaring))
+              // A use of this may need a whole row that has yet to be
+              // assembled. Link it at component closure like other cycles.
+              Option.when(deps.forall(v => info.supplies(v) && !info.captures.exists(_.result === v)))(
+                MemberType(value, binding.isInstanceOf[Getter], deps))
           available match
             case N =>
               // A class in this component may override a member before
@@ -1263,21 +1300,11 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
                     case WhenInhabited(_, value) => value
                     case g: Getter => observe(app(WhenInhabited.always(g.arrow), Nil, sel), sel))
             case S(member) =>
-              // Each selection gets its own endpoints for the variables
-              // stored on this instance. The receiver supplies their bounds.
-              // Only the remaining variables are local to the member use.
-              val (shared, fresh) = member.scheme.tvs.partition(info.shared)
-              val slots = shared.iterator.map(v => v.sym -> freshWildcard(v.sym)).toMap
-              val scheme = if shared.isEmpty then member.scheme else member.scheme.copy(tvs = fresh)
-              val (value, names) = openScheme(scheme, S(info -> (info.bindings(args) ++ slots)))
-              val inputs = info.inputs.map((label, v) => label -> slots.getOrElse[TypeArg](v.sym, names(v.sym)))
+              val (view, names) = projectReceiver(info, member, args)
               def read(): InfType =
+                val value = projectMember(member, names)
                 if member.getter then observe(app(WhenInhabited.always(value), Nil, sel), sel)
                 else value
-              val storage = info.storage(inputs)
-              val required = info.captures.flatMap: c =>
-                c.row(v => slots.get(v.sym)).map(c.field)
-              val view = required.toList ::: storage
               base.copy(refinement = view) -> (() => read())
     val instance = tryMkMono(ty, prefix, Top)
     // The solver compares each class of the receiver with the view that has
@@ -1883,7 +1910,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         constrain(observeEffects(effects, live, pd.body.blk), arrow.eff)
 
     def publish(outer: InfVar): Unit = methods.foreach: (sym, _, arrow, _) =>
-      enclosing += sym -> generalize(arrow, S(outer), Nil).scheme
+      enclosing += sym -> generalize(arrow, S(outer), Nil, Nil).scheme
 
   /** Install written signatures before scheduling bodies. A full signature
     * permits polymorphic recursion. A result annotation alone leaves the
@@ -2342,7 +2369,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
               local.get(td.sym).foreach: binding =>
                 val ty = memberValue(binding)
                 Collect.visitType(ty)
-                members(td.tsym) = MemberType(PolyType(Nil, N, Nil, ty), binding.isInstanceOf[Getter])
+                members(td.tsym) = MemberType(ty, binding.isInstanceOf[Getter], Nil)
             case _ => ()
           val parameters = captures.result()
           local.prim.anonymous(symbol) = new Receiver(parameters, Nil, Nil, Nil, members, Set.empty, N, N, bodyContext = N)
@@ -2503,9 +2530,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         val variables = quantify(Top, Nil, recursiveSlots.map(_._2), v => links.contains(v) || receiver.explicit(v))
         val domain = PolyType(variables, N, Nil, Top)
         requests.foreach: request =>
-          // This is before publication. No constructor guarantees have
-          // been discharged yet, so opening checks every input bound.
-          val (_, names) = openScheme(domain, S(receiver -> receiver.bindings(request.args)))
+          val (_, names) = openScheme(domain, receiver.bindings(request.args))
           recursiveSlots.lazyZip(request.inputs).foreach: (input, supplied) =>
             val slot = names(input._2.sym)
             val captured = input._1.isInstanceOf[InfVarSymbol]
@@ -2547,7 +2572,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
                 val variables = quantify(value, Nil, Nil, v =>
                   links.contains(v) || receiver.explicit(v) || receiver.inputSet(v) || slots.contains(v.sym)
                 )(using local)
-                openScheme(PolyType(variables, N, Nil, value), S(receiver -> slots))._1
+                openScheme(PolyType(variables, N, Nil, value), slots)._1
               // Check the method's own obligations for an arbitrary receiver
               // before specializing its public arrow to a particular call.
               @tailrec def specialize(ty: InfType): InfType = ty match
@@ -2577,9 +2602,10 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       *    of a function that reads a location.
       * Variables allocated when opening a method or linking a recursive call are fresh at each
       * use and do not become part of the enclosing instance. */
-    private def captureLocations(c: CapturedLocations, parent: Opt[ClassLikeType]): Ls[(FieldLabel, FieldType)] =
-      val roots = receiver.roots.toSet
-      val stored = new BoundChanges(local.lvl)
+    private def captureLocations(c: CapturedLocations, parent: Opt[ClassLikeType], fields: Ls[(FieldLabel, FieldType)]): Ls[(FieldLabel, FieldType)] =
+      val state = HashSet.empty[InfVar]
+      val stored = new BoundChanges(local.lvl):
+        override protected def reached(v: InfVar): Unit = state += v
       def value(sym: Symbol, writable: Bool): Unit = local.get(sym).foreach: binding =>
         stored.visit(memberValue(binding), true)
         // An assignment supplies a value of the type of the binding.
@@ -2599,7 +2625,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       val candidates = HashSet.empty[InfVar]
       object Collect extends FreeVariables:
         protected def follow(v: InfVar): Bool =
-          if v.lvl =/= local.lvl || roots(v) || receiver.explicit(v) then false
+          if v.lvl =/= local.lvl || receiver.inputSet(v) || receiver.explicit(v) then false
           else
             candidates += v
             receiver.capture(v, stored.receives(v))
@@ -2620,11 +2646,25 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         val v = changed.dequeue()
         Changes(true)(v)
         Changes(false)(v)
-      val fields = c.row(S(_)).toList.map: row =>
+      // A private result can depend on the constructor through an edge
+      // stored only on an input. Keep such results with the receiver.
+      // A closed expression whose only references are inside a method
+      // (for example identity(this)) needs no additional witness.
+      val outputs = HashSet.empty[InfVar]
+      body.stats.foreach:
+        case td: TermDefinition if !generated(td) =>
+          local.get(td.sym).foreach: binding =>
+            MemberVariables(memberValue(binding)).foreach: v =>
+              if state(v) && !receiver.supplies(v) then outputs += v
+        case _ => ()
+      if outputs.nonEmpty then
+        val reachable = quantify(instance.copy(refinement = fields), Nil, c.slots, receiver.explicit)
+        reachable.foreach(v => if outputs(v) then c.output(v))
+      val storage = c.instance.toList.map: row =>
         local.unguarded.constrain(SubOr(row, c.result, N))
         c.field(row)
       c.seal()
-      fields
+      storage
 
     def infer(): PolyFunType =
       val live = CallDomain.of(parameterLists.iterator.flatMap((types, params) => params.arity.requiredInputs(types).flatMap(mono)))
@@ -2643,8 +2683,9 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         evaluate(body)
         parent.foreach(checkOverrides(body, _))
         parent.foreach(checkThen(cls.body, _, root = cls.ext.isEmpty))
-        val storage = environment.toList.flatMap(captureLocations(_, parent))
         val fields = instanceFields(instanceFields(inherited, receiver.storage(inputs)), inferredFields(body))
+        receiver.register(fields)
+        val storage = environment.toList.flatMap(captureLocations(_, parent, fields))
         WhenInhabited.result(flow.reach, instance.copy(refinement = storage ::: fields))
       val effect = observeEffects(effects, live, body)
       constrain(effect, recursiveEffect)
@@ -2652,17 +2693,47 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
 
     def recordGuarantees(): Unit = receiver.recordGuarantees()
 
+    /** Freeze the variables introduced by calls to a provisional binding.
+      * Two different methods can mention the same provisional variable
+      * during inference. Bind it at each call's scope without copying
+      * any variables or obligations supplied by the receiver. */
+    private def closeMethod(ty: InfType): InfType =
+      MemberVariables.bindCalls(ty, receiver) match
+        case p: PolyType if p ne ty => copyScheme(p, Map.empty, local.lvl + 1, positive = true)._1
+        case t => t
+
     def publish(fn: PolyFunType): Unit =
-      val inferred = generalize(fn, N, explicit)
+      val declarations = body.stats.iterator.collect:
+        case td: TermDefinition if !generated(td) => td
+      val members = declarations.flatMap: td =>
+        local.get(td.sym).map(binding => (td, binding, closeMethod(memberValue(binding))))
+      .toList
+      // Constructor and members form a single scope. The traversal sees
+      // occurrences in method bounds, but never quantifies a method binder.
+      val inferred = generalize(fn, N, explicit, members.iterator.map(_._3))
       val staged = if lists.sizeIs <= 1 then inferred.scheme else inferred.scheme.stageConstructor(explicit.length)
       val scheme = if retainSignatures then new ConstructorScheme(inferred.raw, staged) else staged
       enclosing.constructors(symbol) = () => scheme
-      // All bodies have finished and publishing members only reads bounds.
-      lazy val memberTypes = new MemberTypes(receiver.roots, receiver.explicit)
-      body.stats.foreach:
-        case td: TermDefinition if !generated(td) =>
-          local.get(td.sym).foreach(binding => receiver.members(td.tsym) = memberTypes(binding))
-        case _ => ()
+      val methods = members.iterator.collect:
+        case (td, _, t) if !td.k.isInstanceOf[syntax.Val] || DefinitionGroups.delayed(td) => t
+      val solutions = TypeSimplifier.fieldSolutions(inferred.raw, receiver.derived, methods)
+      // Returning this (also through an initializer) must refer to
+      // the selected instance's row. Resolve the provisional row
+      // inside a substitution before applying it to any member.
+      val row = environment.map(c => c.result.sym -> c.instance.getOrElse(Top)).toMap
+      val resolve = SchemeRenaming(row, local.lvl + 1, positive = true)
+      val aliases = solutions.iterator.collect:
+        case (v, t) if MemberVariables(t).forall(receiver.supplies) =>
+          v.sym -> (if row.isEmpty then t else resolve(true)(t))
+      val names = row ++ aliases
+      members.foreach: (td, binding, ty) =>
+        val deps = MemberVariables(ty)
+        val substitutions = deps.iterator.flatMap(v => names.get(v.sym).map(v.sym -> _)).toMap
+        val value = if substitutions.isEmpty then ty else
+          SchemeRenaming(substitutions, local.lvl + 1, positive = true).body(ty, true)
+        val free = if value eq ty then deps else MemberVariables(value)
+        require(free.forall(v => receiver.supplies(v) && !environment.exists(_.result === v)))
+        receiver.members(td.tsym) = MemberType(value, binding.isInstanceOf[Getter], free)
 
     def initializeObject(): Unit = cls match
       case obj: ModuleOrObjectDef =>

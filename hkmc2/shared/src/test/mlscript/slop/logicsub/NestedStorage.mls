@@ -324,14 +324,14 @@ link.next().cell.x as 1
 //│     1 <: 'xxx
 //│     Linked {cell: Object & {mut x: 'xxx}, self: () -> 'Linked1} <: 'Linked1
 //│   }
-//│   fun change: ['x, 'app, 'x1, 'reach, 'x2, 'tmp] -> () -> 'app where {
-//│     'x1 | 1 <: 'x
-//│     'x <: ⊥ ∨
+//│   fun change: ['app, 'x, 'reach, 'x1, 'tmp, 'x2] -> () -> 'app where {
+//│     'x2 <: ⊥ ∨
 //│         'reach <: ⊥ ∨ 'tmp <: 'app
-//│         'x2 <: ⊥ ∨ ⊤ <: 'reach
-//│         'x <: 'x2
-//│         "bad" <: 'x1
-//│     'reach <: ⊥ ∨ 'x2 <: 'tmp
+//│         'x1 <: ⊥ ∨ ⊤ <: 'reach
+//│         'x2 <: 'x1
+//│         "bad" <: 'x
+//│     'reach <: ⊥ ∨ 'x1 <: 'tmp
+//│     'x | 1 <: 'x2
 //│   }
 //│ }
 //│ Where:
@@ -459,14 +459,14 @@ new Maker().make().get() as Int
 //│ ╟── because: cannot constrain  'x  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ class Maker: () -> Maker with {
-//│   fun make: ['xxx, 'app, 'eff, 'app1] -> () ->{'eff} 'app where {
-//│     1 <: 'xxx
+//│   fun make: ['app, 'eff, 'app1, 'xxx] -> () ->{'eff} 'app where {
 //│     'app1 <: ⊥ ∨ Made {
 //│       get: () -> 'xxx,
 //│       put: ['y] -> ('y) -> () where {
 //│         'xxx <: ⊥ ∨ 'y <: 'xxx
 //│       }
 //│     } <: 'app
+//│     1 <: 'xxx
 //│     ('xxx) -> () <: ("bad") ->{'eff} 'app1
 //│   }
 //│ }
@@ -1092,11 +1092,12 @@ cycle.stored.value as Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ class Cycle: ['A, 'A1, 'stored] -> () -> Cycle {
 //│   make: ['res, 'A2] -> (Bool) -> 'res where {
-//│     Slot[in 'A out 'A1] <: 'res
 //│     Slot['A2] <: 'res
 //│     'A <: 'A2
 //│     1 <: 'A2
 //│     'A2 <: 'A1
+//│     'stored <: 'res
+//│     'res | Slot[in 'A out 'A1] <: ⊥
 //│   },
 //│   stored: 'stored
 //│ } with {
@@ -1107,7 +1108,7 @@ cycle.stored.value as Int
 //│     1 <: 'A2
 //│     'A2 <: 'A1
 //│     'stored <: 'res
-//│     'res <: 'stored
+//│     'res | Slot[in 'A out 'A1] <: 'stored
 //│   }
 //│ }
 //│ Where:
@@ -1116,11 +1117,12 @@ cycle.stored.value as Int
 //│   1 <: 'A1
 //│ fun Cycle: ['A, 'A1, 'stored] -> () -> Cycle {
 //│   make: ['res, 'A2] -> (Bool) -> 'res where {
-//│     Slot[in 'A out 'A1] <: 'res
 //│     Slot['A2] <: 'res
 //│     'A <: 'A2
 //│     1 <: 'A2
 //│     'A2 <: 'A1
+//│     'stored <: 'res
+//│     'res | Slot[in 'A out 'A1] <: ⊥
 //│   },
 //│   stored: 'stored
 //│ }
@@ -1159,15 +1161,15 @@ let fns = new Functions()
 //│     'x <: Num | BigInt | Str
 //│   }
 //│   val id: ['x] -> ('x) -> 'x
-//│   fun both: ['app, 'eff, 'eff1, 'app1, 'x, 'x1, 'x2, 'app2] -> () ->{'eff | 'eff1} ['app, 'x, 'x1] where {
-//│     'x2 >:< Int => Int <: 'app2
-//│     'x2 <: ¬Num | Int ∨ Num <: 'app2
+//│   fun both: ['x, 'x1, 'x2, 'app, 'app1, 'eff, 'eff1, 'app2] -> () ->{'eff | 'eff1} ['app1, 'x, 'x1] where {
+//│     'x2 >:< Int => Int <: 'app
+//│     'x2 <: ¬Num | Int ∨ Num <: 'app
 //│     'x2 <: Num
 //│     'x2 <: Num | BigInt
 //│     'x2 <: Num | Str
 //│     'x2 <: Num | BigInt | Str
-//│     ('x2) -> 'app2 <: (('app1) ->{'eff1} 'app) & ((1) ->{'eff} 'app1)
-//│     'app <: ⊥ ∨
+//│     ('x2) -> 'app <: (('app2) ->{'eff1} 'app1) & ((1) ->{'eff} 'app2)
+//│     'app1 <: ⊥ ∨
 //│         "a" <: 'x
 //│         2 <: 'x1
 //│   }
@@ -1183,28 +1185,20 @@ class Computed() {
 fun useComputed(c: Computed) = [c.n, c.s]
 useComputed(new Computed())
 //│ = [1, 1]
-//│ class Computed: ['res] -> () -> Computed {n: 1, s: 'res} with {
+//│ class Computed: () -> Computed {n: 1, s: "a" | 1} with {
 //│   val n: 1
-//│   val s: 'res
+//│   val s: "a" | 1
 //│ }
 //│ Where:
 //│   1 <: Num | Str
 //│   1 <: Num | BigInt
 //│   1 <: Num | Str | BigInt
-//│   "a" <: 'res
-//│   1 <: 'res
-//│ fun Computed: ['res] -> () -> Computed {n: 1, s: 'res}
+//│ fun Computed: () -> Computed {n: 1, s: "a" | 1}
 //│ Where:
 //│   1 <: Num | Str
 //│   1 <: Num | BigInt
 //│   1 <: Num | Str | BigInt
-//│   "a" <: 'res
-//│   1 <: 'res
 //│ Signature of useComputed: (Computed) -> [1, "a" | 1]
-//│ Where:
-//│   1 <: Num | Str
-//│   1 <: Num | BigInt
-//│   1 <: Num | Str | BigInt
 //│ Type: [1, "a" | 1]
 
 :js
@@ -1544,15 +1538,13 @@ set store.record.item = 'later
 //│ ╟── because: cannot constrain  "later"  <:  ⊥
 //│ ╟── because: cannot constrain  Object & {mut item: in 1 out ⊤}  <:  Object & {item: Int}
 //│ ╙── because: cannot constrain  ⊤  <:  Int
-//│ class RecordStore: ['itemitem, 'x] -> () -> RecordStore {record: 'x} with {
-//│   val record: 'x
+//│ class RecordStore: ['itemitem] -> () -> RecordStore {record: Object & {mut item: 'itemitem}} with {
+//│   val record: Object & {mut item: 'itemitem}
 //│ }
 //│ Where:
-//│   Object & {mut item: 'itemitem} <: 'x
 //│   1 <: 'itemitem
-//│ fun RecordStore: ['itemitem, 'x] -> () -> RecordStore {record: 'x}
+//│ fun RecordStore: ['itemitem] -> () -> RecordStore {record: Object & {mut item: 'itemitem}}
 //│ Where:
-//│   Object & {mut item: 'itemitem} <: 'x
 //│   1 <: 'itemitem
 //│ Signature of recordOf: (RecordStore) -> Object & {mut item: in 1 out ⊤}
 //│ Type: Int

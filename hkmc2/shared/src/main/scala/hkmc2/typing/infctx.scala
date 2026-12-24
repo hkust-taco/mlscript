@@ -156,15 +156,11 @@ private[logicsub] def memberValue(binding: Binding): InfType = binding match
   case WhenInhabited(_, value) => value
   case g: Getter => g.arrow
 
-/** A member's class-level quantifiers surround its method-level quantifiers.
-  * A getter's scheme includes the implicit read and its latent effect. */
-private[logicsub] final case class MemberType(scheme: PolyType, getter: Bool):
-  /** A selection freshens these variables together with the method's binders.
-    * The receiver supplies constructor inputs and shared storage, even
-    * when some of their refinements are absent from a partial view. */
-  def localVariables(receiver: Receiver): Ls[InfVar] =
-    scheme.tvs.filterNot(v => receiver.shared(v) || receiver.inputSet(v))
-
+/** A member's type is open in its class's parameters. Only a polymorphic
+  * method or value has a binder of its own. Dependencies name the parts
+  * of the receiver needed to substitute the free variables of this member,
+  * including occurrences in its local constraints. */
+private[logicsub] final case class MemberType(value: InfType, getter: Bool, dependencies: Ls[InfVar]):
   /** Interpret a first-order member without running its getter. The implicit
     * arrow of a getter delays both its result and its effect. Explicit
     * parameter lists leave their effects on the returned function. */
@@ -187,16 +183,24 @@ private[logicsub] final class RecursiveVariables(level: Int)(using Elaborator.St
     v
   def interval(sym: Symbol): Wildcard = Wildcard(fresh(sym, ""), fresh(sym, ""))
 
-/** The variables of a class body that the members of one instance share. Each selection opens the
-  * type of a member with fresh bounds, which suits a variable that stands for the choice of one
-  * use, such as the parameter type of a function member. A variable that types storage of the
-  * instance must keep the bounds of every use of that instance: a write through one selection
-  * decides what a read through another selection returns. The type of each instance holds such
-  * variables in a private row, and each selection relates the variables of the member that it
-  * opens to that row, including in early views of this (result) and selections from cousins
-  * (pending). Neither the row nor its entries name fields in the source language. */
+/** Type witnesses shared by the members of one instance. A write
+  * through one selection determines what a read through another
+  * selection can return. A private row carries these locations and
+  * anonymous computed results through early views of this (result)
+  * and selections from cousins (pending). Neither the row nor its
+  * entries name fields in the source language. */
 private[logicsub] final class CapturedLocations(val result: InfVar, val pending: InfVar, nominal: InfVar)(using InfCtx):
   private val captured = scala.collection.mutable.LinkedHashSet.empty[InfVar]
+  private val results = scala.collection.mutable.HashSet.empty[InfVar]
+  def readOnly(v: InfVar): Bool = results(v)
+  def outputs: Iterator[InfVar] = results.iterator
+
+  /** A computed value that has no field name needs an output witness.
+    * Unlike a location, it cannot receive writes through that witness. */
+  def output(v: InfVar): Unit =
+    require(!complete)
+    if captured.add(v) then results += v
+
   // `PendingClass.captureLocations` seals the row after it has built the field that the type of
   // each instance holds. A variable added later would be missing from that field, so that each
   // selection of a member that mentions the variable would fail.
@@ -212,6 +216,10 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
   /** Completes the row: the class body has been checked and has told every shared variable. */
   def seal(): Unit = complete = true
 
+  /** The witness supplied by construction. Only a shared location
+    * needs the same variable at both endpoints. */
+  def instance(using InfCtx): Opt[Type] = row(v => S(if readOnly(v) then Wildcard(Bot, v) else v))
+
   import CapturedLocations.witness
 
   // A nominal receiver can be selected before we know which slots
@@ -219,13 +227,11 @@ private[logicsub] final class CapturedLocations(val result: InfVar, val pending:
   val pendingView: Type = witness(nominal)
   def field(t: Type)(using InfCtx): (FieldLabel, Type) = result.sym -> witness(t)
 
-  /** Build the private row of a construction or a selection. A construction
-    * stores one exact witness per variable. A selection asks for an input
-    * below that witness and an output above it, just like a class argument. */
+  /** Build the private row from the available witnesses. A selection
+    * asks for an input below the stored location and an output above it,
+    * just like a class argument. */
   def row(lookup: InfVar => Opt[TypeArg])(using InfCtx): Opt[Type] =
-    val fields = slots.iterator.flatMap: v =>
-      lookup(v).map(slot => v.sym -> CapturedLocations.Slot(slot))
-    if fields.hasNext then S(InfCtx.refinedObj(fields.toList)) else N
+    CapturedLocations.row(slots.iterator.flatMap(v => lookup(v).map(v -> _)))
 
 private[logicsub] object CapturedLocations:
   // These are type witnesses, not strict fields. A zero-argument arrow
@@ -244,6 +250,11 @@ private[logicsub] object CapturedLocations:
         ctx.receiver(owner).flatMap(_.captures).exists(c => c.result.sym === key && c.complete && c.slots.isEmpty)
       case _ => false
     case _ => false
+
+  /** Project just the witnesses requested by one selection, without
+    * scanning every other location on the instance. */
+  def row(slots: Iterator[(InfVar, TypeArg)])(using InfCtx): Opt[Type] =
+    if slots.hasNext then S(InfCtx.refinedObj(slots.map((v, arg) => v.sym -> Slot(arg)).toList)) else N
 
   /** Recover the input and output of a stored type variable. A partial
     * receiver can require different endpoints from the same instance. */
@@ -290,47 +301,82 @@ private[logicsub] final class Receiver(
   val bodyContext: Opt[InfCtx]
 ):
   val pending = HashMap.empty[TermSymbol, RecursiveBinding]
-  val roots = inputs.map(_._2)
-  lazy val inputSet = roots.toSet
+  val inputSet = inputs.iterator.map(_._2).toSet
   val explicit = parameters.toSet
   private val mutableInputs = inputs.iterator.collect { case (label, v) if writable(label) => v }.toSet
+  private val labels = HashMap.from(inputs.iterator.map((label, v) => v -> label))
+  def label(v: InfVar): Opt[FieldLabel] = labels.get(v)
+
+  /** The class binds these variables once. An early use of `this` can
+    * also refer to the eventual private row as a whole. */
+  def supplies(v: InfVar): Bool =
+    explicit(v) || labels.contains(v) || captures.exists(c => c.result === v || c.slots(v))
+
+  /** The inferred results for which a class-wide substitution can
+    * avoid needing to know the particular instance's refinement. */
+  def derived: Set[InfVar] =
+    (labels.keysIterator.filterNot(inputSet) ++ captures.iterator.flatMap(_.outputs)).toSet
+
+  /** An immutable field can supply the type of its initializer directly.
+    * Its refinement is already part of the constructed instance. */
+  def register(fields: Ls[(FieldLabel, FieldType)])(using ctx: InfCtx): Unit =
+    fields.foreach:
+      case (label, v: InfVar) if v.lvl === ctx.lvl && !v.isSkolem && !shared(v) =>
+        labels.getOrElseUpdate(v, label)
+      case _ => ()
+
   private val guarantees = HashMap.empty[FieldLabel, FieldType]
   // Before the body finishes a nominal read knows the fields, but
   // neither their bounds nor the contents of the private row.
   private var provisional = (inputs.iterator ++ captures.iterator.map(c => c.result.sym -> c.result)).toMap
-  private val checked = scala.collection.mutable.HashSet.empty[SubOr]
 
   /** Bind the written parameters of a member to the selected receiver. */
   def bindings(args: Ls[TypeArg]): Map[InfVarSymbol, TypeArg] =
     require(parameters.lengthCompare(args) === 0)
     parameters.lazyZip(args).map((v, arg) => v.sym -> arg).toMap
 
-  /** Substitute a receiver's constructor inputs into a member signature.
+  /** Substitute a receiver's fields into a member signature.
     * An immutable input supplies only an upper bound. A writable input
     * supplies both endpoints of its stored variable. */
   def inputBindings(field: FieldLabel => Opt[FieldType]): Iterator[(InfVarSymbol, TypeArg)] =
-    inputs.iterator.flatMap: (label, v) =>
+    labels.iterator.flatMap: (v, label) =>
       field(label).map(f => v.sym -> Wildcard(f.write.getOrElse(Bot), f.read))
 
-  /** Bounds shared by structural member reads on this view, including
-    * both endpoints of each captured location. */
-  def memberBindings(view: ClassLikeType)(using KCtx): Map[InfVarSymbol, TypeArg] =
+  /** Supply the free variables used by a particular structural read.
+    * Missing refinements contribute the nominal guarantees. A pending
+    * private row may have no witnesses yet, in which case this view
+    * cannot establish the requested signature. */
+  def memberBindings(view: ClassLikeType, member: MemberType)(using KCtx): Opt[Map[InfVarSymbol, TypeArg]] =
     val args = view.sym match
       case tag: NominalTag if tag.anonymous.isDefined => view.args.drop(tag.parentArity)
       case _ => view.args
     val arguments = bindings(args.padTo(parameters.length, Wildcard.empty))
     def field(label: FieldLabel) = view.fieldsByLabel.get(label).orElse(guarantee(label, args))
-    val slots = captures.flatMap(c => field(c.result.sym)).collect:
-      case CapturedLocations.Row(slots) => slots.toMap
-    arguments ++ inputBindings(field) ++ slots.getOrElse(Map.empty)
+    lazy val slots = captures.flatMap(c => field(c.result.sym)).collect:
+      case ArrowType(Nil, row: ClassLikeType, Bot, _) => row.fieldsByLabel
+    val projected = Map.newBuilder[InfVarSymbol, TypeArg]
+    projected ++= arguments
+    val complete = member.dependencies.forall: v =>
+      if explicit(v) then true else
+        val arg = labels.get(v) match
+          case S(key) => field(key).map(f => Wildcard(f.write.getOrElse(Bot), f.read))
+          case N => slots.flatMap(_.get(v.sym)).flatMap(CapturedLocations.Slot.unapply)
+        arg.foreach(value => projected += v.sym -> value)
+        arg.isDefined
+    Option.when(complete)(projected.result())
 
-  /** Variables projected in both directions when opening a member on this receiver. */
+  /** Variables represented by writable inputs or private witnesses. */
   def shared(v: InfVar): Bool = mutableInputs(v) || captures.exists(_.slots(v))
 
   /** Records that the members of one instance share `v`, when `v` is a writable location or
-    * `shared` holds. A constructor input needs no record: the instance type holds it as a field. */
+    * `shared` holds. Fields and written parameters already identify their variables. */
   def capture(v: InfVar, shared: Bool)(using ctx: InfCtx): Unit =
-    if (shared || ctx.varSt.get(v.sym).exists(_.location)) && !inputSet(v) then captures.foreach(_.capture(v))
+    if (shared || ctx.varSt.get(v.sym).exists(_.location)) && !inputSet(v) && !explicit(v) then
+      captures.filterNot(_.result === v).foreach: c =>
+        c.capture(v)
+        // A read-only alias of a writable location cannot supply the
+        // location's input endpoint. Use the private witness in both directions.
+        if c.slots(v) then labels.remove(v)
 
   /** Collect the unconditional requirements a constructor enforces on each
     * input. Only bounds expressible with the written parameters survive
@@ -347,9 +393,7 @@ private[logicsub] final class Receiver(
       Check.valid
     def upperBound(v: InfVar): Type =
       val uppers = ctx.varSt.get(v.sym).iterator.flatMap(_.upperBounds.iterator).collect:
-        case c @ SubOr(_, upper, N) if upper.lvl === 0 || expressible(upper) =>
-          checked += c
-          upper
+        case SubOr(_, upper, N) if upper.lvl === 0 || expressible(upper) => upper
       uppers.foldLeft[Type](Top)(_ & _)
     // A nominal annotation forgets which variable was chosen, but
     // every construction satisfies its unconditional bounds. The
@@ -364,22 +408,17 @@ private[logicsub] final class Receiver(
     val early = guarantees.toList
     provisional = Map.empty
     recursion = N
-    inputs.foreach: (label, v) =>
+    labels.foreach: (v, label) =>
       guarantees(label) = if writable(label) then
         val bounds = interval(v)
         Writable(bounds.in, bounds.out)
       else upperBound(v)
     captures.foreach: c =>
-      guarantees += c.field(c.row(v => S(interval(v))).getOrElse(Top))
+      guarantees += c.field(c.row(v => S(if c.readOnly(v) then Wildcard(Bot, upperBound(v)) else interval(v))).getOrElse(Top))
     early.foreach: (label, required) =>
       val actual = guarantee(label, Nil).get
       ctx.unguarded.constrain(SubOr(actual.read, required.read, N))
       required.write.foreach(in => ctx.unguarded.constrain(SubOr(in, actual.write.get, N)))
-
-  /** Construction has already checked these bounds. Replaying an input
-    * requirement such as x <: A on a read through C[out Int] would require
-    * x <: Nothing, even though the receiver guarantees x <: Int. */
-  def established(c: SubOr): Bool = checked(c)
 
   def hasInput(label: FieldLabel): Bool = guarantees.contains(label) || provisional.contains(label)
 

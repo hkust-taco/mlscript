@@ -9,11 +9,8 @@ new Strict(1).choose()
 //│ class Strict: ['base, 'retret, 'value, 'res] -> ('base) -> 'res with {
 //│   val base: 'base
 //│   val value: 'value
-//│   fun choose: ['res] -> ('res?, Bool?) -> 'res where {
-//│     'base <: 'res
-//│     null <: 'res
-//│     'value <: 'res
-//│     'res <: 'retret
+//│   fun choose: ['x] -> ('x?, Bool?) -> 'x | 'value where {
+//│     null <: 'x
 //│   }
 //│ }
 //│ Where:
@@ -29,7 +26,7 @@ new Strict(1).choose()
 //│   'value <: 'retret
 //│   'base <: 'retret
 //│   'retret <: ⊥ ∨ (Strict {base: 'base, value: 'value}) <: 'res
-//│ Type: null | 1
+//│ Type: 1 | null
 
 :e
 new Strict('bad).choose() as (Int | null)
