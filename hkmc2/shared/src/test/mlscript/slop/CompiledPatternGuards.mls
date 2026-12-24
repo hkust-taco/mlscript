@@ -154,8 +154,21 @@ nested([1])
 // A guard on a string prefix keeps the suffix of the winning arm.
 pattern Prefix = ("a" | "ab") as s where s == "ab"
 
+:w
 :expect [false, true]
 ["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ║        	          ^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.XX: 	pattern Prefix = ("a" | "ab") as s where s == "ab"
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	["ab!" is Prefix ~ "!", "ab!" is (("a" | "ab") as s where s == "a") ~ "b!"]
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ = [false, true]
 
 

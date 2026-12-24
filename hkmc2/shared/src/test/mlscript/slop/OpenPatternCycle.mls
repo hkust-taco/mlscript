@@ -1,0 +1,41 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching }
+
+data class Box(value)
+
+#config(patternSpecializationLimit: 32)
+
+// Opening a module should give the same two receivers as spelling out
+// both module names. Each recursive call forwards P unchanged.
+module Left {
+  object X {
+    open Right.{ * }
+    val leaf = 1
+    @naiveMatching pattern Node(pattern P) = (P => leaf) | Box(Y.Node(P))
+    @naiveMatching pattern Qualified(pattern P) = (P => leaf) | Box(Right.Y.Qualified(P))
+  }
+}
+module Right {
+  object Y {
+    open Left.{ * }
+    val leaf = 2
+    @naiveMatching pattern Node(pattern P) = (P => leaf) | Box(X.Node(P))
+    @naiveMatching pattern Qualified(pattern P) = (P => leaf) | Box(Left.X.Qualified(P))
+  }
+}
+
+:expect [Box(2)]
+if [Box(0)] is [Left.X.Node(0)] as y then y
+//│ = [Box(2)]
+
+:expect [Box(2)]
+if [Box(0)] is @compile [Left.X.Qualified(0)] as y then y
+//│ = [Box(2)]
+
+fun compiled(input) = if input is @compile [Left.X.Node(0)] as y then y
+
+:expect [Box(2)]
+compiled([Box(0)])
+//│ = [Box(2)]

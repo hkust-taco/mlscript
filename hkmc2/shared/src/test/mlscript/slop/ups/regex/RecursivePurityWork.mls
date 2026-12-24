@@ -1,0 +1,17 @@
+:.
+:js
+
+// Four alternatives share the next rotation. The eight specializations
+// form one cycle. Expanding every path to the first repeated key visits
+// 65,536 leaves per purity query, even before building the automaton.
+pattern Cycle(pattern A, pattern B, pattern C, pattern D, pattern E, pattern F, pattern G, pattern H) =
+  | ("a" ~ Cycle(B, C, D, E, F, G, H, A))
+  | ("b" ~ Cycle(B, C, D, E, F, G, H, A))
+  | ("c" ~ Cycle(B, C, D, E, F, G, H, A))
+  | ("d" ~ Cycle(B, C, D, E, F, G, H, A))
+  | (A ~ "!")
+
+:expect true
+#config(patternCompilationWorkLimit: 50000)
+"abx!" is Cycle("", "", "x", "", "", "", "", "")
+//│ = true

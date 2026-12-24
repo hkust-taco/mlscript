@@ -132,28 +132,18 @@ pattern Lower = "a"..="z"
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input: Str⁰): ? {
-//│     let stringHead: Str⁰, nonEmpty: Bool⁰, stringTail: Str⁰, isGreaterThanLower: Bool⁰, isLessThanUpper: Bool⁰, tmp2: Array⁰;
+//│     let prefixResult: ?, consumed: Function⁰, remaining: Str⁰, tmp2: Array⁰, tmp3: ?, tmp4: Array⁰;
 //│     match input
 //│       Str⁰ =>
-//│         set nonEmpty = <⁰(0, input.length﹖);
-//│         match nonEmpty
-//│           true =>
-//│             set stringHead = (@internalCall runtime⁰.StrOps⁰.get¹(input, 0) as!! Str⁰);
-//│             set isGreaterThanLower = <=⁰("a", stringHead);
-//│             match isGreaterThanLower
-//│               true =>
-//│                 set isLessThanUpper = <=⁰(stringHead, "z");
-//│                 match isLessThanUpper
-//│                   true =>
-//│                     set stringTail = @internalCall runtime⁰.StrOps⁰.leaveOut⁰(input, 1);
-//│                     set tmp2 = [stringHead, stringTail];
-//│                     return new runtime⁰.MatchSuccess⁰(tmp2, null)
-//│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
-//│                 end
-//│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
-//│             end
+//│         set tmp2 = mut [];
+//│         set prefixResult = parsePrefixString⁰(tmp2, input);
+//│         match prefixResult
+//│           Array(2+) =>
+//│             set consumed = (@internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 0) as!! Function⁰);
+//│             set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(prefixResult, 1) as!! Str⁰);
+//│             set tmp3 = @internalCall consumed();
+//│             set tmp4 = [tmp3, remaining];
+//│             return new runtime⁰.MatchSuccess⁰(tmp4, null)
 //│           else
 //│             return new runtime⁰.MatchFailure⁰(null)
 //│         end

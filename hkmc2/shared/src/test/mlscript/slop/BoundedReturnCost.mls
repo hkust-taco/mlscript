@@ -1,0 +1,203 @@
+:.
+
+open annotations.{ naiveMatching, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// `seen` counts the list elements that the first rule of a step is tested on.
+let visits = 0
+fun seen(x) = {
+  set visits += 1
+  false
+}
+//│ visits = 0
+
+fun zeros(n) = if n == 0 then Nil else 0 :: zeros(n - 1)
+
+
+// The rule that makes the steps comes before the recursive alternative. The
+// refocused loop tests three elements for each step. Ordinary matching walks
+// from the root to the place of each step.
+pattern Before =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | (0 :: rest) => 1 :: rest
+  | Int :: Before
+@refocus pattern BeforeRun = Before >> BeforeRun | _
+@naiveMatching pattern BeforeOrdinary = Before >> BeforeOrdinary | _
+
+:expect [299, 5150]
+set visits = 0
+BeforeRun.apply(zeros(100))
+let refocused = visits
+set visits = 0
+BeforeOrdinary.apply(zeros(100))
+[refocused, visits]
+//│ = [299, 5150]
+//│ refocused = 299
+
+:expect [599, 20300]
+set visits = 0
+BeforeRun.apply(zeros(200))
+let refocused = visits
+set visits = 0
+BeforeOrdinary.apply(zeros(200))
+[refocused, visits]
+//│ = [599, 20300]
+//│ refocused = 599
+
+
+// The same rule comes after the recursive alternative. It runs on a list in
+// which the search found no step, so each step follows a search that went to
+// the end of the list. The rule keeps the rest of the list, and the loop does
+// not search this part again: it tests as many elements as with the rule
+// placed first. Ordinary matching searches to the end after each step.
+pattern After =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: After
+  | (0 :: rest) => 1 :: rest
+@refocus pattern AfterRun = After >> AfterRun | _
+@naiveMatching pattern AfterOrdinary = After >> AfterOrdinary | _
+
+:expect [299, 10100]
+set visits = 0
+AfterRun.apply(zeros(100))
+let refocused = visits
+set visits = 0
+AfterOrdinary.apply(zeros(100))
+[refocused, visits]
+//│ = [299, 10100]
+//│ refocused = 299
+
+:expect [599, 40200]
+set visits = 0
+AfterRun.apply(zeros(200))
+let refocused = visits
+set visits = 0
+AfterOrdinary.apply(zeros(200))
+[refocused, visits]
+//│ = [599, 40200]
+//│ refocused = 599
+
+
+// The rule after the recursive alternative reads two elements and keeps what
+// follows them.
+pattern Pairs =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Pairs
+  | (0 :: 0 :: rest) => 1 :: rest
+@refocus pattern PairsRun = Pairs >> PairsRun | _
+
+:expect [199, 399]
+set visits = 0
+PairsRun.apply(zeros(100))
+let short = visits
+set visits = 0
+PairsRun.apply(zeros(200))
+[short, visits]
+//│ = [199, 399]
+//│ short = 199
+
+// The recursive alternative skips two elements, and the rule reads three.
+pattern Wide =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Int :: Wide
+  | (0 :: 0 :: 0 :: rest) => 1 :: rest
+@refocus pattern WideRun = Wide >> WideRun | _
+
+:expect [99, 199]
+set visits = 0
+WideRun.apply(zeros(100))
+let short = visits
+set visits = 0
+WideRun.apply(zeros(200))
+[short, visits]
+//│ = [99, 199]
+//│ short = 99
+
+// The rule after the recursive alternative is the name of a pattern.
+pattern TwoZeros = (0 :: 0 :: rest) => 1 :: rest
+pattern Called =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Called
+  | TwoZeros
+@refocus pattern CalledRun = Called >> CalledRun | _
+
+:expect [199, 399]
+set visits = 0
+CalledRun.apply(zeros(100))
+let short = visits
+set visits = 0
+CalledRun.apply(zeros(200))
+[short, visits]
+//│ = [199, 399]
+//│ short = 199
+
+
+// A rule before the recursive alternative rewrites the result of the last
+// rule and reads further elements each time: 9 removes the 5s that follow it.
+// This takes the search past the most recent failure. Remembering failures
+// across paths keeps the number of visits linear in the number of groups.
+pattern Eats =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | (9 :: 5 :: rest) => 9 :: rest
+  | Int :: Eats
+  | (0 :: rest) => 9 :: rest
+@refocus pattern EatsRun = Eats >> EatsRun | _
+
+fun groups(n) = if n == 0 then Nil else 0 :: 5 :: 5 :: 5 :: groups(n - 1)
+
+:expect [296, 596]
+set visits = 0
+EatsRun.apply(groups(25))
+let short = visits
+set visits = 0
+EatsRun.apply(groups(50))
+[short, visits]
+//│ = [296, 596]
+//│ short = 296
+
+
+// The rule keeps the exact tail, but removing one element shifts a
+// two-element descent onto the suffixes the previous search skipped.
+// The loop must learn both sets of positions in the final run of ones.
+// Forgetting the first set on each shift would give 5,248 and 20,498 visits.
+pattern DropOne =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Int :: DropOne
+  | (0 :: rest) => rest
+@refocus pattern DropRun = DropOne >> DropRun | _
+@naiveMatching pattern DropOrdinary = DropOne >> DropOrdinary | _
+
+fun fill(n, x, tail) = if n == 0 then tail else x :: fill(n - 1, x, tail)
+
+fun countDrops(n, run: Any -> Any) = {
+  let ones = fill(n, 1, Nil)
+  set visits = 0
+  let result = run(fill(n, 0, ones))
+  [result === ones, visits]
+}
+
+:expect [[true, 348], [true, 698]]
+[countDrops(100, DropRun.lift), countDrops(200, DropRun.lift)]
+//│ = [[true, 348], [true, 698]]
+
+// The second search ends on an integer. It cannot be a weak key.
+:expect [true, true]
+let tail = fill(4, 1, 7)
+let input = fill(3, 0, tail)
+[DropRun.apply(input) === tail, DropOrdinary.apply(input) == tail]
+//│ = [true, true]
+//│ input = Cons(0, Cons(0, Cons(0, Cons(1, Cons(1, Cons(1, Cons(1, 7)))))))
+//│ tail = Cons(1, Cons(1, Cons(1, Cons(1, 7))))
+
+// A third path through the ones rules out remembering only the last two paths.
+pattern SkipThree =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Int :: Int :: SkipThree
+  | (0 :: rest) => rest
+@refocus pattern SkipRun = SkipThree >> SkipRun | _
+
+:expect [[true, 327], [true, 657]]
+[countDrops(99, SkipRun.lift), countDrops(198, SkipRun.lift)]
+//│ = [[true, 327], [true, 657]]

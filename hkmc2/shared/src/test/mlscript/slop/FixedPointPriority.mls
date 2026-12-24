@@ -17,6 +17,7 @@ pattern Steps = Step >> Steps | _
 //│ ║  l.+5: 	pattern Steps = Step >> Steps | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 
 :w
@@ -25,6 +26,7 @@ fun explicit(x) = if x is @compile Steps(result) then result
 //│ ║  l.+1: 	fun explicit(x) = if x is @compile Steps(result) then result
 //│ ║        	                                   ^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Steps` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won", "won"]
@@ -84,7 +86,8 @@ WalkAll.lift(pair)
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern CheckedSteps = Step >> CheckedSteps | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 :e
 @refocus pattern CheckedMoves = Move >> CheckedMoves | _

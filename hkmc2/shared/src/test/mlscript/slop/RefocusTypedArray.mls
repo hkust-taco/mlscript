@@ -28,6 +28,7 @@ pattern Run = Step >> Run | _
 //│ ║  l.+1: 	pattern Run = Step >> Run | _
 //│ ║        	              ^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Run` with `@unfocused` to accept restarting at the root.
 
 :e
@@ -35,7 +36,8 @@ pattern Run = Step >> Run | _
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern Forced = Step >> Forced | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 :w
 :expect ["won", "won", "won"]
@@ -45,6 +47,7 @@ let input = Box(0)
 //│ ║  l.+2: 	[Ordinary.apply(input), Run.apply(input), if input is @compile Run as y then y]
 //│ ║        	                                                               ^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Run` with `@unfocused` to accept restarting at the root.
 //│ = ["won", "won", "won"]
 //│ input = Box(0)

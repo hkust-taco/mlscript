@@ -160,6 +160,20 @@ pattern Letter = "a" => 1
   globalThis.Object.isFrozen(Letter.unapplyStringPrefix("ba"))]
 //│ = [true, true, true, true]
 
+// Check the public pair itself, both for a direct matcher and after a
+// pattern parameter has unpacked a worker's suspended output and suffix.
+pattern PlainLetter = "a"
+pattern Forward(pattern P) = P
+pattern Forwarded = Forward(Letter)
+
+:expect [["a", "b"], true, [1, "b"], true]
+let direct = PlainLetter.unapplyStringPrefix("ab").output
+let forwarded = Forwarded.unapplyStringPrefix("ab").output
+[direct, globalThis.Object.isFrozen(direct), forwarded, globalThis.Object.isFrozen(forwarded)]
+//│ = [["a", "b"], true, [1, "b"], true]
+//│ direct = ["a", "b"]
+//│ forwarded = [1, "b"]
+
 // Object.isFrozen also accepts primitives. Check that both public methods
 // construct a fresh failure object on each call.
 :expect [MatchFailure(null), MatchFailure(null), false, false]

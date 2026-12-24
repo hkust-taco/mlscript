@@ -91,6 +91,7 @@ pattern Counting = Count >> Counting | _
 //│ ║  l.+1: 	pattern Counting = Count >> Counting | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Counting` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won", "won"]
@@ -108,6 +109,7 @@ pattern Descend = Down >> Descend | _
 //│ ║  l.+1: 	pattern Descend = Down >> Descend | _
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^
 //│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Descend` with `@unfocused` to accept restarting at the root.
 
 :expect [Box(2), Box(2)]
@@ -119,4 +121,124 @@ pattern Descend = Down >> Descend | _
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern CountingChecked = Count >> CountingChecked | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
+
+
+// Rules that read several elements of a list. The loop goes back before
+// it looks for the next step, so the first sum is built first.
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+data class Id(name)
+data class Op(left, op, right)
+pattern Expr = Id | Op
+
+pattern Reduce =
+  | ((("a" ..= "z") as name) :: rest)           => Id(name) :: rest
+  | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
+  | Expr :: "+" :: Reduce
+@refocus pattern Parse = Reduce >> Parse | _
+@naiveMatching pattern ParseOrdinary = Reduce >> ParseOrdinary | _
+
+:expect Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+let sum = "a" :: "+" :: "b" :: "+" :: "c" :: Nil
+if sum is Parse(e :: Nil) then e
+//│ = Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+//│ sum = Cons("a", Cons("+", Cons("b", Cons("+", Cons("c", Nil)))))
+
+:expect Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+if sum is ParseOrdinary(e :: Nil) then e
+//│ = Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+
+// A rule can follow a recursive alternative that never matches the same first element.
+pattern Grouped =
+  | ((("a" ..= "z") as name) :: rest)           => Id(name) :: rest
+  | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
+  | Expr :: "+" :: Grouped
+  | ("(" :: (Expr as e) :: ")" :: rest)         => e :: rest
+  | "(" :: Grouped
+@refocus pattern ParseGrouped = Grouped >> ParseGrouped | _
+@naiveMatching pattern ParseGroupedOrdinary = Grouped >> ParseGroupedOrdinary | _
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+let grouped = "a" :: "+" :: "(" :: "b" :: "+" :: "c" :: ")" :: Nil
+if grouped is ParseGrouped(e :: Nil) then e
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+//│ grouped = Cons(
+//│   "a",
+//│   Cons("+", Cons("(", Cons("b", Cons("+", Cons("c", Cons(")", Nil))))))
+//│ )
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+if grouped is ParseGroupedOrdinary(e :: Nil) then e
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+// A guard can read the other fields of the elements that its rule tests.
+pattern Merge =
+  | ((Int as a) :: (Int as b) :: rest where a == b) => (a + b) :: rest
+  | Int :: Merge
+@refocus pattern Merged = Merge >> Merged | _
+@naiveMatching pattern MergedOrdinary = Merge >> MergedOrdinary | _
+
+:expect [[8], [8]]
+let equal = 4 :: 2 :: 1 :: 1 :: Nil
+[Stack.toReverseArray(Merged.apply(equal)), Stack.toReverseArray(MergedOrdinary.apply(equal))]
+//│ = [[8], [8]]
+//│ equal = Cons(4, Cons(2, Cons(1, Cons(1, Nil))))
+
+// A guard that reads the rest of the list can depend on a change at any depth.
+:e
+pattern Ahead =
+  | ((Int as a) :: rest where rest is Nil) => Nil
+  | Int :: Ahead
+@refocus pattern LookAhead = Ahead >> LookAhead | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+4: 	@refocus pattern LookAhead = Ahead >> LookAhead | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `rest`, whose value a step at any depth can change.
+//│ ║  l.+2: 	  | ((Int as a) :: rest where rest is Nil) => Nil
+//│ ╙──      	                              ^^^^^^^^^^^
+
+// A rule can test the end of the list. Removing the last 1 lets the rule
+// match one element earlier.
+pattern Ending =
+  | (0 :: rest) => 1 :: rest
+  | (1 :: Nil)  => Nil
+  | Int :: Ending
+@refocus pattern Ended = Ending >> Ended | _
+@naiveMatching pattern EndedOrdinary = Ending >> EndedOrdinary | _
+
+:expect [[2], [2]]
+let ones = 2 :: 1 :: 0 :: Nil
+[Stack.toReverseArray(Ended.apply(ones)), Stack.toReverseArray(EndedOrdinary.apply(ones))]
+//│ = [[2], [2]]
+//│ ones = Cons(2, Cons(1, Cons(0, Nil)))
+
+// The rules after the last recursive alternative run only where the search
+// inside finds no step. The last rule matches the whole list, but the 0
+// inside changes first.
+pattern Shorten =
+  | (0 :: rest)      => 1 :: rest
+  | 7 :: Shorten
+  | (7 :: 7 :: rest) => 8 :: rest
+@refocus pattern Shortened = Shorten >> Shortened | _
+@naiveMatching pattern ShortenedOrdinary = Shorten >> ShortenedOrdinary | _
+
+:expect [[8, 1], [8, 1]]
+let late = 7 :: 7 :: 0 :: Nil
+[Stack.toReverseArray(Shortened.apply(late)), Stack.toReverseArray(ShortenedOrdinary.apply(late))]
+//│ = [[8, 1], [8, 1]]
+//│ late = Cons(7, Cons(7, Cons(0, Nil)))
+
+// At least one rule must come before the last recursive alternative.
+pattern Trailing = 7 :: Trailing | (0 :: rest) => 1 :: rest
+
+:e
+@refocus pattern Trailed = Trailing >> Trailed | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Trailed = Trailing >> Trailed | _
+//│ ║        	^^^^^^^^
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because no rule comes before the last recursive alternative.
