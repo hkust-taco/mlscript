@@ -1,0 +1,39 @@
+:.
+:js
+:checkIR
+
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+// Each alternative has one integer test. Count the tests in the generated
+// worker because running one input visits only one copy of a fallback.
+// Allow up to two copies per rule so the check does not require a particular
+// layout of the shared code.
+fun boundedTests(p, rules) = {
+  let worker = globalThis.Reflect.get(p, globalThis.Symbol.for("mlscript.matchPattern"))
+  globalThis.String(worker).split("isInteger(").length - 1 <= 2 * rules
+}
+
+pattern Positive = Int as n where n > 0
+
+// Test a different position in each six-element prefix. A short input can
+// fail after any of the tests and reach the same remaining alternatives.
+pattern Find =
+  | (Positive :: _ :: _ :: _ :: _ :: _ :: xs) => 0 :: xs
+  | (_ :: Positive :: _ :: _ :: _ :: _ :: xs) => 1 :: xs
+  | (_ :: _ :: Positive :: _ :: _ :: _ :: xs) => 2 :: xs
+  | (_ :: _ :: _ :: Positive :: _ :: _ :: xs) => 3 :: xs
+  | (_ :: _ :: _ :: _ :: Positive :: _ :: xs) => 4 :: xs
+  | (_ :: _ :: _ :: _ :: _ :: Positive :: xs) => 5 :: xs
+  | 0 :: Find
+
+:expect [5]
+Stack.toReverseArray(Find.apply(0 :: 0 :: 0 :: 0 :: 0 :: 9 :: Nil))
+//│ = [5]
+
+// A guard inside a named predicate also needs a shared failure path.
+:fixme
+:expect true
+boundedTests(Find, 6)
+//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
+//│ = false
