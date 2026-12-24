@@ -104,6 +104,7 @@ class MLsCompiler
   private[hkmc2] def emitJsGraph(file: io.Path, root: CompilerCache.Artifact, compilerTL: TraceLogger,
       request: CompilerCtx.Request): Bool =
     import hkmc2.Message.MessageContext
+    val support = new codegen.wasm.WasmCompiler.SupportPaths
     val owners = collection.mutable.HashMap.empty[io.Path, io.Path]
     val visited = collection.mutable.HashMap.empty[io.Path, CompilerCache.Artifact]
     val linked = collection.mutable.HashMap.empty[ImportSymbol, Str]
@@ -120,7 +121,12 @@ class MLsCompiler
 
     def visit(path: io.Path, artifact: CompilerCache.Artifact): Bool =
       val out = artifact.compilationUnit.outputPath
-      owners.get(out) match
+      if out == support.runtimeWatPath || out == support.runtimeLoaderPath && path != support.hostSource then
+        mkRaise(path)(ErrorReport(
+          msg"The output path '${out.toString}' is reserved for WASM runtime support" -> N :: Nil,
+          source = Diagnostic.Source.Compilation))
+        false
+      else owners.get(out) match
         case S(owner) if owner == path => true
         case S(owner) =>
           mkRaise(path)(ErrorReport(

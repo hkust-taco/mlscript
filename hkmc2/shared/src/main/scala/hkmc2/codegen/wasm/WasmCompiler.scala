@@ -14,6 +14,16 @@ final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: Compiled
 final case class WasmGraph(runtime: WasmRuntime, files: Vector[(Artifact, io.Path, CompiledWasmFile)])
 
 object WasmCompiler:
+  /** The shared outputs that both backends must protect from unrelated writers. */
+  private[hkmc2] final class SupportPaths(using cctx: CompilerCtx):
+    // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
+    // overwrite checks must refer to that output even when the resolver renames or moves it.
+    val hostSource = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls"
+    val runtimeLoaderPath = cctx.moduleResolver.jsTarget(hostSource)
+    val runtimeWatPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.wat"
+
+    def reserved(path: io.Path): Bool = path == runtimeLoaderPath || path == runtimeWatPath
+
   /** Native ES-module operations and raw foreign-call results are the host boundary.
     * Boxing prevents MLscript's ordinary foreign-call conversion from replacing undefined with Unit. */
   val nativeBridge: Str =
@@ -29,12 +39,8 @@ object WasmCompiler:
 /** Materializes a graph of cached frontend artifacts. Backend memoization and output writing
   * are separate: a valid memoized artifact must still restore missing output files. */
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
-  // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
-  // overwrite checks must refer to that output even when the resolver renames or moves it.
-  private val runtimeLoaderPath = cctx.moduleResolver.jsTarget(cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls")
-  private val runtimeWatPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.wat"
-
-  private def reserved(path: io.Path): Bool = path == runtimeLoaderPath || path == runtimeWatPath
+  private val supportPaths = new WasmCompiler.SupportPaths
+  import supportPaths.*
 
   /** The WAT text of the module that `loader` instantiates. */
   private def watPath(loader: io.Path): io.Path =

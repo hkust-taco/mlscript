@@ -318,7 +318,6 @@ class CompilerTest extends AnyFunSuite:
     val compiler = compilerWithResolver(fs, resolver)
     val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
     fs.write("/src/Main.mls", wasm + "fun Main() = 42")
-    fs.write("/src/Collision.mls", wasm + "fun Collision() = 0")
     val library = compiler.compile("/std/RuntimeWasm.mls")
     assert(library.compiled && library.diagnostics.isEmpty, js.JSON.stringify(library))
     val original = fs.read(host)
@@ -326,9 +325,11 @@ class CompilerTest extends AnyFunSuite:
     assert(main.compiled && main.diagnostics.isEmpty, js.JSON.stringify(main))
     val loader = fs.read("/dist/main.mjs")
     assert(loader.contains("import RuntimeWasm from \"./.support/host.mjs\""), loader)
-    val collision = compiler.compile("/src/Collision.mls")
-    assert(!collision.compiled && collision.diagnostics.nonEmpty, js.JSON.stringify(collision))
-    assert(fs.read(host) == original, "Neither a module nor its failure loader may overwrite the host library")
+    for header <- wasm :: "#lang(0.3.x)\n" :: Nil do
+      fs.write("/src/Collision.mls", header + "fun Collision() = 0")
+      val collision = compiler.compile("/src/Collision.mls")
+      assert(!collision.compiled && collision.diagnostics.nonEmpty, js.JSON.stringify(collision))
+      assert(fs.read(host) == original, "Neither a module nor its failure loader may overwrite the host library")
 
   test("relocated WASM outputs cannot replace the shared runtime WAT"):
     // Two different JavaScript filenames can have the same sibling WAT in a custom deployment.
@@ -337,7 +338,7 @@ class CompilerTest extends AnyFunSuite:
     val resolver = new ModuleResolver.StandardLibrary(Path("/std")):
       override def targetPathForSource(source: Path): Opt[Path] = source.toString match
         case "/Main.mls" => S(Path("/std/RuntimeWasm.js"))
-        case "/Broken.mls" => S(runtimeWat)
+        case "/Broken.mls" | "/Script.mls" => S(runtimeWat)
         case _ => N
     val compiler = compilerWithResolver(fs, resolver)
     val wasm = "#lang(0.3.x)\n#config(target: Wasm)\n"
@@ -346,7 +347,8 @@ class CompilerTest extends AnyFunSuite:
     val original = fs.read(runtimeWat)
     fs.write("/Main.mls", wasm + "fun Main() = 42")
     fs.write("/Broken.mls", wasm + "fun Broken() = missing")
-    for file <- "/Main.mls" :: "/Broken.mls" :: Nil do
+    fs.write("/Script.mls", "#lang(0.3.x)\nfun Script() = 1")
+    for file <- "/Main.mls" :: "/Broken.mls" :: "/Script.mls" :: Nil do
       val result = compiler.compile(file)
       assert(!result.compiled && result.diagnostics.nonEmpty, js.JSON.stringify(result))
       assert(fs.read(runtimeWat) == original, s"Compiling $file replaced the shared runtime")
