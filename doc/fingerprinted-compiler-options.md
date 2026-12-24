@@ -5,8 +5,9 @@ is in fact likely to contain parts that are unintelligible to readers who lack s
 
 # Compilation profiles and fingerprinted options
 
-**Status** — Design proposal. The compiler does not yet support multiple
-profiles for one source in the same session.
+**Status** — The compiler supports backend, instrumentation and optimizer
+profiles. All current language versions use ABI 1. The function-to-class
+calling convention needs a separate decision about dynamic JS calls.
 
 This design lets a JavaScript application and a Wasm application import the
 same `Counter.mls` without either build overwriting the other's output. It
@@ -18,13 +19,12 @@ must reach the same compilation unit and runtime module instance.** The compiler
 needs one set of symbols for the file. The running program needs one set of
 classes, one copy of mutable module state and one execution of the initializer.
 
-Today [`CompilerCtx`](../hkmc2/shared/src/main/scala/hkmc2/CompilerCtx.scala)
-fixes a root configuration for the entire session and caches units by source
-path. [Source imports](../hkmc2/shared/src/main/scala/hkmc2/semantics/Importer.scala)
-check the backend after requesting the imported unit. Under this proposal,
-the root selects a **compilation profile** before requesting any of its
-dependencies. Every source import passes that same profile on to its own
-dependencies. Different roots in the same session can share a profile.
+[`CompilerCtx`](../hkmc2/shared/src/main/scala/hkmc2/CompilerCtx.scala)
+keeps session defaults fixed. Each entry point selects a **compilation
+profile** before elaborating its dependencies. [Source imports](../hkmc2/shared/src/main/scala/hkmc2/semantics/Importer.scala)
+pass that profile through the graph. Roots in the same session can share
+a profile. A worksheet runs individual blocks against precompiled support
+modules. Use ordinary compilation units to select a profile for a program.
 
 
 ## What goes in a profile?
@@ -39,7 +39,6 @@ its libraries even when the alternatives could safely link together.
 | Binary compatibility version | Target the binary interface selected by the root. |
 | Backend | Inherit JS or Wasm. An explicit target constrains the file to that backend. |
 | Instrumentation | Inherit the root's requirements for ordinary definitions. The three levels are ordinary compilation, effect handlers, and handlers with stack safety. |
-| First-class function representation (`funcToCls`) | Use the same representation throughout the program. |
 | Optimization preset | Start each file with the root's preset. The file may override it locally. |
 
 ### Source and binary versions
@@ -74,7 +73,12 @@ instrumentation even if the library never defines a handler. Stack safety
 likewise requires checks in the intervening frames.
 The [function-to-class transformation](../hkmc2/shared/src/main/scala/hkmc2/codegen/FirstClassFunctionTransformer.scala)
 also changes how a library invokes a callback, from a direct call to a call
-through a member of the function object.
+through a member of the function object. For now, `funcToCls` remains
+file-local. Before requiring it for a whole JS graph we need a calling
+convention for [dynamic selections](../hkmc2/shared/src/test/mlscript/codegen/SourceLocations.mls)
+and [structural methods](../hkmc2/shared/src/test/mlscript/slop/strictres/FirstClassStructuralMethods.mls).
+The runtime and iterator library use both. Treating every selected function
+as a method would call some function objects incorrectly.
 
 A file may enable additional instrumentation locally, as
 [WithHandlerDebug.mls](../hkmc2/shared/src/test/mlscript-compile/slop/WithHandlerDebug.mls)
@@ -100,11 +104,12 @@ and resumes a callback. The [elaborator](../hkmc2/shared/src/main/scala/hkmc2/se
 in bodies that may receive automatic handler instrumentation.
 
 Use the `sync` keyword on a definition to opt its body out of automatic
-handler instrumentation. For example, the runtime would declare
+handler instrumentation. For example, the runtime declares
 `sync fun runStackSafe(limit: Int, f: () -> Any) = …`.
-Elaboration and handler lowering must agree on the exemption. Preserve it
-through lifting and inlining, and check nested definitions independently,
-including any that require `async` lowering. Other definitions and imports
+Elaboration and handler lowering agree on the exemption. Lifting preserves
+it and the inliner leaves synchronous functions in place. Nested definitions
+have their own instrumentation, including mandatory lowering for `@async`.
+A function cannot be both `sync` and `@async`. Other definitions and imports
 keep their profile.
 
 A `sync` frame cannot rely on the compiler to save its locals or resume
@@ -130,15 +135,15 @@ build is safe.
 Each file can turn off definition lifting with `liftDefns: None`. The
 [pipeline](../hkmc2/shared/src/main/scala/hkmc2/codegen/CompilationPipeline.scala)
 currently relies on lifted nested definitions to compute saved locals and
-resumption calls. Handler lowering needs to support the remaining nested
-definitions or diagnose the specific unsupported code locally. Disabling
-the lifter alone is no reason to reject an import.
+resumption calls. A simple [callback frame](../hkmc2/shared/src/test/mlscript-compile/slop/ProfileCallback.mls)
+can suspend with lifting disabled. The compiler diagnoses a nested function
+or class where handler lowering needs the lifter.
 
 Linking and [cross-unit inlining](cross-unit-inlining.md) have different
 requirements. The [inliner](../hkmc2/shared/src/main/scala/hkmc2/codegen/BlockSimplifier.scala)
-checks both the backend and `noFreeze`. Selecting one profile guarantees
-a common backend, so that check can become an assertion once every source
-import uses the profile. Keep the `noFreeze` check. A library can return
+checks both the backend and `noFreeze`. An invalid import can reach the
+inliner during error recovery, so it must reject bodies from a different
+backend even after reporting the conflict. A library can return
 mutable objects to a caller that normally freezes new objects. Moving the
 allocation into the caller would change its meaning. Likewise, decline to
 inline an exempt body if doing so would instrument it.
@@ -171,7 +176,7 @@ inline an exempt body if doing so would instrument it.
 Use the two [optimizer presets](../hkmc2/shared/src/main/scala/hkmc2/Config.scala)
 `Optimizer.FastOpt` and `Optimizer.NoOpt`. Suppose `Main` uses the default
 `FastOpt`, `A` sets `#config(noOpt: true)` and the other files specify no
-preset. Omit `noOpt` to keep the current settings. The proposal rejects
+preset. Omit `noOpt` to keep the current settings. The compiler rejects
 `noOpt: false` because it would be unclear whether to restore `FastOpt`
 or preserve earlier overrides.
 
@@ -190,7 +195,7 @@ shows why sharing matters. Both branches increment one counter and must
 recognize `Counter.Cell` instances created by the other branch.
 
 When `A` is the root, its directive selects `NoOpt` for the whole graph,
-including `Counter`. This extends the current file-local effect of `noOpt`.
+including `Counter`.
 Although `A` uses the same local settings in both builds, its emitted
 import points to a different `Counter`. The cache key must therefore
 include the inherited profile even for files that override the preset.
@@ -233,36 +238,40 @@ In the diamond, `.mls-build/abi1_js_fastopt/A.mjs` imports `../../lib/Counter.mj
 The Wasm loader also uses the `.mjs` extension, so separating only the WAT
 files would let a Wasm build overwrite the JS implementation.
 
-Have the [module resolver](../hkmc2/shared/src/main/scala/hkmc2/ModuleResolver.scala)
-assign each normalized source a stable output directory and a standalone
-path relative to that directory. Mirror that relative path under each
-profile. The directory is the package root for in-place builds, a writable
-deployment root for relocated packages and the source's parent for a
-loose file. A shared deployment root needs a distinct subdirectory for each
-package.
+The [module resolver](../hkmc2/shared/src/main/scala/hkmc2/ModuleResolver.scala)
+can relocate each source's standalone output. For `Runtime.mls` and
+`Term.mls`, the host can supply default deployment paths through
+`MLsCompiler.Paths`. For outputs within the session's base directory,
+mirror the path relative to that directory under each profile. For an
+output outside that tree, put `.mls-build` in the output's own parent
+directory. Assign distinct standalone paths to different packages sharing
+one deployment root.
 
 Determine this mapping from the resolved file independently of the entry
 point. For example, the six `..` segments in
 [BaseEffects.mls](../hkmc2/shared/src/test/mlscript-compile/handlers-bench/BaseEffects.mls)
 help locate `Predef.mls`. They never enter the mirrored path. A library
-outside the application's source tree uses its own output directory.
+deployed outside the session's base directory uses its own output directory.
 
-Encode the complete profile deterministically in the directory name, using
-a readable prefix and a stable digest if necessary. Check for collisions
-with other profiles, standalone files and reserved runtime outputs.
+The directory name encodes the ABI, backend, optional `handlers` or
+`stacksafe` component, and `fastopt` or `noopt`. A file that fixes its own
+preset can still need variants because its dependencies may differ.
+The linker checks output ownership within a graph before emission.
+Both backends protect the Wasm host loader and system module from
+unrelated writers.
 
-Give each variant one canonical module URL. Record the chosen path on the
-compilation unit so ordinary imports, private imports introduced by inlining,
-Wasm loaders and output writers all agree. Compute emitted relative URLs
-from the deployed module's directory.
+Each variant has one canonical module URL. The compilation unit records
+its path so ordinary imports, private imports introduced by inlining, Wasm
+loaders and output writers all agree. Emit relative URLs from the deployed
+module's directory.
 
-Quotations also need the reverse mapping. Today
-[lowering](../hkmc2/shared/src/main/scala/hkmc2/codegen/Lowering.scala)
-uses `import.meta.url` and [`Term.genImport`](../hkmc2/shared/src/test/mlscript-compile/Term.mls)
-changes the extension to `.mls`. In the diamond that would invent a source
-file inside `.mls-build`. Carry the originating source URL in the quotation
-or recover it from the deployment map. Resolve same-file and cross-file
-references in the source tree before emitting imports in generated MLscript.
+Quotations also need the reverse mapping.
+[Lowering](../hkmc2/shared/src/main/scala/hkmc2/codegen/Lowering.scala)
+records the path from the deployed module to the original `.mls` file for
+both same-file and cross-file references. [`Term`](../hkmc2/shared/src/test/mlscript-compile/Term.mls)
+resolves that path against the file named by `import.meta.url`. The
+[round-trip test](../hkmc2/shared/src/test/mlscript/slop/ProfileQuote.mls)
+checks the regenerated source imports.
 
 Make a JS request emit its required source dependencies, as
 [Wasm compilation](wasm-modules.md) already does. Include namespace imports
@@ -275,21 +284,22 @@ not request a variant of a similarly named MLscript source.
 ### Dynamic bindings to MLscript sources
 
 The JS runtime needs to load some MLscript libraries without first
-elaborating them. For example, `Runtime.mls` imports `Iter.mjs`,
+elaborating them. For example, `Runtime.mls` needs `Iter.mls`,
 but [Iter.mls](../hkmc2/shared/src/test/mlscript-compile/Iter.mls)
 needs the runtime's symbols. A literal `.mjs` path can load the standalone
 library even when the application imports a variant. The two copies then
 disagree on the identity of `Iter.IterableBase`. The runtime's
 `Tuple.isArrayLike` can reject an iterable created by the application.
 
-Give a dynamic binding a source path. One possible spelling in `Runtime.mls`
-is `import dyn "./Iter.mls"`. The binding has the same dynamic lookup
-and static ES module import as today's `.mjs` binding. It does not
+Write `import dyn "./Iter.mls"` to bind an MLscript source dynamically
+in a JS module. An alias can follow the path. The binding has the same dynamic lookup
+and static ES module import as a literal `.mjs` binding. It does not
 introduce a promise or defer module initialization.
 
-1. Resolve the source and select its URL under the importing profile, even
-   when a standalone `.mjs` already exists. Record the source, profile and
-   deployment path without requesting the target's symbols or inline bodies.
+1. Resolve the source and record the binding on the importing artifact.
+   The compiler needs neither the target's symbols nor its inline bodies.
+   Once elaboration finishes, link the source under the importing profile
+   even when a standalone `.mjs` already exists.
 2. Queue the target for emission. Finish the importing unit without waiting
    for that queue. Visit each source and profile once per build, including
    on cache hits that need to restore outputs. Check conflicts and report
@@ -300,10 +310,10 @@ introduce a promise or defer module initialization.
    For example, a helper that initializes before `Runtime` is ready cannot
    call `Runtime.checkDepth` during initialization.
 
-Use this form for the MLscript helpers that `Runtime.mls` and
-[Predef.mls](../hkmc2/shared/src/test/mlscript-compile/Predef.mls) import
-through `.mjs` today, including `Predef`'s reference to `Term`, which imports
-`Predef` back. Keep the host module `RuntimeJS.mjs` a literal JS import.
+`Runtime.mls` and [`Predef.mls`](../hkmc2/shared/src/test/mlscript-compile/Predef.mls)
+use this form for their MLscript helpers, including `Predef`'s reference
+to `Term`, which imports `Predef` back. `RuntimeJS.mjs` remains a literal
+JS import.
 
 
 ## Compiler support files
@@ -327,7 +337,7 @@ Wasm uses a separate JS host and a generated system module.
   `Runtime.mls` for the Wasm system module does not require deploying the
   JS runtime's helpers as Wasm modules. The loader passes the runtime and
   module paths, entry points, dependencies and export descriptors as data.
-  None of the proposed profile options requires a different JS host library.
+  None of these profile options requires a different JS host library.
 * [`WatBuilder`](../hkmc2/shared/src/main/scala/hkmc2/codegen/wasm/text/WatBuilder.scala)
   generates the system module `RuntimeWasm.wat`. It provides intrinsics, the Unit
   singleton and the exception tag. The JS host caches its initialization
@@ -339,13 +349,15 @@ Wasm uses a separate JS host and a generated system module.
 
 ## Cache ownership and validation
 
-Within a session, key each ordinary artifact by **(normalized source path,
-compilation profile)**. A session can keep one `CompilerCtx` per distinct
-profile and retain the existing per-path caches, locks and cycle detection
-inside each context. Share those contexts by profile value across roots.
-Keep the session's filesystem, resolver, compiler paths and defaults fixed.
+Within a session the cache keys each ordinary artifact by **(normalized
+source path, compilation profile)**. Each path has a stable lock and a
+map of variants. The first request determines the standalone profile from
+the parsed directives, even when it comes from an importer. This lets later
+standalone requests reuse that build without parsing it again. The session
+shares one filesystem, resolver, set of compiler paths and set of defaults.
+The Prelude has one symbol identity across the session.
 
-Initially give each variant its own elaboration state and optimized IR.
+Each variant owns its elaboration state and optimized IR.
 Syntax trees retain symbols, and the inliner reads the latest definitions
 published on those symbols. [Resolution](../hkmc2/shared/src/main/scala/hkmc2/semantics/NewResolver.scala)
 also currently consults the backend when approximating built-in operator
