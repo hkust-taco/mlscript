@@ -70,7 +70,8 @@ pattern Ambiguous = (0 :: xs) => 1 :: xs | 7 :: Ambiguous | 7 :: 5 :: Ambiguous
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern Paths = Ambiguous >> Paths | _
 //│ ║        	^^^^^^^^
-//│ ╙── Two descents through the same field follow different paths.
+//│ ╟── Two descents through the same field follow different paths.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because two recursive alternatives may accept the same values for every field of their outermost `Cons` other than `tail`.
 
 // Moving the last rule above the descent would change its priority.
 pattern Late =
@@ -104,7 +105,8 @@ pattern Between =
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern AmbiguousOrder = Between >> AmbiguousOrder | _
 //│ ║        	^^^^^^^^
-//│ ╙── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule and a recursive alternative before it may accept the same values for every field of their outermost `Cons` other than `tail`.
 
 // A guard that reads the remaining tail has no structural bound.
 pattern Guarded =
@@ -117,7 +119,10 @@ pattern Guarded =
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern Unbounded = Guarded >> Unbounded | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `xs`, whose value a step at any depth can change.
+//│ ║  l.XX: 	  | (7 :: xs where xs is 1 :: _) => 9 :: xs
+//│ ╙──      	                   ^^^^^^^^^^^^
 
 
 // The prefix and both arguments share the name op with the predicate's

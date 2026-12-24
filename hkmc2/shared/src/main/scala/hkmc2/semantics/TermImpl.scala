@@ -111,7 +111,8 @@ trait BlkImpl:
     * Erasure uses these symbols to find the properties' declarations and the values written to copies.
     * Only the root block of a compilation unit, or of a worksheet block, has such fields.
     * `ResolvedValues.observeBlock` assigns them once, when resolution of the block finishes, and `CompilerCtx`
-    * carries them over to the block that adds the runtime imports. `SourceDeclarations` is their only reader. */
+    * transfers them to the block that adds runtime imports. Only `SourceDeclarations` reads this list.
+    * Compiled units release it after erasure, before publishing their source trees. */
   private[hkmc2] var resolvedFields: Ls[RecordFieldSymbol] = Nil
   def mkBlkClone(using State, Erasure): Blk = Cloner(SymbolSubst.Id).block(this)
   def showTopLevel(using Scope, ShowCfg, Raise): Document =
@@ -158,6 +159,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Ref(sym) => "reference"
       case Capture(base, thru) => base.describe
       case SimpleRef(sym) => "reference"
+      case ref: SelfRef => s"receiver reference '${ref.tree.name}'"
       case MemberRef(sym) => "member reference"
       case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
       case UnresolvedRef(Nil, _) => "reference"
@@ -171,6 +173,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case DynSel(o, f, _, checked) => if checked then "array index" else "dynamic selection"
       case Tup(fields) => "tuple literal"
       case CtxTup(fields) => "contextual tuple literal"
+      case Mut(underlying) => s"mutable ${underlying.describe}"
       case IfLike(_, IfLikeForm.ReturningIf, body) => "`if` expression"
       case IfLike(_, IfLikeForm.ImperativeIf, body) => "`if` statement"
       case IfLike(_, IfLikeForm.While, body) => "`while` statement"

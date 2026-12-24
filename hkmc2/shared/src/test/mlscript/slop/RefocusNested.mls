@@ -86,3 +86,53 @@ pattern Two = 0 => 1 | Add([Two, Two], _)
 //│ ║  l.+2: 	@refocus pattern Both = Two >> Both | _
 //│ ║        	^^^^^^^^
 //│ ╙── Each descent must contain exactly one recursive occurrence of the step.
+
+
+// Two descents into the same field must use the same pattern for that
+// field. The loop records for each field whether its search is finished,
+// and one record cannot stand for two different paths.
+pattern SamePath = 0 => 1 | Add([SamePath], 1) | Add([SamePath], 2)
+@refocus pattern SamePathRun = SamePath >> SamePathRun | _
+
+:expect Add([1], 2)
+SamePathRun.apply(Add([0], 2))
+//│ = Add([1], 2)
+
+:e
+pattern TwoPaths = 0 => 1 | Add([TwoPaths], _) | Add([TwoPaths, _], _)
+@refocus pattern TwoPathsRun = TwoPaths >> TwoPathsRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern TwoPathsRun = TwoPaths >> TwoPathsRun | _
+//│ ║        	^^^^^^^^
+//│ ╙── Two descents through the same field follow different paths.
+
+// A step inside the tuple replaces the whole right field. The compiler
+// requires `_` for this field in the earlier alternative, even where
+// every such step preserves the test, as with `[_]`.
+:e
+pattern Deeper = 0 => 1 | Add(Deeper, [_]) | Add(_, [Deeper])
+@refocus pattern DeeperRun = Deeper >> DeeperRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern DeeperRun = Deeper >> DeeperRun | _
+//│ ║        	^^^^^^^^
+//│ ╙── Rewriting one child may give another child priority.
+
+// An instance of a data class without a parent class is never a tuple.
+pattern Mixed = 0 => 1 | [Mixed] | Wrap(42, Mixed)
+@refocus pattern MixedRun = Mixed >> MixedRun | _
+
+:expect Wrap(42, [1])
+MixedRun.apply(Wrap(42, [0]))
+//│ = Wrap(42, [1])
+
+// The compiler does not rule out that a class with a parent is an array.
+class Base
+data class Sub(item) extends Base
+
+:e
+pattern MixedSub = 0 => 1 | [MixedSub] | Sub(MixedSub)
+@refocus pattern MixedSubRun = MixedSub >> MixedSubRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern MixedSubRun = MixedSub >> MixedSubRun | _
+//│ ║        	^^^^^^^^
+//│ ╙── A value may match both a class descent and a tuple descent.

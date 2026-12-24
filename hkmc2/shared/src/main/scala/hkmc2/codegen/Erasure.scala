@@ -94,7 +94,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def observations(symbol: ResolvedValues.InputSlot): Iterator[TermShape | TermDefinition] =
     if !config.language.useNewResolution then Iterator.empty
     else
-      val inputs = summon[State].newResolverState.resolvedValues
+      val inputs = summon[State].newResolverState.workspace.resolvedValues
       // A diamond contributes each declaration once; an erroneous cycle must also terminate.
       def family[A](root: A)(children: A => Iterator[A]): Iterator[A] =
         val seen = mutable.Set(root)
@@ -176,7 +176,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * Its provenance identifies the exposed interface even when the value flowed into a private helper.
     */
   private def externalInputOrigin(symbol: ResolvedValues.InputSlot): Opt[UnknownValueShape] =
-    val inputs = summon[State].newResolverState.resolvedValues
+    val inputs = summon[State].newResolverState.workspace.resolvedValues
     if !config.language.useNewResolution || !inputs.isPrepared(symbol) then N
     else observations(symbol).collect { case value: TermShape => value.applicationHead._1 }.collectFirst:
       case unknown: UnknownValueShape if unknown.fromPublicInterface => unknown
@@ -228,7 +228,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def declaredParameterType(parameter: Param): Opt[ErasedValueType] =
     val resolver = parameter.sym.getState.newResolverState
     if config.language.useNewResolution && resolver.signatureParameters.get(parameter.sym)(using resolver.context).nonEmpty then
-      val domain = resolver.resolvedValues.observations(parameter.sym)
+      val domain = resolver.workspace.resolvedValues.observations(parameter.sym)
       S(joined(domain.flatMap(valueType).toList).getOrElse(ErasedType.Unknown))
     else declaredType(parameter.sign, parameter.modulefulness)
 

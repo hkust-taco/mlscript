@@ -248,9 +248,16 @@ set calls = 0
 // match a string prefix, so after "b" the inner 0 falls through to _.
 // The chain forces the combined prefix, then the outer 0 rejects it.
 // Falling through to _ again must reuse the result of the first field.
+:w
 :noOpt
 fun reuseFallback(xs) =
   xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+2: 	  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Chained patterns are not supported by string pattern compilation.
+//│ ║  l.+2: 	  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :expect [false, 1]
 set calls = 0

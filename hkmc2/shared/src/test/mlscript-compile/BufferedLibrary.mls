@@ -1,0 +1,14 @@
+#lang(0.3.x, strictResolution: true)
+
+module BufferedLibrary {
+  @annotations.bufferable
+  class Fresh {
+    fun read(): Int = 13
+  }
+
+  @annotations.bufferable
+  class Used {
+    fun read(): Int = 17
+  }
+  fun size() = Used.size
+}

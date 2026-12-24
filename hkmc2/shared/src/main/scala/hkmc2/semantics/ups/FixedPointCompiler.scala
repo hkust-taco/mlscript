@@ -51,7 +51,20 @@ object FixedPointCompiler:
     * the trailing rules if the recursive search failed. A positive bound
     * counts how many enclosing descents to revisit after each rewrite.
     */
-  private final case class Traversal(before: Pat, frames: Ls[Frame], bound: Int, after: Opt[Pat])
+  private final case class Traversal(before: Pat, frames: Ls[Frame], bound: Int, after: Opt[Trailing])
+
+  /** The rules after the last recursive alternative of a step. The machine tries them
+    * on a value once the search inside this value has failed.
+    *
+    * After one of these rules rewrites a value, the next search can reach values that
+    * were searched without success before the rewrite, because the result of the rule
+    * usually keeps a part of its input. The machine keeps a list of such values, most
+    * recent first. Before it searches a value, it compares this value with the first
+    * `recall` entries of the list, and it does not search a value that it finds there.
+    * If the next search misses a previous path of failures, the JavaScript machine
+    * can switch to remembering failures across paths for the rest of this match.
+    */
+  private final case class Trailing(rules: Pat, recall: Int)
 
   /** The compiled fixed-point matcher. The `unapply` body is assembled by
     * `Lowering` as: evaluate `prelude`, run `loop` as a `while` form (the loop
@@ -63,7 +76,7 @@ object FixedPointCompiler:
     */
   enum Search:
     case Flat, Refocus
-    case Restart(reason: Opt[Message])
+    case Restart(reasons: Opt[Rejection])
 
   /** Reuse the instantiated patterns and validated context across match sites.
     * Each site assembles its own machine so local functions have fresh symbols.
@@ -83,12 +96,12 @@ object FixedPointCompiler:
     * with its own locations; and `R(S(_))` when it succeeded. */
   private type Attempt[A] = Opt[Message \/ Opt[A]]
 
-  /** Why a fixed-point definition cannot be machine-compiled, as the bits to
-    * append to the warning. A rejection always names two patterns that are
-    * not adjacent in the source, and a `Loc` is a single contiguous range, so
-    * each gets a bit of its own rather than one message over a location
-    * spanning everything in between. */
-  private type Rejection = Ls[(Message, Opt[Loc])]
+  /** Why a fixed-point definition cannot be machine-compiled, or why its machine
+    * restarts at the root after each step, as the bits to append to the diagnostic.
+    * A rejection can name several patterns that are not adjacent in the source,
+    * and a `Loc` is a single contiguous range, so each gets a bit of its own
+    * rather than one message over a location spanning everything in between. */
+  type Rejection = Ls[(Message, Opt[Loc])]
 
   /** The outcome of `compile` on a fixed-point-shaped pattern. */
   enum Outcome:
@@ -105,6 +118,8 @@ object FixedPointCompiler:
 
   // `find` searches downwards. On failure, `fallback` tries any trailing
   // rules. `up` rebuilds the parent on exhaustion or bounded return.
+  // With trailing rules, `find` first looks for the focus among the values
+  // on which the whole step failed, and goes to `up` when it finds it there.
   // `done` matches no branch of the loop split, so the loop exits.
   private val ModeFind = 0
   private val ModeUp = 1
@@ -142,7 +157,9 @@ object FixedPointCompiler:
   *      other arguments being transform-free side conditions.
   *
   * Bounded return also accepts prefix rules between disjoint descents and
-  * fallback rules after the last descent. See `prefixBound`.
+  * fallback rules after the last descent. See `prefixBound`. A machine with
+  * fallback rules checks for recent failures of the whole step before
+  * searching a value again. See `Trailing`.
   *
   * Such a definition denotes normalization of the scrutinee with respect to
   * the rewrite rules (1) under the strategy (2). The naive compilation
@@ -158,11 +175,13 @@ object FixedPointCompiler:
   * across a contraction at the focus, because the side conditions are
   * transform-free. After popping back into a frame the machine re-tests only
   * what a contraction below could have changed: whether the rebuilt node is
-  * now itself a redex, and which descent alternatives become enabled. Subtrees
-  * the machine has popped out of are inert (in normal form with respect to
-  * the strategy) and are skipped via per-frame inertness flags, which is what
-  * makes the total cost proportional to the initial term size plus the sizes
-  * of the contracta, rather than steps × depth.
+  * now itself a redex, and which descent alternatives become enabled.
+  * With immediate refocusing, per-frame flags let the machine skip subtrees
+  * it has exhausted. This keeps traversal work proportional to the initial
+  * term size plus the sizes of the contracta. With bounded return, a
+  * fallback rule can make the next search visit different positions in
+  * an unchanged suffix. Repeating these searches can take quadratic time
+  * unless the machine remembers failures across paths.
   *
   * Refocusing must preserve the first rewrite chosen by a root-first search.
   * Each frame retained across a rewrite must keep selecting the same child.
@@ -193,7 +212,7 @@ object FixedPointCompiler:
   * plan that retains the context stack, and one marked `@unfocused`
   * accepts a plan without it, which silences the warning.
   */
-class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompiler.Request)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
+class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompiler.Request, budget: PatternCompilationWorkBudget)(using codegen.Erasure)(using tl: TL)(using State, Ctx, Raise, Config) extends TermSynthesizer:
   import FixedPointCompiler.*, tl.*
 
   private def explicit: Bool = request == Request.Explicit
@@ -236,11 +255,13 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       (msg"Annotate `${origin.definition.nme}` with `@unfocused` to accept restarting at the root." -> N) :: Nil
     else Nil
 
-  // A cached plan carries the reason for restarting, but its location belongs
-  // to each use. The order of definitions and explicit requests must not matter.
+  // A cached plan carries the reasons for restarting, but the location of the
+  // diagnostic belongs to each use. The order of definitions and explicit requests
+  // must not matter. A reason can have a location of its own, which lies in a
+  // definition: only a plan with no pattern arguments is cached.
   private def compiled(plan: Plan, origin: Origin, output: Opt[SP]): Opt[Outcome] =
     plan.search match
-      case Search.Restart(S(reason)) => cannotRefocus(origin, reason -> N :: Nil)
+      case Search.Restart(S(reasons)) => cannotRefocus(origin, reasons)
       case Search.Restart(N) if !request.isInstanceOf[Request.Refocus] && !origin.unfocused =>
         warn(msg"This loop cannot refocus. Each iteration searches from the root." -> origin.loc :: unfocusedHint(origin)*)
       case _ => ()
@@ -265,6 +286,34 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       .map(target -> _)
     case _ => N
 
+  /** The plan that `build` makes for a use that selects the pattern `defn` from
+    * `instance`. In the steps and final alternatives of the definition, `this` stands
+    * for the value of `instance`, which the machine evaluates once, before its loop.
+    * The pattern arguments of the use keep their own `this`: they can read the instance
+    * around the use, which can belong to the same class.
+    */
+  private def onInstance(defn: PatternDef, instance: Term, steps: Ls[Ls[SP]], rest: Ls[SP])
+      (build: (Ls[Ls[SP]], Ls[SP]) => Opt[Plan]): Opt[Plan] =
+    val self = TempSymbol(N, initErasedType = N, "receiver")
+    val ref = self.safeRef
+    val subst = new SymbolSubst:
+      override def receiverFor(symbol: ThisSymbol): Opt[Term] =
+        if defn.owner.contains(symbol) then S(ref)
+        else
+          // `compile` builds a machine at a use that selects an instance only for a member
+          // of an object that a path names (see `PatternAnalysis.localPattern`). The owners
+          // around this object are modules, which `SplitCompiler.portableBody` has named
+          // by their paths. A `this` of another enclosing owner would read the instance
+          // around the use.
+          softAssert(!defn.enclosing.exists(_ is symbol),
+            s"The machine of pattern '${defn.sym.nme}' would read '${symbol.nme}' at the use")
+          N
+    val copy = Cloner(subst)
+    build(steps.map(_.map(copy.pattern)), rest.map(copy.pattern)).map: plan =>
+      Plan(plan.search, compiler =>
+        val machine = plan.build(compiler)
+        machine.copy(prelude = LetDecl(self, Nil)(N) :: DefineVar(self, instance)(N) :: machine.prelude))
+
   /** Try to compile the given pattern into a fixed-point
     * machine. Two shapes are recognized:
     *
@@ -288,28 +337,41 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
                 S((defn.patternParams.lazyZip(ps).map((p, arg) => p -> arg), outputs.flatMap(_.headOption)))
               case _ => N
             args.flatMap: (bindings, outputPattern) =>
-              // A plan specialized with actual arguments belongs to this
-              // use. Neither share it nor reuse the generic plan for it.
-              val cached = if bindings.isEmpty then patternSymbol.fixedPointPlan else N
+              val origin = Origin(patternSymbol, pattern.toLoc)
+              val receiver = Instantiator.enclosing(patternSymbol, target, splitCompiler)
+              // A plan specialized for the arguments or receiver of one use
+              // cannot be shared with another use. A call to the definition's
+              // own matcher already passes the receiver.
+              val share = bindings.isEmpty && ((receiver is Instantiator.Enclosing.Own) ||
+                reusableMethod(pattern).isDefined)
+              val cached = if share then patternSymbol.fixedPointPlan else N
               cached match
-                case S(plan) => compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
+                case S(plan) => compiled(plan, origin, outputPattern)
                 case N =>
-                  // A self-recursive body is the definition's own fixed point;
-                  // otherwise the definition may be a link of an indirect
-                  // recursion cycle.
                   val plan: Attempt[Plan] =
-                    recognizeShape(stripAnnotations(defn.pattern)).map:
+                    recognizeShape(stripAnnotations(splitCompiler.portableBody(defn))).map:
                       (tailSymbol, steps, rest, requireProgress) =>
-                        if tailSymbol is patternSymbol then
-                          R(scoped("ucs:fixpoint")(
-                            compileMachine(steps, rest, requireProgress, Origin(patternSymbol, pattern.toLoc), bindings)))
+                        if tailSymbol is patternSymbol then R(scoped("ucs:fixpoint"):
+                          def build(steps: Ls[Ls[SP]], rest: Ls[SP]) =
+                            compileMachine(steps, rest, requireProgress, origin, bindings)
+                          receiver match
+                            case Instantiator.Enclosing.Selected(instance) if !share =>
+                              onInstance(defn, instance, steps, rest)(build)
+                            case Instantiator.Enclosing.Computed(instance) if !share =>
+                              onInstance(defn, instance, steps, rest)(build)
+                            case Instantiator.Enclosing.Unknown if !share => N
+                            case _ => build(steps, rest))
+                        // A cycle through other definitions needs the receiver of every
+                        // link. Keep the call when it starts on another instance.
+                        else if !(receiver is Instantiator.Enclosing.Own) then R(N)
                         else recognizeCycle(patternSymbol).map: links =>
-                          scoped("ucs:fixpoint")(compileAlternatingMachine(links, Origin(patternSymbol, pattern.toLoc)))
+                          scoped("ucs:fixpoint")(compileAlternatingMachine(links, origin))
                   plan match
                     case S(R(S(plan))) =>
-                      if bindings.isEmpty then patternSymbol.fixedPointPlan = S(plan)
-                      compiled(plan, Origin(patternSymbol, pattern.toLoc), outputPattern)
-                    // A failed analysis has already reported its own diagnostic.
+                      if share then patternSymbol.fixedPointPlan = S(plan)
+                      compiled(plan, origin, outputPattern)
+                    // Keep the call if we lack a receiver or analysis has already
+                    // reported why it cannot build a machine.
                     case S(R(N)) => S(Outcome.Unsupported)
                     case S(L(reason)) => unsupported(reason, pattern.toLoc)
                     case N => N
@@ -430,14 +492,15 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * search — a step written as a disjunction commits to the first of its
     * alternatives that applies (see `unmatchedIntermediates`). */
   private def recognizeShape(pattern: SP): Opt[(PatternSymbol, Ls[Ls[SP]], Ls[SP], Bool)] =
-    // A recursive call can reuse the same machine only if every argument
-    // is its own formal parameter. Compare symbols, including through
-    // shadowing, before discarding the call.
+    // A loop drops the tail call, so it must preserve the receiver as
+    // well as every argument. Inside an object, `O.P` can select a different
+    // instance than `this.P` when a subclass inherits the pattern.
     object Tail:
       def unapply(p: SP): Opt[PatternSymbol] = p match
         case SP.Constructor(target, args) =>
           target.resolvedSym.flatMap(_.asPat).filter: name =>
-            (explicit || PatternAnalysis.localPattern(name)) && (args match
+            (explicit || PatternAnalysis.localPattern(name)) &&
+            (Instantiator.enclosing(name, target, splitCompiler) is Instantiator.Enclosing.Own) && (args match
               case N => name.defn.forall(_.patternParams.isEmpty)
               case S(actuals) => name.defn.exists: d =>
                 d.patternParams.nonEmpty && actuals.size == d.patternParams.size &&
@@ -476,7 +539,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     @tailrec def walk(current: PatternSymbol, acc: Ls[Link]): Message \/ Ls[Link] =
       val linkOpt = current.defn match
         case S(defn) if defn.patternParams.isEmpty && defn.extractionParams.isEmpty =>
-          recognizeShape(stripAnnotations(defn.pattern)) match
+          recognizeShape(stripAnnotations(splitCompiler.portableBody(defn))) match
             case S((next, steps, rest, requireProgress)) =>
               classifyRest(rest).flatMap: (middles, catchAll) =>
                 if requireProgress then L(
@@ -508,7 +571,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
 
   /** Does `pattern` mention the given instantiation anywhere? Used to locate
     * the recursive occurrences of the context pattern (the "holes"). */
-  private def mentions(pattern: Pat, target: Instantiation): Bool = pattern match
+  private def mentions(pattern: Pat, target: Instantiation): Bool =
+    budget.visit(pattern)
+    pattern match
     case Synonym(inst) => (inst == target) || inst.arguments.exists(mentions(_, target))
     case ClassLike(arguments = arguments) => arguments.exists(_.valuesIterator.exists(mentions(_, target)))
     case MatchedClassLike(entries = entries) => entries.valuesIterator.exists(mentions(_, target))
@@ -522,7 +587,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     case Extract(pattern, _, _) => mentions(pattern, target)
     case guarded: Guarded => mentions(guarded.pattern, target)
     case Test(pattern) => mentions(pattern, target)
-    case Literal(_) | _: Range | RuntimeCall(_) => false
+    case Concat(ps) => ps.exists(mentions(_, target))
+    case Literal(_) | _: Range | _: CharClass | RuntimeCall(_) => false
 
   /** The post pattern processes the final normal form; the definition's
     * trailing wildcard, when present, makes it total. */
@@ -554,7 +620,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   /** Instantiate the halves of each definition, sharing one `Instantiator`
     * across all groups so shared higher-order definitions get one instance. */
   private def instantiateHalves(groups: Ls[(Ls[Ls[SP]], Ls[SP], Bool)], bindings: Ls[(Param, SP)]): (Ls[Halves], Context) =
-    val (instantiated, context) = new Instantiator(splitCompiler, N).fixedPoint(
+    val (instantiated, context) = new Instantiator(splitCompiler, stringPosition = false, expand = N).fixedPoint(
       groups.map((steps, middles, _) => steps.flatten ::: middles), bindings)
     val halves = instantiated.zip(groups).map: (patterns, group) =>
       val (steps, middles, catchAll) = group
@@ -564,80 +630,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         sources.zip(instantiated))
       Halves(stepGroups, middles.zip(middlePatterns), catchAll)
     (halves, context)
-
-  // An ordinary data class with no parent cannot be an array. Be
-  // conservative about built-ins and foreign inheritance.
-  private def excludesTuples(h: ClassLikeHead): Bool =
-    h.symbol.asCls.flatMap(_.defn).exists(d => d.isData.nonEmpty && d.ext.isEmpty)
-
-  /** Can a single value match both patterns? Conservatively `true` whenever
-    * disjointness cannot be proved, reusing the same subtyping knowledge the
-    * UCS normalizer applies to branch elimination. */
-  private[ups] def mayOverlap(left: Pat, right: Pat)(using Context): Bool =
-    // Only the symbol and the literal matter to `areProvablyDisjoint`; the
-    // constructor term of a `FlatPattern.ClassLike` is never inspected by it.
-    def flatten(head: Head): FlatPattern = head match
-      case lit: syntax.Literal => FlatPattern.Lit(lit)
-      case head: ClassLikeHead => flattenClassLike(head)
-    def flattenClassLike(head: ClassLikeHead): FlatPattern =
-      FlatPattern.ClassLike(
-        Compiler.preservedReference(head.constructor), head.symbol, N, false)(Tree.Dummy)
-    def disjointHeads(left: Head, right: Head): Bool =
-      ucs.Normalization.areProvablyDisjoint(flatten(left), flatten(right))
-    // The bounds of a range can exclude a literal or another range of its own domain.
-    // Its domain otherwise stands for the range.
-    def disjoint(left: Head | Range, right: Head | Range): Bool = (left, right) match
-      case (left: Range, right: Range) => left.excludes(right) || disjointHeads(left.domain, right.domain)
-      case (range: Range, literal: syntax.Literal) => disjointFromLiteral(range, literal)
-      case (literal: syntax.Literal, range: Range) => disjointFromLiteral(range, literal)
-      case (range: Range, head: ClassLikeHead) => disjointHeads(range.domain, head)
-      case (head: ClassLikeHead, range: Range) => disjointHeads(head, range.domain)
-      case (left: Head, right: Head) => disjointHeads(left, right)
-    def disjointFromLiteral(range: Range, literal: syntax.Literal): Bool =
-      range.contains(literal).contains(false) || disjointHeads(range.domain, literal)
-    // A shared or recursive synonym can revisit the same pair. Treat a
-    // back edge or an exhausted budget as possible overlap. A proof of
-    // disjointness needs a concrete mismatch along every alternative.
-    val compared = collection.mutable.HashMap.empty[(Identity[Pat], Identity[Pat]), Bool]
-    def loop(a: Pat, b: Pat): Bool =
-      if compared.size >= 256 then true
-      else
-        val key = Identity(a) -> Identity(b)
-        compared.getOrElse(key, {
-          compared(key) = true
-          val answer = compare(a, b)
-          compared(key) = answer
-          answer
-        })
-    def compare(a: Pat, b: Pat): Bool = (a, b) match
-      case (Synonym(i), _) => loop(i.body, b)
-      case (_, Synonym(i)) => loop(a, i.body)
-      case (Extract(pattern = p), _) => loop(p, b)
-      case (_, Extract(pattern = p)) => loop(a, p)
-      case (Rename(p, _), _) => loop(p, b)
-      case (_, Rename(p, _)) => loop(a, p)
-      case (Guarded(pattern = p), _) => loop(p, b)
-      case (_, Guarded(pattern = p)) => loop(a, p)
-      case (Test(p), _) => loop(p, b)
-      case (_, Test(p)) => loop(a, p)
-      case (Or(ps), _) => ps.exists(loop(_, b))
-      case (_, Or(ps)) => ps.exists(loop(a, _))
-      case (And(ps), _) => ps.forall(loop(_, b))
-      case (_, And(ps)) => ps.forall(loop(a, _))
-      case (ClassLike(x, S(xs), _), ClassLike(y, S(ys), _)) if x == y =>
-        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
-      case (Record(xs, _), Record(ys, _)) =>
-        xs.forall((id, p) => ys.get(id).forall(loop(p, _)))
-      case (Tuple(xs, N, _), Tuple(ys, N, _)) =>
-        xs.size == ys.size && xs.lazyZip(ys).forall(loop)
-      case (_: Tuple, _: Literal | _: Range) | (_: Literal | _: Range, _: Tuple) => false
-      case (c: ClassLike, _: Tuple) => loop(b, c)
-      case (_: Tuple, ClassLike(head = h)) =>
-        !excludesTuples(h)
-      case _ => (a.matchableHeads, b.matchableHeads) match
-        case (S(xs), S(ys)) => xs.exists(x => ys.exists(y => !disjoint(x, y)))
-        case _ => true
-    loop(left, right)
 
   /** Whether the single post-pattern test the machine performs — against the
     * final normal form — accounts for the whole naive search, and if it does
@@ -684,7 +676,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       (for
         (leftSource, leftPattern) <- left.iterator
         (rightSource, rightPattern) <- right.iterator
-        if mayOverlap(leftPattern, rightPattern)
+        if leftPattern.mayOverlap(rightPattern, budget)
       yield (leftSource, rightSource)).nextOption()
     val overlappingSteps = halves.steps.tails.flatMap:
       case first :: rest => rest.iterator.flatMap(overlapping(first, _))
@@ -769,7 +761,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // A total post pattern — which the definition's trailing wildcard, when
     // present, guarantees — always accepts the machine's own normal form, so
     // no intermediate is ever consulted.
-    val missing = if post.forall(_.isTotal) then N else unmatchedIntermediates(definition)
+    val missing = if post.forall(_.isTotal(budget)) then N else unmatchedIntermediates(definition)
     missing match
       case S(rejection) =>
         reject(recursiveStep(steps), origin, rejection)
@@ -793,12 +785,12 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
             // Even without a context stack the checks above suffice for a loop. It
             // matches the whole step against the root of each result, which searches the
             // value in the same order as ordinary matching does.
-            case L(reason) => request match
+            case L(reasons) => request match
               case _: Request.Refocus =>
-                cannotRefocus(origin, reason -> N :: Nil)
+                cannotRefocus(origin, reasons)
                 N
               case Request.Automatic | Request.Explicit =>
-                S(Plan(Search.Restart(S(reason)), _.assemble(Traversal(entry, Nil, 0, N), post, requireProgress)(using context)))
+                S(Plan(Search.Restart(S(reasons)), _.assemble(Traversal(entry, Nil, 0, N), post, requireProgress)(using context)))
 
   /** Can rewriting one child enable an earlier descent into another child?
     * In `Pair(Step, _) | Pair(_, Step)` the left child stays exhausted while
@@ -811,7 +803,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         first.shape == later.shape && first.sides.exists: (index, side) =>
           // A nested path can change its enclosing field even when the
           // field itself is never a valid input to the step.
-          index == later.holeIndex && (later.inner.isDefined || mayOverlap(side, hole))
+          index == later.holeIndex && (later.inner.isDefined || side.mayOverlap(hole, budget))
       case _ => false
 
   /** Find two descents through different classes that one value may match, such as a class and
@@ -822,74 +814,174 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def sharedInstances(descents: Ls[Pat])(using Context): Opt[(ClassLikeHead, ClassLikeHead)] =
     descents.tails.collectFirst(Function.unlift:
       case (first @ ClassLike(head = head)) :: rest => rest.collectFirst:
-        case later @ ClassLike(head = other) if other != head && mayOverlap(first, later) => (head, other)
+        case later @ ClassLike(head = other) if other != head && first.mayOverlap(later, budget) => (head, other)
       case _ => N)
+
+  /** The patterns for the fields of `p`, in order, when `p` is a pattern on the class of
+    * `shape` that gives a pattern for each field.
+    */
+  private def cellFields(p: Pat, shape: Shape): Opt[Vector[Pat]] = p match
+    case ClassLike(head, S(arguments), _) if shape.head.contains(head) && arguments.size == shape.arity =>
+      S(arguments.valuesIterator.toVector)
+    case _ => N
+
+  /** How many of the values most recently searched without success the machine compares
+    * with a value before it searches this value (see `Trailing`). The `descents` all go
+    * into the same field of the same class.
+    *
+    * Take a trailing rule that reads k cells along this field and rewrites a value. The
+    * search inside this value had failed, at one place for each descent it made. The
+    * parts of the value that the rule can name are what follows each of its k cells. A
+    * search of the result enters such a part directly or by a descent that started in a
+    * new cell. The place where it enters lies at most k + n - 1 cells inside the old
+    * value, where n is the largest number of cells that a descent crosses. The failed
+    * search made at most as many descents to get there, since each crosses a cell or more.
+    *
+    * A rule that is not a pattern on the class counts as reading one cell. The count is
+    * no condition of correctness: a larger number costs comparisons, and a smaller one
+    * lets the machine search some values again. Only positions where the whole step
+    * failed can give a hit. A two-cell descent followed by a rule that removes one
+    * cell can miss every such position. The machine can also search again when the
+    * result of a rule takes a deeper part of its input by a call, or when leading rules
+    * rewrite the result and read further cells before the search goes into it.
+    */
+  private def recall(rules: Ls[Pat], descents: Ls[Descent])(using Context): Int =
+    val first = descents.head
+    // Several alternatives can name the same next specialization at each level.
+    // Counting every path to it would take exponential work. Charge each body
+    // on first expansion and reuse its estimate across all the trailing rules.
+    lazy val depths = collection.mutable.HashMap.empty[Instantiation, Int]
+    def measure(p: Pat): Int =
+      budget.visit(p)
+      cells(p)
+    def cells(p: Pat): Int = p match
+      case Rename(inner, _) => cells(inner)
+      case Extract(pattern = inner) => cells(inner)
+      case guarded: Guarded => cells(guarded.pattern)
+      case Or(alternatives) => alternatives.foldLeft(0)((most, alternative) => most.max(cells(alternative)))
+      case Synonym(inst) => depths.get(inst) match
+        case S(depth) => depth
+        case N =>
+          // Stop a recursive path at its first back edge. Underestimating
+          // the depth can only cause a missed cache hit.
+          depths(inst) = 0
+          val depth = measure(inst.body)
+          depths(inst) = depth
+          depth
+      case _ => cellFields(p, first.shape).fold(0)(fields => 1 + cells(fields(first.holeIndex)))
+    val read = rules.foldLeft(1)((most, rule) => most.max(measure(rule)))
+    val crossed = descents.foldLeft(1)((most, descent) => most.max(descent.layers.size))
+    read + crossed - 1
 
   /** Bound how many enclosing descents a prefix rewrite must revisit. The alternatives
     * follow one field of the same constructor. A rule reading k cells cannot see
     * a change behind k unchanged cells. Every descent consumes at least one,
     * so returning k - 1 descents suffices even when their lengths differ.
-    * Return None if the input tests do not establish a bound or a unique
-    * path. The caller excludes trailing rules, which run only on failure.
+    * A rule can also test the value after its k cells with a pattern that matches
+    * no cell, such as the end of a list. It then sees a change of that one value
+    * more, and returning k descents suffices.
+    * The caller excludes trailing rules, which run only on failure.
+    *
+    * `L` holds the notes that tell why the input tests establish no bound or no unique
+    * path. They complete the reason for which the loop cannot continue at the rewrite.
+    * There is none when the descents do not follow one field of one data class: no
+    * change to the rules would then make a bounded return apply.
     */
   private def prefixBound(alternatives: Ls[Pat], descents: Ls[Descent], step: Instantiation)
-      (using Context): Opt[Int] =
+      (using Context): Rejection \/ Int =
+    def refused(cause: Message, loc: Opt[Loc]): Left[Rejection, Nothing] =
+      L((msg"The loop cannot go back a fixed distance towards the root instead, because ${cause}" -> loc) :: Nil)
     val first = descents.head
     val field = first.holeIndex
     val shape = first.shape
-    if !shape.head.exists(_.symbol.asCls.flatMap(_.defn).exists(_.isData.nonEmpty)) ||
-        descents.exists(_.layers.exists(d => d.shape != shape || d.holeIndex != field)) then return N
-    def fields(p: Pat): Opt[Vector[Pat]] = p match
-      case ClassLike(h, S(args), _) if shape.head.contains(h) && args.size == shape.arity =>
-        S(args.valuesIterator.toVector)
-      case _ => N
+    // The class of the cells and the name of its field that the descents follow.
+    val (head, next) = (for
+      head <- shape.head
+      definition <- head.symbol.asCls.flatMap(_.defn)
+      if definition.isData.nonEmpty
+      parameter <- definition.paramsOpt.flatMap(_.params.lift(field))
+      if !descents.exists(_.layers.exists(d => d.shape != shape || d.holeIndex != field))
+    yield (head, parameter.sym.nme)) match
+      case S(found) => found
+      case N => return L(Nil)
+    val cls = head.symbol.nme
+    if alternatives.forall(mentions(_, step)) then
+      return refused(msg"no rule comes before the last recursive alternative.", N)
+    def fields(p: Pat): Opt[Vector[Pat]] = cellFields(p, shape)
+    // A name for the input of a rule does not take part in its tests. A guard
+    // that reads this name does, which `depths` rejects.
+    @tailrec def unnamed(p: Pat): Pat = p match
+      case Rename(inner, _) => unnamed(inner)
+      case _ => p
     def compatible(path: Descent, cell: Vector[Pat]): Bool =
-      path.sides.forall((i, side) => mayOverlap(side, cell(i)))
+      path.sides.forall((i, side) => side.mayOverlap(cell(i), budget))
+    val anyCell = ClassLike(head, N, rebuild = false)
     // For each suffix of a rule's input, count the longest sequence of
     // descents that leaves at least one tested cell. Compute each suffix
     // once, even when several paths could reach it. Testing the first
     // cell alone can overestimate the bound, which only costs more visits.
-    def depths(p: Pat, reads: Ls[VarSymbol]): Opt[Ls[Int]] = p match
+    def depths(p: Pat, guard: Opt[Guarded]): Rejection \/ Ls[Int] = p match
       // A guard may inspect any binding off the path, but a binding of
       // the suffix itself could expose an arbitrarily distant change.
-      case Rename(inner, name) if !reads.contains(name) => depths(inner, reads)
-      case And(Nil) => S(Nil)
-      case _ => fields(p).flatMap: cell =>
-        depths(cell(field), reads).map: rest =>
+      // The name of a value that is no cell exposes a change of that value only.
+      case Rename(inner, name) => guard.filter(_.inputs.contains(name)) match
+        case S(Guarded(guard = condition)) if inner.mayOverlap(anyCell, budget) =>
+          val loc = condition.toLoc
+          refused(msg"${if loc.isEmpty then "a" else "this"} guard reads `${name.nme
+            }`, whose value a step at any depth can change.", loc)
+        case _ => depths(inner, guard)
+      case And(Nil) => R(Nil)
+      case _ => fields(p) match
+        case S(cell) => depths(cell(field), guard).map: rest =>
           val depth = descents.foldLeft(0): (n, path) =>
             rest.drop(path.layers.size - 1) match
               case below :: _ if compatible(path, cell) => n.max(1 + below)
               case _ => n
           depth :: rest
+        // A pattern that matches no cell tests a single value more. While a cell
+        // stands there, the pattern fails whatever a rewrite below builds. Only a
+        // rewrite of that value itself can make the pattern match, so the value
+        // counts as a tested cell with no tested suffix.
+        case N if !p.mayOverlap(anyCell, budget) => R(0 :: Nil)
+        case N => refused(msg"the number of `${cls}` objects that a rule reads is not known.", N)
     // A failed descent need not try another path, and a rule can move
     // before an earlier descent, only when an unchanged field distinguishes
     // them. Comparing the recursive holes themselves would not prove this.
-    var earlier = Ls.empty[Descent]
-    var bound = 1
-    val paths = descents.iterator
-    val valid = alternatives.forall: alt =>
-      val test = alt match
-        case Extract(pattern = p) => p
-        case p => p
-      val (input, reads) = test match
-        case Guarded(pattern = p, inputs = names) => (p, names)
-        case p => (p, Nil)
-      if !fields(input).exists(cell => !earlier.exists(compatible(_, cell))) then false
-      else if mentions(alt, step) then
-        earlier = paths.next() :: earlier
-        true
-      else depths(input, reads) match
-        case S(n :: _) =>
-          bound = bound.max(n)
-          true
-        case _ => false
-    Option.when(valid)(bound)
+    // `paths` holds the descents of the recursive alternatives that remain.
+    @tailrec def check(alternatives: Ls[Pat], paths: Ls[Descent], earlier: Ls[Descent], bound: Int)
+        : Rejection \/ Int = alternatives match
+      case Nil => R(bound)
+      case alt :: rest =>
+        val path = if mentions(alt, step) then paths.headOption else N
+        val test = alt match
+          case Extract(pattern = p) => p
+          case p => p
+        val (input, guard) = test match
+          case guarded: Guarded => (guarded.pattern, S(guarded))
+          case p => (p, N)
+        fields(unnamed(input)) match
+          case S(cell) if earlier.exists(compatible(_, cell)) =>
+            val both = if path.isEmpty then "a rule and a recursive alternative before it" else "two recursive alternatives"
+            refused(msg"${both} may accept the same values for every field of their outermost `${cls}` other than `${next}`.", N)
+          case S(_) => path match
+            case S(path) => check(rest, paths.tail, path :: earlier, bound)
+            case N => depths(input, guard) match
+              case R(depth :: _) => check(rest, paths, earlier, bound.max(depth))
+              case R(Nil) => check(rest, paths, earlier, bound)
+              case L(notes) => L(notes)
+          case N =>
+            softAssert(path.isEmpty, "A descent through the class of its frame has the fields of this class")
+            // This includes a rule given by the name of a pattern and a rule on
+            // a disjunction: the tests above read the fields of one written cell.
+            refused(msg"a rule before the last recursive alternative is not written as a single `${cls}` pattern.", N)
+    check(alternatives, descents, Nil, 1)
 
   /** Choose where to restart after a rewrite, or explain why the matcher
     * must repeat the entire search from the root.
     */
   private def classify(ctxInst: Instantiation, alternatives: Ls[Pat])(using Context)
-      : Message \/ Traversal =
+      : Rejection \/ Traversal =
+    def no(reason: Message): Left[Rejection, Nothing] = L((reason -> N) :: Nil)
     val (redexAlternatives, descentAlternatives) =
       alternatives.partition(pattern => !mentions(pattern, ctxInst))
     // Instantiated patterns can combine nodes from several source files.
@@ -900,7 +992,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         case (child, index) :: Nil =>
           val sides = entries.collect:
             case (p, i) if i != index && p != Wildcard => i -> p
-          if !sides.forall((_, side) => side.preservesOriginalScrutinee) then
+          if !sides.forall((_, side) => side.preservesOriginalScrutinee(budget)) then
             L(msg"Side patterns of a context alternative must be transform-free.")
           else child match
             case Synonym(inst) if inst == ctxInst => R(Descent(shape, index, sides, N))
@@ -914,46 +1006,45 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         else layer(Shape(S(head), arity), arguments.valuesIterator.toList)
       case Tuple(fields, N, _) => layer(Shape(N, fields.size), fields)
       case _ => L(msg"A descent must use class patterns or fixed-length tuples.")
-    lazy val rules = Or(redexAlternatives)
     if redexAlternatives.isEmpty then
       // Without a redex alternative no rewriting step can ever fire: the
       // naive pattern never matches, and a machine — whose redex matcher
       // would degenerate to a catch-all — would search forever.
-      L(msg"The recursive context has no redex alternative, so no rewriting step can apply.")
+      no(msg"The recursive context has no redex alternative, so no rewriting step can apply.")
     else
       val (errors, flat) = descentAlternatives.partitionMap(parse)
       def combine(rules: Ls[Pat]): Pat = rules match
         case single :: Nil => single
         case multiple => Or(multiple)
-      def bounded(reason: Message): Message \/ Traversal =
-        if flat.isEmpty then L(reason)
+      def bounded(reason: Message): Rejection \/ Traversal =
+        if flat.isEmpty then no(reason)
         else
           // A rule following every descent never competes with a successful
           // child step. Leave it on the way up, outside the return bound.
           val end = alternatives.lastIndexWhere(mentions(_, ctxInst)) + 1
           val (prefix, after) = alternatives.splitAt(end)
           val before = redexAlternatives.dropRight(after.size)
-          if before.isEmpty then L(reason)
-          else prefixBound(prefix, flat, ctxInst) match
-            case S(n) => R(Traversal(combine(before), Frame(0, flat.head.shape, flat) :: Nil,
-              n, Option.when(after.nonEmpty)(combine(after))))
-            case N => L(reason)
-      if errors.nonEmpty then L(errors.head)
+          prefixBound(prefix, flat, ctxInst) match
+            case R(n) => R(Traversal(combine(before), Frame(0, flat.head.shape, flat) :: Nil,
+              n, Option.when(after.nonEmpty)(Trailing(combine(after), recall(after, flat)))))
+            case L(notes) => L((reason -> N) :: notes)
+      if errors.nonEmpty then no(errors.head)
       else if alternatives.iterator.take(redexAlternatives.size).exists(mentions(_, ctxInst)) then
         bounded(msg"Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.")
-      else if descentAlternatives.exists(mayOverlap(rules, _)) then
+      // Compare the two choices together so all descents share the same pair cache.
+      else if descentAlternatives.nonEmpty && Or(redexAlternatives).mayOverlap(Or(descentAlternatives), budget) then
         bounded(msg"A parent and its child may both admit a rewrite.")
       // Each exhausted bit belongs to an outer field. It can stand for
       // several alternatives only if they all visit exactly the same path.
       else if flat.exists(a => flat.exists(b => a.shape == b.shape && a.holeIndex == b.holeIndex &&
           a.inner != b.inner)) then
         bounded(msg"Two descents through the same field follow different paths.")
-      else if flat.exists(_.shape.head.isEmpty) && flat.exists(_.shape.head.exists(h => !excludesTuples(h))) then
-        L(msg"A value may match both a class descent and a tuple descent.")
+      else if flat.exists(_.shape.head.isEmpty) && flat.exists(_.shape.head.exists(h => !h.excludesTuples)) then
+        no(msg"A value may match both a class descent and a tuple descent.")
       else if canSwitchChild(flat, Synonym(ctxInst)) then
-        L(msg"Rewriting one child may give another child priority.")
+        no(msg"Rewriting one child may give another child priority.")
       else sharedInstances(descentAlternatives) match
-        case S((head, other)) => L(
+        case S((head, other)) => no(
           msg"A value may match the recursive alternatives through both `${head.symbol.nme}` and `${other.symbol.nme}`.")
         case N =>
           // Group the alternatives by their head constructor, preserving both
@@ -980,9 +1071,6 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def callMatcher(matcher: Compiler.Matcher, argument: Term, label: Str): Term =
     internalCall(matcher.ref, tup(fld(argument)), label)
 
-  private def refEq(left: Term, right: Term): Term =
-    app(State.builtinOpsMap("===").safeRef, tup(fld(left), fld(right)), "reference equality")
-
   /** Run `make` with a thunk producing the `rest` split. When the thunk is
     * invoked more than once, `rest` is bound as a join point and every
     * invocation yields only a `UseSplit` reference, so the generated split
@@ -997,7 +1085,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     * forcing it once if the matcher suspended speculative work.
     */
   private class Step(pattern: Pat)(using Context):
-    private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager)
+    private val (mode, (matcher, definitions)) = splitCompiler.buildMatcher(pattern, ResultMode.Eager, budget)
     def implementations: Ls[TermDefinition] = definitions
     def apply(input: Term, success: TempSymbol => Split, failure: Split): Split =
       tempLet("stepResult", callMatcher(matcher, input, "step result")): result =>
@@ -1028,7 +1116,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // A mixture of the two is not enough: a partial link can fail on the final
     // term while a total link would have accepted an earlier intermediate,
     // which is why a total link is reported here rather than skipped.
-    def isTotal(post: Opt[Pat]): Bool = post.forall(_.isTotal)
+    def isTotal(post: Opt[Pat]): Bool = post.forall(_.isTotal(budget))
     // A total link is at fault as a whole rather than through one of its
     // patterns — its alternatives are just the wildcard — so the declaration
     // it comes from is what the diagnostic points at.
@@ -1068,7 +1156,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     val matchers = links.map: (step, post) =>
       val stepMatcher = new Step(step)
       val postMatcherOpt = post.map: postPattern =>
-        val postCompiler = new Compiler(splitCompiler)
+        val postCompiler = new Compiler(splitCompiler, budget)
         postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (stepMatcher, postMatcherOpt)
 
@@ -1121,10 +1209,10 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
   private def assemble(search: Traversal, post: Opt[Pat], requireProgress: Bool)(using Context): Machine =
     val Traversal(redexPattern, classes, bound, after) = search
     val matchRedex = new Step(redexPattern)
-    val fallback = after.map(new Step(_))
+    val fallback = after.map(trailing => new Step(trailing.rules))
     lazy val remaining = TempSymbol(N, initErasedType = N, "remaining")
     // Side conditions only need Booleans, even when a guard needs local bindings.
-    val sideCompiler = new Compiler(splitCompiler)
+    val sideCompiler = new Compiler(splitCompiler, budget)
     // Intermediate layers of a nested descent only rebuild their node on
     // return. Running the step there would try rules at the wrong depth.
     val wrappers = classes.iterator.flatMap(_.alts.iterator.flatMap(_.layers.drop(1)))
@@ -1144,7 +1232,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // The post matcher processes the final normal form using the same
     // result convention, including failure for a partial post pattern.
     val postMatcherOpt = post.map: postPattern =>
-      val postCompiler = new Compiler(splitCompiler)
+      val postCompiler = new Compiler(splitCompiler, budget)
       val (postMatcher, postImpls) = postCompiler.buildMatcher(postPattern, ResultMode.Full)
       (postMatcher, postImpls)
 
@@ -1160,6 +1248,20 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // (`P as (S | _)`) tracks it: it requires the first step to succeed, so a
     // run with zero contractions is a match failure.
     val progressedSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "progressed")
+    // The values on which the whole step failed, most recent first, as a linked
+    // list of records with the value in `v` and the earlier entries in `t`.
+    // Only a machine with trailing rules keeps it (see `Trailing`). Each entry
+    // after the first is the value that the search of the previous one went into.
+    lazy val searchedSymbol = TempSymbol(N, initErasedType = N, "searched")
+    // An exhausted search that missed the previous path can start visiting
+    // the same suffixes in alternation. Keep subsequent failures by identity
+    // across paths. Weak keys let the old prefixes die after each rewrite.
+    val canIndex = fallback.isDefined && config.target != CompilationTarget.Wasm
+    lazy val failedSuffixes = TempSymbol(N, initErasedType = N, "failedSuffixes")
+    def indexed(op: Str): Term =
+      internalCall(sel(failedSuffixes.safeRef, op), tup(fld(focusSymbol.safeRef)), op)
+    def isNull(x: Term.SimpleRef, yes: Split, no: Split): Split =
+      Branch(x, FlatPattern.Lit(UnitLit(true)), yes) ~: no
 
     def bool(value: Bool): Term = Term.Lit(BoolLit(value))
     def markProgress: Ls[Statement] =
@@ -1188,6 +1290,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     def childField(index: Int) = s"c$index"
     def inertField(index: Int) = s"i$index"
     def mkFrame(cls: Frame, hole: Int, child: Int => Term, inert: Int => Term, node: Term, tail: Term): Term =
+      budget.spend(2L * cls.paramCount + 1)
       Term.Rcd(true,
         RcdField(str("tag"), int(cls.index)) ::
         List.tabulate(cls.paramCount)(index => RcdField(str(childField(index)), child(index))) :::
@@ -1203,6 +1306,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       sides match
         case Nil => success
         case (index, side) :: rest =>
+          budget.visit(side)
           val okSymbol = TempSymbol(N, initErasedType = N, "sideOk")
           Split.Let(okSymbol, callMatcher(sideMatchers(side), child(index), "side condition"),
             Branch(okSymbol.safeRef, sideChecks(rest, child, success, failure)) ~: failure())
@@ -1210,8 +1314,24 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // ---- `find` mode: search the focus downwards for a redex ----
     // A failed search tries trailing rules at the current node before
     // returning to its parent. A rewrite bypasses those rules entirely.
-    val failed = if fallback.isDefined then ModeFallback else ModeUp
-    def goUp(): Split = perform(setStmt(modeSymbol, int(failed)))
+    // `goUp` runs when no recursive alternative applies to the focus. The
+    // search went into no child of the focus, so the list of the values
+    // searched without success starts again from the focus. Keeping the
+    // previous list after it would let the list grow with each search that
+    // ends at a new place.
+    def goUp(): Split =
+      def retry = setStmt(modeSymbol, int(ModeFallback))
+      def clear = setStmt(searchedSymbol, `null`)
+      if fallback.isEmpty then perform(setStmt(modeSymbol, int(ModeUp)))
+      else if !canIndex then perform(clear, retry)
+      else
+        // A single failure can be the terminal value alone. Switch only
+        // when discarding a path that included an actual descent. The list
+        // stays empty after the switch, so this allocates at most once.
+        isNull(searchedSymbol.safeRef, perform(retry),
+          tempLet("earlier", sel(searchedSymbol.safeRef, "t")): tail =>
+            val empty = `new`(ref(ctx.builtins.WeakSet), tup() :: Nil, "failed suffixes")
+            isNull(tail.safeRef, perform(clear, retry), perform(setStmt(failedSuffixes, empty), clear, retry)))
     def descend(alt: Descent, child: Int => Term.SimpleRef, frame: Term, failure: () => Split)
         (enter: (Term, Term.SimpleRef) => Split): Split =
       val node = child(alt.holeIndex)
@@ -1224,8 +1344,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
             val stack = mkFrame(wrapper, inner.holeIndex, field, _ => bool(false), node, frame)
             descend(inner, field, stack, failure)(enter)
       sideChecks(alt.sides, child, next, failure)
-    def findDescend(cls: Frame, children: Ls[TempSymbol]): Split =
-      cls.alts.foldRight(goUp()): (alt, rest) =>
+    def findDescend(cls: Frame, children: Ls[TempSymbol], exhausted: Split): Split =
+      cls.alts.foldRight(exhausted): (alt, rest) =>
         def child(i: Int) = children(i).safeRef
         val frame = mkFrame(cls, alt.holeIndex, child, _ => bool(false), focusSymbol.safeRef, stackSymbol.safeRef)
         join(rest, alt.failures): failure =>
@@ -1237,10 +1357,37 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       val rewind = if bound == 0 then Nil else
         setStmt(remaining, int(bound)) :: setStmt(modeSymbol, int(ModeUp)) :: Nil
       perform((setStmt(focusSymbol, value.safeRef) :: rewind ::: markProgress)*)
+    // The whole step failed on each value of the list, and it fails again on
+    // the same value wherever a rewrite puts it. Finding the focus in the list
+    // has the outcome of a search that fails and of trailing rules that fail:
+    // the machine goes up with the focus unchanged. The entries after the one
+    // found are the values searched without success inside the focus, so they
+    // stay. The entries before it are not inside the focus and are dropped.
+    def recalled(count: Int, search: Split): Split =
+      budget.spend(count)
+      join(search, count + (if canIndex then 2 else 1)): missing =>
+        def compare(entry: Term.SimpleRef, left: Int): Split =
+          val sameSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "same")
+          val found = perform(setStmt(searchedSymbol, entry), setStmt(modeSymbol, int(ModeUp)))
+          val further = if left == 1 then missing() else
+            val nextSymbol = TempSymbol(N, initErasedType = N, "earlier")
+            Split.Let(nextSymbol, sel(entry, "t"), compare(nextSymbol.safeRef, left - 1))
+          Branch(entry, FlatPattern.Lit(UnitLit(true)), missing()) ~:
+            Split.Let(sameSymbol, sameMatchValue(focusSymbol.safeRef, sel(entry, "v")),
+              Branch(sameSymbol.safeRef, found) ~: further)
+        val recent = compare(searchedSymbol.safeRef, count)
+        if !canIndex then recent else
+          val hit = plainTest(indexed("has"))(perform(setStmt(modeSymbol, int(ModeUp))))
+          isNull(failedSuffixes.safeRef, recent, hit ~~: missing())
     val findSplit =
-      val classChain = classes.foldRight(goUp()): (cls, rest) =>
-        decompose(cls, focusSymbol.safeRef, rest)(findDescend(cls, _))
-      matchRedex(focusSymbol.safeRef, contracted, classChain)
+      // Both a failed class test and a failed descent end the path.
+      // Share the decision to switch caches across these exits.
+      def choose(exhausted: () => Split): Split =
+        classes.foldRight(exhausted()): (cls, rest) =>
+          decompose(cls, focusSymbol.safeRef, rest)(findDescend(cls, _, exhausted()))
+      val classChain = if canIndex then join(goUp(), 2)(choose) else choose(goUp)
+      val search = matchRedex(focusSymbol.safeRef, contracted, classChain)
+      after.fold(search)(trailing => recalled(trailing.recall, search))
 
     // ---- `up` mode: plug the focus into the topmost frame ----
     // Bounded return needs only the trailing rules on exhaustion.
@@ -1281,7 +1428,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       // frame, the focus is still the very child we descended into, and the
       // frame's node can be reused instead of allocating a rebuilt copy.
       val unchangedSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "unchanged")
-      Split.Let(unchangedSymbol, refEq(focusSymbol.safeRef, children(hole).safeRef),
+      Split.Let(unchangedSymbol, sameMatchValue(focusSymbol.safeRef, children(hole).safeRef),
         Split.Let(rebuiltSymbol,
           Term.SynthIf(
             Branch(unchangedSymbol.safeRef, Split.Else(nodeSym.safeRef)) ~:
@@ -1295,6 +1442,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
               setStmt(modeSymbol, int(ModeFind)) :: markProgress)*),
             altChain)))
     def upClass(cls: Frame): Split =
+      budget.spend(2L * cls.paramCount + 1)
       val children = List.tabulate(cls.paramCount)(index => TempSymbol(N, initErasedType = N, s"frameChild$index"))
       val inerts = List.tabulate(cls.paramCount)(index => TempSymbol(N, initErasedType = N, s"frameInert$index"))
       val nodeSym = TempSymbol(N, initErasedType = N, "frameNode")
@@ -1338,7 +1486,23 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     val onFailure = fallback match
       case N => Split.End
       case S(step) =>
-        val next = step(focusSymbol.safeRef, contracted, perform(setStmt(modeSymbol, int(ModeUp))))
+        // The search inside the focus failed and so do the trailing rules:
+        // the whole step fails on the focus. The entry is a mutable record,
+        // as the frames are, because an immutable one is frozen when it is made.
+        val entry = Term.Rcd(true,
+          RcdField(str("v"), focusSymbol.safeRef) :: RcdField(str("t"), searchedSymbol.safeRef) :: Nil)
+        def up = setStmt(modeSymbol, int(ModeUp))
+        val recent = perform(setStmt(searchedSymbol, entry), up)
+        val failure = if !canIndex then recent else
+          // A trailing rule can fail on a primitive too. Only list cells
+          // can start another descent, and they are valid weak keys.
+          val head = classes.headOption.flatMap(_.shape.head)
+            .getOrElse(lastWords("Bounded return requires a data class"))
+          val cell = FlatPattern.ClassLike(Compiler.preservedReference(head.constructor),
+            head.symbol, N, false)(Tree.Dummy)
+          isNull(failedSuffixes.safeRef, recent,
+            Branch(focusSymbol.safeRef, cell, perform(indexed("add"), up)) ~: perform(up))
+        val next = step(focusSymbol.safeRef, contracted, failure)
         Branch(modeSymbol.safeRef, intPattern(ModeFallback), next) ~: Split.End
     val loop =
       Branch(modeSymbol.safeRef, intPattern(ModeFind), findSplit) ~:
@@ -1355,6 +1519,12 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         LetDecl(stackSymbol, Nil)(N), DefineVar(stackSymbol, `null`)(N),
         LetDecl(resultSymbol, Nil)(N), DefineVar(resultSymbol, `null`)(N))
       ++ (if bound > 0 then Iterator(LetDecl(remaining, Nil)(N), DefineVar(remaining, int(0))(N)) else Iterator.empty)
+      ++ (if fallback.isDefined then
+        Iterator(LetDecl(searchedSymbol, Nil)(N), DefineVar(searchedSymbol, `null`)(N))
+      else Iterator.empty)
+      ++ (if canIndex then
+        Iterator(LetDecl(failedSuffixes, Nil)(N), DefineVar(failedSuffixes, `null`)(N))
+      else Iterator.empty)
       ++ (if requireProgress then
         Iterator(LetDecl(progressedSymbol, Nil)(N), DefineVar(progressedSymbol, bool(false))(N))
       else Iterator.empty)).toList

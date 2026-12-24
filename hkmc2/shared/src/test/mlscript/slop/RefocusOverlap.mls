@@ -45,3 +45,59 @@ Written.lift(Entry({key: 0}))
 //│ ╟── can also be matched by a trailing alternative.
 //│ ║  l.+1: 	@refocus pattern Retry = Reduce >> Retry | Node([0])
 //│ ╙──      	                                           ^^^^^^^^^
+
+
+// Comparing the rules with a descent visits every rule, and the fields of a
+// rule through the same class next to every alternative of the context. The
+// size of an ordinary evaluator must not make that comparison give up.
+data class Lit(n)
+data class Neg(e)
+data class Add(l, r)
+data class Sub(l, r)
+data class Mul(l, r)
+data class Min(l, r)
+data class Max(l, r)
+data class If(c, t, e)
+
+pattern Fold =
+  | Neg(Lit(a)) => Lit(0 - a)
+  | Add(Lit(0), Lit(b)) => Lit(b)
+  | Add(Lit(a), Lit(0)) => Lit(a)
+  | Add(Lit(a), Lit(b)) => Lit(a + b)
+  | Sub(Lit(a), Lit(0)) => Lit(a)
+  | Sub(Lit(a), Lit(b)) => Lit(a - b)
+  | Mul(Lit(0), Lit(_)) => Lit(0)
+  | Mul(Lit(_), Lit(0)) => Lit(0)
+  | Mul(Lit(1), Lit(b)) => Lit(b)
+  | Mul(Lit(a), Lit(1)) => Lit(a)
+  | Mul(Lit(a), Lit(b)) => Lit(a * b)
+  | Min(Lit(a), Lit(b)) => Lit(if a < b then a else b)
+  | Max(Lit(a), Lit(b)) => Lit(if a < b then b else a)
+  | If(Lit(0), _, e) => e
+  | If(Lit(_), t, _) => t
+pattern Inside =
+  | Fold
+  | Neg(Inside)
+  | Add(Inside, _)
+  | Add(Lit(_), Inside)
+  | Sub(Inside, _)
+  | Sub(Lit(_), Inside)
+  | Mul(Inside, _)
+  | Mul(Lit(_), Inside)
+  | Min(Inside, _)
+  | Min(Lit(_), Inside)
+  | Max(Inside, _)
+  | Max(Lit(_), Inside)
+  | If(Inside, _, _)
+@refocus pattern Eval = Inside >> Eval | _
+@naiveMatching pattern Slow = Inside >> Slow | _
+
+:expect [Lit(-12), Lit(-12)]
+let program = If(Sub(Lit(2), Lit(2)), Lit(7), Mul(Add(Lit(1), Lit(2)), Neg(Max(Lit(3), Lit(4)))))
+[Eval.lift(program), Slow.lift(program)]
+//│ = [Lit(-12), Lit(-12)]
+//│ program = If(
+//│   Sub(Lit(2), Lit(2)),
+//│   Lit(7),
+//│   Mul(Add(Lit(1), Lit(2)), Neg(Max(Lit(3), Lit(4))))
+//│ )

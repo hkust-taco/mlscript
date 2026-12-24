@@ -102,7 +102,7 @@ pattern Step =
 //│               set frameHole = stack.h﹖;
 //│               match frameHole
 //│                 0 =>
-//│                   set unchanged1 = ===⁰(focus, frameChild0);
+//│                   set unchanged1 = (@internalCall globalThis⁰.Object⁰.is﹖(focus, frameChild0) as!! Bool⁰);
 //│                   match unchanged1
 //│                     true =>
 //│                       set tmp1 = frameNode;
@@ -138,7 +138,7 @@ pattern Step =
 //│                       continue lbl
 //│                   end
 //│                 else
-//│                   set unchanged = ===⁰(focus, frameChild1);
+//│                   set unchanged = (@internalCall globalThis⁰.Object⁰.is﹖(focus, frameChild1) as!! Bool⁰);
 //│                   match unchanged
 //│                     true =>
 //│                       set tmp3 = frameNode;
@@ -205,26 +205,26 @@ pattern Step =
 //│           MatchSuccess⁰ =>
 //│             set outputPair = unapplyResult1.output⁰;
 //│             set output = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 0);
-//│             set remaining = @internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1);
+//│             set remaining = (@internalCall runtime⁰.Tuple⁰.get⁰(outputPair, 1) as!! Str⁰);
 //│             set input1 = @internalCall output();
 //│             set unapplyResult = @internalCall Steps¹.[matchPattern](input1);
 //│             match unapplyResult
 //│               MatchSuccess⁰ =>
 //│                 set output1 = unapplyResult.output⁰;
-//│                 set tmp = [output1, remaining];
+//│                 set tmp = mut [output1, remaining];
 //│                 return new mut runtime⁰.MatchSuccess⁰(tmp, null)
 //│               else
 //│                 define lambda as fun lambda¹() {
 //│                   return input
 //│                 };
-//│                 set tmp1 = [lambda¹, ""];
+//│                 set tmp1 = mut [lambda¹, ""];
 //│                 return new mut runtime⁰.MatchSuccess⁰(tmp1, null)
 //│             end
 //│           else
 //│             define lambda1 as fun lambda²() {
 //│               return input
 //│             };
-//│             set tmp2 = [lambda², ""];
+//│             set tmp2 = mut [lambda², ""];
 //│             return new mut runtime⁰.MatchSuccess⁰(tmp2, null)
 //│         end
 //│       else

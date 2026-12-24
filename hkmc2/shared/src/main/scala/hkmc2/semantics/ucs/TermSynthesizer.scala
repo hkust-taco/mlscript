@@ -84,6 +84,19 @@ trait TermSynthesizer(using State):
   protected final def internalCall(l: Term, r: Term, s: FlowSymbol): Term =
     Term.Annotated(Annot.Internal, app(l, r, s))
 
+  /** Test whether a matcher may reuse a result for the same input or keep
+    * an unchanged field. Objects must be identical and the signs of zero
+    * must agree, since a guard can observe the sign through division.
+    */
+  protected final def sameMatchValue(left: Term, right: Term)(using Ctx, Config): Term =
+    val args = tup(fld(left), fld(right))
+    config.target match
+      case CompilationTarget.JS(_) =>
+        internalCall(sel(ref(ctx.builtins.Object), "is"), args, "same match value")
+      // Wasm compares boxed values by reference and i31 integers by value.
+      case CompilationTarget.Wasm =>
+        app(State.builtinOpsMap("===").safeRef, args, "reference equality")
+
   protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
     Term.New(cls, args, N)(FlowSymbol.neww(), N)
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)
@@ -172,6 +185,33 @@ trait TermSynthesizer(using State):
   protected lazy val stringGet = sel(sel(runtimeRef, State.strSymbol), State.strGetSymbol)
   protected lazy val stringTake = sel(sel(runtimeRef, State.strSymbol), State.strTakeSymbol)
   protected lazy val stringLeaveOut = sel(sel(runtimeRef, State.strSymbol), State.strLeaveOutSymbol)
+  private lazy val strPatMatchWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatMatchWholeSymbol)
+  private lazy val strPatParseWhole = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParseWholeSymbol)
+  private lazy val strPatParsePrefix = sel(sel(runtimeRef, State.strPatSymbol), State.strPatParsePrefixSymbol)
+
+  /** Run the minimized scanner on a scrutinee guarded by a string test. */
+  protected final def matchString(program: ups.StringCompiler.Matcher, input: Term)(using Config): Term =
+    config.target match
+      case CompilationTarget.JS(_) =>
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(input)), "whole string match")
+      case CompilationTarget.Wasm =>
+        app(strPatMatchWhole, tup(fld(str(program.table)), fld(input)), "whole string match")
+
+  /** Parse a string, returning suspended output and bindings plus the strict
+    * remainder for prefix matches. Actions stay ordinary MLscript functions.
+    */
+  protected final def parseString(compiled: ups.StringCompiler.Compiled, input: Term, loc: Opt[Loc])
+      (using Config): Term =
+    val program = compiled.parser
+    val actions = actionsTuple(compiled.actions, loc)
+    config.target match
+      case CompilationTarget.JS(_) =>
+        // Only the parser reads this array. Transforms receive their
+        // arguments, never the array itself, so JS can skip Object.freeze.
+        app(Term.SimpleRef(BuiltinSymbol.StringPattern(program))(N), tup(fld(Term.Mut(actions)), fld(input)), "string parse")
+      case CompilationTarget.Wasm =>
+        val parse = if program.mode == ups.StringCompiler.Mode.Whole then strPatParseWhole else strPatParsePrefix
+        app(parse, tup(fld(str(program.table)), fld(actions), fld(input)), "string parse")
 
   /** Make a term that looks like `runtime.Tuple.get(t, i)`. */
   protected final def callTupleGet(t: Term, i: Int, label: Str): Term =
@@ -203,6 +243,17 @@ trait TermSynthesizer(using State):
   /** Make a term that looks like `runtime.StrOps.leaveOut(t, n)`. */
   protected final def callStringDrop(t: Term.SimpleRef, n: Int, label: Str) =
     internalCall(stringLeaveOut, tup(fld(t), fld(int(n))), label)
+
+  /** Aggregate the transform closures of a compiled string pattern into a
+    * tuple for the matching engine. The closures may originate from different
+    * source blocks, so the tuple's location must be pinned explicitly:
+    * deriving it from the children would mix origins and trip the location
+    * distinctness assertion in `AutoLocated`. */
+  protected final def actionsTuple(actions: Ls[Term], siteLoc: Opt[Loc]): Term.Tup =
+    val tuple = tup(actions)
+    siteLoc.orElse(actions.iterator.flatMap(_.toLoc.iterator).nextOption()) match
+      case loc @ S(_) => tuple.withLoc(loc)
+      case N => tuple // No sub-locations at all: nothing to mix.
 
   protected final def tempLet(dbgName: Str, term: Term)(inner: TempSymbol => Split): Split =
     val s = TempSymbol(N, initErasedType = N, dbgName)

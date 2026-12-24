@@ -43,6 +43,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   override def mapClassCtorSym(s: ClassCtorSymbol): ClassCtorSymbol = constructors.getOrElse(s, outer.mapClassCtorSym(s))
 
   private def nested = new Cloner(this)
+  override def receiverFor(owner: ThisSymbol): Opt[Term] = outer.receiverFor(owner)
 
   private def mapSimple(s: SimpleRefSymbol): SimpleRefSymbol = s match
     case s: LocalVarSymbol => s.subst
@@ -407,12 +408,18 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
                 case S(New(cls = TyApp(_, input :: output :: Nil))) => PatternDef.Signature(input, output)
                 case _ => lastWords("A signed pattern object must extend Runtime.Pattern[Input, Output]")
               else PatternDef.Signature(scope.term(sig.input), scope.term(sig.output))
+            // The owner symbols must agree with the references in the copy.
+            // Local reads only locate the original binding for diagnostics.
+            val enclosing = s.enclosing.map:
+              case owner: ClassSymbol => mapClsSym(owner)
+              case owner: ModuleOrObjectSymbol => mapModuleSym(owner)
+              case ref: (Term.SimpleRef | Term.MemberRef) => ref
             val c = s.copy(owner = s.owner.map(_.subst), sym = s.sym.subst, bsym = s.bsym.subst,
               tparams = tparams, parameters = s.parameters.map(scope.parameter),
               patternParams = s.patternParams.map(scope.parameter), extractionParams = s.extractionParams.map(scope.parameter),
               signature = signature,
               pattern = scope.pattern(s.pattern), ext = ext, applyMethod = applyMethod, matchedType = matchedType,
-              annotations = annotations)(s.toLoc, s.headerLoc)
+              annotations = annotations)(enclosing, s.toLoc, s.headerLoc)
             c.sym.defn = S(c)
             c
         (source.sym, copy.sym) match
@@ -433,7 +440,6 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
   /** Register the bindings as their sites are copied, before copying
     * their enclosing guards, transformations or match continuations.
     */
-  /** Copy a pattern and give each alias a fresh binding for this occurrence. */
   def pattern(source: Pattern): Pattern =
     import Pattern.*
     val copy = source match
@@ -582,7 +588,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       case Missing => return Missing
       case Lit(lit) => Lit(lit)
       case term @ SimpleRef(sym) => SimpleRef(mapSimple(sym))(term.tree)
-      case term @ SelfRef(sym) => SelfRef(sym.subst)(term.tree)
+      case term @ SelfRef(sym) => receiverFor(sym) match
+        // The receiver belongs to the caller. Preserve its identity so a
+        // recursive reference specializes to the same pattern instance.
+        case S(receiver) => return receiver
+        case N => SelfRef(sym.subst)(term.tree)
       case term @ MemberRef(sym) => copyNewResolution(term, MemberRef(sym.subst)(term.tree, term.resSym))
       case term @ Super(receiver, owner, id) =>
         return copyMetadata(term, copyNewResolution(term,
@@ -619,7 +629,10 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         copy.resolvedTargets = term.resolvedTargets.map:
           case flow.SelectionTarget.CompanionMember(comp, sym) => flow.SelectionTarget.CompanionMember(comp.cloned, sym.subst)
         copyResolution(term, copy)
-      case DynSel(prefix, fld, arrayIdx, checked) => DynSel(prefix.cloned, fld.cloned, arrayIdx, checked)
+      case term @ DynSel(prefix, fld, arrayIdx, checked) =>
+        val copy = DynSel(prefix.cloned, fld.cloned, arrayIdx, checked)
+        copy.isErroneous = term.isErroneous
+        copy
       case term @ Tup(fields) =>
         Tup(fields.map(element))(term.tree)
       case Mut(underlying) => underlying.cloned match

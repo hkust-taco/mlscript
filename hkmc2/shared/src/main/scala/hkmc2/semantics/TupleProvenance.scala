@@ -23,7 +23,7 @@ private[semantics] final class TupleProvenance(val edges: Ls[TupleProvenance.Edg
     * the pattern. Only a path entering its boundary warrants widening.
     */
   def spreadsFrom(boundary: ResolutionBoundary)(using ResolutionContext): Bool =
-    edges.nonEmpty && rctx.state.tupleSpreadDependencies.getOrElseUpdate((this, boundary),
+    edges.nonEmpty && rctx.state.workspace.tupleSpreadDependencies.getOrElseUpdate((this, boundary),
       edges.exists(edge => edge.marks.hasEntry(boundary) || edge.input.spreadsFrom(boundary)))
 
   /** Whether the same producer already occurs as an input in this context.
