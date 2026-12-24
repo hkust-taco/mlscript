@@ -1957,20 +1957,29 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     // Scope the recursive binding to this function. The prefix matcher
     // and calls outside the fold use the named pattern's methods.
     val compiler = new SplitCompiler(inlinePredicates, S(name -> matcher))
-    val definition = compiler.defineDirectMatcher(matcher, pattern, ResultMode.Once)
+    // This matcher is the whole matcher of `name`: the one place that lowers
+    // the guards of `pattern` without cloning them.
+    val definition = matcher.define(compiler.directMatcherBody(matcher, pattern, ResultMode.Once))
     callFold(input, matcher, definition :: Nil)
 
-  /** Define a matcher with no exported aliases. Return the winning
-    * transformation directly when the continuation consumes it immediately.
-    * Other callers can discard the suspended result.
+  /** The body of a matcher that matches its input against `pattern` and
+    * exports no aliases. An eager matcher returns the winning transformation's
+    * result and the other modes return it suspended, so that callers that only
+    * test the input can discard it. A failed match returns the absence of a
+    * step in an eager matcher and false in the other modes.
+    *
+    * The body binds the alias symbols of `pattern` that a guard reads, and it
+    * contains the guard terms of `pattern` themselves. A program can therefore
+    * lower one such body per pattern: every other matcher of `pattern` needs
+    * a clone of the body.
     */
-  private def defineDirectMatcher(matcher: Compiler.Matcher, pattern: SP, mode: ResultMode): TermDefinition =
+  private def directMatcherBody(matcher: Compiler.Matcher, pattern: SP, mode: ResultMode): Term =
     val eager = mode is ResultMode.Eager
     val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
     val split = makeMatchSplit(matcher.input.toScrut, pattern, true)(
       (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
       Split.Else(failure))
-    matcher.define(Term.SynthIf(split))
+    Term.SynthIf(split)
 
   /** Use a single local function for a bounded match without exported aliases. */
   private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] =
@@ -1983,7 +1992,15 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case _ => N
     body.map: rules =>
       val matcher = Compiler.Matcher("matcher", N)
-      matcher -> (defineDirectMatcher(matcher, rules, mode) :: Nil)
+      // `rules` shares its alias symbols and guard terms with the definitions
+      // that it comes from, each of which lowers them in its own whole matcher,
+      // and with every other match site that requests the same rules. Lowering
+      // them here as well would bind an alias, or a parameter of a function
+      // literal in a guard, once per matcher, while each symbol of a program
+      // can have one binding only. Clone the finished body rather than `rules`:
+      // `directReference` recognizes an inlined predicate by the identity of
+      // its owner's path, which a clone of the pattern would lose.
+      matcher -> (matcher.define(directMatcherBody(matcher, rules, mode).mkClone) :: Nil)
 
   /** Build an entry point for the requested use of its output. Return the
     * actual calling convention with the matcher and its local definitions.
