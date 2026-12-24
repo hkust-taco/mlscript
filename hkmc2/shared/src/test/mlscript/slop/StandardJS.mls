@@ -48,3 +48,19 @@ fun tooManyPatterns() = "abc".id"match"("a", "b")
 //│ ║  in ../decls/Prelude.mls
 //│ ║  l.XX: 	  fun id"match"(regexp?: Str | RegExp): Array[Str | unsafe.undefined] | null
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+// An array's length is non-configurable.
+:expect [true, false]
+[Reflect.deleteProperty(mut { value: 1 }, 'value), Reflect.deleteProperty(mut [], 'length)]
+//│ = [true, false]
+
+:e
+fun deletionLength(target) = Reflect.deleteProperty(target, 'value).length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun deletionLength(target) = Reflect.deleteProperty(target, 'value).length
+//│ ║        	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Bool' does not contain member 'length'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	    deleteProperty(target, key): Bool
+//│ ╙──      	                                 ^^^^

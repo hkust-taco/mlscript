@@ -415,7 +415,7 @@ declare module Reflect {
     ownKeys(target)
     apply(target, receiver, args)
     construct(target, args, newTarget?): dyn
-    deleteProperty(target, key)
+    deleteProperty(target, key): Bool
 }
 
 declare module console {
