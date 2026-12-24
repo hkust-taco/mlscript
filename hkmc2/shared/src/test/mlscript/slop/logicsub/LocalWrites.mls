@@ -226,8 +226,15 @@ tally.bump()
 tally.bump()
 //│ = 2
 //│ tally = Tally
-//│ Signature of Tally: ['count] -> () -> Tally {
+//│ class Tally: ['count] -> () -> Tally {
 //│   bump: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ 'count <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ } with {
+//│   fun bump: ['app, 'app1] -> () -> 'app where {
 //│     'app1 <: ⊥ ∨ 'count <: 'app
 //│     'app1 <: 'count
 //│     'count <: ¬Num | Int ∨ Num <: 'app1
@@ -287,7 +294,11 @@ deferred.read() as Int
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'value  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
-//│ Signature of Deferred: ['value] -> () -> Deferred {put: ('value) -> (), read: () -> 'value}
+//│ class Deferred: ['value] -> () -> Deferred {put: ('value) -> (), read: () -> 'value} with {
+//│   fun put: ('value) -> ()
+//│   fun read: () -> 'value
+//│ }
+//│ fun Deferred: ['value] -> () -> Deferred {put: ('value) -> (), read: () -> 'value}
 //│ Type: Int
 
 :js

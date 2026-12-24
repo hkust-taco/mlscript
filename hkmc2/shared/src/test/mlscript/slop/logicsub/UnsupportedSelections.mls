@@ -6,7 +6,13 @@
 class Entry(val plain, val typed: Int) with
   fun double() = typed + typed
   val twice = typed + typed
-//│ Signature of Entry: ['plain] -> ('plain, Int) -> Entry {plain: 'plain, typed: Int, double: () -> Int, twice: Int}
+//│ class Entry: ['plain] -> ('plain, Int) -> Entry {plain: 'plain, twice: Int} with {
+//│   val plain: 'plain
+//│   val typed: Int
+//│   fun double: () -> Int
+//│   val twice: Int
+//│ }
+//│ fun Entry: ['plain] -> ('plain, Int) -> Entry {plain: 'plain, twice: Int}
 
 fun readPlain(e: Entry) = e.plain
 //│ Signature of readPlain: (Entry) -> ⊤
@@ -21,8 +27,15 @@ fun readBodyField(e: Entry) = e.twice
 class Left(val shared: Int)
 class Right(val item: Int) with
   fun shared = item
-//│ Signature of Left: (Int) -> Left {shared: Int}
-//│ Signature of Right: (Int) -> Right {item: Int, shared: Int}
+//│ class Left: (Int) -> Left with {
+//│   val shared: Int
+//│ }
+//│ fun Left: (Int) -> Left
+//│ class Right: (Int) -> Right with {
+//│   val item: Int
+//│   fun shared: Int
+//│ }
+//│ fun Right: (Int) -> Right
 
 fun readShared(v: Left | Right) = v.shared
 //│ Signature of readShared: (Left | Right) -> Int
@@ -30,8 +43,12 @@ fun readShared(v: Left | Right) = v.shared
 // A qualified read uses the declaring class for the field's type and the qualifier for its receiver.
 class Parent(val item: Int)
 class Child() extends Parent(1)
-//│ Signature of Parent: (Int) -> Parent {item: Int}
-//│ Signature of Child: () -> Child
+//│ class Parent: (Int) -> Parent with {
+//│   val item: Int
+//│ }
+//│ fun Parent: (Int) -> Parent
+//│ class Child: () -> Child
+//│ fun Child: () -> Child
 
 fun viaChild(c: Child) = c.Child#item
 //│ Signature of viaChild: (Child) -> Int

@@ -7,13 +7,14 @@ class Triple(val first)(val second: Bool) {
   val copy = third
   fun values() = [first, second, copy]
 }
-//│ Signature of Triple: ['first] -> ('first) -> (Bool) -> ['third] -> ('third) -> Triple {
-//│   first: 'first,
-//│   second: Bool,
-//│   third: 'third,
-//│   copy: 'third,
-//│   values: () -> ['first, Bool, 'third]
+//│ class Triple: ['first] -> ('first) -> (Bool) -> ['third] -> ('third) -> Triple {first: 'first, third: 'third, copy: 'third} with {
+//│   val first: 'first
+//│   val second: Bool
+//│   val third: 'third
+//│   val copy: 'third
+//│   fun values: () -> ['first, Bool, 'third]
 //│ }
+//│ fun Triple: ['first] -> ('first) -> (Bool) -> ['third] -> ('third) -> Triple {first: 'first, third: 'third, copy: 'third}
 
 :js
 :expect [[1, true, "x"], ["y", false, 2]]
@@ -73,12 +74,13 @@ class Optional(val x?: Int)(val y?: Int)(val flag: Bool) {
 }
 [new Optional()(2)(true).read(), Optional(3)()(false).read()]
 //│ = [[null, 2, true], [3, null, false]]
-//│ Signature of Optional: (Int?) -> (Int?) -> (Bool) -> Optional {
-//│   x: Int | null,
-//│   y: Int | null,
-//│   flag: Bool,
-//│   read: () -> [Int | null, Int | null, Bool]
+//│ class Optional: (Int?) -> (Int?) -> (Bool) -> Optional with {
+//│   val x: Int | null
+//│   val y: Int | null
+//│   val flag: Bool
+//│   fun read: () -> [Int | null, Int | null, Bool]
 //│ }
+//│ fun Optional: (Int?) -> (Int?) -> (Bool) -> Optional
 //│ Type: [[Int | null, Int | null, Bool], [Int | null, Int | null, Bool]]
 
 class Parent[A](val left: A)(val right) {
@@ -86,8 +88,19 @@ class Parent[A](val left: A)(val right) {
 }
 class Child(val n)(s) extends Parent[Int](n)(s)
 new Child(1)('s).pair() as [Int, Str]
-//│ Signature of Parent: [A] -> (A) -> ['right] -> ('right) -> Parent[A] {left: A, right: 'right, pair: () -> [A, 'right]}
-//│ Signature of Child: ['n] -> ('n) -> ['s] -> ('s) -> Child {right: 's, n: 'n, Child#s: 's}
+//│ class Parent: [A] -> (A) -> ['right] -> ('right) -> Parent[A] {right: 'right} with {
+//│   val left: A
+//│   val right: 'right
+//│   fun pair: () -> [A, 'right]
+//│ }
+//│ fun Parent: [A] -> (A) -> ['right] -> ('right) -> Parent[A] {right: 'right}
+//│ class Child: ['n] -> ('n) -> ['s] -> ('s) -> Child {right: 's, n: 'n, val Child#s: 's} with {
+//│   val n: 'n
+//│   val Child#s: 's
+//│ }
+//│ Where:
+//│   'n <: Int
+//│ fun Child: ['n] -> ('n) -> ['s] -> ('s) -> Child {right: 's, n: 'n, val Child#s: 's}
 //│ Where:
 //│   'n <: Int
 //│ Type: [Int, Str]
@@ -127,7 +140,14 @@ class Narrow(val first)(val last) {
   val checked: 1 = last
 }
 new Narrow(0)(...[1]).last
-//│ Signature of Narrow: ['first] -> ('first) -> ['last] -> ('last) -> Narrow {first: 'first, last: 'last, checked: 1}
+//│ class Narrow: ['first] -> ('first) -> ['last] -> ('last) -> Narrow {first: 'first, last: 'last} with {
+//│   val first: 'first
+//│   val last: 'last
+//│   val checked: 1
+//│ }
+//│ Where:
+//│   'last <: 1
+//│ fun Narrow: ['first] -> ('first) -> ['last] -> ('last) -> Narrow {first: 'first, last: 'last}
 //│ Where:
 //│   'last <: 1
 //│ Type: 1
@@ -150,14 +170,15 @@ class Node(val x)(val y) {
   fun next(z) = new Node(y)(z)
 }
 new Node('s)(true).next(1).y as Int
-//│ Signature of Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {
-//│   x: 'x,
-//│   y: 'y,
-//│   next: ['z] -> ('z) -> Node {x: 'y, y: 'z} where {
+//│ class Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {x: 'x, y: 'y} with {
+//│   val x: 'x
+//│   val y: 'y
+//│   fun next: ['z] -> ('z) -> Node {x: 'y, y: 'z} where {
 //│     'z <: ⊤
 //│     'y <: ⊤
 //│   }
 //│ }
+//│ fun Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {x: 'x, y: 'y}
 //│ Type: Int
 
 :e
@@ -179,7 +200,12 @@ class Delayed(val x: Int)(val y: Bool) {
 fun partial(f: () ->{Int} Int) = new Delayed(f())
 fun full(f: () ->{Bool} Bool) = new Delayed(0)(f())
 fun complete(f: () ->{Bool} Bool) = Delayed(0)(f())
-//│ Signature of Delayed: (Int) -> (Bool) ->{Str} Delayed {x: Int, y: Bool, result: Int}
+//│ class Delayed: (Int) -> (Bool) ->{Str} Delayed {result: Int} with {
+//│   val x: Int
+//│   val y: Bool
+//│   val result: Int
+//│ }
+//│ fun Delayed: (Int) -> (Bool) ->{Str} Delayed {result: Int}
 //│ Signature of partial: (() ->{Int} Int) ->{Int} (Bool) ->{Str} Delayed {result: Int}
 //│ Signature of full: (() ->{Bool} Bool) ->{Bool | Str} Delayed {result: Int}
 //│ Signature of complete: (() ->{Bool} Bool) ->{Bool | Str} Delayed {result: Int}
@@ -205,7 +231,12 @@ let pairWithOne = Pair(1)
 [pairWithOne('two).pair(), pairWithOne(false).pair(), Pair(3)('four).pair()]
 //│ = [[1, "two"], [1, false], [3, "four"]]
 //│ pairWithOne = fun
-//│ Signature of Pair: ['a] -> ('a) -> ['b] -> ('b) -> Pair {a: 'a, b: 'b, pair: () -> ['a, 'b]}
+//│ class Pair: ['a] -> ('a) -> ['b] -> ('b) -> Pair {a: 'a, b: 'b} with {
+//│   val a: 'a
+//│   val b: 'b
+//│   fun pair: () -> ['a, 'b]
+//│ }
+//│ fun Pair: ['a] -> ('a) -> ['b] -> ('b) -> Pair {a: 'a, b: 'b}
 //│ Type: [[1, "two"], [1, false], [3, "four"]]
 
 :e
@@ -221,7 +252,11 @@ Pair(1)('two).b as Int
 
 class Typed[A](val a: A)(val b: A)
 Typed[Int](1)(2).b as Int
-//│ Signature of Typed: [A] -> (A) -> (A) -> Typed[A] {a: A, b: A}
+//│ class Typed: [A] -> (A) -> (A) -> Typed[A] with {
+//│   val a: A
+//│   val b: A
+//│ }
+//│ fun Typed: [A] -> (A) -> (A) -> Typed[A]
 //│ Type: Int
 
 :e
@@ -249,7 +284,10 @@ class OnlyBody {
   constructor(val y)
 }
 [new OnlyBody(1)('s).y, new OnlyBody(true)(2).x]
-//│ Signature of OnlyBody: ['x] -> ('x) -> ['y] -> ('y) -> OnlyBody {x: 'x, y: 'y}
+//│ class OnlyBody: ['x] -> ('x) -> ['y] -> ('y) -> OnlyBody {x: 'x, y: 'y} with {
+//│   val x: 'x
+//│   val y: 'y
+//│ }
 //│ Type: ["s", true]
 
 fun construct(a, b) = Later(a)(b)
@@ -258,7 +296,11 @@ class Later(val a)(val b)
 //│ Signature of construct: ['a, 'b, 'b1] -> ('a, 'b) -> Later {a: 'a, b: 'b1}
 //│ Where:
 //│   'a <: ⊥ ∨ 'b <: 'b1
-//│ Signature of Later: ['a] -> ('a) -> ['b] -> ('b) -> Later {a: 'a, b: 'b}
+//│ class Later: ['a] -> ('a) -> ['b] -> ('b) -> Later {a: 'a, b: 'b} with {
+//│   val a: 'a
+//│   val b: 'b
+//│ }
+//│ fun Later: ['a] -> ('a) -> ['b] -> ('b) -> Later {a: 'a, b: 'b}
 //│ Type: [Str, Str]
 
 :e
@@ -280,5 +322,8 @@ let deferred = new Thunk
 deferred()(42).x
 //│ = 42
 //│ deferred = fun deferred
-//│ Signature of Thunk: () -> ['x] -> ('x) -> Thunk {x: 'x}
+//│ class Thunk: () -> ['x] -> ('x) -> Thunk {x: 'x} with {
+//│   val x: 'x
+//│ }
+//│ fun Thunk: () -> ['x] -> ('x) -> Thunk {x: 'x}
 //│ Type: 42

@@ -112,13 +112,22 @@ type Count = Int
 open class Parent[T](val item: T)
 class Child(x: Int) extends Parent[Count](x)
 fun toAncestor(c: Child) = c as Parent[Int]
-//│ Signature of Parent: [T] -> (T) -> Parent[T] {item: T}
-//│ Signature of Child: (Int) -> Child {Child#x: Int}
+//│ class Parent: [T] -> (T) -> Parent[T] with {
+//│   val item: T
+//│ }
+//│ fun Parent: [T] -> (T) -> Parent[T]
+//│ class Child: (Int) -> Child with {
+//│   val Child#x: Int
+//│ }
+//│ fun Child: (Int) -> Child
 //│ Signature of toAncestor: (Child) -> Parent[Int]
 
 class Storage(mut val number: Count)
 fun readThroughAlias(s: Storage) = s as { mut number: Int }
-//│ Signature of Storage: (Count) -> Storage {mut number: Count}
+//│ class Storage: (Count) -> Storage with {
+//│   mut val number: Count
+//│ }
+//│ fun Storage: (Count) -> Storage
 //│ Signature of readThroughAlias: (Storage) -> Object & {mut number: Int}
 
 :e

@@ -420,10 +420,22 @@ conditional when the call occurs inside another arm.
 
 After checking the whole block, the diff-test runner visits its
 declarations in source order. A module shares the enclosing scope.
-Each named class or object prints as one signature with its constructor,
-parameter fields, other declared members and nested declarations. This
-includes aliases. A local helper or anonymous implementation can
-contribute to the type of a result without a separate signature.
+The `class C` line gives the type of construction with `new`. Its
+`with { … }` block lists the declared members, including aliases and
+nested declarations. Only the constructor result's refinements describe
+additional information about the instance. A field such as `val x: Int`
+already has that type on the nominal class. Display can omit a refinement
+when the declared field or a published input guarantee implies it,
+including the write bound for mutable fields.
+
+A primary parameter list also binds a `fun C` with the same constructor
+type. A body-only constructor has no such term binding. An object has
+both a `class O` constructor and an `object O` value. The value uses the
+single instantiation made at initialization, so its location variables
+are shared with reads and writes in the enclosing scope. A local helper
+or anonymous implementation can contribute to the type of a result
+without a separate signature.
+[Constructor overloads](../hkmc2/shared/src/test/mlscript/slop/logicsub/CurriedConstructors.mls) · [Object bindings](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 
 Generalization simplifies only the flexible variables it quantifies.
 An enclosing variable can acquire more bounds through another definition,

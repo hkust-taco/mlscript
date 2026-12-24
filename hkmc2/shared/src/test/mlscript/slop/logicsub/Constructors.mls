@@ -1,7 +1,10 @@
 :.
 
 class Count(val n: 1)
-//│ Signature of Count: (1) -> Count {n: 1}
+//│ class Count: (1) -> Count with {
+//│   val n: 1
+//│ }
+//│ fun Count: (1) -> Count
 
 fun one() = new Count(1)
 //│ Signature of one: () -> Count
@@ -23,22 +26,33 @@ class Box[T]
 fun plain() = new Plain
 fun plainCall() = new Plain()
 fun box() = new Box
-//│ Signature of Plain: () -> Plain
-//│ Signature of Box: [T] -> () -> Box[T]
+//│ class Plain: () -> Plain
+//│ class Box: [T] -> () -> Box[T]
 //│ Signature of plain: () -> Plain
 //│ Signature of plainCall: () -> Plain
 //│ Signature of box: ['T] -> () -> Box['T]
 
 // Inferring a class parameter preserves the effect of evaluating its argument.
 class Unannotated(x)
-//│ Signature of Unannotated: ['x] -> ('x) -> Unannotated {Unannotated#x: 'x}
+//│ class Unannotated: ['x] -> ('x) -> Unannotated {val Unannotated#x: 'x} with {
+//│   val Unannotated#x: 'x
+//│ }
+//│ fun Unannotated: ['x] -> ('x) -> Unannotated {val Unannotated#x: 'x}
 
 fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
 //│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated {val Unannotated#x: Int}
 
 // The second argument list contributes its own evaluation effect.
 class Curried(val a: Int)(val b: Int)
-//│ Signature of Curried: (Int) -> (Int) -> Curried {a: Int, b: Int}
+//│ class Curried: (Int) -> (Int) -> Curried with {
+//│   val a: Int
+//│   val b: Int
+//│ }
+//│ fun Curried: (Int) -> (Int) -> Curried
+
+// An explicit refinement can repeat the declared type or narrow it.
+fun refined(c: Curried { a: Int, b: 1 }) = c
+//│ Signature of refined: (Curried {b: 1}) -> Curried {b: 1}
 
 fun curried(f: () ->{Str} Int) = new Curried(1)(f())
 //│ Signature of curried: (() ->{Str} Int) ->{Str} Curried
@@ -57,7 +71,10 @@ fun spread(f: () ->{Str} Int) = new Count(...[f()])
 class Optional(val n?: Int)
 [(new Optional()).n, (new Optional(...[42])).n]
 //│ = [null, 42]
-//│ Signature of Optional: (Int?) -> Optional {n: Int | null}
+//│ class Optional: (Int?) -> Optional with {
+//│   val n: Int | null
+//│ }
+//│ fun Optional: (Int?) -> Optional
 //│ Type: [Int | null, Int | null]
 
 fun spreadOne(f: () ->{Str} 1) = new Count(...[f()])
@@ -69,7 +86,10 @@ fun eff: () ->{Str} Int
 class EffectfulField() {
   val x: Int = eff()
 }
-//│ Signature of EffectfulField: () ->{Str} EffectfulField {x: Int}
+//│ class EffectfulField: () ->{Str} EffectfulField with {
+//│   val x: Int
+//│ }
+//│ fun EffectfulField: () ->{Str} EffectfulField
 
 :e
 fun pureField: () -> EffectfulField
@@ -82,7 +102,8 @@ fun pureField() = new EffectfulField()
 class EffectfulStatement() {
   eff()
 }
-//│ Signature of EffectfulStatement: () ->{Str} EffectfulStatement
+//│ class EffectfulStatement: () ->{Str} EffectfulStatement
+//│ fun EffectfulStatement: () ->{Str} EffectfulStatement
 
 :e
 fun pureStatement: () -> EffectfulStatement
@@ -95,7 +116,10 @@ fun pureStatement() = new EffectfulStatement()
 class EffectfulParameter(val g: () ->{Bool} Int) {
   let z = g()
 }
-//│ Signature of EffectfulParameter: (() ->{Bool} Int) ->{Bool} EffectfulParameter {g: () ->{Bool} Int}
+//│ class EffectfulParameter: (() ->{Bool} Int) ->{Bool} EffectfulParameter with {
+//│   val g: () ->{Bool} Int
+//│ }
+//│ fun EffectfulParameter: (() ->{Bool} Int) ->{Bool} EffectfulParameter
 
 // A result annotation leaves the effect to inference. A full signature
 // requires a pure constructor call.
@@ -118,7 +142,8 @@ class IllTypedBinding() {
 //│ ║  l.+2: 	  let s = 1 as Str
 //│ ║        	          ^
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ Signature of IllTypedBinding: () -> IllTypedBinding
+//│ class IllTypedBinding: () -> IllTypedBinding
+//│ fun IllTypedBinding: () -> IllTypedBinding
 
 :e
 class IllTypedField() {
@@ -128,14 +153,21 @@ class IllTypedField() {
 //│ ║  l.+2: 	  val s = 1 as Str
 //│ ║        	          ^
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ Signature of IllTypedField: () -> IllTypedField {s: Str}
+//│ class IllTypedField: () -> IllTypedField {s: Str} with {
+//│   val s: Str
+//│ }
+//│ fun IllTypedField: () -> IllTypedField {s: Str}
 
 // Each instance chooses its own effect. Reading the parameter and calling
 // the callback must use the same choice.
 class Run[E](val g: () ->{E} Int) {
   val x = g()
 }
-//│ Signature of Run: [E] -> (() ->{E} Int) ->{E} Run[E] {g: () ->{E} Int, x: Int}
+//│ class Run: [E] -> (() ->{E} Int) ->{E} Run[E] {x: Int} with {
+//│   val g: () ->{E} Int
+//│   val x: Int
+//│ }
+//│ fun Run: [E] -> (() ->{E} Int) ->{E} Run[E] {x: Int}
 
 fun runStr(f: () ->{Str} Int) = new Run(f)
 fun runBool(f: () ->{Bool} Int) = new Run(f)
@@ -152,18 +184,23 @@ class Later() {
   let n = eff()
 }
 //│ Signature of forward: () ->{Str} Later
-//│ Signature of Later: () ->{Str} Later
+//│ class Later: () ->{Str} Later
+//│ fun Later: () ->{Str} Later
 
 class Child() extends EffectfulField()
 fun inherit() = new Child()
-//│ Signature of Child: () ->{Str} Child
+//│ class Child: () ->{Str} Child
+//│ fun Child: () ->{Str} Child
 //│ Signature of inherit: () ->{Str} Child
 
 class Delayed() {
   fun later() = eff()
 }
 fun delayed() = new Delayed()
-//│ Signature of Delayed: () -> Delayed {later: () ->{Str} Int}
+//│ class Delayed: () -> Delayed with {
+//│   fun later: () ->{Str} Int
+//│ }
+//│ fun Delayed: () -> Delayed
 //│ Signature of delayed: () -> Delayed
 
 // A recursive use needs a pending signature while the body is checked.
@@ -172,7 +209,8 @@ class Recursive() {
   let again = new Recursive()
 }
 fun recursive() = new Recursive()
-//│ Signature of Recursive: () ->{Str} Recursive
+//│ class Recursive: () ->{Str} Recursive
+//│ fun Recursive: () ->{Str} Recursive
 //│ Signature of recursive: () ->{Str} Recursive
 
 fun abort: () ->{Bool} Nothing
@@ -187,8 +225,10 @@ fun early() = new EarlyExit()
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+4: 	  let y = eff()
 //│ ╙──      	          ^^^^^
-//│ Signature of EarlyExit: () ->{Bool} ⊥
-//│ Members {answer: () -> 42}
+//│ class EarlyExit: () ->{Bool} ⊥ with {
+//│   fun answer: () -> 42
+//│ }
+//│ fun EarlyExit: () ->{Bool} ⊥
 //│ Signature of early: () ->{Bool} ⊥
 
 :e
@@ -203,7 +243,10 @@ fun mustBePure(g) = new Run(g)
 // A subclass invokes its parent with the written type argument.
 class Concrete(g: () ->{Bool} Int) extends Run[Bool](g)
 fun parent(g: () ->{Bool} Int) = new Concrete(g)
-//│ Signature of Concrete: (() ->{Bool} Int) ->{Bool} Concrete {x: Int, Concrete#g: () ->{Bool} Int}
+//│ class Concrete: (() ->{Bool} Int) ->{Bool} Concrete {x: Int} with {
+//│   val Concrete#g: () ->{Bool} Int
+//│ }
+//│ fun Concrete: (() ->{Bool} Int) ->{Bool} Concrete {x: Int}
 //│ Signature of parent: (() ->{Bool} Int) ->{Bool} Concrete {x: Int}
 
 // The effect of Second must keep the link to First until both
@@ -216,8 +259,10 @@ class Second() {
   let first = new First()
 }
 fun mutual() = new Second()
-//│ Signature of First: () ->{Str} First
-//│ Signature of Second: () ->{Str} Second
+//│ class First: () ->{Str} First
+//│ fun First: () ->{Str} First
+//│ class Second: () ->{Str} Second
+//│ fun Second: () ->{Str} Second
 //│ Signature of mutual: () ->{Str} Second
 
 :e
@@ -234,7 +279,12 @@ class Read[T](val v: T) {
   val copy = v
   fun get(): T = copy
 }
-//│ Signature of Read: [T] -> (T) -> Read[T] {v: T, copy: T, get: () -> T}
+//│ class Read: [T] -> (T) -> Read[T] {copy: T} with {
+//│   val v: T
+//│   val copy: T
+//│   fun get: () -> T
+//│ }
+//│ fun Read: [T] -> (T) -> Read[T] {copy: T}
 
 // Calling a method during construction incurs its latent effect.
 class Invoke() {
@@ -242,31 +292,36 @@ class Invoke() {
   let init = method()
 }
 fun invoked() = new Invoke()
-//│ Signature of Invoke: () ->{Str} Invoke {method: () ->{Str} Int}
+//│ class Invoke: () ->{Str} Invoke with {
+//│   fun method: () ->{Str} Int
+//│ }
+//│ fun Invoke: () ->{Str} Invoke
 //│ Signature of invoked: () ->{Str} Invoke
 
 // A method may construct another instance with a different type argument.
 class Wrap[T](val x: T) {
   fun fresh() = new Wrap(1)
 }
-//│ Signature of Wrap: [T] -> (T) -> Wrap[T] {
-//│   x: T,
-//│   fresh: ['T1] -> () -> Wrap['T1] where {
+//│ class Wrap: [T] -> (T) -> Wrap[T] with {
+//│   val x: T
+//│   fun fresh: ['T1] -> () -> Wrap['T1] where {
 //│     1 <: 'T1
 //│   }
 //│ }
+//│ fun Wrap: [T] -> (T) -> Wrap[T]
 
 class Nested[T](val input: () ->{T} Int) {
   let y = input()
   fun again() = new Nested(input)
 }
 fun specific(input: () ->{Str} Int) = new Nested(input)
-//│ Signature of Nested: [T] -> (() ->{T} Int) ->{T} Nested[T] {
-//│   input: () ->{T} Int,
-//│   again: ['T1] -> () ->{T} Nested['T1] where {
+//│ class Nested: [T] -> (() ->{T} Int) ->{T} Nested[T] with {
+//│   val input: () ->{T} Int
+//│   fun again: ['T1] -> () ->{T} Nested['T1] where {
 //│     T <: 'T1
 //│   }
 //│ }
+//│ fun Nested: [T] -> (() ->{T} Int) ->{T} Nested[T]
 //│ Signature of specific: ['T] -> (() ->{Str} Int) ->{'T} Nested['T]
 //│ Where:
 //│   Str <: 'T
@@ -275,7 +330,10 @@ fun specific(input: () ->{Str} Int) = new Nested(input)
 class AfterArgument(n: Int) {
   let value = eff()
 }
-//│ Signature of AfterArgument: (Int) ->{Str} AfterArgument {AfterArgument#n: Int}
+//│ class AfterArgument: (Int) ->{Str} AfterArgument with {
+//│   val AfterArgument#n: Int
+//│ }
+//│ fun AfterArgument: (Int) ->{Str} AfterArgument
 
 fun stopped() = new AfterArgument(abort())
 //│ Signature of stopped: () ->{Bool} ⊥
@@ -293,7 +351,8 @@ fun unconditional() = new Guarded()
 //│   'flag >:< true =>
 //│       Str <: 'eff
 //│       Guarded <: 'res
-//│ Signature of Guarded: () ->{Str} Guarded
+//│ class Guarded: () ->{Str} Guarded
+//│ fun Guarded: () ->{Str} Guarded
 //│ Signature of unconditional: () ->{Str} Guarded
 
 // The external root class declares an optional constructor argument.

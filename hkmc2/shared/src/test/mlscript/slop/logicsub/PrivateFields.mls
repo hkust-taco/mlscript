@@ -13,15 +13,15 @@ counter.increment()
 counter.current()
 //│ = 1
 //│ counter = Counter
-//│ Signature of Counter: ['count] -> () -> Counter {
-//│   mut Counter#count: 'count,
-//│   increment: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│ class Counter: ['count] -> () -> Counter {mut Counter#count: 'count} with {
+//│   mut val Counter#count: 'count
+//│   fun increment: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
 //│     'count <: ⊥ ∨ 'app1 <: ⊥ ∨
 //│         () <: 'app
 //│         Counter {mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
 //│     'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
-//│   },
-//│   current: () -> 'count
+//│   }
+//│   fun current: () -> 'count
 //│ }
 //│ Where:
 //│   0 <: 'count
@@ -47,14 +47,14 @@ keeper.current() as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'kept  <:  Int
 //│ ╙── because: cannot constrain  "text"  <:  Int
-//│ Signature of Keeper: ['kept] -> () -> Keeper {
-//│   mut Keeper#kept: 'kept,
-//│   keep: ['value, 'app] -> ('value) -> 'app where {
+//│ class Keeper: ['kept] -> () -> Keeper {mut Keeper#kept: 'kept} with {
+//│   mut val Keeper#kept: 'kept
+//│   fun keep: ['value, 'app] -> ('value) -> 'app where {
 //│     'kept <: ⊥ ∨
 //│         Keeper {mut Keeper#kept: 'kept} <: Object & {mut Keeper#kept: in 'value out ⊤}
 //│         () <: 'app
-//│   },
-//│   current: () -> 'kept
+//│   }
+//│   fun current: () -> 'kept
 //│ }
 //│ Where:
 //│   1 <: 'kept
@@ -77,19 +77,21 @@ set derived.state = 'changed
 [derived.state, derived.baseState()]
 //│ = ["changed", 2]
 //│ derived = Derived
-//│ Signature of Base: ['state] -> () -> Base {
-//│   mut Base#state: 'state,
-//│   advance: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│ class Base: ['state] -> () -> Base {mut Base#state: 'state} with {
+//│   mut val Base#state: 'state
+//│   fun advance: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
 //│     'state <: ⊥ ∨ 'app1 <: ⊥ ∨
 //│         () <: 'app
 //│         Base {mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
 //│     'state <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
-//│   },
-//│   baseState: () -> 'state
+//│   }
+//│   fun baseState: () -> 'state
 //│ }
 //│ Where:
 //│   1 <: 'state
-//│ Signature of Derived: ['state, 'state1] -> () -> Derived {mut Base#state: 'state, mut state: 'state1}
+//│ class Derived: ['state, 'state1] -> () -> Derived {mut Base#state: 'state, mut state: 'state1} with {
+//│   mut val state: 'state1
+//│ }
 //│ Where:
 //│   "initial" <: 'state1
 //│   1 <: 'state

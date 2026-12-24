@@ -5,9 +5,9 @@
 data class C(y) {
   fun foo(x) = x + y
 }
-//│ Signature of C: ['y] -> ('y) -> C {
-//│   y: 'y,
-//│   foo: ['x, 'app] -> ('x) -> 'app where {
+//│ class C: ['y] -> ('y) -> C {y: 'y} with {
+//│   val y: 'y
+//│   fun foo: ['x, 'app] -> ('x) -> 'app where {
 //│     'x >:< Int =>
 //│         Int & 'y <: ⊥ ∨ Int <: 'app
 //│         Num & 'y <: Int ∨ Num <: 'app
@@ -60,6 +60,7 @@ data class C(y) {
 //│         'x <: ⊥
 //│   }
 //│ }
+//│ fun C: ['y] -> ('y) -> C {y: 'y}
 
 let c = C(1)
 //│ c = C(1)
@@ -81,9 +82,9 @@ class C[A](val y: A) {
   fun foo(x) = [bar(x + 1), y]
 }
 fun bar(x) = x + 2
-//│ Signature of C: [A] -> (A) -> C[A] {
-//│   y: A,
-//│   foo: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2 where {
+//│ class C: [A] -> (A) -> C[A] with {
+//│   val y: A
+//│   fun foo: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2 where {
 //│     'x >:< Int => Int <: 'app
 //│     'app <: ⊥ ∨ 'app1 <: ⊥ ∨ ['app1, A] <: 'app2
 //│     'x <: ¬Num | Int ∨ Num <: 'app
@@ -99,6 +100,7 @@ fun bar(x) = x + 2
 //│     'app <: Num | BigInt | Str
 //│   }
 //│ }
+//│ fun C: [A] -> (A) -> C[A]
 //│ Signature of bar: ['x, 'app] -> ('x) -> 'app
 //│ Where:
 //│   'x >:< Int => Int <: 'app
@@ -121,9 +123,9 @@ class C[A](val y: A) {
 //│   'x <: Num | BigInt
 //│   'x <: Num | Str
 //│   'x <: Num | BigInt | Str
-//│ Signature of C: [A] -> (A) -> C[A] {
-//│   y: A,
-//│   foo: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2 where {
+//│ class C: [A] -> (A) -> C[A] with {
+//│   val y: A
+//│   fun foo: ['x, 'app, 'app1, 'app2] -> ('x) -> 'app2 where {
 //│     'x >:< Int => Int <: 'app
 //│     'app <: ⊥ ∨ 'app1 <: ⊥ ∨ ['app1, A] <: 'app2
 //│     'x <: ¬Num | Int ∨ Num <: 'app
@@ -139,6 +141,7 @@ class C[A](val y: A) {
 //│     'app <: Num | BigInt | Str
 //│   }
 //│ }
+//│ fun C: [A] -> (A) -> C[A]
 
 
 private fun bar(x, o) = if x > 0 then o.foo(x - 2).0 else [0, 0]
@@ -180,9 +183,9 @@ bar(1, new C(2)) as [Int, Int]
 //│   'x <: Num | Str
 //│   'x <: Num | BigInt
 //│   'x <: Num | Str | BigInt
-//│ Signature of C: [A] -> (A) -> C[A] {
-//│   y: A,
-//│   foo: ['x, 'app, 'eff, 'res, 'eff1, 'eff2, 'reach, 'eff3, 'eff4, 'reach1, 'eff5, 'tmp, 'app1, 'foo, 'x1, 'app2, 'app3, 'eff6, 'o, 'A1, 'app4, 'x2, 'app5, 'app6, 'eff7] -> ('x2) ->{'eff7} ['app6, A] where {
+//│ class C: [A] -> (A) -> C[A] with {
+//│   val y: A
+//│   fun foo: ['x, 'app, 'eff, 'res, 'eff1, 'eff2, 'reach, 'eff3, 'eff4, 'reach1, 'eff5, 'tmp, 'app1, 'foo, 'x1, 'app2, 'app3, 'eff6, 'o, 'A1, 'app4, 'x2, 'app5, 'app6, 'eff7] -> ('x2) ->{'eff7} ['app6, A] where {
 //│     ('x, 'o) ->{'eff} 'res <: (('app2, C[A]) ->{'eff6} 'app3) & (('app5, C[A]) ->{'eff7} 'app6)
 //│     'x >:< Num => Bool <: 'app
 //│     'app <: true ∨ [0, 0] <: 'res
@@ -223,6 +226,7 @@ bar(1, new C(2)) as [Int, Int]
 //│     'x2 <: Num | BigInt | Str
 //│   }
 //│ }
+//│ fun C: [A] -> (A) -> C[A]
 //│ Type: [Int, Int]
 
 

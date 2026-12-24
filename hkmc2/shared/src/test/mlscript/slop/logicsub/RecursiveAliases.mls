@@ -43,7 +43,7 @@ type Invalid[A] = Null | { head: A, tail: Invalid[A] }
 
 class Cons
 type Tagged[A] = null | Cons { val head: A, val tail: Tagged[A] }
-//│ Signature of Cons: () -> Cons
+//│ class Cons: () -> Cons
 
 type Left[A] = { value: A, next: Right[A] }
 type Right[A] = { value: A, next: Left[A] }

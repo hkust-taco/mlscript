@@ -18,12 +18,15 @@ new Cell().next().item as Nothing
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  ⊥
-//│ Signature of Cell: ['item] -> () -> Cell {
-//│   mut item: 'item,
-//│   next: ['item1] -> () -> Cell {mut item: 'item1} where {
+//│ class Cell: ['item] -> () -> Cell {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun next: ['item1] -> () -> Cell {mut item: 'item1} where {
 //│     1 <: 'item1
 //│   }
 //│ }
+//│ Where:
+//│   1 <: 'item
+//│ fun Cell: ['item] -> () -> Cell {mut item: 'item}
 //│ Where:
 //│   1 <: 'item
 //│ Type: ⊥
@@ -56,13 +59,16 @@ new Reset(0).next().item as Int
 //│ ╟── because: cannot constrain  ⊤  <:  ⊥
 //│ ╟── because: cannot constrain  'item  <:  Int
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of Reset: ['item] -> ('item) -> Reset {
-//│   mut item: 'item,
-//│   next: ['item1] -> () -> Reset {mut item: 'item1} where {
+//│ class Reset: ['item] -> ('item) -> Reset {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun next: ['item1] -> () -> Reset {mut item: 'item1} where {
 //│     1 <: 'item1
 //│     "bad" <: 'item1
 //│   }
 //│ }
+//│ Where:
+//│   'item <: ⊥ ∨ "bad" <: 'item
+//│ fun Reset: ['item] -> ('item) -> Reset {mut item: 'item}
 //│ Where:
 //│   'item <: ⊥ ∨ "bad" <: 'item
 //│ Type: Int
@@ -115,7 +121,13 @@ class Unsound() {
 //│ ╟── because: cannot constrain  'item  <:  'item1
 //│ ╟── because: cannot constrain  1  <:  'item1
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ Signature of Unsound: ['item] -> () -> Unsound {mut item: 'item, next: () -> Object & {item: Str}}
+//│ class Unsound: ['item] -> () -> Unsound {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun next: () -> Object & {item: Str}
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ fun Unsound: ['item] -> () -> Unsound {mut item: 'item}
 //│ Where:
 //│   1 <: 'item
 
@@ -128,13 +140,16 @@ class Filled[A](seed: A) {
 }
 new Filled[Str]('ok).next().item as Int
 //│ = 1
-//│ Signature of Filled: [A, 'item] -> (A) -> Filled[A] {
-//│   Filled#seed: A,
-//│   mut item: 'item,
-//│   next: ['item1] -> () -> Filled[Int] {mut item: 'item1} where {
+//│ class Filled: [A, 'item] -> (A) -> Filled[A] {mut item: 'item} with {
+//│   val Filled#seed: A
+//│   mut val item: 'item
+//│   fun next: ['item1] -> () -> Filled[Int] {mut item: 'item1} where {
 //│     Int <: 'item1
 //│   }
 //│ }
+//│ Where:
+//│   A <: 'item
+//│ fun Filled: [A, 'item] -> (A) -> Filled[A] {mut item: 'item}
 //│ Where:
 //│   A <: 'item
 //│ Type: Int
@@ -157,12 +172,13 @@ class Copy(val x) {
   fun next() = new Copy(x)
 }
 new Copy(1) as Steps
-//│ Signature of Copy: ['x] -> ('x) -> Copy {
-//│   x: 'x,
-//│   next: () -> Copy {x: 'x} where {
+//│ class Copy: ['x] -> ('x) -> Copy {x: 'x} with {
+//│   val x: 'x
+//│   fun next: () -> Copy {x: 'x} where {
 //│     'x <: ⊤
 //│   }
 //│ }
+//│ fun Copy: ['x] -> ('x) -> Copy {x: 'x}
 //│ Type: Steps
 
 // Each structural read of Cell.next opens a fresh item variable. The

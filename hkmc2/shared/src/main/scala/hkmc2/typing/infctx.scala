@@ -401,6 +401,12 @@ private[logicsub] final class Receiver(
         else if label.isInstanceOf[InfVarSymbol] then captures.get.pendingView
         else endpoint()
       })
+    completedGuarantee(label, args)
+
+  /** Read a published guarantee without creating a provisional variable.
+    * Display and diagnostics must leave pending constructors untouched. */
+  def completedGuarantee(label: FieldLabel, args: Ls[TypeArg]): Opt[FieldType] =
+    if provisional.nonEmpty then return N
     guarantees.get(label).map: bound =>
       if bound.level === 0 then bound else
         // Tag tests can erase all of a class's arguments.

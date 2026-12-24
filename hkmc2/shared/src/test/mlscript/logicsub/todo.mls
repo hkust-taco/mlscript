@@ -49,9 +49,9 @@ type Ty = [1, 2] | [Int]
 class C[A extends Num](val y: A) {
   fun foo(x) = x + y
 }
-//│ Signature of C: [A] -> (A) -> C[A] {
-//│   y: A,
-//│   foo: ['x, 'app] -> ('x) -> 'app where {
+//│ class C: [A] -> (A) -> C[A] with {
+//│   val y: A
+//│   fun foo: ['x, 'app] -> ('x) -> 'app where {
 //│     'x >:< Int =>
 //│         Int & A <: ⊥ ∨ Int <: 'app
 //│         Num & A <: Int ∨ Num <: 'app
@@ -74,6 +74,9 @@ class C[A extends Num](val y: A) {
 //│     'x <: Num | BigInt | Str
 //│   }
 //│ }
+//│ Where:
+//│   A <: Num
+//│ fun C: [A] -> (A) -> C[A]
 //│ Where:
 //│   A <: Num
 

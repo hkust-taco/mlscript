@@ -25,22 +25,25 @@ new Checked[Str]('ok).child('bad).checked
 //│ ╟── because: cannot constrain  "bad"  <:  'x2
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of Checked: [A, 'x] -> ('x) -> Checked[A] {
-//│   x: 'x,
-//│   checked: A,
-//│   child: ['y] -> ('y) -> Checked[Int] {x: 'y} where {
+//│ class Checked: [A, 'x] -> ('x) -> Checked[A] {x: 'x} with {
+//│   val x: 'x
+//│   val checked: A
+//│   fun child: ['y] -> ('y) -> Checked[Int] {x: 'y} where {
 //│     'y <: Int
-//│   },
-//│   other: ['y] -> ('y) -> Checked[Str] {x: 'y} where {
+//│   }
+//│   fun other: ['y] -> ('y) -> Checked[Str] {x: 'y} where {
 //│     'y <: Str
-//│   },
-//│   same: ['y] -> ('y) -> Checked[A] {x: 'y} where {
+//│   }
+//│   fun same: ['y] -> ('y) -> Checked[A] {x: 'y} where {
 //│     'y <: A
-//│   },
-//│   aliased: ['y] -> ('y) -> Checked[Count] {x: 'y} where {
+//│   }
+//│   fun aliased: ['y] -> ('y) -> Checked[Count] {x: 'y} where {
 //│     'y <: Int
 //│   }
 //│ }
+//│ Where:
+//│   'x <: A
+//│ fun Checked: [A, 'x] -> ('x) -> Checked[A] {x: 'x}
 //│ Where:
 //│   'x <: A
 //│ Type: Int
@@ -139,21 +142,25 @@ new Left[Str]('ok).child('bad).checked
 //│ ╟── because: cannot constrain  "bad"  <:  'x2
 //│ ╟── because: cannot constrain  "bad"  <:  'A
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of Left: [A, 'x] -> ('x) -> Left[A] {
-//│   x: 'x,
-//│   checked: A,
-//│   child: ['y, 'y1, 'app, 'eff] -> ('y1) ->{'eff} 'app where {
+//│ class Left: [A, 'x] -> ('x) -> Left[A] {x: 'x} with {
+//│   val x: 'x
+//│   val checked: A
+//│   fun child: ['y, 'y1, 'app, 'eff] -> ('y1) ->{'eff} 'app where {
 //│     'y <: Int
 //│     ('y) -> Left[Int] {x: 'y} <: ('y1) ->{'eff} 'app
 //│   }
 //│ }
 //│ Where:
 //│   'x <: A
-//│ Signature of Right: () -> Right {
-//│   make: ['y] -> ('y) -> Left[Int] {x: 'y} where {
+//│ fun Left: [A, 'x] -> ('x) -> Left[A] {x: 'x}
+//│ Where:
+//│   'x <: A
+//│ class Right: () -> Right with {
+//│   fun make: ['y] -> ('y) -> Left[Int] {x: 'y} where {
 //│     'y <: Int
 //│   }
 //│ }
+//│ fun Right: () -> Right
 //│ Type: Int
 
 // With an omitted type argument, infer it from the recursive call.
@@ -162,13 +169,16 @@ class Unknown[A](val x) {
   val checked: A = x
   fun child(y) = new Unknown(y)
 }
-//│ Signature of Unknown: [A, 'x] -> ('x) -> Unknown[A] {
-//│   x: 'x,
-//│   checked: A,
-//│   child: ['y, 'A1] -> ('y) -> Unknown['A1] {x: 'y} where {
+//│ class Unknown: [A, 'x] -> ('x) -> Unknown[A] {x: 'x} with {
+//│   val x: 'x
+//│   val checked: A
+//│   fun child: ['y, 'A1] -> ('y) -> Unknown['A1] {x: 'y} where {
 //│     'y <: 'A1
 //│   }
 //│ }
+//│ Where:
+//│   'x <: A
+//│ fun Unknown: [A, 'x] -> ('x) -> Unknown[A] {x: 'x}
 //│ Where:
 //│   'x <: A
 

@@ -5,7 +5,12 @@
 object O {
   mut val x = 1
 }
-//│ Signature of O: ['x] -> () -> O {mut x: 'x}
+//│ class O: ['x] -> () -> O {mut x: 'x} with {
+//│   mut val x: 'x
+//│ }
+//│ Where:
+//│   1 <: 'x
+//│ object O: O {mut x: 'x}
 //│ Where:
 //│   1 <: 'x
 

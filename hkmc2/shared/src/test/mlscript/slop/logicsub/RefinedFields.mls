@@ -2,10 +2,13 @@
 
 :js
 open class Buffer(mut val v: Int)
-//│ Signature of Buffer: (Int) -> Buffer {mut v: Int}
+//│ class Buffer: (Int) -> Buffer with {
+//│   mut val v: Int
+//│ }
+//│ fun Buffer: (Int) -> Buffer
 
 fun read(buf: Buffer { mut v: in 1 out Int, fun extra: Str }) = [buf.v, buf.extra]
-//│ Signature of read: (Buffer {mut v: Int, fun extra: Str}) -> [Int, Str]
+//│ Signature of read: (Buffer {fun extra: Str}) -> [Int, Str]
 
 :e
 fun bad(buf: Buffer { mut v: in 1 out 1 }) = buf.v
@@ -22,7 +25,7 @@ fun asRow(buf: Buffer) = buf as { mut v: in 1 out Int }
 fun asBase(buf: Buffer) = buf as Buffer { mut v: in 1 out Int }
 fun update(buf: Buffer) = set buf.v = 42
 //│ Signature of asRow: (Buffer) -> Object & {mut v: in 1 out Int}
-//│ Signature of asBase: (Buffer) -> Buffer {mut v: Int}
+//│ Signature of asBase: (Buffer) -> Buffer
 //│ Signature of update: (Buffer) -> ()
 
 :e
@@ -42,7 +45,7 @@ fun missing(buf: Buffer) = read(buf)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	fun missing(buf: Buffer) = read(buf)
 //│ ║        	                           ^^^^^^^^^
-//│ ╙── because: cannot constrain  Buffer  <:  Buffer {mut v: Int, fun extra: Str}
+//│ ╙── because: cannot constrain  Buffer  <:  Buffer {fun extra: Str}
 //│ Signature of missing: (Buffer) -> [Int, Str]
 
 :e
@@ -56,8 +59,15 @@ fun incompatible(buf: Buffer { mut v: in Str out (Int | Str) }) = buf
 open class Base[T](mut val value: T, val stable: Int)
 class Derived(x: Int) extends Base[Int](x, 1)
 fun inherited(d: Derived) = d as { mut value: Int, stable: Int }
-//│ Signature of Base: [T] -> (T, Int) -> Base[T] {mut value: T, stable: Int}
-//│ Signature of Derived: (Int) -> Derived {Derived#x: Int}
+//│ class Base: [T] -> (T, Int) -> Base[T] with {
+//│   mut val value: T
+//│   val stable: Int
+//│ }
+//│ fun Base: [T] -> (T, Int) -> Base[T]
+//│ class Derived: (Int) -> Derived with {
+//│   val Derived#x: Int
+//│ }
+//│ fun Derived: (Int) -> Derived
 //│ Signature of inherited: (Derived) -> Object & {mut value: Int, stable: Int}
 
 :e
@@ -82,7 +92,9 @@ class WithBody {
   mut val item: Int = 1
 }
 fun bodyField(c: WithBody) = c as { mut item: Int }
-//│ Signature of WithBody: () -> WithBody {mut item: Int}
+//│ class WithBody: () -> WithBody with {
+//│   mut val item: Int
+//│ }
 //│ Signature of bodyField: (WithBody) -> Object & {mut item: Int}
 
 :e
@@ -100,7 +112,10 @@ class Slot(mut val content)
 let slot = new Slot(1)
 set slot.content = 2
 slot.content as (1 | 2)
-//│ Signature of Slot: ['content] -> ('content) -> Slot {mut content: 'content}
+//│ class Slot: ['content] -> ('content) -> Slot {mut content: 'content} with {
+//│   mut val content: 'content
+//│ }
+//│ fun Slot: ['content] -> ('content) -> Slot {mut content: 'content}
 //│ Type: 2 | 1
 
 :e
@@ -118,7 +133,9 @@ class LocalSlot {
 let localSlot = new LocalSlot
 set localSlot.content = 2
 localSlot.content as (1 | 2)
-//│ Signature of LocalSlot: ['content] -> () -> LocalSlot {mut content: 'content}
+//│ class LocalSlot: ['content] -> () -> LocalSlot {mut content: 'content} with {
+//│   mut val content: 'content
+//│ }
 //│ Where:
 //│   1 <: 'content
 //│ Type: 2 | 1
@@ -142,13 +159,14 @@ let right = new MutableBox(2)
 left.put(3)
 //│ left = MutableBox(3)
 //│ right = MutableBox(2)
-//│ Signature of MutableBox: ['item] -> ('item) -> MutableBox {
-//│   mut item: 'item,
-//│   get: () -> 'item,
-//│   put: ['x] -> ('x) -> () where {
+//│ class MutableBox: ['item] -> ('item) -> MutableBox {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun get: () -> 'item
+//│   fun put: ['x] -> ('x) -> () where {
 //│     'item <: ⊥ ∨ 'x <: 'item
 //│   }
 //│ }
+//│ fun MutableBox: ['item] -> ('item) -> MutableBox {mut item: 'item}
 
 :js
 :expect [3, 3, 2]
@@ -177,7 +195,11 @@ extended.extra
 class Named(mut val item: Int) {
   fun reset() = set item = 0
 }
-//│ Signature of Named: (Int) -> Named {mut item: Int, reset: () -> ()}
+//│ class Named: (Int) -> Named with {
+//│   mut val item: Int
+//│   fun reset: () -> ()
+//│ }
+//│ fun Named: (Int) -> Named
 
 :e
 class Invalid(mut val item: Int) {
@@ -191,7 +213,11 @@ class Invalid(mut val item: Int) {
 //│ ║        	                    ^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  Invalid  <:  Object & {mut item: in "invalid" out ⊤}
 //│ ╙── because: cannot constrain  "invalid"  <:  Int
-//│ Signature of Invalid: (Int) -> Invalid {mut item: Int, reset: () -> ()}
+//│ class Invalid: (Int) -> Invalid with {
+//│   mut val item: Int
+//│   fun reset: () -> ()
+//│ }
+//│ fun Invalid: (Int) -> Invalid
 
 // An unrelated method remains available through the nominal interface.
 :js
@@ -204,7 +230,14 @@ class Unannotated() {
 fun byName(c: Unannotated) = [c.answer(), c.read()]
 byName(new Unannotated())
 //│ = [42, 1]
-//│ Signature of Unannotated: ['current] -> () -> Unannotated {mut current: 'current, answer: () -> 42, read: () -> 'current}
+//│ class Unannotated: ['current] -> () -> Unannotated {mut current: 'current} with {
+//│   mut val current: 'current
+//│   fun answer: () -> 42
+//│   fun read: () -> 'current
+//│ }
+//│ Where:
+//│   1 <: 'current
+//│ fun Unannotated: ['current] -> () -> Unannotated {mut current: 'current}
 //│ Where:
 //│   1 <: 'current
 //│ Signature of byName: (Unannotated) -> [42, ⊤]

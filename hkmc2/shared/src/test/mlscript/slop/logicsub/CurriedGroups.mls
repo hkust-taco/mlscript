@@ -24,11 +24,12 @@ let c = new Choice(true)
 [c.first(1)(false), c.second('s)(false)]
 //│ = [1, "s"]
 //│ c = Choice(true)
-//│ Signature of Choice: (Bool) -> Choice {
-//│   stop: Bool,
-//│   first: ['x] -> ('x) -> (Bool) -> 'x,
-//│   second: ['x] -> ('x) -> (Bool) -> 'x
+//│ class Choice: (Bool) -> Choice with {
+//│   val stop: Bool
+//│   fun first: ['x] -> ('x) -> (Bool) -> 'x
+//│   fun second: ['x] -> ('x) -> (Bool) -> 'x
 //│ }
+//│ fun Choice: (Bool) -> Choice
 //│ Type: [1, "s"]
 
 :e

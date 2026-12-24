@@ -13,10 +13,13 @@ private[logicsub] object TypeSimplifier:
   /** The owner identifies bounds that instantiation copies with a quantified
     * variable. Other obligations must be replayed in the caller's context. */
   final case class Bound(c: SubOr, owner: Opt[InfVar])
+  /** A callable class has a second, term-level name for its constructor.
+    * Both lines share the same type and bounds. */
+  final case class Heading(text: Str, overload: Opt[Str])
   /** A member introduces its own quantifiers and obligations. Its free
     * variables participate in the enclosing signature's polarity analysis.
     * A writable field exposes the same type in both directions. */
-  final case class Member(name: Str, getter: Bool, writable: Bool, signature: Result)
+  final case class Member(heading: Heading, getter: Bool, writable: Bool, signature: Result)
   final case class Result(body: InfType, bounds: Ls[Bound], members: Ls[Member]):
     def literalBounds: DisplayBounds = DisplayBounds(bounds.map(_.c), Map.empty)
 

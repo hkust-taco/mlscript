@@ -5,7 +5,10 @@ class Service {
   open fun apply(n: Int): Int = n
   open fun one(): 1 = 1
 }
-//│ Signature of Service: () -> Service {apply: (Int) -> Int, one: () -> 1}
+//│ class Service: () -> Service with {
+//│   fun apply: (Int) -> Int
+//│   fun one: () -> 1
+//│ }
 
 :js
 :expect [1, 2, 3]
@@ -18,7 +21,9 @@ let old = (new Service with { override fun apply(n: Int) = 3 })
 //│ = [1, 2, 3]
 //│ old = $anon
 //│ refined = $anon
-//│ Signature of Good: () -> Good {apply: (⊤) -> Int}
+//│ class Good: () -> Good with {
+//│   fun apply: (⊤) -> Int
+//│ }
 //│ Type: [Int, 2, 3]
 
 // The same runtime representation can hide a narrower input or a
@@ -36,7 +41,9 @@ class Narrow extends Service {
 //│ ╟── because: cannot constrain  (1) -> 1  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  [1]
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of Narrow: () -> Narrow {apply: (1) -> 1}
+//│ class Narrow: () -> Narrow with {
+//│   fun apply: (1) -> 1
+//│ }
 
 :e
 new Service { override fun apply(n: 1) = n }
@@ -77,7 +84,9 @@ class Wide extends Service {
 //│ ╟── because: cannot constrain  () -> Int  <:  () -> 1
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of Wide: () -> Wide {one: () -> Int}
+//│ class Wide: () -> Wide with {
+//│   fun one: () -> Int
+//│ }
 
 :e
 new Service { override fun one(): Int = 1 }
@@ -107,7 +116,9 @@ class Impure extends Service {
 //│ ╟── because: cannot constrain  (⊤) ->{Str} Int  <:  (Int) -> Int
 //│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
-//│ Signature of Impure: () -> Impure {apply: (⊤) ->{Str} Int}
+//│ class Impure: () -> Impure with {
+//│   fun apply: (⊤) ->{Str} Int
+//│ }
 
 :e
 new Service { override fun apply(n) = tick() }
@@ -126,13 +137,19 @@ abstract class Generic[A] {
   fun read(): A
   fun write(x: A): Any
 }
-//│ Signature of Generic: [A] -> () -> Generic[A] {read: () -> A, write: (A) -> ⊤}
+//│ class Generic: [A] -> () -> Generic[A] with {
+//│   fun read: () -> A
+//│   fun write: (A) -> ⊤
+//│ }
 
 class Numbers extends Generic[Num] {
   fun read() = 1
   fun write(x: Any) = x
 }
-//│ Signature of Numbers: () -> Numbers {read: () -> 1, write: (⊤) -> ⊤}
+//│ class Numbers: () -> Numbers with {
+//│   fun read: () -> 1
+//│   fun write: (⊤) -> ⊤
+//│ }
 
 :e
 class BadReader extends Generic[Int] {
@@ -148,7 +165,10 @@ class BadReader extends Generic[Int] {
 //│ ╟── because: cannot constrain  () -> Num  <:  () -> Int
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Num  <:  Int
-//│ Signature of BadReader: () -> BadReader {read: () -> Num, write: ['x] -> ('x) -> 'x}
+//│ class BadReader: () -> BadReader with {
+//│   fun read: () -> Num
+//│   fun write: ['x] -> ('x) -> 'x
+//│ }
 
 :e
 new Generic[Num] {
@@ -170,13 +190,19 @@ class Fields {
   open val value: 1 = 1
   open mut val stored: 1 | 2 = 1
 }
-//│ Signature of Fields: () -> Fields {value: 1, mut stored: 1 | 2}
+//│ class Fields: () -> Fields with {
+//│   val value: 1
+//│   mut val stored: 1 | 2
+//│ }
 
 class Sub extends Fields {
   override val value = 1
   override mut val stored: 1 | 2 = 2
 }
-//│ Signature of Sub: () -> Sub {value: 1, mut stored: 1 | 2}
+//│ class Sub: () -> Sub {value: 1} with {
+//│   val value: 1
+//│   mut val stored: 1 | 2
+//│ }
 
 :e
 new Fields { override val value: Int = 1 }
@@ -200,12 +226,16 @@ class ChangesWrite extends Fields {
 //│ ║  l.XX: 	  open mut val stored: 1 | 2 = 1
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  1 | 2  <:  1
-//│ Signature of ChangesWrite: () -> ChangesWrite {mut stored: 1}
+//│ class ChangesWrite: () -> ChangesWrite with {
+//│   mut val stored: 1
+//│ }
 
 class Getter {
   open fun number: Num = 0
 }
-//│ Signature of Getter: () -> Getter {number: Num}
+//│ class Getter: () -> Getter with {
+//│   fun number: Num
+//│ }
 
 :e
 new Getter { override fun number = tick() }
@@ -228,8 +258,12 @@ class PolyOK extends Poly {
   fun echo[B](x: B) = x
 }
 new Poly { fun echo(x) = x }.echo(1)
-//│ Signature of Poly: () -> Poly {echo: ['A] -> ('A) -> 'A}
-//│ Signature of PolyOK: () -> PolyOK {echo: [B] -> (B) -> B}
+//│ class Poly: () -> Poly with {
+//│   fun echo: ['A] -> ('A) -> 'A
+//│ }
+//│ class PolyOK: () -> PolyOK with {
+//│   fun echo: [B] -> (B) -> B
+//│ }
 //│ Type: 1
 
 :e
@@ -246,7 +280,9 @@ class PolyBad extends Poly {
 //│ ╟── because: cannot constrain  [A]  <:  ⊥
 //│ ╟── because: cannot constrain  A  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of PolyBad: () -> PolyBad {echo: (⊤) -> 1}
+//│ class PolyBad: () -> PolyBad with {
+//│   fun echo: (⊤) -> 1
+//│ }
 
 // Keep type arguments through the intervening parent.
 abstract class Mid[B] extends Generic[B]
@@ -254,8 +290,11 @@ class End extends Mid[Int] {
   fun read() = 1
   fun write(x) = x
 }
-//│ Signature of Mid: [B] -> () -> Mid[B]
-//│ Signature of End: () -> End {read: () -> 1, write: ['x] -> ('x) -> 'x}
+//│ class Mid: [B] -> () -> Mid[B]
+//│ class End: () -> End with {
+//│   fun read: () -> 1
+//│   fun write: ['x] -> ('x) -> 'x
+//│ }
 
 :e
 class BadEnd extends Mid[Int] {
@@ -271,14 +310,19 @@ class BadEnd extends Mid[Int] {
 //│ ╟── because: cannot constrain  () -> Num  <:  () -> Int
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Num  <:  Int
-//│ Signature of BadEnd: () -> BadEnd {read: () -> Num, write: ['x] -> ('x) -> 'x}
+//│ class BadEnd: () -> BadEnd with {
+//│   fun read: () -> Num
+//│   fun write: ['x] -> ('x) -> 'x
+//│ }
 
 // Both parameter lists and the latent effect belong to the function.
 class Curried {
   open fun pick(x: Int)(y: Int): Int = y
 }
 new Curried { override fun pick(x)(y) = y }.pick(1)(2)
-//│ Signature of Curried: () -> Curried {pick: (Int) -> (Int) -> Int}
+//│ class Curried: () -> Curried with {
+//│   fun pick: (Int) -> (Int) -> Int
+//│ }
 //│ Type: 2
 
 :e
@@ -301,7 +345,9 @@ class Default {
   fun number() = tick()
 }
 fun callDefault() = new Default { override fun number() = tick() }.number()
-//│ Signature of Default: () -> Default {number: () ->{Str} Int}
+//│ class Default: () -> Default with {
+//│   fun number: () ->{Str} Int
+//│ }
 //│ Signature of callDefault: () ->{Str} Int
 
 :e
@@ -317,12 +363,17 @@ class BadDefault extends Getter {
 //│ ╟── because: cannot constrain  () ->{Str} Int  <:  () -> Num
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Str  <:  ⊥
-//│ Signature of BadDefault: () -> BadDefault {number: Int ! Str}
+//│ class BadDefault: () -> BadDefault with {
+//│   fun number: Int ! Str
+//│ }
 
 open object DefaultService {
   open fun one(): 1 = 1
 }
-//│ Signature of DefaultService: () -> DefaultService {one: () -> 1}
+//│ class DefaultService: () -> DefaultService with {
+//│   fun one: () -> 1
+//│ }
+//│ object DefaultService: DefaultService
 
 :e
 object SubService extends DefaultService {
@@ -337,7 +388,10 @@ object SubService extends DefaultService {
 //│ ╟── because: cannot constrain  () -> Int  <:  () -> 1
 //│ ╟── because: cannot constrain  []  <:  ⊥
 //│ ╙── because: cannot constrain  Int  <:  1
-//│ Signature of SubService: () -> SubService {one: () -> Int}
+//│ class SubService: () -> SubService with {
+//│   fun one: () -> Int
+//│ }
+//│ object SubService: SubService
 
 // A constraint on an implementation supplied by a constructor field
 // must reach every constructor application.
@@ -346,8 +400,15 @@ abstract class HasField[A] {
 }
 class Realized(val x) extends HasField[Int]
 new Realized(1).x as Int
-//│ Signature of HasField: [A] -> () -> HasField[A] {x: A}
-//│ Signature of Realized: ['x] -> ('x) -> Realized {x: 'x}
+//│ class HasField: [A] -> () -> HasField[A] with {
+//│   val x: A
+//│ }
+//│ class Realized: ['x] -> ('x) -> Realized {x: 'x} with {
+//│   val x: 'x
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ fun Realized: ['x] -> ('x) -> Realized {x: 'x}
 //│ Where:
 //│   'x <: Int
 //│ Type: Int
@@ -373,8 +434,13 @@ class RecBase {
   fun child() = new RecChild
 }
 new RecBase().child().id(1) as Int
-//│ Signature of RecChild: () -> RecChild {id: ['x] -> ('x) -> 'x}
-//│ Signature of RecBase: () -> RecBase {id: ['A] -> ('A) -> 'A, child: () -> RecChild}
+//│ class RecChild: () -> RecChild with {
+//│   fun id: ['x] -> ('x) -> 'x
+//│ }
+//│ class RecBase: () -> RecBase with {
+//│   fun id: ['A] -> ('A) -> 'A
+//│   fun child: () -> RecChild
+//│ }
 //│ Type: Int
 
 :e
@@ -395,8 +461,13 @@ class BrokenBase {
 //│ ╟── because: cannot constrain  [A]  <:  ⊥
 //│ ╟── because: cannot constrain  A  <:  ⊥
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of BrokenChild: () -> BrokenChild {id: (⊤) -> 1}
-//│ Signature of BrokenBase: () -> BrokenBase {id: ['A] -> ('A) -> 'A, child: () -> BrokenChild}
+//│ class BrokenChild: () -> BrokenChild with {
+//│   fun id: (⊤) -> 1
+//│ }
+//│ class BrokenBase: () -> BrokenBase with {
+//│   fun id: ['A] -> ('A) -> 'A
+//│   fun child: () -> BrokenChild
+//│ }
 
 fun instance() = new Factory { override fun id(x) = x }
 class Factory {
@@ -405,9 +476,9 @@ class Factory {
 }
 instance().id('ok) as Str
 //│ Signature of instance: () -> new Factory
-//│ Signature of Factory: () -> Factory {
-//│   id: ['A] -> ('A) -> 'A,
-//│   again: ['app, 'eff] -> () ->{'eff} 'app where {
+//│ class Factory: () -> Factory with {
+//│   fun id: ['A] -> ('A) -> 'A
+//│   fun again: ['app, 'eff] -> () ->{'eff} 'app where {
 //│     () -> new Factory <: () ->{'eff} 'app
 //│   }
 //│ }
@@ -422,12 +493,15 @@ class Product {
   fun producer() = new Producer
 }
 new Producer().build(1).keep(true)
-//│ Signature of Producer: () -> Producer {
-//│   build: ['x] -> ('x) -> new Product {keep: ['y] -> ('y) -> ['x, 'y]} where {
+//│ class Producer: () -> Producer with {
+//│   fun build: ['x] -> ('x) -> new Product {keep: ['y] -> ('y) -> ['x, 'y]} where {
 //│     'x <: ⊥ ∨ 'x <: 1
 //│   }
 //│ }
-//│ Signature of Product: () -> Product {keep: (Bool) -> [1, Bool], producer: () -> Producer}
+//│ class Product: () -> Product with {
+//│   fun keep: (Bool) -> [1, Bool]
+//│   fun producer: () -> Producer
+//│ }
 //│ Type: [1, true]
 
 :e
@@ -450,7 +524,9 @@ class NoResult {
 //│ ║  l.+2: 	  open fun foo(x: Int) = x
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^
 //│ ╙── Annotate every parameter and the result, or provide a separate signature.
-//│ Signature of NoResult: () -> NoResult {foo: (Int) -> Int}
+//│ class NoResult: () -> NoResult with {
+//│   fun foo: (Int) -> Int
+//│ }
 
 :e
 class NoInput {
@@ -460,7 +536,9 @@ class NoInput {
 //│ ║  l.+2: 	  open fun foo(x): Int = x
 //│ ║        	  ^^^^^^^^^^^^^^^^^^^^
 //│ ╙── Annotate every parameter and the result, or provide a separate signature.
-//│ Signature of NoInput: () -> NoInput {foo: (Int) -> Int}
+//│ class NoInput: () -> NoInput with {
+//│   fun foo: (Int) -> Int
+//│ }
 
 :e
 class Missing {
@@ -470,7 +548,9 @@ class Missing {
 //│ ║  l.+2: 	  open fun foo(x) = x
 //│ ║        	  ^^^^^^^^^^^^^^^
 //│ ╙── Annotate every parameter and the result, or provide a separate signature.
-//│ Signature of Missing: () -> Missing {foo: ['x] -> ('x) -> 'x}
+//│ class Missing: () -> Missing with {
+//│   fun foo: ['x] -> ('x) -> 'x
+//│ }
 
 :e
 object MissingGetter {
@@ -480,7 +560,10 @@ object MissingGetter {
 //│ ║  l.+2: 	  open fun field = 0
 //│ ║        	  ^^^^^^^^^^^^^^
 //│ ╙── Annotate every parameter and the result, or provide a separate signature.
-//│ Signature of MissingGetter: () -> MissingGetter {field: 0}
+//│ class MissingGetter: () -> MissingGetter with {
+//│   fun field: 0
+//│ }
+//│ object MissingGetter: MissingGetter
 
 :e
 new Service { open fun extra(x) = x }
@@ -495,7 +578,9 @@ abstract class Bounded[A] {
   fun keep: [B extends A] -> B -> A
 }
 new Bounded[Int] { fun keep(x) = x }.keep(1) as Int
-//│ Signature of Bounded: [A] -> () -> Bounded[A] {keep: (A) -> A}
+//│ class Bounded: [A] -> () -> Bounded[A] with {
+//│   fun keep: (A) -> A
+//│ }
 //│ Type: Int
 
 :e
@@ -517,7 +602,13 @@ class Fixed(val n) extends Service {
   override fun apply(x) = n
 }
 new Fixed(1).apply(2) as Int
-//│ Signature of Fixed: ['n] -> ('n) -> Fixed {n: 'n, apply: (⊤) -> 'n}
+//│ class Fixed: ['n] -> ('n) -> Fixed {n: 'n} with {
+//│   val n: 'n
+//│   fun apply: (⊤) -> 'n
+//│ }
+//│ Where:
+//│   'n <: Int
+//│ fun Fixed: ['n] -> ('n) -> Fixed {n: 'n}
 //│ Where:
 //│   'n <: Int
 //│ Type: Int
@@ -538,7 +629,9 @@ class InferredField {
   open val x = 1
 }
 new InferredField { override val x = 1 }.x
-//│ Signature of InferredField: () -> InferredField {x: 1}
+//│ class InferredField: () -> InferredField {x: 1} with {
+//│   val x: 1
+//│ }
 //│ Type: 1
 
 :e
@@ -561,14 +654,18 @@ class UnexpectedEffect {
 //│ ║  l.+2: 	  open fun compute(n: Int): Int = tick()
 //│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Str  <:  ⊥
-//│ Signature of UnexpectedEffect: () -> UnexpectedEffect {compute: (Int) -> Int}
+//│ class UnexpectedEffect: () -> UnexpectedEffect with {
+//│   fun compute: (Int) -> Int
+//│ }
 
 // The overriding field replaces its parent's public slot in the result.
 class ChildField extends InferredField {
   override val x = 1
 }
 [new ChildField, new InferredField { override val x = 1 }]
-//│ Signature of ChildField: () -> ChildField {x: 1}
+//│ class ChildField: () -> ChildField {x: 1} with {
+//│   val x: 1
+//│ }
 //│ Type: [ChildField {x: 1}, new InferredField {x: 1}]
 
 // A method type variable shared by input and output remains independent
@@ -578,7 +675,9 @@ class Tagged {
 }
 fun tagWith(x) = new Tagged { override fun tag(y) = [x, y] }
 [tagWith(1).tag(true), tagWith(1).tag('s)]
-//│ Signature of Tagged: () -> Tagged {tag: ['A] -> ('A) -> [1, 'A]}
+//│ class Tagged: () -> Tagged with {
+//│   fun tag: ['A] -> ('A) -> [1, 'A]
+//│ }
 //│ Signature of tagWith: ['x] -> ('x) -> new Tagged {tag: ['y] -> ('y) -> ['x, 'y]}
 //│ Where:
 //│   'x <: 1
@@ -613,6 +712,11 @@ new Renamed().shout()
 //│ ║  l.+2: 	  open val title = 'base
 //│ ║        	  ^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  "other"  <:  "base"
-//│ Signature of Titled: () -> Titled {title: "base", shout: () -> Str}
-//│ Signature of Renamed: () -> Renamed {title: "other"}
+//│ class Titled: () -> Titled {title: "base"} with {
+//│   val title: "base"
+//│   fun shout: () -> Str
+//│ }
+//│ class Renamed: () -> Renamed {title: "other"} with {
+//│   val title: "other"
+//│ }
 //│ Type: Str

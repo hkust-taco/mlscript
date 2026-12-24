@@ -90,7 +90,12 @@ let label = new Label('name)
 [label.annotated, label.inferred]
 //│ = ["name", "name"]
 //│ label = Label("name")
-//│ Signature of Label: (Str) -> Label {text: Str, annotated: Str, inferred: Str}
+//│ class Label: (Str) -> Label with {
+//│   val text: Str
+//│   fun annotated: Str
+//│   fun inferred: Str
+//│ }
+//│ fun Label: (Str) -> Label
 //│ Type: [Str, Str]
 
 // A type parameter of the header names the same type in the returned value.

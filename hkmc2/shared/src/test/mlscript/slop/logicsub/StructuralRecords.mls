@@ -46,8 +46,14 @@ let spread = { a: 0, ...{ b: 'x }, c: 2 }
 open class Container[A](val value: A)
 class Child[B](x: B) extends Container[{ field: B }]({ field: x })
 new Child(1) as Container[{ field: Int }]
-//│ Signature of Container: [A] -> (A) -> Container[A] {value: A}
-//│ Signature of Child: [B] -> (B) -> Child[B] {Child#x: B}
+//│ class Container: [A] -> (A) -> Container[A] with {
+//│   val value: A
+//│ }
+//│ fun Container: [A] -> (A) -> Container[A]
+//│ class Child: [B] -> (B) -> Child[B] with {
+//│   val Child#x: B
+//│ }
+//│ fun Child: [B] -> (B) -> Child[B]
 //│ Type: Container[Object & {field: Int}]
 
 :js

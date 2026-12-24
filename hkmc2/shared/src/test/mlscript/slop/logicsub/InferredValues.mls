@@ -20,12 +20,13 @@ class Scoped(val init) {
   fun both() = [choose(1, true), again('s, true)]
 }
 new Scoped(false).both()
-//│ Signature of Scoped: ['init] -> ('init) -> Scoped {
-//│   init: 'init,
-//│   choose: ['y] -> ('y, Bool) -> ['init, 'y],
-//│   again: ['y] -> ('y, Bool) -> ['init, 'y],
-//│   both: () -> [['init, 1], ['init, "s"]]
+//│ class Scoped: ['init] -> ('init) -> Scoped {init: 'init} with {
+//│   val init: 'init
+//│   val choose: ['y] -> ('y, Bool) -> ['init, 'y]
+//│   fun again: ['y] -> ('y, Bool) -> ['init, 'y]
+//│   fun both: () -> [['init, 1], ['init, "s"]]
 //│ }
+//│ fun Scoped: ['init] -> ('init) -> Scoped {init: 'init}
 //│ Type: [[false, 1], [false, "s"]]
 
 :e
@@ -49,7 +50,12 @@ class Parameterized(val input) {
   val delayed = () => relay(1, true)
 }
 new Parameterized(2).relay()
-//│ Signature of Parameterized: ['input] -> ('input) -> Parameterized {input: 'input, relay: (⊤?, Bool?) -> 'input, delayed: () -> 'input}
+//│ class Parameterized: ['input] -> ('input) -> Parameterized {input: 'input} with {
+//│   val input: 'input
+//│   fun relay: (⊤?, Bool?) -> 'input
+//│   val delayed: () -> 'input
+//│ }
+//│ fun Parameterized: ['input] -> ('input) -> Parameterized {input: 'input}
 //│ Type: 2
 
 // This initializer evaluates a call, so the cycle includes a strict value.
@@ -60,16 +66,21 @@ class StrictCycle(val n) {
 }
 new StrictCycle(1).call()
 //│ Signature of keep: ['f] -> ('f) -> 'f
-//│ Signature of StrictCycle: ['n, 'retret, 'thunk, 'effeff] -> ('n) -> StrictCycle {
-//│   n: 'n,
-//│   thunk: 'thunk,
-//│   call: ['res] -> (⊤?, Bool?) ->{'effeff} 'res where {
+//│ class StrictCycle: ['n, 'retret, 'thunk, 'effeff] -> ('n) -> StrictCycle {n: 'n, thunk: 'thunk} with {
+//│   val n: 'n
+//│   val thunk: 'thunk
+//│   fun call: ['res] -> (⊤?, Bool?) ->{'effeff} 'res where {
 //│     'retret <: 'res
 //│     'n <: 'res
 //│     'res <: 'retret
 //│     'effeff <: 'effeff
 //│   }
 //│ }
+//│ Where:
+//│   'n <: 'retret
+//│   () ->{'effeff} 'retret <: 'thunk
+//│   'thunk <: () ->{'effeff} 'retret
+//│ fun StrictCycle: ['n, 'retret, 'thunk, 'effeff] -> ('n) -> StrictCycle {n: 'n, thunk: 'thunk}
 //│ Where:
 //│   'n <: 'retret
 //│   () ->{'effeff} 'retret <: 'thunk

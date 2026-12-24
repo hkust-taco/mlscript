@@ -67,7 +67,10 @@ class Doubled {
 //│ ╟── defined here
 //│ ║  l.+5: 	  fun method = 'two
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^
-//│ Signature of Doubled: () -> Doubled {field: "two", method: "two"}
+//│ class Doubled: () -> Doubled {field: "two", field: "two"} with {
+//│   val field: "two"
+//│   fun method: "two"
+//│ }
 //│ Type: ["two", "two"]
 
 :e

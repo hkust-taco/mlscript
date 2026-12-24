@@ -14,12 +14,17 @@ let after = new Base(3) { override fun get() = super.get() }
 //│ = [1, 2, 3]
 //│ after = $anon { value: 3 }
 //│ before = $anon { value: 2 }
-//│ Signature of Base: ['value] -> ('value) -> Base {value: 'value, get: () -> Int}
+//│ class Base: ['value] -> ('value) -> Base {value: 'value} with {
+//│   val value: 'value
+//│   fun get: () -> Int
+//│ }
 //│ Where:
 //│   'value <: Int
-//│ Signature of Child: () -> Child {
-//│   value: 1,
-//│   get: ['app] -> () -> 'app where {
+//│ fun Base: ['value] -> ('value) -> Base {value: 'value}
+//│ Where:
+//│   'value <: Int
+//│ class Child: () -> Child {value: 1} with {
+//│   fun get: ['app] -> () -> 'app where {
 //│     1 <: ⊥ ∨ Int <: 'app
 //│   }
 //│ }
@@ -29,7 +34,11 @@ class Generic[A](val x: A) {
   open fun read(): A = x
 }
 new Generic[Int](1) { override fun read() = super.read() }.read() as Int
-//│ Signature of Generic: [A] -> (A) -> Generic[A] {x: A, read: () -> A}
+//│ class Generic: [A] -> (A) -> Generic[A] with {
+//│   val x: A
+//│   fun read: () -> A
+//│ }
+//│ fun Generic: [A] -> (A) -> Generic[A]
 //│ Type: Int
 
 :e
@@ -45,7 +54,9 @@ class WithGetter {
   open fun current: Int = 1
 }
 new WithGetter { override fun current = super.current }.current as Int
-//│ Signature of WithGetter: () -> WithGetter {current: Int}
+//│ class WithGetter: () -> WithGetter with {
+//│   fun current: Int
+//│ }
 //│ Type: Int
 
 fun tick: () ->{Str} Int
@@ -54,7 +65,9 @@ class Effect {
   fun get() = tick()
 }
 fun read() = new Effect { override fun get() = super.get() }.get()
-//│ Signature of Effect: () -> Effect {get: () ->{Str} Int}
+//│ class Effect: () -> Effect with {
+//│   fun get: () ->{Str} Int
+//│ }
 //│ Signature of read: () ->{Str} Int
 
 :e
@@ -75,6 +88,11 @@ class Later {
   fun make() = new First
 }
 new First().size as Int
-//│ Signature of First: () -> First {size: Int}
-//│ Signature of Later: () -> Later {size: Int, make: () -> First}
+//│ class First: () -> First with {
+//│   fun size: Int
+//│ }
+//│ class Later: () -> Later with {
+//│   fun size: Int
+//│   fun make: () -> First
+//│ }
 //│ Type: Int

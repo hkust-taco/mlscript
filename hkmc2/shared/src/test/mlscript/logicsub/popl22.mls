@@ -110,15 +110,22 @@ f(id, strint)
 //│ Type: Int | Str
 
 data class Prod[A, B](val fst: A, val snd: B)
-//│ Signature of Prod: [A, B] -> (A, B) -> Prod[A, B] {fst: A, snd: B}
+//│ class Prod: [A, B] -> (A, B) -> Prod[A, B] with {
+//│   val fst: A
+//│   val snd: B
+//│ }
+//│ fun Prod: [A, B] -> (A, B) -> Prod[A, B]
 
 class
   Tru()
   Fls()
   Z()
-//│ Signature of Tru: () -> Tru
-//│ Signature of Fls: () -> Fls
-//│ Signature of Z: () -> Z
+//│ class Tru: () -> Tru
+//│ fun Tru: () -> Tru
+//│ class Fls: () -> Fls
+//│ fun Fls: () -> Fls
+//│ class Z: () -> Z
+//│ fun Z: () -> Z
 
 let tru = new Tru()
 let fls = new Fls()

@@ -18,7 +18,12 @@ class Reader[A](val value: A) {
   fun keep(x: A): A = x
   fun get(): A = value
 }
-//│ Signature of Reader: [A] -> (A) -> Reader[A] {value: A, keep: (A) -> A, get: () -> A}
+//│ class Reader: [A] -> (A) -> Reader[A] with {
+//│   val value: A
+//│   fun keep: (A) -> A
+//│   fun get: () -> A
+//│ }
+//│ fun Reader: [A] -> (A) -> Reader[A]
 
 :e
 class BadReader[A](val value: A) {
@@ -28,7 +33,11 @@ class BadReader[A](val value: A) {
 //│ ║  l.+2: 	  fun wrong(x: A): A = 1
 //│ ║        	                       ^
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of BadReader: [A] -> (A) -> BadReader[A] {value: A, wrong: (A) -> A}
+//│ class BadReader: [A] -> (A) -> BadReader[A] with {
+//│   val value: A
+//│   fun wrong: (A) -> A
+//│ }
+//│ fun BadReader: [A] -> (A) -> BadReader[A]
 
 identity(42)
 //│ Type: 42
@@ -37,7 +46,8 @@ forward('ok)
 //│ Type: "ok"
 
 class Token[T]()
-//│ Signature of Token: [T] -> () -> Token[T]
+//│ class Token: [T] -> () -> Token[T]
+//│ fun Token: [T] -> () -> Token[T]
 
 // A method's result constrains its capture for every class argument.
 fun enclosing(x) = {
@@ -95,7 +105,10 @@ class BadField[A]() {
 //│ ║  l.+2: 	  val wrong: A = 1
 //│ ║        	                 ^
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of BadField: [A] -> () -> BadField[A] {wrong: A}
+//│ class BadField: [A] -> () -> BadField[A] with {
+//│   val wrong: A
+//│ }
+//│ fun BadField: [A] -> () -> BadField[A]
 
 identity[Int](1)
 forward[Str]('ok)
@@ -130,7 +143,11 @@ class Methods(val tag: Int) {
   fun select[A](x: A) = x
 }
 new Methods(0).select[Str]('ok)
-//│ Signature of Methods: (Int) -> Methods {tag: Int, select: [A] -> (A) -> A}
+//│ class Methods: (Int) -> Methods with {
+//│   val tag: Int
+//│   fun select: [A] -> (A) -> A
+//│ }
+//│ fun Methods: (Int) -> Methods
 //│ Type: Str
 
 :e

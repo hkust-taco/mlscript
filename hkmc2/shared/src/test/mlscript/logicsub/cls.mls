@@ -3,8 +3,10 @@
 
 class C()
 class D() extends C()
-//│ Signature of C: () -> C
-//│ Signature of D: () -> D
+//│ class C: () -> C
+//│ fun C: () -> C
+//│ class D: () -> D
+//│ fun D: () -> D
 
 
 fun idc: (C -> C)

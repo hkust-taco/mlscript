@@ -4,7 +4,11 @@ class Again(val x) {
   fun fresh() = new Again(1)
 }
 [new Again('ok).x as Str, new Again('ok).fresh().x as Int]
-//│ Signature of Again: ['x] -> ('x) -> Again {x: 'x, fresh: () -> Again {x: 1}}
+//│ class Again: ['x] -> ('x) -> Again {x: 'x} with {
+//│   val x: 'x
+//│   fun fresh: () -> Again {x: 1}
+//│ }
+//│ fun Again: ['x] -> ('x) -> Again {x: 'x}
 //│ Type: [Str, Int]
 
 :e
@@ -24,13 +28,16 @@ class Bounded(val x) {
   val checked: Int = x
 }
 new Bounded(1).replace(2).x as Int
-//│ Signature of Bounded: ['x] -> ('x) -> Bounded {
-//│   x: 'x,
-//│   replace: ['y] -> ('y) -> Bounded {x: 'y} where {
+//│ class Bounded: ['x] -> ('x) -> Bounded {x: 'x} with {
+//│   val x: 'x
+//│   fun replace: ['y] -> ('y) -> Bounded {x: 'y} where {
 //│     'y <: Int
-//│   },
-//│   checked: Int
+//│   }
+//│   val checked: Int
 //│ }
+//│ Where:
+//│   'x <: Int
+//│ fun Bounded: ['x] -> ('x) -> Bounded {x: 'x}
 //│ Where:
 //│   'x <: Int
 //│ Type: Int
@@ -69,16 +76,19 @@ class Bad(val x) {
 //│ ╟── because: cannot constrain  'x  <:  'x1
 //│ ╟── because: cannot constrain  "bad"  <:  'x1
 //│ ╙── because: cannot constrain  "bad"  <:  Int
-//│ Signature of Bad: ['x] -> ('x) -> Bad {
-//│   x: 'x,
-//│   wrong: ['Bad, 'eff, 'x1, 'x2] -> () ->{'eff} Bad {x: "bad"} where {
+//│ class Bad: ['x] -> ('x) -> Bad {x: 'x} with {
+//│   val x: 'x
+//│   fun wrong: ['Bad, 'eff, 'x1, 'x2] -> () ->{'eff} Bad {x: "bad"} where {
 //│     "bad" <: 'x1
 //│     'x1 <: 'x2
 //│     "bad" <: 'x2
 //│     'x2 <: Int
 //│     "bad" <: 'x1
-//│   },
-//│   checked: Int
+//│   }
+//│   val checked: Int
 //│ }
+//│ Where:
+//│   'x <: Int
+//│ fun Bad: ['x] -> ('x) -> Bad {x: 'x}
 //│ Where:
 //│   'x <: Int

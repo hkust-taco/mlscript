@@ -10,86 +10,205 @@ class Flip(x, y) {
 }
 new Flip(true, false).second as false
 //│ = false
-//│ Signature of Flip: ['x, 'y, 'res, 'x1, 'x2, 'y1, 'reach, 'y2, 'y3, 'x3, 'y4, 'x4, 'Flip, 'Flip1, 'y5, 'x5, 'reach1, 'x6, 'x7, 'y6, 'reach2, 'y7, 'y8, 'x8, 'y9, 'x9, 'Flip2, 'Flip3, 'x10, 'x11, 'y10, 'y11, 'reach3, 'reach4, 'y12, 'y13, 'x12, 'x13, 'Flip4, 'Flip5, 'Flip6, 'Flip7, 'x14, 'y14, 'x15, 'x16, 'y15, 'y16, 'reach5, 'reach6, 'y17, 'y18, 'x17, 'x18, 'Flip8, 'Flip9, 'Flip10, 'Flip11] -> ('x, 'y) -> Flip {Flip#x: 'x, Flip#y: 'y, first: 'x, second: 'res}
+//│ class Flip: ['x, 'y, 'res, 'reach, 'x1, 'x2, 'y1, 'reach1, 'y2, 'y3, 'x3, 'y4, 'x4, 'Flip, 'Flip1, 'x5, 'x6, 'y5, 'y6, 'reach2, 'reach3, 'y7, 'y8, 'x7, 'x8, 'Flip2, 'Flip3, 'Flip4, 'Flip5, 'x9, 'y9, 'y10, 'x10, 'reach4, 'x11, 'x12, 'y11, 'reach5, 'y12, 'y13, 'x13, 'y14, 'x14, 'Flip6, 'Flip7, 'x15, 'x16, 'y15, 'y16, 'reach6, 'reach7, 'y17, 'y18, 'x17, 'x18, 'Flip8, 'Flip9, 'Flip10, 'Flip11, 'x19, 'y19, 'x20, 'x21, 'y20, 'y21, 'reach8, 'reach9, 'y22, 'y23, 'x22, 'x23, 'Flip12, 'Flip13, 'Flip14, 'Flip15] -> ('x, 'y) -> Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res} with {
+//│   val Flip#x: 'x
+//│   val Flip#y: 'y
+//│   val first: 'x
+//│   val second: 'res
+//│ }
 //│ Where:
 //│   'x <: true ∨ 'y <: 'res
 //│   'x >:< true =>
-//│       'y <: ⊥ ∨
+//│       'reach <: ⊥ ∨
 //│           'x1 <: 'res
-//│           'y <: ⊥ ∨
-//│               'x16 <: 'x2
-//│               'x3 <: 'x15
-//│               'y16 <: 'y1
-//│               'y2 <: 'y15
-//│               'reach <: 'reach5
-//│               'y4 <: 'y17
-//│               'x4 <: 'x17
-//│               'Flip9 <: 'Flip
-//│               'Flip1 <: 'Flip10
-//│               'y <: 'x1
-//│               'x <: 'y3
-//│       'x <: 'y5
-//│       'y <: 'x5
+//│           'x9 <: ⊥ ∨ 'y9 <: ⊥ ∨
+//│               'x6 <: 'x2
+//│               'x3 <: 'x5
+//│               'y6 <: 'y1
+//│               'y2 <: 'y5
+//│               'reach1 <: 'reach2
+//│               'y4 <: 'y7
+//│               'x4 <: 'x7
+//│               'Flip3 <: 'Flip
+//│               'Flip1 <: 'Flip4
+//│               'x9 <: 'x1
+//│               'y9 <: 'y3
+//│       'x9 <: ⊥ ∨ 'y9 <: ⊥ ∨ ⊤ <: 'reach
+//│       'x <: 'y9
+//│       'y <: 'x9
+//│       'y9 <: 'y10
+//│       'x9 <: 'x10
+//│       'x21 <: 'x6
+//│       'x5 <: 'x20
+//│       'y21 <: 'y6
+//│       'y5 <: 'y20
+//│       'reach9 <: 'reach3
+//│       'reach2 <: 'reach8
+//│       'y23 <: 'y8
+//│       'y7 <: 'y22
+//│       'x23 <: 'x8
+//│       'x7 <: 'x22
+//│       'Flip13 <: 'Flip3
+//│       'Flip2 <: 'Flip12
+//│       'Flip15 <: 'Flip5
+//│       'Flip4 <: 'Flip14
 //│   'x1 >:< true =>
-//│       'x2 <: ⊥ ∨ 'y1 <: ⊥ ∨ ⊤ <: 'reach
+//│       'x2 <: ⊥ ∨ 'y1 <: ⊥ ∨ ⊤ <: 'reach1
 //│       'x1 <: 'y2
 //│       'y3 <: 'x3
 //│       'y1 <: 'y4
 //│       'x2 <: 'x4
 //│       'Flip <: 'Flip1
-//│   'x6 >:< true =>
-//│       'x7 <: ⊥ ∨ 'y6 <: ⊥ ∨ ⊤ <: 'reach2
-//│       'x6 <: 'y7
-//│       'y8 <: 'x8
-//│       'y6 <: 'y9
-//│       'x7 <: 'x9
-//│       'Flip2 <: 'Flip3
-//│   'x5 >:< true =>
-//│       'reach1 <: ⊥ ∨ 'x14 <: ⊥ ∨ 'y14 <: ⊥ ∨
-//│           'x11 <: 'x7
-//│           'x8 <: 'x10
-//│           'y11 <: 'y6
-//│           'y7 <: 'y10
-//│           'reach2 <: 'reach3
-//│           'y9 <: 'y12
-//│           'x9 <: 'x12
-//│           'Flip5 <: 'Flip2
-//│           'Flip3 <: 'Flip6
-//│           'x14 <: 'x6
-//│           'y14 <: 'y8
-//│       'x14 <: ⊥ ∨ 'y14 <: ⊥ ∨ ⊤ <: 'reach1
-//│       'x5 <: 'y14
-//│       'y5 <: 'x14
-//│       'y14 <: 'y5
-//│       'x14 <: 'x5
-//│       'x16 <: 'x11
-//│       'x10 <: 'x15
-//│       'y16 <: 'y11
-//│       'y10 <: 'y15
-//│       'reach6 <: 'reach4
-//│       'reach3 <: 'reach5
-//│       'y18 <: 'y13
-//│       'y12 <: 'y17
-//│       'x18 <: 'x13
-//│       'x12 <: 'x17
-//│       'Flip9 <: 'Flip5
-//│       'Flip4 <: 'Flip8
-//│       'Flip11 <: 'Flip7
-//│       'Flip6 <: 'Flip10
-//│   'x14 <: 'x16
-//│   'x15 <: 'x14
-//│   'y14 <: 'y16
-//│   'y15 <: 'y14
-//│   'reach1 <: 'reach6
-//│   'reach5 <: 'reach1
-//│   'y5 <: 'y18
-//│   'y17 <: 'y5
-//│   'x5 <: 'x18
-//│   'x17 <: 'x5
-//│   Object <: 'Flip9
-//│   'Flip8 <: Object
-//│   Object <: 'Flip11
-//│   'Flip10 <: Object
+//│   'x11 >:< true =>
+//│       'x12 <: ⊥ ∨ 'y11 <: ⊥ ∨ ⊤ <: 'reach5
+//│       'x11 <: 'y12
+//│       'y13 <: 'x13
+//│       'y11 <: 'y14
+//│       'x12 <: 'x14
+//│       'Flip6 <: 'Flip7
+//│   'x10 >:< true =>
+//│       'reach4 <: ⊥ ∨ 'x19 <: ⊥ ∨ 'y19 <: ⊥ ∨
+//│           'x16 <: 'x12
+//│           'x13 <: 'x15
+//│           'y16 <: 'y11
+//│           'y12 <: 'y15
+//│           'reach5 <: 'reach6
+//│           'y14 <: 'y17
+//│           'x14 <: 'x17
+//│           'Flip9 <: 'Flip6
+//│           'Flip7 <: 'Flip10
+//│           'x19 <: 'x11
+//│           'y19 <: 'y13
+//│       'x19 <: ⊥ ∨ 'y19 <: ⊥ ∨ ⊤ <: 'reach4
+//│       'x10 <: 'y19
+//│       'y10 <: 'x19
+//│       'y19 <: 'y10
+//│       'x19 <: 'x10
+//│       'x21 <: 'x16
+//│       'x15 <: 'x20
+//│       'y21 <: 'y16
+//│       'y15 <: 'y20
+//│       'reach9 <: 'reach7
+//│       'reach6 <: 'reach8
+//│       'y23 <: 'y18
+//│       'y17 <: 'y22
+//│       'x23 <: 'x18
+//│       'x17 <: 'x22
+//│       'Flip13 <: 'Flip9
+//│       'Flip8 <: 'Flip12
+//│       'Flip15 <: 'Flip11
+//│       'Flip10 <: 'Flip14
+//│   'x19 <: 'x21
+//│   'x20 <: 'x19
+//│   'y19 <: 'y21
+//│   'y20 <: 'y19
+//│   'reach4 <: 'reach9
+//│   'reach8 <: 'reach4
+//│   'y10 <: 'y23
+//│   'y22 <: 'y10
+//│   'x10 <: 'x23
+//│   'x22 <: 'x10
+//│   Object <: 'Flip13
+//│   'Flip12 <: Object
+//│   Object <: 'Flip15
+//│   'Flip14 <: Object
+//│ fun Flip: ['x, 'y, 'res, 'reach, 'x1, 'x2, 'y1, 'reach1, 'y2, 'y3, 'x3, 'y4, 'x4, 'Flip, 'Flip1, 'x5, 'x6, 'y5, 'y6, 'reach2, 'reach3, 'y7, 'y8, 'x7, 'x8, 'Flip2, 'Flip3, 'Flip4, 'Flip5, 'x9, 'y9, 'y10, 'x10, 'reach4, 'x11, 'x12, 'y11, 'reach5, 'y12, 'y13, 'x13, 'y14, 'x14, 'Flip6, 'Flip7, 'x15, 'x16, 'y15, 'y16, 'reach6, 'reach7, 'y17, 'y18, 'x17, 'x18, 'Flip8, 'Flip9, 'Flip10, 'Flip11, 'x19, 'y19, 'x20, 'x21, 'y20, 'y21, 'reach8, 'reach9, 'y22, 'y23, 'x22, 'x23, 'Flip12, 'Flip13, 'Flip14, 'Flip15] -> ('x, 'y) -> Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res}
+//│ Where:
+//│   'x <: true ∨ 'y <: 'res
+//│   'x >:< true =>
+//│       'reach <: ⊥ ∨
+//│           'x1 <: 'res
+//│           'x9 <: ⊥ ∨ 'y9 <: ⊥ ∨
+//│               'x6 <: 'x2
+//│               'x3 <: 'x5
+//│               'y6 <: 'y1
+//│               'y2 <: 'y5
+//│               'reach1 <: 'reach2
+//│               'y4 <: 'y7
+//│               'x4 <: 'x7
+//│               'Flip3 <: 'Flip
+//│               'Flip1 <: 'Flip4
+//│               'x9 <: 'x1
+//│               'y9 <: 'y3
+//│       'x9 <: ⊥ ∨ 'y9 <: ⊥ ∨ ⊤ <: 'reach
+//│       'x <: 'y9
+//│       'y <: 'x9
+//│       'y9 <: 'y10
+//│       'x9 <: 'x10
+//│       'x21 <: 'x6
+//│       'x5 <: 'x20
+//│       'y21 <: 'y6
+//│       'y5 <: 'y20
+//│       'reach9 <: 'reach3
+//│       'reach2 <: 'reach8
+//│       'y23 <: 'y8
+//│       'y7 <: 'y22
+//│       'x23 <: 'x8
+//│       'x7 <: 'x22
+//│       'Flip13 <: 'Flip3
+//│       'Flip2 <: 'Flip12
+//│       'Flip15 <: 'Flip5
+//│       'Flip4 <: 'Flip14
+//│   'x1 >:< true =>
+//│       'x2 <: ⊥ ∨ 'y1 <: ⊥ ∨ ⊤ <: 'reach1
+//│       'x1 <: 'y2
+//│       'y3 <: 'x3
+//│       'y1 <: 'y4
+//│       'x2 <: 'x4
+//│       'Flip <: 'Flip1
+//│   'x11 >:< true =>
+//│       'x12 <: ⊥ ∨ 'y11 <: ⊥ ∨ ⊤ <: 'reach5
+//│       'x11 <: 'y12
+//│       'y13 <: 'x13
+//│       'y11 <: 'y14
+//│       'x12 <: 'x14
+//│       'Flip6 <: 'Flip7
+//│   'x10 >:< true =>
+//│       'reach4 <: ⊥ ∨ 'x19 <: ⊥ ∨ 'y19 <: ⊥ ∨
+//│           'x16 <: 'x12
+//│           'x13 <: 'x15
+//│           'y16 <: 'y11
+//│           'y12 <: 'y15
+//│           'reach5 <: 'reach6
+//│           'y14 <: 'y17
+//│           'x14 <: 'x17
+//│           'Flip9 <: 'Flip6
+//│           'Flip7 <: 'Flip10
+//│           'x19 <: 'x11
+//│           'y19 <: 'y13
+//│       'x19 <: ⊥ ∨ 'y19 <: ⊥ ∨ ⊤ <: 'reach4
+//│       'x10 <: 'y19
+//│       'y10 <: 'x19
+//│       'y19 <: 'y10
+//│       'x19 <: 'x10
+//│       'x21 <: 'x16
+//│       'x15 <: 'x20
+//│       'y21 <: 'y16
+//│       'y15 <: 'y20
+//│       'reach9 <: 'reach7
+//│       'reach6 <: 'reach8
+//│       'y23 <: 'y18
+//│       'y17 <: 'y22
+//│       'x23 <: 'x18
+//│       'x17 <: 'x22
+//│       'Flip13 <: 'Flip9
+//│       'Flip8 <: 'Flip12
+//│       'Flip15 <: 'Flip11
+//│       'Flip10 <: 'Flip14
+//│   'x19 <: 'x21
+//│   'x20 <: 'x19
+//│   'y19 <: 'y21
+//│   'y20 <: 'y19
+//│   'reach4 <: 'reach9
+//│   'reach8 <: 'reach4
+//│   'y10 <: 'y23
+//│   'y22 <: 'y10
+//│   'x10 <: 'x23
+//│   'x22 <: 'x10
+//│   Object <: 'Flip13
+//│   'Flip12 <: Object
+//│   Object <: 'Flip15
+//│   'Flip14 <: Object
 //│ Type: false
 
 :e
@@ -112,14 +231,42 @@ class Swap(x, y, run: Bool) {
 }
 new Swap(1, 's, true).second as Str
 //│ = "s"
-//│ Signature of Swap: ['x, 'y, 'res, 'x1, 'y1] -> ('x, 'y, Bool) -> Swap {Swap#x: 'x, Swap#y: 'y, Swap#run: Bool, first: 'x, second: 'res}
+//│ class Swap: ['x, 'y, 'x1, 'y1, 'res, 'x2, 'reach, 'x3, 'y2] -> ('x, 'y1, Bool) -> Swap {val Swap#x: 'x, val Swap#y: 'y1, first: 'x, second: 'res} with {
+//│   val Swap#x: 'x
+//│   val Swap#y: 'y1
+//│   val Swap#run: Bool
+//│   val first: 'x
+//│   val second: 'res
+//│ }
 //│ Where:
-//│   'y <: 'res
-//│   'y <: ⊥ ∨ 'x <: ⊥ ∨
-//│       'x1 <: 'res
-//│       'y <: ⊥ ∨ 'x <: ⊥ ∨
-//│           'y <: 'x1
-//│           'x <: 'y1
+//│   'x <: 'y
+//│   'y <: 'x1
+//│   'y1 <: 'res
+//│   'y1 <: 'x2
+//│   'x2 <: ⊥ ∨ 'y <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨
+//│       'x3 <: 'res
+//│       'x2 <: ⊥ ∨ 'y <: ⊥ ∨
+//│           'x3 <: 'x1
+//│           'y2 <: 'x1
+//│           'x2 <: 'x3
+//│           'y <: 'y2
+//│   'x2 <: 'x1
+//│ fun Swap: ['x, 'y, 'x1, 'y1, 'res, 'x2, 'reach, 'x3, 'y2] -> ('x, 'y1, Bool) -> Swap {val Swap#x: 'x, val Swap#y: 'y1, first: 'x, second: 'res}
+//│ Where:
+//│   'x <: 'y
+//│   'y <: 'x1
+//│   'y1 <: 'res
+//│   'y1 <: 'x2
+//│   'x2 <: ⊥ ∨ 'y <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨
+//│       'x3 <: 'res
+//│       'x2 <: ⊥ ∨ 'y <: ⊥ ∨
+//│           'x3 <: 'x1
+//│           'y2 <: 'x1
+//│           'x2 <: 'x3
+//│           'y <: 'y2
+//│   'x2 <: 'x1
 //│ Type: Str
 
 :e

@@ -192,7 +192,13 @@ stack.pop() as (Int | ())
 //│ ╟── because: cannot constrain  'element | ()  <:  Int | ()
 //│ ╟── because: cannot constrain  'element  <:  Int | ()
 //│ ╙── because: cannot constrain  "top"  <:  Int | ()
-//│ Signature of Stack: ['element] -> () -> Stack {push: ('element) -> Int, pop: () -> 'element | ()}
+//│ class Stack: ['element] -> () -> Stack {pop: () -> 'element | (), push: ('element) -> Int} with {
+//│   fun push: ('element) -> Int
+//│   fun pop: () -> 'element | ()
+//│ }
+//│ Where:
+//│   1 <: 'element
+//│ fun Stack: ['element] -> () -> Stack {pop: () -> 'element | (), push: ('element) -> Int}
 //│ Where:
 //│   1 <: 'element
 //│ Type: Int | ()
@@ -226,7 +232,10 @@ new mut Point(1) as Str
 //│ ║  l.+2: 	new mut Point(1) as Str
 //│ ║        	^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Point  <:  Str
-//│ Signature of Point: (Int) -> Point {x: Int}
+//│ class Point: (Int) -> Point with {
+//│   val x: Int
+//│ }
+//│ fun Point: (Int) -> Point
 //│ Type: Str
 
 // The same callback as on a mutable array should be able to read each

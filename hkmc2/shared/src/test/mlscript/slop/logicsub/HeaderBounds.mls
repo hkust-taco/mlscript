@@ -4,7 +4,13 @@ class OnlyNums[A extends Num](val value: A) {
   fun read(): Num = value
 }
 new OnlyNums(1).read()
-//│ Signature of OnlyNums: [A] -> (A) -> OnlyNums[A] {value: A, read: () -> Num}
+//│ class OnlyNums: [A] -> (A) -> OnlyNums[A] with {
+//│   val value: A
+//│   fun read: () -> Num
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun OnlyNums: [A] -> (A) -> OnlyNums[A]
 //│ Where:
 //│   A <: Num
 //│ Type: Num
@@ -58,7 +64,14 @@ keep('no)
 
 class Related[A extends B, B extends Num](val left: A, val right: B)
 new Related[Int, Num](1, 1.5)
-//│ Signature of Related: [A, B] -> (A, B) -> Related[A, B] {left: A, right: B}
+//│ class Related: [A, B] -> (A, B) -> Related[A, B] with {
+//│   val left: A
+//│   val right: B
+//│ }
+//│ Where:
+//│   A <: B
+//│   B <: Num
+//│ fun Related: [A, B] -> (A, B) -> Related[A, B]
 //│ Where:
 //│   A <: B
 //│   B <: Num
@@ -76,7 +89,12 @@ class Lower[A restricts Int]() {
   fun number(): A = 1
 }
 new Lower[Num]().number()
-//│ Signature of Lower: [A] -> () -> Lower[A] {number: () -> A}
+//│ class Lower: [A] -> () -> Lower[A] with {
+//│   fun number: () -> A
+//│ }
+//│ Where:
+//│   Int <: A
+//│ fun Lower: [A] -> () -> Lower[A]
 //│ Where:
 //│   Int <: A
 //│ Type: Num
@@ -93,7 +111,12 @@ new Lower[Str]()
 class Meter[out A extends Num](mut val value: A)
 fun update(m: Meter[in Int out Num]) = set m.value = 2
 fun observe(m: Meter[in Int out Num]) = m.value as Num
-//│ Signature of Meter: [A] -> (A) -> Meter[in out A] {mut value: A}
+//│ class Meter: [A] -> (A) -> Meter[in out A] with {
+//│   mut val value: A
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun Meter: [A] -> (A) -> Meter[in out A]
 //│ Where:
 //│   A <: Num
 //│ Signature of update: (Meter[in Int out Num]) -> ()
@@ -112,7 +135,12 @@ class Sink[in A extends Num](mut val value: A)
 fun exactRead(s: Sink[in Int out Int]) = s.value as Int
 fun shorthand(s: Sink[Int]) = s.value as Num
 fun explicit(s: Sink[in Int]) = s.value as Num
-//│ Signature of Sink: [A] -> (A) -> Sink[in out A] {mut value: A}
+//│ class Sink: [A] -> (A) -> Sink[in out A] with {
+//│   mut val value: A
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun Sink: [A] -> (A) -> Sink[in out A]
 //│ Where:
 //│   A <: Num
 //│ Signature of exactRead: (Sink[in out Int]) -> Int
