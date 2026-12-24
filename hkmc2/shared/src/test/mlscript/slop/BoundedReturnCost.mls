@@ -157,3 +157,26 @@ EatsRun.apply(groups(50))
 [short, visits]
 //│ = [596, 1821]
 //│ short = 596
+
+
+// The rule keeps the exact tail, but removing one element shifts a
+// two-element descent onto the suffixes the previous search skipped.
+// Every removal makes the loop walk the final run of ones again.
+pattern DropOne =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Int :: DropOne
+  | (0 :: rest) => rest
+@refocus pattern DropRun = DropOne >> DropRun | _
+
+fun fill(n, x, tail) = if n == 0 then tail else x :: fill(n - 1, x, tail)
+
+fun countDrops(n) = {
+  let ones = fill(n, 1, Nil)
+  set visits = 0
+  let result = DropRun.apply(fill(n, 0, ones))
+  [result === ones, visits]
+}
+
+:expect [[true, 5248], [true, 20498]]
+[countDrops(100), countDrops(200)]
+//│ = [[true, 5248], [true, 20498]]

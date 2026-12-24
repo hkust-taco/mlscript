@@ -156,8 +156,8 @@ object FixedPointCompiler:
   *
   * Bounded return also accepts prefix rules between disjoint descents and
   * fallback rules after the last descent. See `prefixBound`. A machine with
-  * fallback rules keeps the values on which the whole step failed and does
-  * not search them again. See `Trailing`.
+  * fallback rules checks for recent failures of the whole step before
+  * searching a value again. See `Trailing`.
   *
   * Such a definition denotes normalization of the scrutinee with respect to
   * the rewrite rules (1) under the strategy (2). The naive compilation
@@ -173,11 +173,12 @@ object FixedPointCompiler:
   * across a contraction at the focus, because the side conditions are
   * transform-free. After popping back into a frame the machine re-tests only
   * what a contraction below could have changed: whether the rebuilt node is
-  * now itself a redex, and which descent alternatives become enabled. Subtrees
-  * the machine has popped out of are inert (in normal form with respect to
-  * the strategy) and are skipped via per-frame inertness flags, which is what
-  * makes the total cost proportional to the initial term size plus the sizes
-  * of the contracta, rather than steps × depth.
+  * now itself a redex, and which descent alternatives become enabled.
+  * With immediate refocusing, per-frame flags let the machine skip subtrees
+  * it has exhausted. This keeps traversal work proportional to the initial
+  * term size plus the sizes of the contracta. With bounded return, a
+  * fallback rule can make the next search visit different positions in
+  * an unchanged suffix. Such searches can take quadratic time in total.
   *
   * Refocusing must preserve the first rewrite chosen by a root-first search.
   * Each frame retained across a rewrite must keep selecting the same child.
@@ -835,7 +836,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     *
     * A rule that is not a pattern on the class counts as reading one cell. The count is
     * no condition of correctness: a larger number costs comparisons, and a smaller one
-    * lets the machine search some values again. It searches again as well when the
+    * lets the machine search some values again. Only positions where the whole step
+    * failed can give a hit. A two-cell descent followed by a rule that removes one
+    * cell can miss every such position. The machine can also search again when the
     * result of a rule takes a deeper part of its input by a call, or when leading rules
     * rewrite the result and read further cells before the search goes into it.
     */

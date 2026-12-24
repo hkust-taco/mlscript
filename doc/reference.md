@@ -2598,17 +2598,25 @@ The last rule matches the whole list `7 :: 7 :: 0 :: Nil`. It comes
 after the recursive alternative, so the `0` changes to `1` first. The
 rule then runs on `7 :: 7 :: 1 :: Nil`, in which no other step applies.
 
-A rule after the last recursive alternative runs on a list only after a
-search to the end of that list has found no step. The loop remembers the
-parts of the list in which a search found no step. When the result of
-the rule keeps what follows the elements it read, as `rest` does in
-`Shorten`, the loop does not search that part again. It can search a
-part again in less direct cases, for example when a rule before the
-recursive alternatives then rewrites the result and reads further into
-the list.
+With rules after the last recursive alternative, the loop remembers
+suffixes on which the entire step failed. Before searching a suffix it
+checks a fixed number of recent failures. If it finds the same suffix
+there, it skips that search. Suppose the earlier rules do not apply to
+the input. With `Int :: Step` followed by `(0 :: rest) => 1 :: rest`, the
+loop changes the zeros from right to left. After each change it can skip
+`rest`, where it already found no step.
 
-Refocusing removes the repeated walks from the root. It does not change
-the number of steps or the cost of each rule.
+Keeping `rest` alone does not guarantee this saving. Suppose the recursive
+alternative is `Int :: Int :: Step` and the last rule is
+`(0 :: rest) => rest`. The search tries the step at every other position.
+Removing one zero shifts the search onto the positions it skipped. On a
+list of *n* zeros followed by *n* ones, each removal makes the loop walk
+the ones again, so the total search takes quadratic time. The loop can
+also miss a remembered suffix when earlier rules rewrite the result and
+read further into the list.
+
+Refocusing avoids restarting every search at the root. It does not
+change the number of steps or the cost of each rule.
 
 ---
 
