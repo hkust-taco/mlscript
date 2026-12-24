@@ -46,7 +46,7 @@ object Elaborator:
   
   // TODO: rename to ScopeKind?
   enum OuterCtx:
-    case Function(returnHandlerSymbol: TempSymbol, sym: Opt[DefinitionSymbol[?]])(val isGenerator: Bool, val isAsync: Bool)
+    case Function(returnHandlerSymbol: TempSymbol, sym: Opt[DefinitionSymbol[?]])(val isGenerator: Bool, val isAsync: Bool, val isSync: Bool)
     case InnerScope(innerSymbol: InnerSymbol)
     case LocalScope(nameHint: Str, isTopLevel: Bool)
     case LambdaOrHandlerBlock
@@ -307,12 +307,12 @@ object Elaborator:
       case _: OuterCtx.LocalScope =>
         parent.fold(false)(_.inGenerator)
       case _: (OuterCtx.LambdaOrHandlerBlock.type | OuterCtx.InnerScope | OuterCtx.NonReturnContext) => false
-    def inAsync: Bool = outer match
-      case f: OuterCtx.Function => f.isAsync
-      case _: OuterCtx.LocalScope =>
-        parent.fold(false)(_.inAsync)
-      case _: (OuterCtx.LambdaOrHandlerBlock.type | OuterCtx.InnerScope | OuterCtx.NonReturnContext) => false
-    def potentiallyInstrumented(using Config): Bool = config.effectHandlers.isDefined || inAsync
+    // Only lexical blocks share the enclosing frame. A lambda or local function
+    // in a sync body makes its own decision, including mandatory async lowering.
+    def potentiallyInstrumented(using Config): Bool = outer match
+      case f: OuterCtx.Function => f.isAsync || (!f.isSync && config.effectHandlers.isDefined)
+      case _: OuterCtx.LocalScope => parent.fold(config.effectHandlers.isDefined)(_.potentiallyInstrumented)
+      case _ => config.effectHandlers.isDefined
     
     // * Invariant: We expect that the top-level context only contain hard-coded symbols like `globalThis`
     // * and that built-in symbols like Int and Str be imported into another nested context on top of it.
@@ -1096,6 +1096,7 @@ extends Importer:
       | Keyword.`declare`
       | Keyword.`data`
       | Keyword.`staged`
+      | Keyword.`sync`
       | Keyword.`virtual`
       | Keyword.`open`
       | Keyword.`override`
@@ -2931,7 +2932,7 @@ extends Importer:
     val extras = annotations.filter:
       case Annot.Modifier(Keyword.`private` | Keyword.`public`) if sigVisibility.nonEmpty => false
       case Annot.Modifier(mod) if sigModifiers(mod) => false
-      case Annot.Modifier(Keyword.`declare` | Keyword.`staged`) => true
+      case Annot.Modifier(Keyword.`declare` | Keyword.`staged` | Keyword.`sync`) => true
       case m: Annot.Modifier =>
         warn(m, msg"This modifier belongs on the signature of '$name', not on its definition",
           msg"signature here" -> sig.toLoc)
@@ -3327,15 +3328,18 @@ extends Importer:
                 case S(rhs) => S:
                   val hasGeneratorAnnotation = defnAnnotations.exists(_.isInstanceOf[Annot.Generator])
                   val hasAsyncAnnotation = defnAnnotations.exists(_.isInstanceOf[Annot.Async])
+                  val sync = Annot.syncModifierOf(defnAnnotations)
+                  if hasAsyncAnnotation && sync.isDefined then
+                    raise(ErrorReport(msg"A 'sync' function cannot also be asynchronous" -> sync.flatMap(_.toLoc) :: Nil))
                   val hasParamLists = writtenBeforeBody.nonEmpty || placeholders.nonEmpty
                   if !hasParamLists && hasGeneratorAnnotation then
                     raise(ErrorReport(msg"Generators are not supported on functions without a parameter list" -> statementLoc :: Nil))
                   // * Elaborate a function body with `elaborate`, in a context where an explicit `return` returns from
                   // * that function. A `return` in a lambda nested in the body reaches the function through the
                   // * handler that the body then installs.
-                  def functionBody(isGenerator: Bool, isAsync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
+                  def functionBody(isGenerator: Bool, isAsync: Bool, isSync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
                     val nonLocalRetHandler = TempSymbol(N, initErasedType = N, s"nonLocalRetHandler$$${id.name}")
-                    ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync)).givenIn:
+                    ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync, isSync)).givenIn:
                       val b = elaborate
                       if nonLocalRetHandler.directRefs.isEmpty then b else
                         mkEffectHandleAbortive(
@@ -3354,8 +3358,8 @@ extends Importer:
                   def returnedFunction(params: Tree, rest: Ls[Tree])(using Ctx): Term = rest match
                     case next :: rest => lambda(params, N)(returnedFunction(next, rest))
                     case Nil => lambda(params, returnedResultTree):
-                      functionBody(isGenerator = false, isAsync = false)(term(rhs, Trm))
-                  functionBody(hasParamLists && hasGeneratorAnnotation, hasAsyncAnnotation)(literal match
+                      functionBody(isGenerator = false, isAsync = false, isSync = false)(term(rhs, Trm))
+                  functionBody(hasParamLists && hasGeneratorAnnotation, hasAsyncAnnotation, sync.isDefined && (k is Fun))(literal match
                     case S(FunctionLiteral(_, caseTree: Case, S(_))) => caseSplit(caseParams.get.params.head.sym, caseTree)
                     case S(FunctionLiteral(_, PrefixApp(_, body), S(_))) =>
                       given UnderCtx = UnderCtx(placeholders)

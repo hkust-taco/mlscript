@@ -53,14 +53,14 @@ object HandlerLowering:
       case Ctor => true
       case ModCtor(trulyNested) => trulyNested
       case TopLevel => false
-    def inAsync = this match
-      case FunctionLike(ctx) => ctx.inAsync
-      case _ => false
+    def instrument(enabled: Bool) = this match
+      case FunctionLike(ctx) => ctx.instrument
+      case _ => enabled
     
   
   // currentFun: path to the current function for resumption
   // thisPath: path to `this` binding if the function is a method, `this` will be rebinded on resumption
-  private case class FunctionCtx(currentFun: Path, thisPath: Option[Path], resumeInfo: ResumeInfo, debugInfo: DebugInfo, inGetter: Bool, inAsync: Bool):
+  private case class FunctionCtx(currentFun: Path, thisPath: Option[Path], resumeInfo: ResumeInfo, debugInfo: DebugInfo, inGetter: Bool, instrument: Bool):
     def doUnwind(loc: Value, state: Path, restoreList: List[LocalVarSymbol])(using paths: HandlerPaths): Block =
       // An active effect makes the caller ignore this return value. Discard the
       // bookkeeping call's Unit result and return undefined, which fits every
@@ -584,7 +584,8 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
             S(length -> Call(State.builtinOpsMap("+").asSimpleRef,
               (intLit(pl.params.length).asArg :: restLength.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultFun, N)))
       val newCtx = HandlerCtx.FunctionLike(FunctionCtx(funcPath, thisPath, ResumeInfo(rtArgLists, sortedVars, L(fun.sym)),
-        DebugInfo(debugNme, if debugEnabled then debugInfoSym.asSimpleRef else unit), thisPath.isDefined && fun.params.isEmpty, fun.async))
+        DebugInfo(debugNme, if debugEnabled then debugInfoSym.asSimpleRef else unit), thisPath.isDefined && fun.params.isEmpty,
+        fun.async || (opt.isDefined && !fun.sync)))
       val bod2 = translateBlock(fun.body, newCtx, scopedVars)
       val fun2 = if fun.body is bod2 then fun else
         fun.withBody(bod2)
@@ -646,7 +647,8 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
           else k(c2)
         case _ => super.applyDefn(defn)(k)
     val b = preTransform.applyBlock(blk)
-    if !opt.isDefined && !h.inAsync then
+    // Visit nested definitions even when the enclosing frame opts out.
+    if !h.instrument(opt.isDefined) then
       return b
     if !h.currentBlockIsTrulyNested then
       return postTranslateTopLevelCtx(b)

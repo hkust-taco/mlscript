@@ -419,6 +419,7 @@ class ParseRules(using State):
     modified(`private`),
     modified(`out`),
     modified(`staged`),
+    modified(`sync`),
     singleKw(`true`)(BoolLit(true)),
     singleKw(`false`)(BoolLit(false)),
     singleKw(`dyn`)(Keywrd(`dyn`)),

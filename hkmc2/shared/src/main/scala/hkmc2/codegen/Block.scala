@@ -790,7 +790,8 @@ final case class FunDefn private(
   val asPath = sym.asMemberRef(dSym)
   lazy val tailRec: Bool = annotations.exists(_.isInstanceOf[Annot.TailRec])
   lazy val inline: Bool = annotations.exists(_.isInstanceOf[Annot.Inline])
-  lazy val noInline: Bool = annotations.exists(_.isInstanceOf[Annot.NoInline]) || generator || async
+  def sync: Bool = Annot.syncModifierOf(annotations).isDefined
+  lazy val noInline: Bool = annotations.exists(_.isInstanceOf[Annot.NoInline]) || generator || async || sync
   lazy val generator: Bool = annotations.exists(_.isInstanceOf[Annot.Generator])
   lazy val async: Bool = annotations.exists(_.isInstanceOf[Annot.Async])
   lazy val affineInfo: Ls[Int] =
