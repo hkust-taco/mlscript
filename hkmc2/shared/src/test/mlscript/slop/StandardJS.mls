@@ -15,3 +15,20 @@ values
 //│ = [1, 2]
 //│ numbers = Set(2) {1, 2}
 //│ values = [1, 2]
+
+
+// A successful match can leave an optional capture undefined.
+:expect true
+let result = "b".id"match"(new RegExp("(a)?b"))
+if result is ~null as captures then captures.[1] is unsafe.undefined else false
+//│ = true
+//│ result = ["b", undefined]
+
+:expect [1, 0, 0]
+fun captureLength(text: Str) =
+  if text.id"match"(new RegExp("(a)?b")) is ~null as captures
+    and captures.[1] is ~unsafe.undefined as group
+  then group.length
+  else 0
+[captureLength("ab"), captureLength("b"), captureLength("c")]
+//│ = [1, 0, 0]
