@@ -32,3 +32,19 @@ fun captureLength(text: Str) =
   else 0
 [captureLength("ab"), captureLength("b"), captureLength("c")]
 //│ = [1, 0, 0]
+
+
+// Omitting the pattern matches the empty string at the start of the input.
+:expect [[""], ["b"]]
+["abc".id"match"(), "abc".id"match"("b")]
+//│ = [[""], ["b"]]
+
+:e
+fun tooManyPatterns() = "abc".id"match"("a", "b")
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun tooManyPatterns() = "abc".id"match"("a", "b")
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'match' expected 0 to 1 arguments, but got 2
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun id"match"(regexp?: Str | RegExp): Array[Str | unsafe.undefined] | null
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

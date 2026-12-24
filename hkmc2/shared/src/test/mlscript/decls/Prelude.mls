@@ -265,7 +265,7 @@ declare class Str {
   fun trimStart(): Str
   fun padStart(length: Int, fill?: Str): Str
   // An unmatched capture occupies a slot containing JavaScript undefined.
-  fun id"match"(pattern: Str | RegExp): Array[Str | unsafe.undefined] | null
+  fun id"match"(regexp?: Str | RegExp): Array[Str | unsafe.undefined] | null
 }
 declare class Class
 
