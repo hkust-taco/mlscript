@@ -1928,8 +1928,18 @@ final class NewResolver(prelude: Ctx, config: Config):
   /** The components of an intersection, transported along the scope path `marks`
     * of the intersection itself. A component that the path rejects is dropped.
     */
-  private def intersectionComponents(intersection: IntersectionView, marks: Ls[Marks])(using ResolutionContext): Ls[TermShape] =
-    intersection.values.iterator.map(transportShape(_, marks)).collect { case value: TermShape => value }.toList
+  private def intersectionComponents(intersection: IntersectionView, marks: Ls[Marks])
+      (using ResolutionContext): Iterator[TermShape] =
+    intersection.values.iterator.map(transportShape(_, marks)).collect { case value: TermShape => value }
+
+  /** Subscribe to every component that supplies candidates and report whether any did.
+    * As in member lookup, each supporting component supplies its own candidates.
+    */
+  private def observeIntersection(intersection: IntersectionView, marks: Ls[Marks])(observe: TermShape => Bool)
+      (using ResolutionContext): Bool =
+    // Short-circuiting after the first success would lose subscriptions to later components.
+    intersectionComponents(intersection, marks).foldLeft(false): (supplied, component) =>
+      supplied | observe(component)
 
   private def isStoredValue(sym: AnyDefinitionSymbol): Bool = sym match
     case sym: TermSymbol => sym.k.isInstanceOf[ValLike]
@@ -3184,11 +3194,7 @@ final class NewResolver(prelude: Ctx, config: Config):
             case value: TermShape => listener(value)
             case NoShape => ())
       case intersection: IntersectionView =>
-        // As in member lookup on an intersection, each array component supplies
-        // its own element candidates (see `IntersectionView`). Observe every
-        // component before testing for support: each call subscribes `listener`.
-        val supplied = intersectionComponents(intersection, shape.applicationHead._2).map(listenArrayElements(_)(listener))
-        supplied.exists(identity)
+        observeIntersection(intersection, shape.applicationHead._2)(listenArrayElements(_)(listener))
       case _ => listenClassArgument(shape, prelude.builtins.Array.defn.get)(listener)
 
   /** Does spreading this tuple feed a pattern's result back into its own construction?
@@ -3278,11 +3284,7 @@ final class NewResolver(prelude: Ctx, config: Config):
   private[semantics] def listenPromisePayload(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
     shape.applicationHead._1 match
       case intersection: IntersectionView =>
-        // As in member lookup on an intersection, each promise component supplies
-        // its own payload candidates (see `IntersectionView`). Observe every
-        // component before testing for support: each call subscribes `listener`.
-        val supplied = intersectionComponents(intersection, shape.applicationHead._2).map(listenPromisePayload(_)(listener))
-        supplied.exists(identity)
+        observeIntersection(intersection, shape.applicationHead._2)(listenPromisePayload(_)(listener))
       case _ => listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
 
   /** Read the sole type argument of a nominal instance or an inferred construction.
@@ -5508,7 +5510,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       // As in ordinary member lookup on an intersection, each component whose
       // ancestry contains the class supplies a candidate (see `IntersectionView`).
       case Marked(intersection: IntersectionView, context) =>
-        val members = intersectionComponents(intersection, context :: Nil).flatMap(located)
+        val members = intersectionComponents(intersection, context :: Nil).flatMap(located).toList
         Option.when(members.nonEmpty)(MemberLookup.all(members))
       // A constructed receiver locates the implementation in its own class ancestry.
       case _ => projectedMember(receiver, cd, sel.id.name).map(visible)
