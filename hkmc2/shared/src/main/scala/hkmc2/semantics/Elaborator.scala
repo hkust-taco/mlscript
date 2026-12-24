@@ -392,6 +392,7 @@ object Elaborator:
       val Error = assumeBuiltinCls("Error")
       val Bool = assumeBuiltinCls("Bool")
       val Object = assumeBuiltinCls("Object")
+      lazy val WeakSet = assumeBuiltinCls("WeakSet")
       lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")

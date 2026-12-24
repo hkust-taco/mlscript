@@ -2610,10 +2610,18 @@ Keeping `rest` alone does not guarantee this saving. Suppose the recursive
 alternative is `Int :: Int :: Step` and the last rule is
 `(0 :: rest) => rest`. The search tries the step at every other position.
 Removing one zero shifts the search onto the positions it skipped. On a
-list of *n* zeros followed by *n* ones, each removal makes the loop walk
-the ones again, so the total search takes quadratic time. The loop can
-also miss a remembered suffix when earlier rules rewrite the result and
-read further into the list.
+list of *n* zeros followed by *n* ones, remembering only the last search
+path makes the loop walk the ones after each removal. Earlier rules can
+also take the search past a remembered suffix by reading further into
+the list.
+
+On JavaScript, when the loop reaches the end of a search without using
+the failures from a previous descent, it starts remembering failed steps
+on list cells across searches. It uses a weak set local to the match, so
+discarded prefixes can be collected. In the example, the loop learns
+both sets of positions in the ones and the total search takes linear
+time. WebAssembly keeps only the recent path and can take quadratic time
+in this example.
 
 Refocusing avoids restarting every search at the root. It does not
 change the number of steps or the cost of each rule.

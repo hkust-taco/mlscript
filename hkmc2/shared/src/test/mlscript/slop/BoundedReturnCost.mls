@@ -136,9 +136,8 @@ CalledRun.apply(zeros(200))
 
 // A rule before the recursive alternative rewrites the result of the last
 // rule and reads further elements each time: 9 removes the 5s that follow it.
-// The loop then enters the rest of the list at a place it does not look for,
-// and searches this part again. The count grows faster than the list: it is
-// three times larger for a list twice as long.
+// This takes the search past the most recent failure. Remembering failures
+// across paths keeps the number of visits linear in the number of groups.
 pattern Eats =
   | ((Int as x) :: rest where seen(x)) => rest
   | (9 :: 5 :: rest) => 9 :: rest
@@ -148,35 +147,57 @@ pattern Eats =
 
 fun groups(n) = if n == 0 then Nil else 0 :: 5 :: 5 :: 5 :: groups(n - 1)
 
-:expect [596, 1821]
+:expect [296, 596]
 set visits = 0
 EatsRun.apply(groups(25))
 let short = visits
 set visits = 0
 EatsRun.apply(groups(50))
 [short, visits]
-//│ = [596, 1821]
-//│ short = 596
+//│ = [296, 596]
+//│ short = 296
 
 
 // The rule keeps the exact tail, but removing one element shifts a
 // two-element descent onto the suffixes the previous search skipped.
-// Every removal makes the loop walk the final run of ones again.
+// The loop must learn both sets of positions in the final run of ones.
+// Forgetting the first set on each shift would give 5,248 and 20,498 visits.
 pattern DropOne =
   | ((Int as x) :: rest where seen(x)) => rest
   | Int :: Int :: DropOne
   | (0 :: rest) => rest
 @refocus pattern DropRun = DropOne >> DropRun | _
+@naiveMatching pattern DropOrdinary = DropOne >> DropOrdinary | _
 
 fun fill(n, x, tail) = if n == 0 then tail else x :: fill(n - 1, x, tail)
 
-fun countDrops(n) = {
+fun countDrops(n, run: Any -> Any) = {
   let ones = fill(n, 1, Nil)
   set visits = 0
-  let result = DropRun.apply(fill(n, 0, ones))
+  let result = run(fill(n, 0, ones))
   [result === ones, visits]
 }
 
-:expect [[true, 5248], [true, 20498]]
-[countDrops(100), countDrops(200)]
-//│ = [[true, 5248], [true, 20498]]
+:expect [[true, 348], [true, 698]]
+[countDrops(100, DropRun.lift), countDrops(200, DropRun.lift)]
+//│ = [[true, 348], [true, 698]]
+
+// The second search ends on an integer. It cannot be a weak key.
+:expect [true, true]
+let tail = fill(4, 1, 7)
+let input = fill(3, 0, tail)
+[DropRun.apply(input) === tail, DropOrdinary.apply(input) == tail]
+//│ = [true, true]
+//│ input = Cons(0, Cons(0, Cons(0, Cons(1, Cons(1, Cons(1, Cons(1, 7)))))))
+//│ tail = Cons(1, Cons(1, Cons(1, Cons(1, 7))))
+
+// A third path through the ones rules out remembering only the last two paths.
+pattern SkipThree =
+  | ((Int as x) :: rest where seen(x)) => rest
+  | Int :: Int :: Int :: SkipThree
+  | (0 :: rest) => rest
+@refocus pattern SkipRun = SkipThree >> SkipRun | _
+
+:expect [[true, 327], [true, 657]]
+[countDrops(99, SkipRun.lift), countDrops(198, SkipRun.lift)]
+//│ = [[true, 327], [true, 657]]

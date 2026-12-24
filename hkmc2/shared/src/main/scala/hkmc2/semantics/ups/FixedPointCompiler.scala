@@ -61,6 +61,8 @@ object FixedPointCompiler:
     * usually keeps a part of its input. The machine keeps a list of such values, most
     * recent first. Before it searches a value, it compares this value with the first
     * `recall` entries of the list, and it does not search a value that it finds there.
+    * If the next search misses a previous path of failures, the JavaScript machine
+    * can switch to remembering failures across paths for the rest of this match.
     */
   private final case class Trailing(rules: Pat, recall: Int)
 
@@ -178,7 +180,8 @@ object FixedPointCompiler:
   * it has exhausted. This keeps traversal work proportional to the initial
   * term size plus the sizes of the contracta. With bounded return, a
   * fallback rule can make the next search visit different positions in
-  * an unchanged suffix. Such searches can take quadratic time in total.
+  * an unchanged suffix. Repeating these searches can take quadratic time
+  * unless the machine remembers failures across paths.
   *
   * Refocusing must preserve the first rewrite chosen by a root-first search.
   * Each frame retained across a rewrite must keep selecting the same child.
@@ -1250,6 +1253,15 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // Only a machine with trailing rules keeps it (see `Trailing`). Each entry
     // after the first is the value that the search of the previous one went into.
     lazy val searchedSymbol = TempSymbol(N, initErasedType = N, "searched")
+    // An exhausted search that missed the previous path can start visiting
+    // the same suffixes in alternation. Keep subsequent failures by identity
+    // across paths. Weak keys let the old prefixes die after each rewrite.
+    val canIndex = fallback.isDefined && config.target != CompilationTarget.Wasm
+    lazy val failedSuffixes = TempSymbol(N, initErasedType = N, "failedSuffixes")
+    def indexed(op: Str): Term =
+      internalCall(sel(failedSuffixes.safeRef, op), tup(fld(focusSymbol.safeRef)), op)
+    def isNull(x: Term.SimpleRef, yes: Split, no: Split): Split =
+      Branch(x, FlatPattern.Lit(UnitLit(true)), yes) ~: no
 
     def bool(value: Bool): Term = Term.Lit(BoolLit(value))
     def markProgress: Ls[Statement] =
@@ -1308,8 +1320,18 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // previous list after it would let the list grow with each search that
     // ends at a new place.
     def goUp(): Split =
-      if fallback.isDefined then perform(setStmt(searchedSymbol, `null`), setStmt(modeSymbol, int(ModeFallback)))
-      else perform(setStmt(modeSymbol, int(ModeUp)))
+      def retry = setStmt(modeSymbol, int(ModeFallback))
+      def clear = setStmt(searchedSymbol, `null`)
+      if fallback.isEmpty then perform(setStmt(modeSymbol, int(ModeUp)))
+      else if !canIndex then perform(clear, retry)
+      else
+        // A single failure can be the terminal value alone. Switch only
+        // when discarding a path that included an actual descent. The list
+        // stays empty after the switch, so this allocates at most once.
+        isNull(searchedSymbol.safeRef, perform(retry),
+          tempLet("earlier", sel(searchedSymbol.safeRef, "t")): tail =>
+            val empty = `new`(ref(ctx.builtins.WeakSet), tup() :: Nil, "failed suffixes")
+            isNull(tail.safeRef, perform(clear, retry), perform(setStmt(failedSuffixes, empty), clear, retry)))
     def descend(alt: Descent, child: Int => Term.SimpleRef, frame: Term, failure: () => Split)
         (enter: (Term, Term.SimpleRef) => Split): Split =
       val node = child(alt.holeIndex)
@@ -1322,8 +1344,8 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
             val stack = mkFrame(wrapper, inner.holeIndex, field, _ => bool(false), node, frame)
             descend(inner, field, stack, failure)(enter)
       sideChecks(alt.sides, child, next, failure)
-    def findDescend(cls: Frame, children: Ls[TempSymbol]): Split =
-      cls.alts.foldRight(goUp()): (alt, rest) =>
+    def findDescend(cls: Frame, children: Ls[TempSymbol], exhausted: Split): Split =
+      cls.alts.foldRight(exhausted): (alt, rest) =>
         def child(i: Int) = children(i).safeRef
         val frame = mkFrame(cls, alt.holeIndex, child, _ => bool(false), focusSymbol.safeRef, stackSymbol.safeRef)
         join(rest, alt.failures): failure =>
@@ -1343,7 +1365,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     // stay. The entries before it are not inside the focus and are dropped.
     def recalled(count: Int, search: Split): Split =
       budget.spend(count)
-      join(search, count + 1): missing =>
+      join(search, count + (if canIndex then 2 else 1)): missing =>
         def compare(entry: Term.SimpleRef, left: Int): Split =
           val sameSymbol = TempSymbol(N, initErasedType = S(ErasedType.Bool), "same")
           val found = perform(setStmt(searchedSymbol, entry), setStmt(modeSymbol, int(ModeUp)))
@@ -1353,10 +1375,17 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
           Branch(entry, FlatPattern.Lit(UnitLit(true)), missing()) ~:
             Split.Let(sameSymbol, sameMatchValue(focusSymbol.safeRef, sel(entry, "v")),
               Branch(sameSymbol.safeRef, found) ~: further)
-        compare(searchedSymbol.safeRef, count)
+        val recent = compare(searchedSymbol.safeRef, count)
+        if !canIndex then recent else
+          val hit = plainTest(indexed("has"))(perform(setStmt(modeSymbol, int(ModeUp))))
+          isNull(failedSuffixes.safeRef, recent, hit ~~: missing())
     val findSplit =
-      val classChain = classes.foldRight(goUp()): (cls, rest) =>
-        decompose(cls, focusSymbol.safeRef, rest)(findDescend(cls, _))
+      // Both a failed class test and a failed descent end the path.
+      // Share the decision to switch caches across these exits.
+      def choose(exhausted: () => Split): Split =
+        classes.foldRight(exhausted()): (cls, rest) =>
+          decompose(cls, focusSymbol.safeRef, rest)(findDescend(cls, _, exhausted()))
+      val classChain = if canIndex then join(goUp(), 2)(choose) else choose(goUp)
       val search = matchRedex(focusSymbol.safeRef, contracted, classChain)
       after.fold(search)(trailing => recalled(trailing.recall, search))
 
@@ -1462,8 +1491,18 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
         // as the frames are, because an immutable one is frozen when it is made.
         val entry = Term.Rcd(true,
           RcdField(str("v"), focusSymbol.safeRef) :: RcdField(str("t"), searchedSymbol.safeRef) :: Nil)
-        val next = step(focusSymbol.safeRef, contracted,
-          perform(setStmt(searchedSymbol, entry), setStmt(modeSymbol, int(ModeUp))))
+        def up = setStmt(modeSymbol, int(ModeUp))
+        val recent = perform(setStmt(searchedSymbol, entry), up)
+        val failure = if !canIndex then recent else
+          // A trailing rule can fail on a primitive too. Only list cells
+          // can start another descent, and they are valid weak keys.
+          val head = classes.headOption.flatMap(_.shape.head)
+            .getOrElse(lastWords("Bounded return requires a data class"))
+          val cell = FlatPattern.ClassLike(Compiler.preservedReference(head.constructor),
+            head.symbol, N, false)(Tree.Dummy)
+          isNull(failedSuffixes.safeRef, recent,
+            Branch(focusSymbol.safeRef, cell, perform(indexed("add"), up)) ~: perform(up))
+        val next = step(focusSymbol.safeRef, contracted, failure)
         Branch(modeSymbol.safeRef, intPattern(ModeFallback), next) ~: Split.End
     val loop =
       Branch(modeSymbol.safeRef, intPattern(ModeFind), findSplit) ~:
@@ -1482,6 +1521,9 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
       ++ (if bound > 0 then Iterator(LetDecl(remaining, Nil)(N), DefineVar(remaining, int(0))(N)) else Iterator.empty)
       ++ (if fallback.isDefined then
         Iterator(LetDecl(searchedSymbol, Nil)(N), DefineVar(searchedSymbol, `null`)(N))
+      else Iterator.empty)
+      ++ (if canIndex then
+        Iterator(LetDecl(failedSuffixes, Nil)(N), DefineVar(failedSuffixes, `null`)(N))
       else Iterator.empty)
       ++ (if requireProgress then
         Iterator(LetDecl(progressedSymbol, Nil)(N), DefineVar(progressedSymbol, bool(false))(N))
