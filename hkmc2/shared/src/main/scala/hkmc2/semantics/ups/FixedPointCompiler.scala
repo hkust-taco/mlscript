@@ -1337,7 +1337,7 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
             val nextSymbol = TempSymbol(N, initErasedType = N, "earlier")
             Split.Let(nextSymbol, sel(entry, "t"), compare(nextSymbol.safeRef, left - 1))
           Branch(entry, FlatPattern.Lit(UnitLit(true)), missing()) ~:
-            Split.Let(sameSymbol, refEq(focusSymbol.safeRef, sel(entry, "v")),
+            Split.Let(sameSymbol, sameMatchValue(focusSymbol.safeRef, sel(entry, "v")),
               Branch(sameSymbol.safeRef, found) ~: further)
         compare(searchedSymbol.safeRef, count)
     val findSplit =
