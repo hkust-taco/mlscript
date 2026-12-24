@@ -1816,6 +1816,20 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     val state = summon[State]
     state.importSymbol.asSimpleRef.selSN("meta").selSN("url")
 
+  // import.meta.url names the deployed module, which may be a variant or have a
+  // completely different filename. Preserve the source location across that move.
+  private def quoteSource(target: io.Path, base: io.Path): Path =
+    val dir = summon[State].compilationUnitOutput.getOrElse(base).up
+    val path = target.relativeTo(dir).map(_.toString).getOrElse(target.toString)
+    Value.Lit(Tree.StrLit(path))(N)
+
+  private object QuotedSelection:
+    def unapply(t: st): Opt[(ModuleOrObjectSymbol | BlockMemberSymbol, Tree.Ident)] = t.withoutCaptures match
+      case SynthSel(Ref(sym: (ModuleOrObjectSymbol | BlockMemberSymbol)), name) => S(sym -> name)
+      case NewSel(SelfRef(sym: ModuleOrObjectSymbol), name, N) => S(sym -> name)
+      case NewSel(MemberRef(sym: BlockMemberSymbol), name, N) => S(sym -> name)
+      case _ => N
+
   def quote(t: st)(k: Result => Block)(using LoweringCtx): Block = t match
     case OmittedResult() => setupTerm("Lit", Value.Lit(Tree.UnitLit(false))(N) :: Nil)(k)
     case Lit(lit) =>
@@ -1831,26 +1845,16 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
     case Ref(sym: ValueSymbol) => k(loweringCtx(sym.asPath))
     case SimpleRef(sym: LocalVarSymbol) => k(loweringCtx(sym.asSimpleRef))
     case Ref(sym) => lastWords(s"Unexpected symbol kind ${sym.getClass.getSimpleName}: $sym")
-    case SynthSel(Ref(sym: ModuleOrObjectSymbol), name) => // Module/object cross-stage references
-      setupSymbol(sym): r1 =>
-        val l1, l2 = loweringCtx.registerTempSymbol(N, erasedType = N)
-        Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: Value.Lit(syntax.Tree.UnitLit(false))(N) :: Nil)(r2 =>
-          Assign(l2, r2, setupTerm("Sel", l2.asSimpleRef :: Value.Lit(syntax.Tree.StrLit(name.name))(N) :: Nil)(k))
-        ))
-    case SynthSel(Ref(sym: BlockMemberSymbol), name) => // Multi-file cross-stage references
+    case QuotedSelection(sym, name) =>
       if config.qqEnabled then fail:
         ErrorReport(
-            msg"Cross-stage reference to ${sym.nme}.${name.name} is only allowed in compiled files due to the lack of `import.meta` in REPL mode." ->
+          msg"Cross-stage reference to ${sym.nme}.${name.name} is only allowed in compiled files due to the lack of `import.meta` in REPL mode." ->
             t.toLoc :: Nil,
-            source = Diagnostic.Source.Compilation
-          )
+          source = Diagnostic.Source.Compilation)
       else (t.toLoc, sym.toLoc) match
         case (S(Loc(_, _, Origin(base, _, _))), S(Loc(_, _, Origin(filename, _, _)))) => setupSymbol(sym): r1 =>
           val l1, l2 = loweringCtx.registerTempSymbol(N, erasedType = N)
-          val basePath = base.up
-          val targetPath = filename
-          val relPath = targetPath.relativeTo(basePath).map(_.toString).getOrElse(targetPath.toString)
-          Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: Value.Lit(syntax.Tree.StrLit(relPath))(N) :: Nil)(r2 =>
+          Assign(l1, r1, setupTerm("CSRef", l1.asSimpleRef :: setupFilename :: quoteSource(filename, base) :: Nil)(r2 =>
             Assign(l2, r2, setupTerm("Sel", l2.asSimpleRef :: Value.Lit(syntax.Tree.StrLit(name.name))(N) :: Nil)(k))
           ))
         case _ => fail:

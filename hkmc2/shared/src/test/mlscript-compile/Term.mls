@@ -141,7 +141,11 @@ fun show(t: Term, ctx: Context): Str =
       if file is unsafe.undefined then ctx.depends(baseFile)
       else
         let path = nodeBuiltin("path")
-        ctx.depends(path.join of path.dirname(baseFile), file)
+        let url = nodeBuiltin("url")
+        // Resolve filesystem names before encoding the URL. A literal # or % in
+        // a source name must survive the conversion back to MLscript.
+        let dir = path.dirname(url.fileURLToPath(baseFile))
+        ctx.depends(url.pathToFileURL(path.resolve(dir, file)).href)
       name
     Lit(lit) then String(lit)
     Builtin(name) then name

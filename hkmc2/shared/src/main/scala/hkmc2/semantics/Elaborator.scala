@@ -861,6 +861,9 @@ object Elaborator:
       _compilationUnit.flatMap(_.externalImport(sym, this isnt importingState))
     def compilationUnitPrivateName(sym: BlockMemberSymbol): Opt[Str] =
       _compilationUnitAbi.flatMap(_.privateExportNames.get(sym))
+    /** The JS deployment path used as the base URL of quotations in a compiled module. */
+    def compilationUnitOutput: Opt[io.Path] = _compilationUnit.map(_.outputPath)
+
     /** Root worksheet states have no fixed compilation-unit configuration. */
     def compilationUnitConfig: Opt[Config] =
       _compilationUnit.map(_.config)
