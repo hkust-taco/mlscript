@@ -1,0 +1,9 @@
+#lang(0.3.x)
+#config(effectHandlers: EffectHandlers(stackSafety: 32))
+
+import "./ProfileCallback.mls"
+import "../Runtime.mls"
+
+val result = ProfileCallback.descend(12000)
+
+fun StackClient() = [result, Runtime.stackLimit, Runtime.stackDepth]

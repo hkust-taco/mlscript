@@ -170,6 +170,34 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.read("/A.mjs").contains("from \"./B.mjs\""))
     assert(fs.read(standalone) != "existing")
 
+  test("stack limits share library artifacts and edits to instrumentation constraints invalidate importers"):
+    // Only a session can compare reads across entry points and change directives under a cached importer.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val compiler = compilerWithResolver(fs, new ModuleResolver.StandardLibrary(Path("/std")))
+    val lib = Path("/Lib.mls")
+    val src = "fun Lib(f: () -> Int) = f() + 1"
+    fs.write(lib, "#lang(0.3.x)\n" + src)
+    for (name, limit) <- ("A", 64) :: ("B", 96) :: Nil do
+      val file = s"/$name.mls"
+      fs.write(file, s"""#lang(0.3.x)
+                        |#config(effectHandlers: EffectHandlers(stackSafety: $limit))
+                        |import "./Lib.mls"
+                        |fun $name() = 1
+                        |""".stripMargin)
+      val result = compiler.compile(file)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    assert(fs.readCount(lib) == 1)
+    val variant = "/.mls-build/abi1_js_stacksafe_fastopt/Lib.mjs"
+    assert(fs.read(variant).contains("checkDepth"))
+    for (setting, feature) <- ("None", "effect handlers") :: ("EffectHandlers(stackSafety: None)", "stack safety") :: Nil do
+      fs.write(lib, s"#lang(0.3.x)\n#config(effectHandlers: $setting)\n" + src)
+      val standalone = compiler.compile(lib.toString)
+      assert(standalone.diagnostics.isEmpty, js.JSON.stringify(standalone))
+      val conflict = compiler.compile("/A.mls")
+      assert(js.JSON.stringify(conflict).contains("this program requires " + feature), js.JSON.stringify(conflict))
+    fs.write(lib, "#lang(0.3.x)\n#config(effectHandlers: EffectHandlers(debug: true))\n" + src)
+    assert(compiler.compile("/A.mls").diagnostics.isEmpty)
+
   test("a JS entry point cannot replace a dependency with the same deployed path"):
     // Only a custom resolver can assign two distinct source files one output URL.
     val fs = new CountingFileSystem(loadStandardLibrary())

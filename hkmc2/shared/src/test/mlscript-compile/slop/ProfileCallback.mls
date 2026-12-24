@@ -1,0 +1,10 @@
+#lang(0.3.x)
+#config(liftDefns: None, inlining: None)
+
+// This frame must resume at the addition, even though it never declares a handler.
+module ProfileCallback {
+  @annotations.noInline
+  fun apply(f: () -> Int): Int = f() + 1
+
+  fun descend(n: Int): Int = if n == 0 then 0 else descend(n - 1) + 1
+}

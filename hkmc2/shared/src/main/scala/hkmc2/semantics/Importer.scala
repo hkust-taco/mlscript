@@ -126,14 +126,8 @@ class Importer:
               given TL = tl
               cctx.requestArtifact(file, prelude, S(cctx.importProfile(cfg)), cctx.outermostRequest(_ => raise))
             
-            // A target directive can constrain the dependency. Charge the error to this
-            // importer even if the constrained artifact came from a successful standalone build.
-            if !artifact.config.target.sameBackend(cfg.target) then
-              val directive = artifact.config.targetDirective.flatMap(_.toLoc)
-              raise(ErrorReport(
-                msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
-                  loc :: msg"The imported file specifies its target here" -> directive :: Nil,
-                source = Diagnostic.Source.Compilation))
+            // The importing source owns a conflict even on a cache hit.
+            artifact.checkImport(path, loc, cctx.importProfile(cfg))
             
             val jsPath = artifact.compilationUnit.modulePath
             if namespace then

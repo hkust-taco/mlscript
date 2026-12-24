@@ -9,12 +9,27 @@ import Message.MessageContext
 
 /** Choices shared by the source modules of one program. Each file keeps its own
   * language version and local options, including whether to emit JS cast comments. */
-final case class CompilationProfile(backend: Backend, binaryVersion: Int, preset: Optimizer.Preset):
-  def directory: Str = s"abi${binaryVersion}_${backend.id}_${preset.id}"
+final case class CompilationProfile(backend: Backend, binaryVersion: Int, preset: Optimizer.Preset,
+    instrumentation: Instrumentation):
+  def directory: Str = s"abi${binaryVersion}_${backend.id}${instrumentation.suffix}_${preset.id}"
 
 object CompilationProfile:
   // All supported source languages, including a missing #lang, share this binary interface.
   val currentBinaryVersion = 1
+
+/** Minimum instrumentation for ordinary functions. The active computation supplies
+  * the numeric stack limit, so changing it does not create another library. */
+enum Instrumentation(val suffix: Str):
+  case Ordinary extends Instrumentation("")
+  case Handlers extends Instrumentation("_handlers")
+  case StackSafe extends Instrumentation("_stacksafe")
+
+  def requiredFrom(current: Opt[EffectHandlers]): Opt[EffectHandlers] = this match
+    case Ordinary => N
+    case Handlers => S(current.getOrElse(EffectHandlers(debug = false, stackSafety = N)).copy(stackSafety = N))
+    case StackSafe =>
+      val local = current.getOrElse(EffectHandlers(debug = false, stackSafety = N))
+      S(local.copy(stackSafety = local.stackSafety.orElse(S(StackSafety.default))))
 
 enum Backend(val displayName: Str, val id: Str):
   case JS extends Backend("JavaScript", "js")
@@ -52,6 +67,7 @@ case class Config(
   target: CompilationTarget,
   // A file declaring the default target is constrained too. Retain the directive for import diagnostics.
   targetDirective: Opt[Located],
+  handlersDirective: Opt[Located],
   rewriteWhileLoops: Bool,
   qqEnabled: Bool,
   funcToCls: Bool,
@@ -66,7 +82,11 @@ case class Config(
 ):
   
   /** The profile selected by this configuration when compiling an entry point. */
-  def profile: CompilationProfile = CompilationProfile(target.backend, CompilationProfile.currentBinaryVersion, optimizer.preset)
+  def profile: CompilationProfile =
+    val level = if stackSafety.isDefined then Instrumentation.StackSafe
+      else if effectHandlers.isDefined then Instrumentation.Handlers
+      else Instrumentation.Ordinary
+    CompilationProfile(target.backend, CompilationProfile.currentBinaryVersion, optimizer.preset, level)
 
   /** Initial options for a file requested under `profile`, before its own directives.
     * The importer's other settings never affect an imported file. */
@@ -75,7 +95,8 @@ case class Config(
       case Backend.Wasm => CompilationTarget.Wasm
       case Backend.JS => CompilationTarget.JS(emitCastComments = false)
     val initial = if optimizer.preset == profile.preset then optimizer else profile.preset.options
-    copy(target = requested, targetDirective = N, optimizer = initial)
+    copy(target = requested, targetDirective = N, optimizer = initial,
+      effectHandlers = profile.instrumentation.requiredFrom(effectHandlers), handlersDirective = N)
 
   def stackSafety: Opt[StackSafety] = effectHandlers.flatMap(_.stackSafety)
 
@@ -124,6 +145,7 @@ object Config:
     patternMatcherWorkLimit = default.patternMatcherWorkLimit,
     target = CompilationTarget.JS(emitCastComments = false),
     targetDirective = N,
+    handlersDirective = N,
     rewriteWhileLoops = false,
     stageCode = false,
     qqEnabled = false,
@@ -912,7 +934,7 @@ object ConfigParser:
     case "effectHandlers" =>
       optionalFieldWithCurrent(value)(_.effectHandlers)(
         (tree, current) => parseEffectHandlers(tree, current)
-      )(v => _.copy(effectHandlers = v))
+      )(v => _.copy(effectHandlers = v, handlersDirective = S(value)))
     case "liftDefns" =>
       optionalField(value)(_ => S(Config.LiftDefns()))(v => _.copy(liftDefns = v))
     case "deforest" =>

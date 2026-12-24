@@ -101,7 +101,7 @@ class MLsCompiler
 
   /** Emit the JS graph in dependency order. Check ownership of every deployment path
     * before the first write so a resolver collision cannot overwrite an existing module. */
-  private def emitJsGraph(file: io.Path, root: CompilerCache.Artifact, compilerTL: TraceLogger,
+  private[hkmc2] def emitJsGraph(file: io.Path, root: CompilerCache.Artifact, compilerTL: TraceLogger,
       request: CompilerCtx.Request): Bool =
     import hkmc2.Message.MessageContext
     val owners = collection.mutable.HashMap.empty[io.Path, io.Path]
@@ -113,12 +113,7 @@ class MLsCompiler
     def link(path: io.Path, binding: Import): Bool =
       val dep = visited.getOrElse(binding.file,
         cctx.requestArtifact(binding.file, root.ctx, S(root.profile), request)(using compilerTL, mkRaise(binding.file)))
-      if dep.config.target.backend != Backend.JS then
-        mkRaise(path)(ErrorReport(
-          msg"Cannot import Wasm source '${binding.file.last}' from a JavaScript compilation unit" ->
-            binding.toLoc :: msg"The imported file specifies its target here" -> dep.config.targetDirective.flatMap(_.toLoc) :: Nil,
-          source = Diagnostic.Source.Compilation))
-        false
+      if !dep.checkImport(binding.file.last, binding.toLoc, root.profile)(using mkRaise(path)) then false
       else
         linked(binding.sym) = dep.compilationUnit.modulePath
         visit(binding.file, dep) && !dep.hasErrors

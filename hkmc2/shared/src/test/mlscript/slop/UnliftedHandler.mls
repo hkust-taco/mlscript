@@ -1,0 +1,14 @@
+:.
+:effectHandlers
+:lift
+
+// This frame captures a local and cannot be resumed with lifting disabled.
+:ge
+#config(liftDefns: None)
+fun enclosing(n) = {
+  fun nested(f: () -> Int) = f() + n
+  nested
+}
+//│ ╔══[COMPILATION ERROR] Handler instrumentation of a nested function requires definition lifting
+//│ ║  l.+3: 	  fun nested(f: () -> Int) = f() + n
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

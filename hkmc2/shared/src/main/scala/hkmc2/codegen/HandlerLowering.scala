@@ -105,6 +105,10 @@ object HandlerLowering:
 
   object EffectfulResult:
     def unapply(r: Result)(using Config): Bool = r match
+      // A parent constructor obeys the same suspension rules as a new expression.
+      // An unconditional effect check here would read the runtime during eager
+      // initialization of its dependencies, e.g. Stack.Nil extends Stack.Base.
+      case Call(Value.SimpleRef(sym: BuiltinSymbol), _) if sym.nme === "super" => config.checkInstantiateEffect
       case c: Call if c.metadata.mayRaiseEffects => true
       case _: Instantiate if config.checkInstantiateEffect => true
       case _ => false
@@ -544,11 +548,14 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     dfs(entry, List.empty)
     ret.sortBy(x => x.headOption.getOrElse(BigInt(-1))).toList
 
-  private def lifterReport(using Line, FileName)(msgs: Ls[Message -> Opt[Loc]])(using Name) =
-    if opt.fold(false)(_.softLifterError) then
-      WarningReport(msgs, source = Diagnostic.Source.Compilation)
+  private def lifterReport(kind: Str, loc: Opt[Loc])(using Line, FileName, Name) =
+    if config.liftDefns.isEmpty then
+      ErrorReport(msg"Handler instrumentation of a nested $kind requires definition lifting" -> loc :: Nil,
+        source = Diagnostic.Source.Compilation)
     else
-      InternalError(msgs, source = Diagnostic.Source.Compilation)
+      val msgs = msg"Unexpected nested $kind: lambdas may not function correctly." -> loc :: Nil
+      if opt.exists(_.softLifterError) then WarningReport(msgs, source = Diagnostic.Source.Compilation)
+      else InternalError(msgs, source = Diagnostic.Source.Compilation)
 
   /**
    * The actual translation:
@@ -602,12 +609,12 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       override def applyDefn(defn: Defn)(k: Defn => Block): Block = defn match
         case fun: FunDefn =>
           if h.currentBlockIsTrulyNested && opt.isDefined then
-            raise(lifterReport(msg"Unexpected nested function: lambdas may not function correctly." -> fun.sym.toLoc :: Nil))
+            raise(lifterReport("function", fun.sym.toLoc))
           val (debugInfoSym, debugInfo, fun2) = translateFunLike(fun, fun.sym.asMemberRef(fun.dSym), N, fun.sym.nme)
           if debugEnabled then Scoped(Set.single(debugInfoSym), Assign(debugInfoSym, Tuple(false, debugInfo)(N), k(fun2))) else k(fun2)
         case defn @ ClsLikeDefn(owner, isym, sym, ctorSym, kind, paramsOpt, auxParams, parentPath, methods, privateFields, publicFields, preCtor, ctor, companion, bufferable, termCompanion, _) =>
           if h.currentBlockIsTrulyNested && opt.isDefined then
-            raise(lifterReport(msg"Unexpected nested class: lambdas may not function correctly." -> isym.toLoc :: Nil))
+            raise(lifterReport("class", isym.toLoc))
           val debugInfos = mutable.ArrayBuffer.empty[(TempSymbol, List[Arg])]
           val newMtds = methods.mapConserve: f =>
             val (debugInfoSym, debugInfo, fun2) = translateFunLike(f, isym.asThis.sel(f.dSym),
@@ -838,7 +845,10 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     val ctx = HandlerCtx.TopLevel
     val transformed = blockBuilder
         .staticif(
-          opt.fold(false)(!_.doNotInstrumentTopLevelModCtor),
+          // Only worksheet blocks can follow an aborted computation in the same
+          // runtime. Static modules share the initialization in Runtime.mls.
+          // Resetting here would access Runtime before a cyclic import initializes it.
+          State.compilationUnitConfig.isEmpty && opt.exists(!_.doNotInstrumentTopLevelModCtor),
           _.assign(NoSymbol, Call(paths.resetEffects, Nil ne_:: Nil)(CallMetadata.defaultMlsFun, N))
         )
         .rest(translateBlock(prog.main, ctx, Set.empty))

@@ -1,0 +1,15 @@
+#lang(0.3.x)
+#config(effectHandlers: EffectHandlers())
+
+import "./ProfileCallback.mls"
+
+abstract class Ask {
+  fun ask(): Int
+}
+
+fun HandlerClient() = {
+  handle h = Ask() {
+    fun ask()(k) = k(41)
+  }
+  ProfileCallback.apply(() => h.ask())
+}

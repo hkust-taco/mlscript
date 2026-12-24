@@ -180,6 +180,7 @@ abstract class MLsDiffMaker extends DiffMaker:
       stageCode = stageCode.isSet,
       target = if wasm.isSet then CompilationTarget.Wasm else CompilationTarget.JS(emitCastComments = !noCastComments.isSet),
       targetDirective = N,
+      handlersDirective = N,
       rewriteWhileLoops = rewriteWhile.isSet,
 
       qqEnabled = importQQ.isSet,

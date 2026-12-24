@@ -658,6 +658,25 @@ object CompilerCache:
     val hasErrors: Bool,
     val lastChangedTimestamp: Long,
   ):
+    /** Diagnose a source constraint at each import, including unused and dynamic
+      * imports. A local handler opt-in never weakens the root's requirements. */
+    def checkImport(name: Str, loc: Opt[Loc], required: CompilationProfile)(using Raise): Bool =
+      import hkmc2.Message.MessageContext
+      if config.target.backend != required.backend then
+        raise(ErrorReport(
+          msg"Cannot import ${config.target.displayName} source '$name' from a ${required.backend.displayName} compilation unit" ->
+            loc :: msg"The imported file specifies its target here" -> config.targetDirective.flatMap(_.toLoc) :: Nil,
+          source = Diagnostic.Source.Compilation))
+        false
+      else if config.profile.instrumentation.ordinal < required.instrumentation.ordinal then
+        val feature = if config.effectHandlers.isEmpty then "effect handlers" else "stack safety"
+        raise(ErrorReport(
+          msg"Cannot import '$name' because this program requires $feature" ->
+            loc :: msg"The imported file disables $feature here" -> config.handlersDirective.flatMap(_.toLoc) :: Nil,
+          source = Diagnostic.Source.Compilation))
+        false
+      else true
+
     // A JS importer needs its dependencies on disk even when it reuses their frontend
     // artifacts. Remember the version written and its diagnostics, without retaining
     // another copy of the generated text for every module in the session.
