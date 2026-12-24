@@ -1,0 +1,36 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+data class Box(value)
+pattern Growing(pattern P) = P | Box(Growing([P]))
+pattern Read = Growing(0 => 1) >> Box(_)
+pattern Container = [Read]
+
+:expect [Box([1])]
+Container.apply([Box([0])])
+//│ = [Box([1])]
+
+// Read has its own matcher. Specializing the tuple should not require
+// instantiating the growing recursion behind that call.
+fun read(x) = if x is @compile [Read] as r then r else false
+
+:expect [Box([1])]
+read([Box([0])])
+//│ = [Box([1])]
+
+:expect false
+read([0])
+//│ = false
+
+// Expanding Growing itself must still diagnose the growing arguments.
+:e
+fun direct(x) = x is @compile Growing(0)
+//│ ╔══[COMPILATION ERROR] Recursive specialization grows the arguments of pattern `Growing`.
+//│ ║  l.XX: 	pattern Growing(pattern P) = P | Box(Growing([P]))
+//│ ║        	                                     ^^^^^^^^^^^^
+//│ ╟── Wrapping a pattern parameter in additional patterns around a recursive cycle is not supported by pattern compilation.
+//│ ╟── Requested by this compiled pattern.
+//│ ║  l.+1: 	fun direct(x) = x is @compile Growing(0)
+//│ ╙──      	                              ^^^^^^^^^^

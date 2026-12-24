@@ -1,0 +1,225 @@
+:.
+
+// The checker reports the statements that it does not support and goes on with
+// the next ones. Uses of the values that they define raise no further diagnostics.
+
+:e
+val v = 1
+v
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'v'.
+//│ ║  l.+1: 	val v = 1
+//│ ╙──      	^^^^^^^^^
+//│ Type: ‹error›
+
+:e
+fun curried(x)(y) = x
+curried(1)(2)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'curried'.
+//│ ║  l.+1: 	fun curried(x)(y) = x
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ Type: ‹error›
+
+:e
+fun declared(x)
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'declared'.
+//│ ║  l.+1: 	fun declared(x)
+//│ ╙──      	^^^^^^^^^^^^^^^
+
+:e
+let z
+set z = 1
+z
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this variable declaration 'z'.
+//│ ║  l.+1: 	let z
+//│ ╙──      	    ^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this assignment.
+//│ ║  l.+2: 	set z = 1
+//│ ╙──      	    ^^^^^
+//│ Type: ‹error›
+
+// The checker does not expand an alias. Its uses are opaque.
+:e
+type Alias = Int
+fun useAlias(a: Alias) = a
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Alias'.
+//│ ║  l.+1: 	type Alias = Int
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of useAlias: (Alias) -> Alias
+
+type Abstract
+fun useAbstract(a: Abstract) = a
+//│ Signature of useAbstract: (Abstract) -> Abstract
+
+:e
+pattern Zero = 0
+fun isZero(z) = if z is Zero then 1 else 2
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this pattern definition 'Zero'.
+//│ ║  l.+1: 	pattern Zero = 0
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of isZero: (⊤) -> 2 | 1
+
+// A spread supplies a number of elements that the checker does not track.
+// The checker still evaluates the operands of the call or tuple.
+fun takesTwo(a: Int, b: Int) = a
+//│ Signature of takesTwo: (Int, Int) -> Int
+
+:e
+fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
+//│ ║  l.+1: 	fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
+//│ ╙──      	                                                    ^^^^^^^^
+//│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spreads in tuple literals.
+//│ ║  l.+1: 	fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
+//│ ╙──      	                                                ^^^
+//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun spreadParameter(f: (...Int) -> Int) = f
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread parameters in function types.
+//│ ║  l.+1: 	fun spreadParameter(f: (...Int) -> Int) = f
+//│ ╙──      	                           ^^^
+//│ Signature of spreadParameter: (‹error›) -> ‹error›
+
+// A failed arity check leaves the operands' effects and evaluation order intact.
+fun two: (Int, Int) -> Int
+class One(val n: Int)
+
+:e
+fun wrongArity(f: () ->{Str} Int) = two(f())
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun wrongArity(f: () ->{Str} Int) = two(f())
+//│ ║        	                                    ^^^^^^^^
+//│ ╟── Function 'two' expected 2 arguments, but got 1
+//│ ║  l.XX: 	fun two: (Int, Int) -> Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of wrongArity: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun wrongCount(f: () ->{Str} Int) = new One(0, f())
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun wrongCount(f: () ->{Str} Int) = new One(0, f())
+//│ ║        	                                    ^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'One' expected 1 argument, but got 2
+//│ ║  l.XX: 	class One(val n: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of wrongCount: (() ->{Str} Int) ->{Str} ‹error›
+
+:w
+:e
+fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ║        	                                                                ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'One' expected 1 argument, but got 2
+//│ ║  l.XX: 	class One(val n: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), later())
+//│ ╙──      	                                                                                ^^^^^^^
+//│ Signature of stopped: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
+
+// Omitting the argument list is partial application. Only LogicSub rejects
+// it, so the diagnostic needs both the use and the constructor declaration.
+:e
+fun noArguments() = new One
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support partial application of a constructor.
+//│ ║  l.+1: 	fun noArguments() = new One
+//│ ║        	                    ^^^^^^^
+//│ ╟── The constructor of 'One' expects 1 argument.
+//│ ║  l.XX: 	class One(val n: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of noArguments: () -> ‹error›
+
+// A returned function can reach the arrow solver through its tuple type.
+:e
+fun returnsTwo() = two
+fun wrongResult() = returnsTwo()(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+2: 	fun wrongResult() = returnsTwo()(1)
+//│ ║        	                    ^^^^^^^^^^^^^^^
+//│ ╟── Function 'two' expected 2 arguments, but got 1
+//│ ║  l.XX: 	fun two: (Int, Int) -> Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of returnsTwo: () -> (Int, Int) -> Int
+//│ Signature of wrongResult: () -> ‹error›
+
+// Recovery must leave unrelated errors on the arguments visible.
+:e
+fun badOperand() = new One(1, 2 as Str)
+//│ ╔══[COMPILATION ERROR] Resolution error in object instantiation
+//│ ║  l.+1: 	fun badOperand() = new One(1, 2 as Str)
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Constructor of class 'One' expected 1 argument, but got 2
+//│ ║  l.XX: 	class One(val n: Int)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+1: 	fun badOperand() = new One(1, 2 as Str)
+//│ ║        	                              ^
+//│ ╙── because: cannot constrain  2  <:  Str
+//│ Signature of badOperand: () -> ‹error›
+
+:e
+fun unknownClass() = new MissingClass(1)
+//│ ╔══[COMPILATION ERROR] Name not found: MissingClass
+//│ ║  l.+1: 	fun unknownClass() = new MissingClass(1)
+//│ ╙──      	                         ^^^^^^^^^^^^
+//│ Signature of unknownClass: () -> ‹error›
+
+class Pair[A, B]()
+
+:e
+fun shortType(x: Pair[Int]) = x
+//│ ╔══[COMPILATION ERROR] Type 'Pair' expects 2 type arguments, but got 1.
+//│ ║  l.+1: 	fun shortType(x: Pair[Int]) = x
+//│ ║        	                 ^^^^^^^^^
+//│ ╟── The type is declared here.
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ Signature of shortType: (‹error›) -> ‹error›
+
+:e
+fun longType(x: Pair[Int, Int, Str]) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun longType(x: Pair[Int, Int, Str]) = x
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Pair' accepts at most 2 type arguments, but got 3.
+//│ ║  l.+1: 	fun longType(x: Pair[Int, Int, Str]) = x
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ Signature of longType: (‹error›) -> ‹error›
+
+:e
+fun wrongTypeArgs() = new Pair[Int]()
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun wrongTypeArgs() = new Pair[Int]()
+//│ ║        	                          ^^^^^^^^^
+//│ ╟── Class 'Pair' expected 2 type arguments, but got 1
+//│ ║  l.XX: 	class Pair[A, B]()
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ Signature of wrongTypeArgs: () -> ‹error›
+
+:e
+fun wrongFunctionArgs() = two[Int](1, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun wrongFunctionArgs() = two[Int](1, 2)
+//│ ║        	                          ^^^^^^^^
+//│ ╟── Function 'two' expected 0 type arguments, but got 1
+//│ ║  l.XX: 	fun two: (Int, Int) -> Int
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of wrongFunctionArgs: () -> ‹error›
+
+:e
+fun badReceiver(f: () ->{Str} One) = f().absent
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun badReceiver(f: () ->{Str} One) = f().absent
+//│ ║        	                                     ^^^^^^^^^^
+//│ ╟── Value of type 'One' does not contain member 'absent'
+//│ ║  l.+1: 	fun badReceiver(f: () ->{Str} One) = f().absent
+//│ ╙──      	                              ^^^
+//│ Signature of badReceiver: (() ->{Str} One) ->{Str} ‹error›

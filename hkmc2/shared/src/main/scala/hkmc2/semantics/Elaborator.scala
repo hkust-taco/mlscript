@@ -67,12 +67,15 @@ object Elaborator:
       * In C's method, referring to the outer C constructor crosses the old instance
       * boundary too. That capture cancels the old instance exit when the method's
       * result is consumed; the fresh constructor exit belongs to the new instance.
+      * A pattern definition matches each of its inputs in an activation of its own, like a
+      * function applied to this input (see `NewResolver.checkPatternDefinition`).
       */
     def resolutionBoundary: Opt[AnyDefinitionSymbol] = this match
       case NonReturnContext(S(_: TypeAliasSymbol)) => N
       case NonReturnContext(sym) => sym
       case InnerScope(sym: ClassSymbol) => S(sym)
       case InnerScope(sym: ModuleOrObjectSymbol) if sym.tree.k is syntax.Obj => S(sym)
+      case InnerScope(sym: PatternSymbol) => S(sym)
       case _ => N
     
     def inner: Opt[InnerSymbol] = this match
@@ -180,6 +183,40 @@ object Elaborator:
     def nestLocal(nameHint: Str, isTopLevel: Bool): Ctx = nest(OuterCtx.LocalScope(nameHint, isTopLevel))
     def nestInner(inner: InnerSymbol): Ctx = nest(OuterCtx.InnerScope(inner))
     
+    /** What a pattern declared in this context with the body `body` can read from
+      * around itself: the classes, objects and modules around it, and one reference of
+      * `body` to a binding of each function, block or pattern around it that binds a
+      * name that `body` reads. The list goes from the innermost scope to the top level,
+      * which it leaves out (see `PatternDef.Enclosing`).
+      */
+    def patternEnvironment(body: Pattern): Ls[PatternDef.Enclosing] =
+      // The environments tell which scope binds a name. The `Capture` wrappers of a
+      // reference do not: a lambda binds its parameters anew on every call and is no
+      // resolution boundary, so a reference to one of them has the wrappers of a
+      // reference to a binding of the scope around the lambda.
+      // Top-level definitions and definitions in modules normally need no
+      // search for local variables. Do not retain the environments themselves.
+      lazy val reads =
+        val refs = mutable.HashMap.empty[Symbol, Term.SimpleRef | Term.MemberRef]
+        def visit(s: Statement): Unit = s match
+          case ref @ Term.SimpleRef(sym) => refs.getOrElseUpdate(sym, ref)
+          case ref @ Term.MemberRef(sym) => refs.getOrElseUpdate(sym, ref)
+          case _ => s.subStatements.foreach(visit)
+        body.subTerms.foreach(visit)
+        refs
+      def loop(c: Ctx): Ls[PatternDef.Enclosing] =
+        if c.isTopLevel then Nil else
+          val rest = c.parent.fold(Ls.empty[PatternDef.Enclosing])(loop)
+          c.outer match
+            case OuterCtx.InnerScope(owner: (ClassSymbol | ModuleOrObjectSymbol)) => owner :: rest
+            case _ =>
+              // An import names a binding from elsewhere. Follow the original
+              // references in its prefix, which keep their lexical symbols.
+              c.env.valuesIterator.collectFirst:
+                case Ctx.RefElem(sym) if reads.contains(sym) => reads(sym)
+              .fold(rest)(_ :: rest)
+      loop(this)
+
     /** Explicit bindings in any enclosing scope take precedence over every wildcard import. */
     def get(name: Str)(using config: Config): Opt[Ctx.Elem] =
       get(name, config.language.useNewResolution)
@@ -355,6 +392,7 @@ object Elaborator:
       val Error = assumeBuiltinCls("Error")
       val Bool = assumeBuiltinCls("Bool")
       val Object = assumeBuiltinCls("Object")
+      lazy val WeakSet = assumeBuiltinCls("WeakSet")
       lazy val Unit = assumeBuiltinObj("()")
       val Array = assumeBuiltinCls("Array")
       val TypedArray = assumeBuiltinCls("TypedArray")
@@ -462,6 +500,9 @@ object Elaborator:
         val generator = assumeObject("generator")
         val async = assumeObject("async")
         val compile = assumeObject("compile")
+        lazy val naiveMatching = assumeObject("naiveMatching")
+        lazy val refocus = assumeObject("refocus")
+        lazy val unfocused = assumeObject("unfocused")
         val buffered = assumeObject("buffered")
         val bufferable = assumeObject("bufferable")
         val pure = assumeObject("pure")
@@ -659,10 +700,13 @@ object Elaborator:
   transparent inline def ctx(using Ctx): Ctx = summon
   
   final case class RuntimeSymbols(
+      /** The exact artifact that supplied these symbols, absent when defining the runtime itself. */
+      artifact: Opt[CompilerCache.Artifact],
       module: BlockMemberSymbol,
       loopEnd: ModuleOrObjectSymbol,
       tuple: ModuleOrObjectSymbol,
       str: ModuleOrObjectSymbol,
+      strPat: ModuleOrObjectSymbol,
       unreachable: TermSymbol,
       assertFail: TermSymbol,
       checkVariadicArgs: TermSymbol,
@@ -677,18 +721,22 @@ object Elaborator:
       strGet: TermSymbol,
       strTake: TermSymbol,
       strLeaveOut: TermSymbol,
+      strPatMatchWhole: TermSymbol,
+      strPatParseWhole: TermSymbol,
+      strPatParsePrefix: TermSymbol,
       matchSuccessCls: ClassSymbol,
       matchSuccessTrm: TermSymbol,
       matchFailureCls: ClassSymbol,
       matchFailureTrm: TermSymbol,
       /** The interface of pattern objects (see `Pattern` in Runtime.mls), with its two matching methods. */
       patternCls: ClassSymbol,
+      patternApply: TermSymbol,
       patternUnapply: TermSymbol,
       patternUnapplyStringPrefix: TermSymbol,
   )
 
   object RuntimeSymbols:
-    def fromBlock(blk: Term.Blk): RuntimeSymbols =
+    def fromBlock(blk: Term.Blk, artifact: Opt[CompilerCache.Artifact]): RuntimeSymbols =
       val topLevelMembers = ObjBody.extractMembers(blk) match
         case R(members) => members
         case L(errs) =>
@@ -721,12 +769,15 @@ object Elaborator:
 
       val tuple = modOrObj("Tuple")
       val str = modOrObj("StrOps")
+      val strPat = modOrObj("StrPat")
       val pattern = cls("Pattern")
       RuntimeSymbols(
+        artifact = artifact,
         module = module,
         loopEnd = modOrObj("LoopEnd"),
         tuple = tuple,
         str = str,
+        strPat = strPat,
         unreachable = term("unreachable"),
         assertFail = term("assertFail"),
         checkVariadicArgs = term("checkVariadicArgs"),
@@ -741,11 +792,15 @@ object Elaborator:
         strGet = moduleMember(str, "get"),
         strTake = moduleMember(str, "take"),
         strLeaveOut = moduleMember(str, "leaveOut"),
+        strPatMatchWhole = moduleMember(strPat, "matchWhole"),
+        strPatParseWhole = moduleMember(strPat, "parseWhole"),
+        strPatParsePrefix = moduleMember(strPat, "parsePrefix"),
         matchSuccessCls = cls("MatchSuccess"),
         matchSuccessTrm = term("MatchSuccess"),
         matchFailureCls = cls("MatchFailure"),
         matchFailureTrm = term("MatchFailure"),
         patternCls = pattern,
+        patternApply = classMember(pattern, "apply"),
         patternUnapply = classMember(pattern, "unapply"),
         patternUnapplyStringPrefix = classMember(pattern, "unapplyStringPrefix"),
       )
@@ -811,10 +866,14 @@ object Elaborator:
     val globalThisSymbol = TopLevelSymbol("globalThis")
     private var cachedRuntimeSymbols: Opt[RuntimeSymbols] = N
     def initRuntimeSymbolsFromBlock(blk: Term.Blk): Unit =
-      cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(blk))
+      cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(blk, N))
     def initRuntimeSymbolsFromFile(file: io.Path, prelude: Ctx)(using TL, Raise, CompilerCtx): Unit =
       if cachedRuntimeSymbols.isEmpty then
-        cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(CompilerCtx.get.getElaboratedBlock(file, prelude).term))
+        val artifact = CompilerCtx.get.getElaboratedBlock(file, prelude)
+        cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(artifact.term, S(artifact)))
+    /** The runtime dependency of a unit that links against the runtime. */
+    def runtimeArtifact: CompilerCache.Artifact =
+      runtimeSymbols.artifact.getOrElse(lastWords("The runtime has no external runtime dependency."))
     /** Whether the runtime's symbols are available. The Prelude and the runtime itself are
       * elaborated and erased before they are. */
     def runtimeSymbolsInitialized: Bool = cachedRuntimeSymbols.isDefined
@@ -832,6 +891,7 @@ object Elaborator:
     val runtimeSymbol = VarSymbol(Ident("runtime"), erasedType = N, mut = false)
     val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, "definitionMetadata")
     val prettyPrintSymbol = TempSymbol(N, initErasedType = N, "prettyPrint")
+    lazy val patternHelpers = new ups.PatternHelpers(using this)
     val termSymbol = VarSymbol(Ident("Term"), erasedType = N, mut = false)
     val blockSymbol = VarSymbol(Ident("Block"), erasedType = N, mut = false)
     val optionSymbol = VarSymbol(Ident("option"), erasedType = N, mut = false)
@@ -839,7 +899,7 @@ object Elaborator:
       val id = new Ident("NonLocalReturn")
       val sym = ClassSymbol(DummyTypeDef(syntax.Cls), id)
       val bsym = BlockMemberSymbol("ret", Nil, true)
-      val defn = ClassDef(N, syntax.Cls, sym, bsym, N, Nil, Nil, N, ObjBody(Blk(Nil, Term.Lit(UnitLit(false)))), Nil, N,
+      val defn = ClassDef(N, syntax.Cls, sym, bsym, N, Nil, Nil, N, ObjBody(Blk(Nil, Term.OmittedResult())), Nil, N,
         auxCtorParams = Nil, ctorAnnotations = Nil)(N, N, N)
       sym.defn = S(defn)
       Term.SynthSel(runtimeSymbol.ref(), id)(S(sym), FlowSymbol.synthSel(id.name), N, N)
@@ -860,11 +920,16 @@ object Elaborator:
     def strGetSymbol: TermSymbol = runtimeSymbols.strGet
     def strTakeSymbol: TermSymbol = runtimeSymbols.strTake
     def strLeaveOutSymbol: TermSymbol = runtimeSymbols.strLeaveOut
+    def strPatSymbol: ModuleOrObjectSymbol = runtimeSymbols.strPat
+    def strPatMatchWholeSymbol: TermSymbol = runtimeSymbols.strPatMatchWhole
+    def strPatParseWholeSymbol: TermSymbol = runtimeSymbols.strPatParseWhole
+    def strPatParsePrefixSymbol: TermSymbol = runtimeSymbols.strPatParsePrefix
     def matchSuccessClsSymbol: ClassSymbol = runtimeSymbols.matchSuccessCls
     def matchSuccessTrmSymbol: TermSymbol = runtimeSymbols.matchSuccessTrm
     def matchFailureClsSymbol: ClassSymbol = runtimeSymbols.matchFailureCls
     def matchFailureTrmSymbol: TermSymbol = runtimeSymbols.matchFailureTrm
     def patternClsSymbol: ClassSymbol = runtimeSymbols.patternCls
+    def patternApplySymbol: TermSymbol = runtimeSymbols.patternApply
     def patternUnapplySymbol: TermSymbol = runtimeSymbols.patternUnapply
     def patternUnapplyStringPrefixSymbol: TermSymbol = runtimeSymbols.patternUnapplyStringPrefix
     val builtinOpsByArity: Map[(Str, BuiltinSymbol.Arity), BuiltinSymbol] =
@@ -957,8 +1022,10 @@ class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
 extends Importer:
   import tl.*
   given TraceLogger = tl
-  private given NewResolver = this
-  private given ResolutionContext = state.newResolverState.context.withReporter(raise)
+  val resolver = new NewResolver(prelude, config)
+  export resolver.*
+  private given NewResolver = resolver
+  private given ResolutionContext = state.newResolverState.context
   
   val lang = config.language
   val newResolution: Bool = lang.useNewResolution
@@ -1142,7 +1209,7 @@ extends Importer:
       val resumeSym = VarSymbol(Ident("resume"), erasedType = N, mut = false)
       val mtdSym = BlockMemberSymbol(spec.methodName, Nil, true)
       val tsym = TermSymbol(Fun, S(clsSym), Ident(spec.methodName))
-      rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+      rctx.state.recordMemberScope(tsym, ctx.typeBinders)
       val td = TermDefinition(
         Fun,
         mtdSym,
@@ -1309,7 +1376,7 @@ extends Importer:
         case _ =>
           val firstPattern = this.pattern(pattern)
           firstPattern.variables.report
-          (ctx ++ firstPattern.variables.allocate).givenIn:
+          (ctx ++ firstPattern.variables.bindings).givenIn:
             mkMatch(scrutinee(), firstPattern, innerSplit) ~: negative
   
   /** Desugar a list of trees as a term split. The returned function takes a
@@ -1380,7 +1447,7 @@ extends Importer:
         val scrutinee = term(scrutineeTree, Trm)(using curCtx)
         val pattern = this.pattern(patternTree)(using curCtx)
         pattern.variables.report
-        val resCtx = curCtx ++ pattern.variables.allocate
+        val resCtx = curCtx ++ pattern.variables.bindings
         (resCtx, (scrutinee, pattern) :: matches)
     // As `matches` is reversed, we should process it from the left.
     val split = matches.foldLeft(consequent(using innerCtx)):
@@ -1403,7 +1470,7 @@ extends Importer:
         case Under() => innerSplit
         case coda => term(mk(coda), Trm).reference: scrutinee =>
           val pattern = this.pattern(patternTree)
-          val innerCtx = ctx ++ pattern.variables.allocate
+          val innerCtx = ctx ++ pattern.variables.bindings
           mkMatch(scrutinee(), pattern, innerSplit(using innerCtx)) ~: End
       (ctx, split)
     // Handle splits on binary operators.
@@ -1448,7 +1515,7 @@ extends Importer:
       val (firstPatternTree, _) :: matches = disaggregate(patternAndMatches)
       val firstPattern = this.pattern(mk(firstPatternTree))
       firstPattern.variables.report
-      (ctx ++ firstPattern.variables.allocate).givenIn:
+      (ctx ++ firstPattern.variables.bindings).givenIn:
         val split = expandMatches(matches):
           consequentTree match
             case L(tree) =>
@@ -1558,15 +1625,14 @@ extends Importer:
     * record these too, since new-resolution consumers can import them.
     */
   private def recordDefinitionScope(symbol: AnyDefinitionSymbol)(using Ctx): Unit =
-    rctx.state.lexicalTypeBinders(symbol) = ctx.typeBinders
-    rctx.state.lexicalBoundaries(symbol) = ctx.resolutionBoundaries
+    rctx.state.recordScope(symbol, ctx.typeBinders, ctx.resolutionBoundaries)
   
   /** A record field is a term definition (see RcdField.apply) written where its
     * record is. A structural projection of the field can instantiate a by-name
     * member there (see NewResolverState.siteBinders).
     */
   private def recordFieldScope(field: RcdField)(using Ctx): RcdField =
-    rctx.state.lexicalTypeBinders(field.tsym) = ctx.typeBinders
+    rctx.state.recordMemberScope(field.tsym, ctx.typeBinders)
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
       field.rhs match
@@ -1593,7 +1659,7 @@ extends Importer:
     case _: Annot.Async => withTypeBinders(new Term.Annotated(annotation, target))
     case _ => Term.Annotated(annotation, target)
   
-  private def app(lt: Term, rt: Term)(tree: Tree.App, typ: Opt[typing.Type], resSym: FlowSymbol)(using Ctx): Term =
+  private def app(lt: Term, rt: Term)(tree: Tree.App, typ: Opt[legacy.Type], resSym: FlowSymbol)(using Ctx): Term =
     val arity = rt match
       case Term.Tup(_ :: Nil) => S(BuiltinSymbol.Arity.Unary)
       case Term.Tup(_ :: _ :: Nil) => S(BuiltinSymbol.Arity.Binary)
@@ -1609,11 +1675,7 @@ extends Importer:
         if selected is sym then ref else Term.SimpleRef(selected)(ref.tree).withLocOf(ref)
       case _ => lt
     val res = withTypeBinders(new Term.App(appliedFun, rt)(tree, typ, resSym))
-    if newResolution then appliedFun match
-      // Builtin operators have no shapes of their own; see NewResolver.builtinApplication.
-      case Term.SimpleRef(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case Term.Ref(op: BuiltinSymbol) => builtinApplication(op, rt, res)
-      case _ => listenTerm(appliedFun)(shape => appShape(shape, rt, res))
+    if newResolution then resolveApplication(res)
     res
   
   /** With the new underscore syntax, some operator operands delimit their own implicit lambdas:
@@ -1736,7 +1798,7 @@ extends Importer:
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
       case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe => ref.typeInterpretation = S(typeResolution(ref))
+      case Tpe => typeResolution(ref).requireType()
       case _ => ()
     ref
 
@@ -1784,7 +1846,7 @@ extends Importer:
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
     
-    def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[typing.Type]): Term.New =
+    def mkNew(cls: Term, args: Ls[Term], rft: Opt[ClassSymbol -> ObjBody])(typ: Opt[legacy.Type]): Term.New =
       val res = withTypeBinders(new Term.New(cls, args, rft)(FlowSymbol.neww(), typ).withLocOf(tree))
       // The synthetic parent of an anonymous refinement (below) instantiates the same class at the same site,
       // so only this expression accesses the class's constructor.
@@ -1958,7 +2020,7 @@ extends Importer:
       derivedClsSym.defn = S(ClassDef(
         N, syntax.Cls, derivedClsSym,
         BlockMemberSymbol(derivedClsSym.name, Nil), N,
-        Nil, Nil, parent, ObjBody(Blk(Nil, Term.Lit(Tree.UnitLit(false)))), Nil, N, auxCtorParams = Nil, ctorAnnotations = Nil)(
+        Nil, Nil, parent, ObjBody(Blk(Nil, Term.OmittedResult())), Nil, N, auxCtorParams = Nil, ctorAnnotations = Nil)(
           // The header of the handler class is `handle id = c`, without the handler definitions and body.
           hd.toLoc, hd.toLoc.map(_.left ++ Loc(id, c)), N))
       
@@ -1966,7 +2028,7 @@ extends Importer:
         block(sts_, hasResult = false)._1
       
       elabed.res match
-      case Term.Lit(UnitLit(false)) =>
+      case Term.OmittedResult() | Term.Lit(UnitLit(false)) =>
       case trm => raise(WarningReport(msg"Terms in handler block do nothing" -> trm.toLoc :: Nil))
       
       val tds = elabed.stats.map {
@@ -2017,8 +2079,13 @@ extends Importer:
       val result = withTypeBinders(Term.TyApp(subterm(lhs, baseInterp),
         targs.map(arg => wildcardType(arg).getOrElse(subterm(arg, Tpe))))(N).withLocOf(tree))
       // A term specialization must validate its arguments even when unused.
-      // Type and constructor interpretations have their own argument checks.
-      if newResolution && interp == Trm then listenTerm(result)(_ => ())
+      // Record type applications too. In an unused alias, no signature or
+      // use site would otherwise request the application's interpretation.
+      // Constructor interpretations have their own argument checks.
+      if newResolution then interp match
+        case Trm => listenTerm(result)(_ => ())
+        case Tpe => registerSignature(result)
+        case _ => ()
       result
     case InfixApp(TyTup(tvs), Keywrd(Keyword.`->`), body) =>
       val boundVars = mutable.HashMap.empty[Str, VarSymbol]
@@ -2724,6 +2791,29 @@ extends Importer:
     MutVal -> Mod,
   )
   
+  /** Elaborate the signature that a pattern definition writes after its name and parameters, as in
+    * `pattern P: Input -> Output = …` (see `PatternDef.Signature`). `tree` is the written type.
+    * The result is `N`, with an error reported, unless `tree` is a function type that takes
+    * exactly one required input.
+    *
+    * A pattern matches one value. A tuple input occupies one parameter, as in
+    * `([Int, Str]) -> Str`, whereas `(Int, Str) -> Str` declares two inputs. */
+  private def patternSignature(tree: Tree)(using Ctx): Opt[PatternDef.Signature] =
+    term(tree, Tpe) match
+      case arrow @ Term.FunTy(domain, result, _) =>
+        registerSignature(arrow)
+        domain match
+          case Term.Tup((field: Fld) :: Nil) if !field.flags.opt && !field.flags.droppable =>
+            S(PatternDef.Signature(field.term, result))
+          case _: Term.Tup =>
+            raise(ErrorReport(msg"A pattern signature must have exactly one required input." -> domain.toLoc :: Nil))
+            N
+          case input => S(PatternDef.Signature(input, result))
+      case _: Term.Error => N
+      case _ =>
+        raise(ErrorReport(msg"Expected a pattern signature of the form 'Input -> Output'." -> tree.toLoc :: Nil))
+        N
+
   /** The method `apply` of the object of pattern `patSym`, a definition with pattern parameters,
     * which uses the pattern as a partial function (see `PatternDef.applyMethod`). Its parameters
     * are a pattern object for each parameter in `patternParams`, followed by the value to match.
@@ -2735,7 +2825,7 @@ extends Importer:
     val name = patSym.id
     val member = BlockMemberSymbol("apply", Nil)
     val method = TermSymbol(Fun, S(patSym), new Ident("apply").withLocOf(name))
-    rctx.state.lexicalTypeBinders(method) = ctx.typeBinders
+    rctx.state.recordMemberScope(method, ctx.typeBinders)
     val matchers = patternParams.map: p =>
       val sym = VarSymbol(p.sym.id, mut = false)
       sym.sourceAliases = p.sym.sourceAliases
@@ -2754,8 +2844,7 @@ extends Importer:
         val args = matchers.map(p => constructor(syntheticLocalRef(p.sym), N, p.sym.id))
         val head = constructor(term(name, Ptrn), S(args), name)
         val output = VarSymbol(new Ident("output").withLocOf(name), mut = false)
-        val matched = head binds output.id
-        matched.symbol = output
+        val matched = Pattern.Alias(head, output.id)(output)
         val branch = mkMatch(syntheticLocalRef(input), matched, Else(syntheticLocalRef(output))(N))
         ifLike(Keyword.`if`, IfLikeForm.ReturningIf, branch ~: End, name.toLoc)
     // The owner is the pattern's object, so the flags are those of an object member.
@@ -2863,9 +2952,8 @@ extends Importer:
   
   // * Some blocks do not have a meaningful result,
   // * e.g., constructor blocks or top-level blocks (in MLscript files and diff-tests);
-  // * for these, elaborate with `hasResult = false`, which uses `undefined` as the result
-  // * when there is no other result available. This is fine since the value is never used.
-  // * These useless trailing `undefined`s are then removed by `Lowering`.
+  // * For these, an omitted result lets lowering skip materializing the unit
+  // * value. An explicit result, including unsafe.undefined, remains a term.
   def blockOrRcd(blk: Block, hasResult: Bool, resultInterp: Interpretation, mutableRecord: Bool)(using UnderCtx)
     : Ctxl[(Blk | Rcd, Ctx)]
     = trace[(Blk | Rcd, Ctx)](
@@ -3172,7 +3260,7 @@ extends Importer:
             
             val tsym = separate.map(_.tsym).getOrElse:
               val tsym = TermSymbol(definition.k, owner, definition.name.getOrElse(die))
-              rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+              rctx.state.recordMemberScope(tsym, ctx.typeBinders)
               tsym
             val bindingScope = ctx.scope
             
@@ -3417,10 +3505,10 @@ extends Importer:
             fsym.tsym = S(tsym)
             tsym.defn = S(fdef)
             // A generated field is written inside its class, like a member.
-            rctx.state.lexicalTypeBinders(tsym) = ctx.typeBinders
+            rctx.state.recordMemberScope(tsym, ctx.typeBinders)
             // The parameter's annotation lives in the constructor scope, one scope outside the field.
             if newResolution && (tsym.k is MutVal) then
-              p.sign.foreach(sign => listenTypeInstances(sign)(writeField(tsym, _, Nil)))
+              p.sign.foreach(seedField(tsym, _))
             fsym.complete()
             fdef :: Nil
           
@@ -3428,7 +3516,7 @@ extends Importer:
           def paramBinding(p: Param): Ls[Statement] =
             val psym = TermSymbol(ParamBind, owner, p.sym.id)
             psym.sourceAliases = p.sym.sourceAliases
-            rctx.state.lexicalTypeBinders(psym) = ctx.typeBinders
+            rctx.state.recordMemberScope(psym, ctx.typeBinders)
             val decl = LetDecl(psym, Nil)(p.toLoc) // TODO: never use term symbols on LetDecl LHS
             val defn = defineVar(psym, syntheticLocalRef(p.sym))(p.toLoc)
             p.fldSym = S(psym)
@@ -3482,12 +3570,12 @@ extends Importer:
         
         def mkBody(extraParams: Ls[ParamList])(using Ctx) = withFields(extraParams):
           body match
-          case N | S(Error()) => (new Blk(Nil, Term.Lit(UnitLit(false))), ctx)
+          case N | S(Error()) => (new Blk(Nil, Term.OmittedResult()), ctx)
           case S(b: Block) => block(b, hasResult = false, resultInterp = Trm)
           case S(t) =>
             raise(ErrorReport(
               msg"Illegal body of ${k.desc} definition (should be a block; found ${t.describe})." -> t.toLoc :: Nil))
-            (new Blk(Nil, Term.Lit(UnitLit(false))), ctx)
+            (new Blk(Nil, Term.OmittedResult()), ctx)
         
         // `open` permits extending a class and overriding a function or a value. A pattern can
         // be neither extended nor overridden (see `Inheritance.validateNestedDefinitions`).
@@ -3538,37 +3626,28 @@ extends Importer:
             val (patternParams, extractionParams) = allParams.partition(_.flags.pat)
             log(dbg"`${patSym.nme}`'s pattern parameters: ${patternParams.map(_.showDbg).mkString("[", ", ", "]")}")
             log(dbg"`${patSym.nme}`'s extraction parameters: ${extractionParams.map(_.showDbg).mkString("[", ", ", "]")}")
+            val signature = if newResolution then td.annotatedResultType.flatMap(patternSignature) else N
             // Empty pattern body is considered as wildcard patterns.
             val rhs = td.rhs.getOrElse:
               raise(ErrorReport(msg"Pattern definitions must have a body." -> statementLoc :: Nil))
               Tree.Under()
             // Elaborate the pattern body with the pattern parameters.
-            val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p.sym).toMap
-            val pat = pattern(rhs, extractionBindings)(
+            if newResolution then patternParams.foreach(p => rctx.recordPatternParameter(p.sym))
+            val extractionBindings = extractionParams.iterator.map(p => p.sym.name -> p).toMap
+            val pat = pattern(rhs, S(extractionBindings))(
               using ctx ++ patternParams.iterator.map(p => p.sym.name -> p.sym))
-            // Report all invalid variables we found in the top-level pattern.
             pat.variables.report
             extractionParams.foreach: param =>
               val name = param.sym.name
-              val visible = extractionBindings(name)
+              val visible = extractionBindings(name).sym
               if visible isnt param.sym then
                 raise(ErrorReport(msg"Extraction parameter '$name' has no binding because a later parameter shadows it." ->
                   param.sym.toLoc :: msg"The later parameter is declared here." -> visible.toLoc :: Nil))
-              // An inconsistent or negated binding already has a diagnostic at the offending sub-pattern.
-              else if !pat.variables.varMap.contains(name) && !pat.variables.invalidVars.exists(_._1.id.name == name) then
+              // Local or invalid aliases already have a diagnostic at the offending sub-pattern.
+              else if !pat.variables.varMap.contains(name) && !pat.variables.invalidVars.exists(_._1.id.name == name)
+                  && !pat.variables.locals.exists(_.binding.first.id.name == name) then
                 raise(ErrorReport(msg"Pattern '${patSym.nme}' does not bind extraction parameter '$name'." ->
                   param.sym.toLoc :: Nil))
-            // Pair the remaining variables with the extraction parameters.
-            // Guarded aliases already use these symbols so their elaborated
-            // references remain valid. Extra bindings are harmless and only warrant a warning
-            // when no guard (`where` clause) uses them.
-            val guardedNames = pat.varNamesUsedInGuards
-            pat.variables.varMap.foreach: (name, aliases) =>
-              extractionBindings.get(name) match
-                case S(symbol) => aliases.foreach(_.symbol = symbol)
-                case N if !guardedNames.contains(name) =>
-                  raise(WarningReport(msg"Unused pattern binding: $name." -> aliases.head.toLoc :: Nil))
-                case _ => ()
             scoped("ucs:ups")(log(dbg"elaborated pattern body: ${pat.showDbg}"))
             scoped("ucs:ups:tree")(log(dbg"elaborated pattern body: ${pat.showAsTree}"))
             // A definition without pattern parameters defines a pattern object (see `PatternDef.isPatternObject`):
@@ -3576,7 +3655,11 @@ extends Importer:
             // The methods of any other definition also take pattern objects, so it has its own `apply`.
             val (ext, applyMethod) =
               if patternParams.isEmpty then
-                (parentOf(S(Tree.Trm(runtimeMemberRef(State.patternClsSymbol)))), N)
+                val parent = Tree.Trm(runtimeMemberRef(State.patternClsSymbol))
+                val base = signature match
+                  case S(sig) => Tree.TyApp(parent, Tree.Trm(sig.input) :: Tree.Trm(sig.output) :: Nil)
+                  case N => parent
+                (parentOf(S(base)), N)
               else (N, S:
                 patternApplyMethod(patSym, patternParams, statementLoc, headerLoc)(using unparameterizedCtx))
             // The name of the pattern is also the type of the values that it matches (see
@@ -3594,9 +3677,9 @@ extends Importer:
             // `paramsOpt` is set to `N` because we don't want parameters to
             // appear in the generated class's constructor.
             val pd = PatternDef(owner, patSym, sym, tps, allParams,
-              patternParams, extractionParams, pat, ext, applyMethod, matchedType, annotations)(statementLoc, headerLoc)
+              patternParams, extractionParams, signature, pat, ext, applyMethod, matchedType, annotations)(outerCtx.patternEnvironment(pat), statementLoc, headerLoc)
             patSym.defn = S(pd)
-            if newResolution then checkPatternDefinition(pd)
+            if newResolution then checkPatternDefinition(pd, ctx.typeBinders)
             pd
         case k: (Mod.type | Obj.type) =>
           val modSym = td.symbol.asInstanceOf[ModuleOrObjectSymbol] // TODO: improve `asInstanceOf`
@@ -3764,14 +3847,7 @@ extends Importer:
                     msg"A term declaration cannot have an implemented ${sym.describeKind} companion" -> term.toLoc
                       :: msg"Companion '${sym.nme}' is defined here" -> d.toLoc
                       :: Nil
-            d.ext match
-            case S(ext) =>
-              listenTerm(ext): esh =>
-                val sh = BaseShape(d, S(esh)) // TODO actually use applied shape providing generics?
-                sym.notifyShapeListeners(sh)
-            case N =>
-              val sh = BaseShape(d, N) // TODO actually use applied shape providing generics?
-              sym.notifyShapeListeners(sh)
+            publishClassParent(sym, d)
         case sym: InnerSymbol =>
           // TODO: patterns
         case _ => ()
@@ -3788,7 +3864,7 @@ extends Importer:
     else Blk(acc.reverse, res.getOrElse:
       if hasResult
         then unit
-        else Term.Lit(UnitLit(false))
+        else Term.OmittedResult()
     )
   
   def newOf(td: TypeDef): Ctxl[Opt[Term.New]] = parentOf(td.extension)
@@ -3846,9 +3922,7 @@ extends Importer:
           // that would hide the shapes inferred from their arguments.
           val initial = sig.orElse:
             if flg.opt then S(Term.Lit(UnitLit(true).withLoc(t.toLoc))) else N
-          initial.foreach: sign =>
-            listenTypeInstances(sign): shape =>
-              if sym.currentShapes.add(shape) then sym.notifyShapeListeners(shape)
+          initial.foreach(seedParameter(sym, _))
         (p, spd, aliases)
   
   /** Variadic parameters are not supported in class parameters. Report them and keep their trailing parameters. */
@@ -4011,8 +4085,7 @@ extends Importer:
       // Builtins ignore local name shadowing, but their interfaces still enter
       // the parameter's lexical scopes. Without these captures a generic Array
       // method mixes inference inside the function with inference outside it.
-      listenTypeInstances(ctx.scope.captureFromRoot[Term](initial)(Term.Capture(_, _))): shape =>
-        if p.sym.currentShapes.add(shape) then p.sym.notifyShapeListeners(shape)
+      seedParameter(p.sym, ctx.scope.captureFromRoot[Term](initial)(Term.Capture(_, _)))
   
   /** Elaborate a subtyping constraint. */
   def constraint(lhs: Tree, op: "<:<" | ">:>", rhs: Tree): Ctxl[SubConstraint] =
@@ -4119,7 +4192,7 @@ extends Importer:
           case N => candidate.map(_.ref(S(id)))
       case S(elem) => S(elem.ref(S(id)))
   
-  def pattern(t: Tree): Ctxl[Pattern] = pattern(t, Map.empty)
+  def pattern(t: Tree): Ctxl[Pattern] = pattern(t, N)
 
   /** The constructor pattern that tests a value against `target`, which refers to a class, an
     * object, a pattern, or a pattern parameter. `arguments` are the patterns written in its
@@ -4138,14 +4211,34 @@ extends Importer:
       -> tree.toLoc :: Nil))
     UnitLit(false).withLocOf(tree)
 
-  private def pattern(t: Tree, extractionBindings: Map[Str, VarSymbol]): Ctxl[Pattern] =
-    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*, InvalidReason.*
+  /** Elaborate a pattern in one binding scope. A definition exports its declared
+    * extraction parameters. Matches and transformations export every common name.
+    */
+  private def pattern(t: Tree, extractionBindings: Opt[Map[Str, Param]]): Ctxl[Pattern] =
+    import ucs.{Ctor, unapply, error}, ucs.extractors.*, Keyword.{constructor as _, *}, Pattern.*
+    // Track source occurrences, since nested alternatives can bind unrelated
+    // variables with the same name. Only diagnostics depend on free-name analysis.
+    lazy val usedInGuards = mutable.HashSet.empty[Binding]
+    def bind(pattern: Pattern, id: Ident): Alias =
+      val symbol = extractionBindings.flatMap(_.get(id.name)) match
+        case declaration @ S(param) =>
+          // Each occurrence has its own flow and retains the assignment
+          // rules and diagnostic origin of the declared extraction.
+          val site = VarSymbol(param.sym.id, mut = param.sym.mut)
+          site.decl = declaration
+          site
+        case N => VarSymbol(id, mut = true)
+      Alias(pattern, id)(symbol)
     /** String range bounds must be single characters. */
     def isInvalidStringBounds(lo: StrLit, hi: StrLit)(using Raise): Bool =
       val ds = collection.mutable.Buffer.empty[(Message, Option[Loc])]
-      if lo.value.length =/= 1 then
+      // A bound is a single character when it is one code point; astral
+      // characters (two UTF-16 code units) are accepted.
+      def isSingleCharacter(s: Str): Bool =
+        s.nonEmpty && s.codePointCount(0, s.length) == 1
+      if !isSingleCharacter(lo.value) then
         ds += msg"The lower bound of character ranges must be a single character." -> lo.toLoc
-      if hi.value.length =/= 1 then
+      if !isSingleCharacter(hi.value) then
         ds += msg"The upper bound of character ranges must be a single character." -> hi.toLoc
       if ds.nonEmpty then error(ds.toSeq*)
       ds.nonEmpty
@@ -4177,9 +4270,10 @@ extends Importer:
       // A transform consumes its inner bindings; they are not extraction
       // parameters of the surrounding definition, even if their names coincide.
       val pattern = this.pattern(lhs)
+      pattern.variables.report
       // The symbol allocated here will be bound in `split` to the values
       // destructed from the scrutinee.
-      val variables = pattern.variables.allocate
+      val variables = pattern.variables.bindings
       // The `VarSymbol` created here is used as the parameters of the
       // lambda expression generated by extraction (such as `p => t`).
       // To avoid duplicating `t`, we generate a lambda function before the
@@ -4187,18 +4281,21 @@ extends Importer:
       // - `contextEntries` will be added to the context
       // - `correspondence` is mapping from symbols representing variables
       //   in the pattern to symbols for parameters to be used in the `term`.
-      val (contextEntries, correspondence) = variables.iterator.map:
+      val (contextEntries, correspondence) = variables.map:
         case (name, symbol) =>
           // We create a symbol specifically for `Param` for each variable to
           // avoid redundantly redeclaring symbols in `Scope` during code
           // generation, which triggers the assertion in `Scope.addToBindings`.
           val parameterSymbol = VarSymbol(symbol.id, erasedType = N, mut = false)
+          // A transform and its inner pattern share a lexical scope. Forward
+          // each binding to its lambda parameter once, retaining the activation
+          // on the event. Matching another input needs no new subscription.
+          if newResolution then symbol.subscribeToShapes(event => parameterSymbol.inferenceHost.publish(event))
           (name -> parameterSymbol, symbol -> parameterSymbol)
       .toList.unzip
-      pattern.variables.report // Report all invalid variables we found in `pattern`.
       Transform(pattern, correspondence, term(rhs, Trm)(using ctx ++ contextEntries))
     /** Elaborate tuple patterns like `[p1, p2, ...ps, pn]`. */
-    def tuple(ts: Ls[Tree]): Ctxl[Pattern.Tuple] =
+    def tuple(ts: Ls[Tree], source: Tree): Ctxl[Pattern.Tuple] =
       // We are accumulating two components: the leading patterns, the spread
       // part including the trailing patterns.
       val z = (Ls[Pattern](), N: Opt[(SpreadKind, Pattern, Ls[Pattern])])
@@ -4222,14 +4319,23 @@ extends Importer:
           // Found a tuple field while the spread pattern has been set. Add the
           // elaborated pattern to the trailing patterns.
           (leading, S((spreadKind, spread, go(t) :: trailing)))
-      Tuple(leading.reverse, spread)
+      // Both accumulators prepend, so each lists its patterns in reverse source order.
+      val res = new Tuple(leading.reverse, spread.map: (spreadKind, middle, trailing) =>
+        (spreadKind, middle, trailing.reverse)).withLocOf(source)
+      if newResolution && !preservesInput(res) then
+        val output = rctx.recordTuplePatternOutput(res)
+        // A lazy spread needs the runtime constructor's interface as well as its positions.
+        // The output slots already supply every operand, so there are no lambda placeholders.
+        tupleLiteral(output.term, Trm)(using ctx, UnderCtx.none)
+        decideOutput(output, res :: Nil)
+      res
     /** Elaborate record patterns like `(a: p1, b: p2, ...pn)`. */
     def record(ps: Ls[Tree]): Ctxl[Pattern.Record] =
       val entries = ps.iterator.map(_.desugared).foldLeft(List[(Ident, Pattern)]()):
         case (acc, InfixApp(id: Ident, Keywrd(Keyword.`:`), p)) => (id, go(p)) :: acc
         case (acc, InfixApp(key: StrLit, Keywrd(Keyword.`:`), p)) =>
           ((Ident(key.value): Ident).withLocOf(key), go(p)) :: acc
-        case (acc, Pun(false, p)) => (p, Variable(p)) :: acc
+        case (acc, Pun(false, p)) => (p, bind(Pattern.Wildcard(), p)) :: acc
         case (acc, t) =>
           raise(ErrorReport(msg"Unexpected record property pattern." -> t.toLoc :: Nil))
           acc
@@ -4238,6 +4344,11 @@ extends Importer:
       // may invoke generic parameterless functions, so record the enclosing type
       // parameters that their inferred type arguments can depend on.
       if newResolution && res.fields.nonEmpty then rctx.recordPatternReads(res, ctx.typeBinders)
+      // The heads of the sub-patterns are not resolved here, so each of them may name a pattern
+      // definition that returns another value than its input (see `listenPreservation`).
+      if newResolution && !preservesInput(res) then
+        rctx.recordRecordPatternOutput(res, ctx.typeBinders)
+        rctx.recordPatternOutput(res).foreach(decideOutput(_, res :: Nil))
       res
     /** Elaborate a pattern argument. */
     def arg(t: Tree): Ctxl[Pattern \/ Pattern] = t match
@@ -4252,8 +4363,8 @@ extends Importer:
       // Brackets.
       case Bra(BracketKind.Round | BracketKind.Curly, t) => go(t)
       // Tuple patterns like `[p1, p2, ...ps, pn]`. Their location spans the brackets, which no sub-pattern covers.
-      case TyTup(ps) => tuple(ps).withLocOf(t)
-      case Tup(ps) => tuple(ps).withLocOf(t)
+      case TyTup(ps) => tuple(ps, t)
+      case Tup(ps) => tuple(ps, t)
       case t: syntax.Literal => Literal(t)
       case Keywrd(Keyword.`undefined`) => Literal(bareUndefined(t))
       // Negation patterns: `~p`
@@ -4267,7 +4378,11 @@ extends Importer:
       case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
         go(rhs) // unary uses of `|` and `&` are no-ops
       case InfixApp(lhs, Keywrd(op @ (Keyword.`|` | Keyword.`&`)), rhs) =>
-        Composition(op is Keyword.`|`, go(lhs), go(rhs))
+        val result = new Composition(op is Keyword.`|`, go(lhs), go(rhs)).withLocOf(t)
+        if newResolution && !result.polarity then
+          val output = rctx.recordTuplePatternOutput(result)
+          tupleLiteral(output.term, Trm)(using ctx, UnderCtx.none)
+        result
       // Constructor patterns with pattern arguments and arguments.
       case App(ctor: Ctor, Tup(argTrees)) => // TODO: rm this weird `: Ctor` guard
         // A literal of a fixed-size number type, as in `Int32(42)`, matches the value it denotes.
@@ -4286,21 +4401,24 @@ extends Importer:
       case p as q => q match
         // New resolution distinguishes bindings from constructors by capitalization.
         case id: Ident if newResolution =>
-          if id.name.isUncapitalized then go(p) binds id
+          if id.name.isUncapitalized then bind(go(p), id)
           else Chain(go(p), constructor(term(id, Ptrn), N, id))
         // Legacy resolution classifies the name by eager lookup.
         case id: Ident => ident(id) match
           case S(target) if target.symbol.exists(_.isInstanceOf[VarSymbol]) =>
             // If the target is a variable, we should shadow it. This check is
             // probably insufficient as there are more cases.
-            go(p) binds id
+            bind(go(p), id)
           case S(target) => Chain(go(p), constructor(target, N, id))
-          case N => go(p) binds id // Fallback to alias.
+          case N => bind(go(p), id) // Fallback to alias.
         // `p as q` where `q` is not an identifier is elaborated into chain.
         case _: Tree => Chain(go(p), go(q))
       case p where t =>
         val q = go(p)
-        Guarded(q, term(t, Trm)(using ctx ++ q.variables.allocate(extractionBindings)))
+        val guard = term(t, Trm)(using ctx ++ q.variables.bindings)
+        q.variables.varMap.foreach: (name, binding) =>
+          if guard.freeVars.contains(name) then usedInGuards += binding
+        Guarded(q, guard)
       case Under() => Pattern.Wildcard().withLocOf(t)
       // Singleton blocks like `{1}`.
       case Block(p :: Nil) => go(p)
@@ -4331,7 +4449,7 @@ extends Importer:
       // Constructor patterns can be written in the infix form.
       case OpApp(lhs, op, rhss) => constructor(term(op, Ptrn), S(go(lhs) :: rhss.map(go)), t)
       // Constructor patterns without arguments
-      case id @ Ident(name) if name.isUncapitalized => Variable(id)
+      case id @ Ident(name) if name.isUncapitalized => bind(Pattern.Wildcard(), id)
       case id: Ident if newResolution => constructor(term(id, Ptrn), N, id)
       case id @ Ident(name) => ident(id) match
         case S(target) => constructor(target, N, id)
@@ -4347,7 +4465,26 @@ extends Importer:
       case _: Tree =>
         raise(ErrorReport(msg"Unrecognized pattern (${t.describe})." -> t.toLoc :: Nil))
         Pattern.Wildcard()
-    go(t)
+    val result = go(t)
+    val variables = result.variables
+    def used(binding: Binding): Bool = usedInGuards.contains(binding) || (binding match
+      case join: Join => used(join.left) || used(join.right)
+      case _: Alias => false)
+    def warnIfUnused(binding: Binding): Unit =
+      if !used(binding) then
+        raise(WarningReport(msg"Unused pattern binding: ${binding.symbol.name}." -> binding.first.toLoc :: Nil))
+    extractionBindings.foreach: parameters =>
+      variables.varMap.foreach: (name, binding) =>
+        if !parameters.contains(name) then warnIfUnused(binding)
+    variables.locals.foreach: local =>
+      val name = local.binding.symbol.name
+      // Another field can supply a same-named extraction. Its symbol is
+      // independent of this local and its guards.
+      if extractionBindings.exists(_.contains(name)) && !variables.varMap.contains(name) then
+        error(msg"Extraction parameter '$name' must be bound in every alternative." -> local.binding.first.id.toLoc,
+          msg"The variable is missing from this sub-pattern." -> local.missingFrom.toLoc)
+      else warnIfUnused(local.binding)
+    result
   
   private def typeParams(t: TyTup): Ls[Param] = t.tys.flatMap:
     case id: Ident =>
@@ -4358,26 +4495,26 @@ extends Importer:
       raise(ErrorReport(msg"Unsupported type parameter shape: ${t.describe}" -> t.toLoc :: Nil))
       Nil
   
-  def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] =
+  def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, newCtx) = block(sts, hasResult = false, resultInterp = Trm)
     // TODO handle name clashes
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
-      InterfaceExposure(this).check(exports, Nil)
+      InterfaceExposure(resolver).check(exports, Nil)
     rctx.completeBlock(res)
     (res, newCtx)
   
-  def topLevel(sts: Block): Ctxl[(Blk, Ctx)] =
+  def topLevel(sts: Block): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none
     val (res, ctx) = block(sts, hasResult = false, resultInterp = Trm)
-    if newResolution then rctx.state.resolvedValues.observeBlock(res, this):
+    if newResolution then rctx.state.workspace.resolvedValues.observeBlock(res, resolver):
       settleUnboundReferences()
       val exports = res.stats.collect:
         case d: Definition if InterfaceExposure.isPublic(d) => d.bsym
       val values = res.stats.collect:
         case DefineVar(sym: LocalVarSymbol, rhs) => Term.SimpleRef(sym)(N) -> rhs.toLoc
-      InterfaceExposure(this).check(exports, (res.res -> res.res.toLoc) :: values)
+      InterfaceExposure(resolver).check(exports, (res.res -> res.res.toLoc) :: values)
     rctx.completeBlock(res)
     (res, ctx)
   

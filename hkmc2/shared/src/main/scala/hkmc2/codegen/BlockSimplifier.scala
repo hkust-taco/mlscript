@@ -1276,15 +1276,22 @@ class BlockSimplifier
       case _ => N
     
     /** Find the shape held by `target` after a straight-line producer arm.
-      * Complex control flow remains on the unspecialized path. */
-    def getAssignedShape(body: Block, target: LocalVarSymbol): Opt[Shape] =
+      * `hasPrefix` indicates whether specialization would move statements from
+      * between the matches to before this arm. Complex control flow remains
+      * on the unspecialized path. */
+    def getAssignedShape(body: Block, target: LocalVarSymbol, hasPrefix: Bool): Opt[Shape] =
       def loop(body: Block, shape: Opt[Shape])(k: Opt[Shape] => Opt[Shape]): Opt[Shape] = body match
         case _: End => k(shape)
         case Assign(`target`, rhs, rest) => loop(rest, getShape(rhs))(k)
         case Assign(_, rhs, rest) if rhs.isPure => loop(rest, shape)(k)
-        case AssignField(_, _, _, rest) => loop(rest, shape)(k)
-        case AssignDynField(_, _, _, _, rest) => loop(rest, shape)(k)
-        case Define(_, rest) => loop(rest, shape)(k)
+        // An effect can invalidate an earlier assignment, but a later assignment
+        // establishes a fresh shape. Only continue when specialization moves no
+        // intervening statements ahead of the effect.
+        case Assign(rest = rest) if !hasPrefix => loop(rest, N)(k)
+        // A setter can reassign a captured target, even for a constant key and value.
+        case write: (AssignField | AssignDynField) => loop(write.rest, N)(k)
+        // An initializer can reassign the target before the consumer tests it.
+        case Define(defn, rest) => loop(rest, if defn.isPure then shape else N)(k)
         case Scoped(_, body) => loop(body, shape)(k)
         case Begin(sub, rest) => loop(sub, shape)(loop(rest, _)(k))
         case _ => N
@@ -1318,10 +1325,10 @@ class BlockSimplifier
       case Define(defn: ClsLikeDefn, rest) => defn.isPure && canMove(rest)
       case _ => false
     
-    def plan(body: Block, target: LocalVarSymbol, consumer: Match): ProducerPlan =
+    def plan(body: Block, target: LocalVarSymbol, consumer: Match, hasPrefix: Bool): ProducerPlan =
       if body.isAbortive then Abortive(body)
       else
-        getAssignedShape(body, target)
+        getAssignedShape(body, target, hasPrefix)
           .flatMap(select(_, consumer.arms, consumer.dflt))
           .fold(Unknown(body))(Known(body, _))
     
@@ -1338,8 +1345,9 @@ class BlockSimplifier
         
         if !canMove(prefix) || prefix.freeVars.exists(producerDefinedVars.contains) then m
         else
-          val armPlans = arms.map((cse, body) => cse -> plan(body, target, consumer))
-          val dfltPlan = dflt.fold[ProducerPlan](Unknown(End()))(plan(_, target, consumer))
+          def planArm(body: Block) = plan(body, target, consumer, hasPrefix = k.isDefined)
+          val armPlans = arms.map((cse, body) => cse -> planArm(body))
+          val dfltPlan = dflt.fold[ProducerPlan](Unknown(End()))(planArm)
           val allPlans = armPlans.map(_._2) :+ dfltPlan
           val unknownCount = allPlans.count(_.isInstanceOf[Unknown])
           
@@ -1352,11 +1360,15 @@ class BlockSimplifier
             else
               val selectedCounts = selected.groupMapReduce(_.index)(_ => 1)(_ + _)
               val originalConsumerRetained = unknownCount === 1
-              val wouldDuplicate = selected.exists: selected =>
+              val cannotCopy = selected.exists: selected =>
+                // SymbolRefresher can only copy definitions whose Scoped
+                // binder travels with the arm. A lambda in a non-tail
+                // expression can have its binder outside the entire match.
                 selectedCounts(selected.index) + (if originalConsumerRetained then 1 else 0) > 1
-                  && selected.body.size > cfg.inlineThreshold
+                  && (selected.body.size > cfg.inlineThreshold ||
+                    selected.body.definedVars.exists(_.isInstanceOf[BlockMemberSymbol]))
               
-              if wouldDuplicate then m
+              if cannotCopy then m
               else
                 registerChange(s"case-of-case on ${target.showDbg}")
                 val usedOriginals = MutSet.empty[Int]

@@ -1,0 +1,23 @@
+#lang(0.3.x)
+
+open annotations.{ compile }
+
+module Invoice {
+  data class Quantity(units)
+  data class Price(cents)
+  data class Line(quantity, price)
+  data class Batch(left, right)
+
+  module Recursive {
+    fun total(invoice) = if invoice is
+      Line(Quantity(n), Price(p)) then n * p
+      Batch(l, r) then total(l) + total(r)
+  }
+
+  // Each leaf combines captures from two nested constructor matches.
+  pattern Total =
+    | Line(Quantity(n), Price(p)) => n * p
+    | Batch(Total as l, Total as r) => l + r
+
+  fun total(invoice) = if invoice is @compile Total as cents then cents
+}

@@ -102,14 +102,14 @@ if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let element0$;
 //│ if (runtime.Tuple.isArrayLike(xs2) && xs2.length >= 1) {
-//│   let xs3, inlinedVal27, tmp16;
+//│   let xs3, inlinedVal15, tmp28;
 //│   element0$ = runtime.Tuple.get(xs2, 0);
 //│   xs3 = xs2;
-//│   tmp16 = xs3.length - 0;
-//│   inlinedVal27 = runtime.safeCall(xs3.slice(1, tmp16));
+//│   tmp28 = xs3.length - 0;
+//│   inlinedVal15 = runtime.safeCall(xs3.slice(1, tmp28));
 //│   return globalThis.Object.freeze([
 //│     element0$,
-//│     inlinedVal27
+//│     inlinedVal15
 //│   ])
 //│ }
 //│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
@@ -140,19 +140,19 @@ fun popByIndex(start, end, acc, lft: Indexable) =
 //│ let popByIndex;
 //│ popByIndex = function popByIndex(start, end, acc, lft) {
 //│   loopLabel: while (true) {
-//│     let scrut, tmp16, tmp17, tmp18;
+//│     let scrut, tmp28, tmp29, tmp30;
 //│     scrut = start >= end;
 //│     if (scrut === true) {
 //│       return acc
 //│     }
-//│     tmp16 = start + 1;
-//│     tmp17 = runtime.safeCall(lft.at(start /* as! Int */));
-//│     tmp18 = globalThis.Object.freeze([
+//│     tmp28 = start + 1;
+//│     tmp29 = runtime.safeCall(lft.at(start /* as! Int */));
+//│     tmp30 = globalThis.Object.freeze([
 //│       ...acc,
-//│       tmp17
+//│       tmp29
 //│     ]);
-//│     start = tmp16;
-//│     acc = tmp18;
+//│     start = tmp28;
+//│     acc = tmp30;
 //│     continue loopLabel;
 //│   }
 //│ };

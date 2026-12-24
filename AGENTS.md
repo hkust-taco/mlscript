@@ -47,6 +47,10 @@ Before adding new diff tests, make sure they are not already covered by existing
 All new diff-test files you create should go into `hkmc2/shared/src/test/mlscript/slop/`
 unless there is a good reason to put them elsewhere.
 
+When reporting or documenting a compiler finding from a temporary example, check that
+a committed diff test exercises the same observable behavior. If coverage is missing,
+retain the example and its golden output. Link the regression when reporting the finding.
+
 The legacy resolver (the `0.2.x` language, used whenever new resolution is disabled,
 including diff tests that do not import their directory's `.mls` configuration with `:.`)
 will be sunset soon. Do not spend effort fixing, extending, or adding tests for behavior
@@ -65,6 +69,11 @@ Do not change repository-local or global Git identity configuration.
 
 
 ## Design Philosophy
+
+Resolution is a heuristic for finding the targets of selections and calls.
+Prioritize speed and predictable behavior. Keep strict resolution opt-in.
+When inference loses precision, make sure an explicit type annotation can
+provide the missing interface before adding more inference machinery.
 
 **Confirm language-design decisions before implementing them.** Propose changes
 to source syntax, language semantics, or public library contracts and obtain the
@@ -161,6 +170,12 @@ and use clear language and terminology.
 
 
 ## Performance Gotchas
+
+**Justify every addition to resolver state**, including workspaces, graph nodes and listener captures.
+Give a concrete failure or a demonstrated complexity problem. Check existing syntax and graph facts
+for duplication, review the simplest design and its worst-case cost, and identify the last reader.
+Keep only data needed by future consumers in cached units. Verify reachability from finished artifacts.
+See [the resolver state review checklist](doc/new-resolution-design.md#reviewing-resolver-state).
 
 **Consider worst-case time and space complexity** when choosing or changing an
 algorithm. Compare the proposed approach with the existing one and avoid

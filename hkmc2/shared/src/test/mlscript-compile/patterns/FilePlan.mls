@@ -1,0 +1,76 @@
+#lang(0.3.x)
+
+open annotations.{ compile }
+
+module FilePlan {
+  // Batches preserve source order for diagnostics. Transactions permit
+  // deletes. A parallel section permits only reads, even in a transaction.
+  data class Read(path)
+  data class Write(path, contents)
+  data class Copy(source, target)
+  data class Delete(path)
+  data class Batch(left, right)
+  data class Transaction(body)
+  data class Parallel(body)
+
+  data class Denied(path, reason)
+
+  module Recursive {
+    // Thread both permissions down the plan. Return either a diagnostic
+    // or the execution mode needed by the successful prefix.
+    fun inspect(plan, locked, parallel) = if plan is
+      Read then 'reads
+      Write(path, _) | Copy(_, path) then
+        if parallel then Denied(path, 'parallel) else 'commit
+      Delete(path) then if
+        parallel then Denied(path, 'parallel)
+        locked then 'commit
+        else Denied(path, 'unlocked)
+      Batch(left, right) then
+        let l = inspect(left, locked, parallel)
+        if l is Denied then l else
+          let r = inspect(right, locked, parallel)
+          if r is Denied then r
+          else if l == 'reads then r else 'commit
+      Transaction(body) then inspect(body, true, parallel)
+      Parallel(body) then inspect(body, locked, true)
+
+    fun schedule(plan) = inspect(plan, false, false)
+  }
+
+  pattern Reads =
+    | Read
+    | Batch(Reads, Reads)
+    | Transaction(Reads)
+    | Parallel(Reads)
+
+  // In a parallel section the first mutation determines the diagnostic.
+  pattern Mutation =
+    | Write(path, _) => Denied(path, 'parallel)
+    | Copy(_, path) => Denied(path, 'parallel)
+    | Delete(path) => Denied(path, 'parallel)
+    | Batch(Mutation as error, _) => error
+    | Batch(_, Mutation as error) => error
+    | Parallel(Mutation as error) => error
+    | Transaction(Mutation as error) => error
+
+  pattern LockedError =
+    | Parallel(Mutation as error) => error
+    | Batch(LockedError as error, _) => error
+    | Batch(_, LockedError as error) => error
+    | Transaction(LockedError as error) => error
+
+  pattern Violation =
+    | Delete(path) => Denied(path, 'unlocked)
+    | Parallel(Mutation as error) => error
+    | Transaction(LockedError as error) => error
+    | Batch(Violation as error, _) => error
+    | Batch(_, Violation as error) => error
+
+  pattern Schedule =
+    | Reads => 'reads
+    | Violation
+    | _ => 'commit
+
+  fun schedule(plan) = if plan is @compile Schedule as decision then decision
+}

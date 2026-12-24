@@ -1,0 +1,177 @@
+:.
+
+open annotations.{ compile, refocus }
+
+data class Box(value)
+
+pattern Context(pattern Hole) = Hole | Box(Context(Hole))
+pattern Step = Context(0 => 1 | 1 => 2)
+pattern Unbox = Box(x) => x
+
+
+// The requirement belongs on a definition. A body that carries it reports
+// the misplaced annotation alone and keeps ordinary matching.
+:e
+pattern OnBody = @refocus (Step >> OnBody | _)
+//│ ╔══[COMPILATION ERROR] Place `@refocus` on the pattern definition.
+//│ ║  l.+1: 	pattern OnBody = @refocus (Step >> OnBody | _)
+//│ ╙──      	                 ^^^^^^^^
+
+:expect Box(2)
+OnBody.lift(Box(0))
+//│ = Box(2)
+
+
+// Each instance of a class can give the definitions used by a step different
+// captured values, so a member of a class cannot meet the requirement.
+:e
+class Host {
+  @refocus pattern Member = Step >> Member | _
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of a class.
+//│ ║  l.+2: 	  @refocus pattern Member = Step >> Member | _
+//│ ╙──      	  ^^^^^^^^
+
+// A member of a module can.
+module Space {
+  @refocus pattern Member = Step >> Member | _
+}
+
+:expect Box(2)
+Space.Member.lift(Box(0))
+//│ = Box(2)
+
+// An object or a module nested in a class, an object or a function exists
+// once per instance of the class or of the class of the object, or per call
+// of the function, so its members cannot meet the requirement either.
+:e
+class Outside {
+  object Nested {
+    @refocus pattern Member = Step >> Member | _
+  }
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of an object or a module nested in a class, an object or a function.
+//│ ║  l.+3: 	    @refocus pattern Member = Step >> Member | _
+//│ ╙──      	    ^^^^^^^^
+
+:e
+object Around {
+  module Nested {
+    @refocus pattern Member = Step >> Member | _
+  }
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of an object or a module nested in a class, an object or a function.
+//│ ║  l.+3: 	    @refocus pattern Member = Step >> Member | _
+//│ ╙──      	    ^^^^^^^^
+
+:e
+fun spaced(x) = {
+  object Local {
+    @refocus pattern Member = Step >> Member | _
+  }
+  if x is Local.Member(y) then y
+}
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a definition outside of an object or a module nested in a class, an object or a function.
+//│ ║  l.+3: 	    @refocus pattern Member = Step >> Member | _
+//│ ╙──      	    ^^^^^^^^
+
+// A member of an object at the top level can, also for an instance of a
+// subclass of the class of the object.
+object Rewriter {
+  mut val goal = 2
+  pattern Step = Context(0 => goal)
+  @refocus pattern Member = Step >> Member | _
+}
+class Other extends Rewriter
+let rewriter = new Other
+set rewriter.goal = 3
+//│ rewriter = Other { Step: pattern Step, Member: pattern Member }
+
+:expect [Box(2), Box(3), Box(3)]
+[Rewriter.Member.lift(Box(0)), rewriter.Member.lift(Box(0)), if Box(0) is @compile rewriter.Member as result then result]
+//│ = [Box(2), Box(3), Box(3)]
+
+// So can a definition local to a function.
+fun normalize(x) = {
+  @refocus pattern Inner = Step >> Inner | _
+  if x is Inner(y) then y
+}
+
+:expect Box(Box(2))
+normalize(Box(Box(0)))
+//│ = Box(Box(2))
+
+
+// The requirement also applies to a body marked with `@compile`.
+@refocus pattern Both = @compile (Step >> Both | _)
+
+:expect Box(2)
+Both.lift(Box(0))
+//│ = Box(2)
+
+:e
+@refocus pattern BothFlat = @compile (Unbox >> BothFlat | _)
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a recursive evaluation context.
+//│ ║  l.+1: 	@refocus pattern BothFlat = @compile (Unbox >> BothFlat | _)
+//│ ║        	^^^^^^^^
+//│ ╟── This loop would search from the root on every step.
+//│ ║  l.+1: 	@refocus pattern BothFlat = @compile (Unbox >> BothFlat | _)
+//│ ╙──      	                                      ^^^^^^^^^^^^^^^^^^^^^
+
+// Another annotation on the body is reported and does not hide its shape.
+object note
+
+:w
+@refocus pattern Noted = @note (Step >> Noted | _)
+//│ ╔══[WARNING] This annotation is not supported here.
+//│ ║  l.+1: 	@refocus pattern Noted = @note (Step >> Noted | _)
+//│ ║        	                         ^^^^^
+//│ ╟── Note: Patterns only support the `@compile` annotation.
+//│ ║  l.+1: 	@refocus pattern Noted = @note (Step >> Noted | _)
+//│ ╙──      	                                ^^^^^^^^^^^^^^^^^
+
+:expect Box(2)
+Noted.lift(Box(0))
+//│ = Box(2)
+
+
+// Only `@compile` requests compilation. Another annotation leaves the
+// translation of its pattern unchanged, including in a string pattern.
+:w
+pattern Greeting = "hi" ~ (@note " there")
+//│ ╔══[WARNING] This annotation is not supported here.
+//│ ║  l.+1: 	pattern Greeting = "hi" ~ (@note " there")
+//│ ║        	                           ^^^^^
+//│ ╟── Note: Patterns only support the `@compile` annotation.
+//│ ║  l.+1: 	pattern Greeting = "hi" ~ (@note " there")
+//│ ╙──      	                                 ^^^^^^^^
+
+:expect [true, false]
+["hi there" is Greeting, "hi" is Greeting]
+//│ = [true, false]
+
+
+// An explicit use can precede the definition in its block.
+fun early(x) = if x is @compile Later(y) then y
+pattern Later = Step >> Later | _
+
+:expect Box(2)
+early(Box(0))
+//│ = Box(2)
+
+// A flat loop warns at the use and at the definition when the use comes first.
+:w
+fun earlyFlat(x) = if x is @compile LaterFlat(y) then y
+pattern LaterFlat = Step >> LaterFlat | Unbox >> LaterFlat | _
+//│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
+//│ ║  l.+1: 	fun earlyFlat(x) = if x is @compile LaterFlat(y) then y
+//│ ║        	                                    ^^^^^^^^^^^^
+//│ ╙── Annotate `LaterFlat` with `@unfocused` to accept restarting at the root.
+//│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
+//│ ║  l.+2: 	pattern LaterFlat = Step >> LaterFlat | Unbox >> LaterFlat | _
+//│ ║        	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `LaterFlat` with `@unfocused` to accept restarting at the root.
+
+:expect 2
+earlyFlat(Box(0))
+//│ = 2

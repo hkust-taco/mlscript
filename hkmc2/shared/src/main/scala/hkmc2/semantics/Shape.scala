@@ -17,8 +17,11 @@ sealed trait ShapeEvent extends IdentityEquality:
   private[semantics] lazy val comparison: ShapeIdentity.Key = ShapeIdentity.comparison(this)
 
 object ShapeEvent:
-  given [A <: ShapeEvent]: CandidateKey[A] with
-    def apply(value: A)(using ResolutionContext): Any = ShapeIdentity.key(value)
+  // The host retains the candidate alongside its key, so it already owns
+  // the portable comparison view. Interning it again on each publication
+  // adds a second hash lookup even when the host rejects a duplicate.
+  given CandidateKey[ShapeEvent] with
+    def apply(value: ShapeEvent)(using ResolutionContext): Any = value.comparison
 
 
 sealed trait Shape extends ShapeEvent:
@@ -84,15 +87,13 @@ sealed trait Shape extends ShapeEvent:
 
 /** Construction lookup reads the actual immutable view, rather than building
   * a parallel tree of shape keys. Graph producers are already identity keys.
-  * Canonical view keys use cached portable hashes: imports can compare their
+  * View keys use cached portable hashes: imports can compare their
   * construction data without modifying the exporter's interning tables.
   */
 object ShapeIdentity:
   type Key = ShapeEvent | View
 
-  private[hkmc2] def key(shape: ShapeEvent)(using ResolutionContext): Key = shape.comparison match
-    case view: View => rctx.state.shapeIdentities.getOrElseUpdate(view, view)
-    case node => node
+  private[hkmc2] def key(shape: ShapeEvent): Key = shape.comparison
 
   private[semantics] def comparison(shape: ShapeEvent): Key = shape match
     case instance: InstanceShape => instance.candidateIdentity
@@ -353,7 +354,22 @@ end MarkedShape
 sealed trait TermShape extends Shape, ShapeLike:
   // Cache all lookup outcomes per shape, without materializing all inherited members.
   final def getMember(name: MemberKey)(using state: ResolutionContext): MemberLookup =
-    state.state.membersCache.getOrElseUpdate((this, name), getMemberImpl(name))
+    // Repeated scope crossings can build fresh wrappers for the same path.
+    // The comparison key includes that path but omits diagnostic witnesses.
+    val Marked(base, _) = this
+    val (original, lookup) = state.state.workspace.membersCache.getOrElseUpdate((ShapeIdentity.key(this), name),
+      base -> getMemberImpl(name))
+    if original eq base then lookup
+    else (original, base) match
+      // Nominal lookup carries the receiver's annotation even on inherited
+      // members. Its arguments and parent may carry their own witnesses.
+      case (first: NominalInstanceView, current: NominalInstanceView)
+          if (first.bindings eq current.bindings) && first.parent == current.parent =>
+        if first.annotation == current.annotation then lookup else lookup.withAnnotation(current.annotation)
+      // Other equal views can have different record declarations, argument
+      // origins or paths explaining an unknown value. Resolve this use with
+      // its own evidence without retaining another entry for the same key.
+      case _ => getMemberImpl(name)
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup
   /** Lookup on this shape as reached through the receiver path `receiver`.
     * Shapes whose members are declared by a nominal class override this to
@@ -417,16 +433,20 @@ sealed trait TermShape extends Shape, ShapeLike:
   
   def exit(marks: Marks)(using TL): TermShape | NoShape =
   tl.trace[TermShape | NoShape](dbg".exit $shwDbg (${marks.showDbg})", res => s"= ${res.shwDbg}"):
-    marks match
-    case NoMarks => this
-    case EntryMark(sym, id, rest) =>
-      exit(rest) match
-      case NoShape =>  NoShape
-      case ex: TermShape => MarkedShape.enter(ex, sym, id)
-    case ExitMark(sym, id, rest) =>
-      exit(rest) match
-      case NoShape =>  NoShape
-      case ex: TermShape => MarkedShape.exit(ex, sym, id)
+    this match
+    // An unmarked value has no entry to cancel. Reuse the normalized path
+    // unless the value discards exits (see MarkedShape.exit).
+    case value: NonMarkedShape if !value.isSelfContained => Marked(value, marks)
+    case _ => marks match
+      case NoMarks => this
+      case EntryMark(sym, id, rest) =>
+        exit(rest) match
+        case NoShape =>  NoShape
+        case ex: TermShape => MarkedShape.enter(ex, sym, id)
+      case ExitMark(sym, id, rest) =>
+        exit(rest) match
+        case NoShape =>  NoShape
+        case ex: TermShape => MarkedShape.exit(ex, sym, id)
   
   def exit(revMarkss: Ls[Marks])(using TL): TermShape | NoShape = revMarkss match
     case Nil => this
@@ -815,7 +835,9 @@ final class NominalInstanceView(val defn: ClassLikeDef, val bindings: Map[VarSym
   override def toString: Str = s"NominalInstanceView(${defn.sym}, $bindings, $parent)"
   def toLoc: Opt[Loc] = defn.headerLoc
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
-    (defn is cls) || parent.exists(_.isInstanceOfClass(cls))
+    if defn is cls then true else parent match
+      case S(value) => value.isInstanceOfClass(cls)
+      case N => false
   def ancestor(cls: ClassLikeDef): Opt[NominalInstanceView] =
     if defn is cls then S(this)
     else parent.flatMap:
@@ -993,15 +1015,13 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
     * not consume their arguments or expose instance fields as static members.
     * These fields are never lowered: their symbols identify the generated names.
     */
-  private lazy val bufferedMembers: Map[Str, RecordMember] = defn match
-    case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
-      given Elaborator.State = cls.sym.getState
-      given state: ResolutionContext = cls.sym.getState.newResolverState.context
-      val binders = state.state.lexicalTypeBinders.get(cls.sym).getOrElse(
+  private def bufferedMembers(cls: ClassDef)(using state: ResolutionContext): Map[Str, RecordMember] =
+    state.bufferedMembers(cls):
+      given Elaborator.State = state.owner
+      val binders = state.definitionBindersOf(cls.sym).getOrElse(
         lastWords(s"Buffered class ${cls.sym.nme} must record its enclosing type binders")) ++ cls.tparams.map(_.sym)
-      // These synthetic functions read the class's parameter annotations and
-      // methods. Record their definition scope in the class's owning graph,
-      // just as elaboration records ordinary lambdas and getter references.
+      // The generated functions read the class's annotations and methods in its
+      // lexical scope. The consumer that creates them owns their inference hosts.
       def scoped[T <: Term](term: T): T =
         state.recordLexicalBinders(term, binders)
         term
@@ -1016,10 +1036,12 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
         (params, body) => scoped(Term.Lam(params, body)(N))
       val methods = cls.body.methods.filter(method => method.body.nonEmpty && !method.tsym.isPrivate).map: method =>
         val ref = scoped(Term.MemberRef(method.bsym)(N, FlowSymbol.memSym(method.bsym)))
+        // A consumer can invoke this wrapper long after the unit that built
+        // the family finished. The method already determines the target.
+        ref.resolvedTargets = method.tsym :: Nil
         field(method.bsym.nme, withBuffer(ref))
       (field("size", Term.Lit(syntax.Tree.IntLit(0))) ::
         field("ctor", withBuffer(ctor)) :: methods).toMap
-    case _ => Map.empty
 
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup =
     defn match
@@ -1029,7 +1051,7 @@ class DefnShape(val defn: Definition, val ext: Opt[TermShape]) extends CoreHeadS
       MemberLookup.inClass(defn, ext, name)
     case cls: ClassDef if cls.annotations.exists(_.isInstanceOf[Annot.Bufferable]) =>
       name match
-        case name: Str => bufferedMembers.get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
+        case name: Str => bufferedMembers(cls).get(name).fold[MemberLookup](MemberLookup.Missing)(MemberLookup.Found(_, Nil))
         case _: SymbolKey => MemberLookup.Missing
     case _: TermDefinition => MemberLookup.Missing
     case _ => MemberLookup.Missing
@@ -1056,61 +1078,43 @@ class RefinedShape(val base: TermShape, val refinements: Ls[Str -> Term]) extend
   * A lazy literal carries its runtime collection interface. Eager layouts use the builtin Array interface.
   */
 final class TupleShape private (val source: Term, val elements: Ls[TupleShape.Element],
-    val instances: TypeSubstitution, val collection: Opt[TermShape])(resolver: NewResolver) extends CoreHeadShape:
+    val instances: TypeSubstitution, val collection: Opt[TupleShape.Collection],
+    private[semantics] val provenance: TupleProvenance)(resolver: NewResolver) extends CoreHeadShape:
   /** The runtime collection supplies non-positional members and determines nominal class membership. */
   def runtimeParent(using ResolutionContext): TermShape =
-    collection.fold[TermShape](arrayParent)(resolver.instantiateShape(_, instances))
+    receiver.fold[TermShape](arrayParent)(resolver.instantiateShape(_, instances))
+  private[semantics] def receiver(using ResolutionContext): Opt[TermShape] = collection match
+    case S(slice: TupleShape.Slice) => S(resolver.sliceReceiver(slice))
+    case S(value: TermShape) => S(value)
+    case N => N
   def arrayParent(using ResolutionContext): NominalInstanceView = resolver.tupleArrayParent(this)
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool = runtimeParent.isInstanceOfClass(cls)
-  private lazy val sourceSegments: Ls[TupleShape.Segment] = elements.flatMap:
-    case segment: TupleShape.Segment => segment :: Nil
-    case TupleShape.Rest(_, segments) => segments
-    case TupleShape.Spread(shape, marks) => shape.segments.map:
-      case field: TupleShape.Fixed => field.withMarks(marks :: Nil)
-      case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.withMarks(marks :: Nil))
-  lazy val segments: Ls[TupleShape.Segment] = sourceSegments.map:
-    case field: TupleShape.Fixed => field.instantiate(instances)
-    case TupleShape.Unknown(source, element) => TupleShape.Unknown(source, element.instantiate(instances))
-  /** Does this candidate already depend on the given producer in the given context?
-    * `source` identifies the producer by syntax-node identity; `marks` distinguish
-    * its spread contexts. Inspect the selected dependency tree, not flattened
-    * segments, since flattening would erase the evidence of recursive production.
-    * Rest views retain that evidence even when they consume the relevant fields.
-    *
-    * The tuple listener uses this to widen repeated dependencies: for a producer
-    * like `[n, ...growing(n - 1)]`, repeatedly prefixing its own candidates would
-    * otherwise create unboundedly many shapes. This is an approximation, not a
-    * proof of runtime recursion: contexts have only the precision of their marks.
-    */
-  def containsSpread(source: Term, marks: Marks): Bool = elements.exists:
-    case _: TupleShape.Segment => false
-    case TupleShape.Rest(shape, _) => shape.containsSpread(source, marks)
-    case TupleShape.Spread(shape, inner) =>
-      ((shape.source is source) && inner == marks) || shape.containsSpread(source, marks)
+  private[semantics] lazy val layout: TupleLayout = TupleLayout(this)
+  /** Deliver possible positions and slices, retaining the original dependency
+    * graph when slicing a slice. Only a whole eager tuple can reuse its input. */
+  private[semantics] def assign(arity: TupleLayout.Arity)(fieldAt: (Int, TupleShape.Fixed) => Unit,
+      restAt: TupleShape => Unit)(using ResolutionContext): Unit =
+    layout.assign(source, arity)(fieldAt, remaining =>
+      if collection.isEmpty && remaining == layout then restAt(this)
+      else restAt(TupleShape.restView(this, remaining)(resolver)))
   def describe: Str = "tuple literal"
   override def toString: Str = s"TupleShape($source, $elements, $instances)"
   def toLoc: Opt[Loc] = source.toLoc
   protected def getMemberImpl(name: MemberKey)(using ResolutionContext): MemberLookup = MemberKey.index(name) match
     case S(index) if index >= 0 =>
-      // An unknown-length segment can be empty. After reaching one, every
-      // following field whose minimum position is at most `index` is possible.
-      // Keep an exact prefix precise, and stop once fixed fields alone have
-      // passed the index; later segments cannot move those fields backwards.
-      def loop(rest: Ls[TupleShape.Segment], index: Int, uncertain: Bool): Ls[TupleShape.Fixed] = rest match
-        case (field: TupleShape.Fixed) :: tail =>
-          if index == 0 then field :: Nil
-          else if uncertain then field :: loop(tail, index - 1, true)
-          else loop(tail, index - 1, false)
-        case (segment: TupleShape.Unknown) :: tail =>
-          segment.element :: loop(tail, index, true)
-        case Nil => Nil
-      loop(segments, index, false) match
+      layout.at(index) match
         case Nil => MemberLookup.Missing
         case fields => MemberLookup.Indexed(fields, Nil)
-    case _ => runtimeParent.getMember(name)
+    case _ => collectionMember(name, NoMarks)
   override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup = MemberKey.index(name) match
     case S(index) if index >= 0 => super.getMemberThrough(name, receiver)
-    case _ => runtimeParent.getMemberThrough(name, receiver)
+    case _ => collectionMember(name, receiver)
+  // Lazy views implement the array operations through IterableBase. Prefer the
+  // view's own declarations for operations such as slice and materialize.
+  private def collectionMember(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
+    runtimeParent.getMemberThrough(name, receiver) match
+      case MemberLookup.Missing if collection.nonEmpty => arrayParent.getMemberThrough(name, receiver)
+      case member => member
 
 /** Values whose members and call results are deliberately checked only at runtime.
   * Unlike UnknownValueShape, this authorizes dynamic operations; it is introduced
@@ -1215,20 +1219,36 @@ object UnknownValueShape:
     UnknownValueShape(source, origin.fromPublicInterface)(origin.provenance.via(msg"This spread has no known element shape." -> source.toLoc))
 
 object TupleShape:
+  type Collection = TermShape | Slice
+  /** A lazy slice before a consumer asks for its collection interface. Keep
+    * the activation of the slice operation so field subscriptions made later
+    * see the same bindings, including across imports.
+    */
+  final case class Slice(layout: TupleShape, origin: ResolutionContext)
   /** Tuple candidates are compared by identity (see ShapeIdentity), so each
     * distinct tuple is constructed once per source node and element list.
     * Only these factories can construct a tuple; a case-class copy would bypass
     * interning and create a distinct inference candidate for the same tuple.
     */
   def apply(source: Term, elements: Ls[Element])(resolver: NewResolver)(using state: ResolutionContext): TupleShape =
-    state.canonicalTuple((source, elements, TypeSubstitution.empty, N)):
-      new TupleShape(source, elements, TypeSubstitution.empty, N)(resolver)
+    intern(source, elements, TypeSubstitution.empty, N)(resolver)
+  private def intern(source: Term, elements: Ls[Element], instances: TypeSubstitution, collection: Opt[TupleShape.Collection])
+      (resolver: NewResolver)(using state: ResolutionContext): TupleShape =
+    state.canonicalTuple((source, elements, instances, collection)):
+      val provenance = TupleProvenance(source, elements)
+      new TupleShape(source, elements, instances, collection, provenance)(resolver)
   /** A lazy tuple has the positions of its concatenated operands and the interface of the runtime collection. */
   def lazyLiteral(source: Term, layout: TupleShape, marks: Marks, receiver: TermShape)(resolver: NewResolver)
       (using state: ResolutionContext): TupleShape =
-    val fields = Spread(layout, marks) :: Nil
-    state.canonicalTuple((source, fields, TypeSubstitution.empty, S(receiver))):
-      new TupleShape(source, fields, TypeSubstitution.empty, S(receiver))(resolver)
+    intern(source, Spread(layout, marks) :: Nil, TypeSubstitution.empty, S(receiver))(resolver)
+  /** Preserve the slice's positions alongside its lazy collection. The receiver
+    * can be a deferred instance while the slice flows as a value. Member lookup
+    * uses the view that NewResolver.listenInstanceFlow supplies for that instance.
+    * Keep the same rest layout so repeated slicing does not grow a chain of
+    * tuple producers.
+    */
+  def lazySlice(layout: TupleShape, receiver: Collection)(resolver: NewResolver)(using state: ResolutionContext): TupleShape =
+    intern(layout.source, layout.elements, layout.instances, S(receiver))(resolver)
   /** The view of `tuple` through the complete effective substitution `instances`,
     * canonical like the tuple itself: one identity per source, element list, and
     * substitution, whichever sequence of substitutions produced the view. Copying
@@ -1236,8 +1256,7 @@ object TupleShape:
     * NewResolver.instantiateShape composes the substitution before calling this. */
   def view(tuple: TupleShape, instances: TypeSubstitution)(resolver: NewResolver)
       (using state: ResolutionContext): TupleShape =
-    state.canonicalTuple((tuple.source, tuple.elements, instances, tuple.collection)):
-      new TupleShape(tuple.source, tuple.elements, instances, tuple.collection)(resolver)
+    intern(tuple.source, tuple.elements, instances, tuple.collection)(resolver)
   sealed abstract class Element extends ValueKey
   sealed abstract class Segment extends Element:
     /** The deferred value of one element, independently of the segment's length. */
@@ -1302,26 +1321,32 @@ object TupleShape:
       case _ => false
   def unknown(source: Term)(resolver: NewResolver)(using ResolutionContext): TupleShape =
     TupleShape(source, Unknown(source, UnknownField(source, Nil)) :: Nil)(resolver)
-  /** Retain the original candidate as well as the selected residual segments:
-    * flattening away the parent would hide recursive producer dependencies from
-    * containsSpread, allowing recursion through rest slicing to evade widening. */
-  final case class Rest(shape: TupleShape, segments: Ls[Segment]) extends Element:
-    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), shape.hashCode, segments.hashCode)
+  /** The dependencies a residual retains even after it consumes every field.
+    * When a forward target has yet to settle, keep its original tuple distinct
+    * so that later observations can read the completed binder support.
+    */
+  private[semantics] final case class Origin(provenance: TupleProvenance, support: Either[TupleShape, Set[VarSymbol]]) extends ValueKey:
+    // Hash a large set of captured binders once for all slices of this tuple.
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), provenance.hashCode, support.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
-      case that: Rest => shape == that.shape && segments == that.segments
+      case that: Origin => provenance == that.provenance && support == that.support
       case _ => false
-  /** A view of `tuple` retaining the fields in `segments`, possibly with their
-    * lengths widened by rest slicing. A view of another view refers to that view's parent:
-    * a view contributes no spreads of its own, so containsSpread gives the same
-    * answer for the parent as for the intermediate view. Nesting views instead
+  private[semantics] final case class Rest(origin: Origin, layout: TupleLayout) extends Element:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), origin.hashCode, layout.hashCode)
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Rest => origin == that.origin && layout == that.layout
+      case _ => false
+  /** A view of `tuple` retaining the fields in `layout`, possibly with their
+    * lengths widened by rest slicing. Slicing a slice preserves its original
+    * spread edges and ambient binder requirements. Nesting views
     * would make the candidate's identity record the order in which fields were
     * removed. For `if xs is [x, ...rest] then f(rest); [...rest, x] then f(rest)`
     * on an n-tuple, that yields 2^n candidates for only O(n^2) distinct layouts. */
-  def restView(tuple: TupleShape, segments: Ls[Segment])(resolver: NewResolver)(using ResolutionContext): TupleShape =
-    val parent = tuple.elements match
-      case Rest(parent, _) :: Nil => parent
-      case _ => tuple
-    TupleShape(tuple.source, Rest(parent, segments) :: Nil)(resolver)
+  private[semantics] def restView(tuple: TupleShape, layout: TupleLayout)(resolver: NewResolver)(using ResolutionContext): TupleShape =
+    val origin = tuple.elements match
+      case Rest(origin, _) :: Nil => origin
+      case _ => resolver.restOrigin(tuple)
+    TupleShape(tuple.source, Rest(origin, layout) :: Nil)(resolver)
 
 
 /** A record field found by member lookup: a field that the record declares, or the record's own copy of a field
@@ -1458,7 +1483,9 @@ class IntroShape(val trm: IntroTerm, val primitive: Opt[NominalInstanceView]) ex
   override def getMemberThrough(name: MemberKey, receiver: Marks)(using ResolutionContext): MemberLookup =
     primitive.fold[MemberLookup](MemberLookup.Missing)(_.getMemberThrough(name, receiver))
   override def isInstanceOfClass(cls: ClassLikeDef)(using ResolutionContext): Bool =
-    primitive.exists(_.isInstanceOfClass(cls))
+    primitive match
+      case S(value) => value.isInstanceOfClass(cls)
+      case N => false
   def toLoc: Opt[Loc] = trm.toLoc
   override def toString: Str = s"IntroShape(${trm})"
 

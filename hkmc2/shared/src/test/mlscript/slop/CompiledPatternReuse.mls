@@ -1,0 +1,210 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+data class Leaf(value)
+data class Fork(left, right)
+pattern Rewrite = Fork(Rewrite, Rewrite) | Leaf(0 => 1 | _)
+fun rewrite(t) = if t is @compile Rewrite as result then result
+let kept = Fork(Leaf(1), Leaf(2))
+let input = Fork(kept, Leaf(0))
+//│ input = Fork(Fork(Leaf(1), Leaf(2)), Leaf(0))
+//│ kept = Fork(Leaf(1), Leaf(2))
+
+// Only the changed path is new. A second traversal reuses its root too.
+:expect [true, true, false, 1, true]
+let output = rewrite(input)
+[rewrite(kept) === kept, output.left === kept, output === input, output.right.value, rewrite(output) === output]
+//│ = [true, true, false, 1, true]
+//│ output = Fork(Fork(Leaf(1), Leaf(2)), Leaf(1))
+
+// The public unapply and apply methods use the same compiled rewrite.
+:expect [true, true]
+[Rewrite.apply(kept) === kept, Rewrite.apply(input).left === kept]
+//│ = [true, true]
+
+// Equal new objects are distinct field values.
+pattern Replace = Fork(Leaf(v) => Leaf(v), _)
+
+:expect false
+if kept is @compile Replace as result then result === kept
+//│ = false
+
+// Matching a superclass must discard subclass state even for unchanged fields.
+class Extra(v) extends Leaf(v)
+
+:expect false
+if Extra(2) is @compile Rewrite as result then result is Extra
+//│ = false
+
+// Opposite signs of zero are observable through division.
+pattern Negate = Leaf(x => 0 - x)
+
+:expect true
+if Leaf(-0.0) is @compile Negate as result then 1 / result.value > 0
+//│ = true
+
+// Rebuilding must run user initialization and reproduce the new state.
+let count = 0
+data class Counted(value) {
+  set count += 1
+}
+pattern Again = Counted(x => x)
+//│ count = 0
+
+:expect 2
+if Counted(0) is @compile Again as result then {
+  count + result.value
+}
+//│ = 2
+
+// Even a literal rewrite must wait when reconstruction runs user code.
+// Only the input constructor should execute on this failing path.
+pattern Attempt = [Counted(0 => 1), 0]
+
+:expect 1
+set count = 0
+if [Counted(0), 1] is @compile Attempt as result then result else count
+//│ = 1
+
+// A caller can supply a transformation that leaves both children alone.
+pattern Keep = x => x
+pattern Each(pattern P) = Fork(P, P)
+
+:expect [true, true]
+[Each.apply(Keep, kept) === kept, Each.apply(Rewrite, input).left === kept]
+//│ = [true, true]
+
+// A typical syntax tree uses constructors of a data type.
+data class Expr with
+  constructor
+    NumLit(value: Int)
+    Plus(left: Expr, right: Expr)
+pattern Simplify = Plus(Simplify, Simplify) | NumLit(0 => 1 | _)
+let sum = Plus(NumLit(1), NumLit(2))
+//│ sum = Plus(NumLit(1), NumLit(2))
+
+:expect [true, true, 1]
+let edited = Simplify.apply(Plus(sum, NumLit(0)))
+if edited is Plus(left, NumLit(n)) then [Simplify.apply(sum) === sum, left === sum, n]
+//│ = [true, true, 1]
+//│ edited = Plus(Plus(NumLit(1), NumLit(2)), NumLit(1))
+
+// The parent of a data class can run user code too.
+data class Initialized {
+  set count += 1
+}
+data class Child(value) extends Initialized
+pattern CopyChild = Child(x => x)
+
+:expect [1, 2]
+set count = 0
+[CopyChild.apply(Child(1)).value, count]
+//│ = [1, 2]
+
+
+// Internal calls have a defined result. Keep the check on the caller's callback.
+:lift
+:ssjs
+fun visit(t, f: dyn) = if t is @compile Rewrite as tree then f(tree)
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
+//│ let visit, matcher__Rewrite$1, noStep3;
+//│ matcher__Rewrite$1 = (undefined, function (input1) {
+//│   runtime.checkArgs("", 1, arguments.length);
+//│   let left, right, left1, right1, sameField, sameField1, exactClass, matched1, matched2, value, sameField2, exactClass1, tmp29, tmp30;
+//│   if (input1 instanceof Fork1.class) {
+//│     left = input1.left;
+//│     right = input1.right;
+//│     left1 = matcher__Rewrite$1(left);
+//│     right1 = matcher__Rewrite$1(right);
+//│     matched2 = left1 !== noStep3;
+//│     if (matched2 === true) {
+//│       matched1 = right1 !== noStep3;
+//│       if (matched1 === true) {
+//│         sameField1 = globalThis.Object.is(left, left1) /* as!! Bool */;
+//│         if (sameField1 === true) {
+//│           sameField = globalThis.Object.is(right, right1) /* as!! Bool */;
+//│           if (sameField === true) {
+//│             tmp29 = globalThis.Object.getPrototypeOf(input1);
+//│           } else {
+//│             tmp29 = null;
+//│           }
+//│         } else {
+//│           tmp29 = null;
+//│         }
+//│         exactClass = tmp29 === runtime.checkSelect(Fork1.class.prototype, "prototype", Fork1.class);
+//│         if (exactClass === true) {
+//│           return input1
+//│         }
+//│         return globalThis.Object.freeze(new Fork1.class(left1, right1));
+//│       }
+//│       return noStep3;
+//│     }
+//│     return noStep3;
+//│   } else if (input1 instanceof Leaf1.class) {
+//│     let inlinedVal;
+//│     value = input1.value;
+//│     if (value === 0) {
+//│       inlinedVal = 1;
+//│     } else {
+//│       inlinedVal = value;
+//│     }
+//│     sameField2 = globalThis.Object.is(value, inlinedVal) /* as!! Bool */;
+//│     if (sameField2 === true) {
+//│       tmp30 = globalThis.Object.getPrototypeOf(input1);
+//│     } else {
+//│       tmp30 = null;
+//│     }
+//│     exactClass1 = tmp30 === runtime.checkSelect(Leaf1.class.prototype, "prototype", Leaf1.class);
+//│     if (exactClass1 === true) {
+//│       return input1
+//│     }
+//│     return globalThis.Object.freeze(new Leaf1.class(inlinedVal));
+//│   }
+//│   return noStep3;
+//│ });
+//│ noStep3 = {};
+//│ visit = function visit(t, f) {
+//│   runtime.checkArgs("visit", 2, arguments.length);
+//│   let tree, matchResult1, matched1;
+//│   matchResult1 = matcher__Rewrite$1(t);
+//│   matched1 = matchResult1 !== noStep3;
+//│   if (matched1 === true) {
+//│     tree = matchResult1 /* as! Object */;
+//│     return runtime.safeCall(f(tree))
+//│   }
+//│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect true
+visit(kept, t => t === kept)
+//│ = true
+
+// A leaf payload always matches. Either recursive child can still fail.
+fun tryRewrite(t) = if t is @compile Rewrite as result then result else 'invalid
+
+:expect ["invalid", "invalid", true]
+[tryRewrite(Fork(0, kept)), tryRewrite(Fork(kept, 0)), tryRewrite(kept) === kept]
+//│ = ["invalid", "invalid", true]
+
+// This object inherits Leaf's constructor and payload through a Leaf instance.
+// Reconstructing it must produce a Leaf with its own field.
+:expect [true, false, 2]
+let inherited = Object.create(Leaf(2))
+let rebuilt = tryRewrite(inherited)
+[inherited is Leaf, rebuilt === inherited, if rebuilt is Leaf(n) then n else 'missing]
+//│ = [true, false, 2]
+//│ inherited = Leaf(2)
+//│ rebuilt = Leaf(2)
+
+// Skipping the failure test on a total field must keep the fallback
+// for a later field. Here the first transformation always succeeds.
+pattern PartialFork = Fork(_ => 1, 0)
+fun partialFork(t) = if t is @compile PartialFork as result then result else 'invalid
+
+:expect [Fork(1, 0), "invalid"]
+[partialFork(Fork(2, 0)), partialFork(Fork(2, 3))]
+//│ = [Fork(1, 0), "invalid"]

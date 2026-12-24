@@ -19,7 +19,7 @@ if B(1,2,3,4,5) is
 //│ deforest > 	fields: scrut⁰.e⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let e, a, b, c, d, arg$B$0$, arg$B$1$, arg$B$2$, arg$B$3$, arg$B$4$, $scrut_B, $scrut_rest, scrut, B_a, B_b, B_c, B_d, B_e;
+//│ let a, b, c, d, e, arg$B$0$, arg$B$1$, arg$B$2$, arg$B$3$, arg$B$4$, $scrut_B, $scrut_rest, scrut, B_a, B_b, B_c, B_d, B_e;
 //│ @affine(1) @private
 //│ define $scrut_B as fun $scrut_B⁰(B_a1, B_b1, B_c1, B_d1, B_e1)() {
 //│   set arg$B$0$ = B_a1;

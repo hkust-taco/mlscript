@@ -53,6 +53,11 @@ lazy val root = project.in(file("."))
     publishLocal := {},
   )
 
+// The Scala.js test suites call the compiler through its Scala interface, so they do not
+// check the names and shapes of the exports that a JavaScript host imports. This task runs
+// a Node.js script that imports the linked module as a host does.
+val compilerSmokeTest = taskKey[Unit]("Drive the linked JavaScript compiler through its exported interface")
+
 lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
   .settings(
     scalaVersion := scala3Version,
@@ -86,7 +91,30 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
       _.withModuleKind(ModuleKind.ESModule)
         .withOutputPatterns(OutputPatterns.fromJSFile("MLscript.mjs"))
     },
+    // * `Lowering` recurses with the nesting of the term it lowers, and Node's
+    // * default stack (under 1MB) is an order of magnitude smaller than the
+    // * JVM's, so large-but-ordinary `.mls` functions overflow it here while
+    // * compiling fine on the JVM. `Runtime.mls`'s `StrPat.parseDecoded` is the
+    // * first one big enough to hit this. Raising the limit is a stopgap: the
+    // * real fix is to make lowering stack-safe.
+    Test / jsEnv := new org.scalajs.jsenv.nodejs.NodeJSEnv(
+      org.scalajs.jsenv.nodejs.NodeJSEnv.Config().withArgs(List("--stack-size=4000"))),
     libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.1",
+    
+    compilerSmokeTest := {
+      val linkedDirectory = (Compile / fastLinkJS / scalaJSLinkerOutputDirectory).value
+      (Compile / fastLinkJS).value
+      val support = baseDirectory.value / "src" / "test" / "support"
+      val log = streams.value.log
+      val workingDirectory = (ThisBuild / baseDirectory).value
+      // Each script gets its own Node.js process, and so its own compiler session and virtual file system.
+      Seq("compile-smoke.mjs", "analyze-smoke.mjs").foreach { scriptName =>
+        val command = Seq("node", (support / scriptName).getPath, (linkedDirectory / "MLscript.mjs").getPath)
+        val exitCode = scala.sys.process.Process(command, workingDirectory).!(log)
+        if (exitCode != 0) sys.error(s"The compiler smoke test $scriptName failed with exit code $exitCode")
+      }
+    },
+    Test / test := (Test / test).dependsOn(compilerSmokeTest).value,
   )
   .dependsOn(core)
 
