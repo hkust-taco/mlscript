@@ -841,15 +841,29 @@ class FixedPointCompiler(splitCompiler: SplitCompiler, request: FixedPointCompil
     */
   private def recall(rules: Ls[Pat], descents: Ls[Descent])(using Context): Int =
     val first = descents.head
-    // `named` holds the pattern definitions around `p`, which a recursive one names again.
-    def cells(p: Pat, named: Set[Instantiation]): Int = p match
-      case Rename(inner, _) => cells(inner, named)
-      case Extract(pattern = inner) => cells(inner, named)
-      case guarded: Guarded => cells(guarded.pattern, named)
-      case Or(alternatives) => alternatives.foldLeft(0)((most, alternative) => most.max(cells(alternative, named)))
-      case Synonym(instantiation) if !named.contains(instantiation) => cells(instantiation.body, named + instantiation)
-      case _ => cellFields(p, first.shape).fold(0)(fields => 1 + cells(fields(first.holeIndex), named))
-    val read = rules.foldLeft(1)((most, rule) => most.max(cells(rule, Set.empty)))
+    // Several alternatives can name the same next specialization at each level.
+    // Counting every path to it would take exponential work. Charge each body
+    // on first expansion and reuse its estimate across all the trailing rules.
+    lazy val depths = collection.mutable.HashMap.empty[Instantiation, Int]
+    def measure(p: Pat): Int =
+      budget.visit(p)
+      cells(p)
+    def cells(p: Pat): Int = p match
+      case Rename(inner, _) => cells(inner)
+      case Extract(pattern = inner) => cells(inner)
+      case guarded: Guarded => cells(guarded.pattern)
+      case Or(alternatives) => alternatives.foldLeft(0)((most, alternative) => most.max(cells(alternative)))
+      case Synonym(inst) => depths.get(inst) match
+        case S(depth) => depth
+        case N =>
+          // Stop a recursive path at its first back edge. Underestimating
+          // the depth can only cause a missed cache hit.
+          depths(inst) = 0
+          val depth = measure(inst.body)
+          depths(inst) = depth
+          depth
+      case _ => cellFields(p, first.shape).fold(0)(fields => 1 + cells(fields(first.holeIndex)))
+    val read = rules.foldLeft(1)((most, rule) => most.max(measure(rule)))
     val crossed = descents.foldLeft(1)((most, descent) => most.max(descent.layers.size))
     read + crossed - 1
 

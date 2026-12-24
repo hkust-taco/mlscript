@@ -2637,7 +2637,9 @@ itself can be fine.
   sequence.
 * `patternMatcherWorkLimit` bounds the work of generating the matcher of one
   compiled match. A fixed-point pattern shares this budget across its
-  step, side and post matchers.
+  step, side and post matchers. This includes estimating how many failed
+  searches to check for reuse. That analysis counts each specialization
+  of a named pattern once, even when several rules use it.
 
 The work limits count compiler operations. The counts can change as
 the compiler evolves. Each match site has its own budget.
