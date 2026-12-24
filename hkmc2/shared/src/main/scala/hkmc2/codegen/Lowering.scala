@@ -2234,6 +2234,9 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
           case _ => warn(a)
       case Annot.Modifier(syntax.Keyword.`public` | syntax.Keyword.`private` | syntax.Keyword.`virtual`) => ()
       case Annot.Modifier(syntax.Keyword("staged")) => ()
+      case a @ Annot.Modifier(syntax.Keyword.`sync`) => target match
+        case TermDefinition(k = syntax.Fun) => ()
+        case _ => warn(a, S(msg"Only functions may be marked 'sync'."))
       case Annot.Pure() => ()
       case a: Annot.PlainField => target match
         case td: TermDefinition if (td.k is syntax.MutVal) && td.owner.nonEmpty && !td.tsym.isPrivate => ()

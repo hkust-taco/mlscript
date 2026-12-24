@@ -413,7 +413,7 @@ enum Tree extends AutoLocated:
           Annotated(kw, s.desugared)
         case Modified(kw @ Keywrd(Keyword.`abstract`), s) =>
           Annotated(kw, s.desugared)
-        case Modified(kw @ Keywrd(Keyword.`staged`), s) =>
+        case Modified(kw @ Keywrd(Keyword.`staged` | Keyword.`sync`), s) =>
           Annotated(kw, s.desugared)
         case Modified(kw @ Keywrd(Keyword.`virtual`), s) =>
           Annotated(kw, s.desugared)

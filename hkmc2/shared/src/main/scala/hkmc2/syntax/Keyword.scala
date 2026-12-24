@@ -168,6 +168,7 @@ object Keyword:
   val `abstract` = Keyword("abstract", N, N)
   val `constructor` = Keyword("constructor", N, N)
   val `virtual` = Keyword("virtual", N, N)
+  val `sync` = Keyword("sync", N, N)
   val `staged` = Keyword("staged", N, N)
   val `true` = Keyword("true", N, N)
   val `false` = Keyword("false", N, N)
@@ -223,7 +224,7 @@ object Keyword:
   val __ = Keyword("_", N, N)
   
   val modifiers = Set(
-    `abstract`, mut, virtual, `override`, declare, public, `private`)
+    `abstract`, mut, virtual, `sync`, `override`, declare, public, `private`)
   
   type Prefix =
     `do`.type | `drop`.type | `not`.type | `new!`.type | `else`.type | `return`.type | `throw`.type | `yield`.type |
@@ -246,4 +247,4 @@ object Keyword:
   type LetLike = `let`.type | `set`.type
   
   type Modifier = `in`.type | `out`.type | `mut`.type | `abstract`.type | `declare`.type | `data`.type | `virtual`.type | `override`.type | `open`.type |
-    `public`.type | `private`.type | `staged`.type
+    `public`.type | `private`.type | `staged`.type | `sync`.type

@@ -1,0 +1,33 @@
+:.
+:effectHandlers
+:lift
+
+:expect [42, 1]
+let depth = 1
+sync fun withDepth(n) = set depth = n in depth
+[withDepth(42), depth]
+//│ = [42, 1]
+//│ depth = 1
+
+:expect [7, 1]
+fun readLocal(n) = {
+  sync fun local() = set depth = n in depth
+  local()
+}
+[readLocal(7), depth]
+//│ = [7, 1]
+
+:ge
+sync fun nested() = {
+  fun ordinary() = set depth = 0 in depth
+  ordinary()
+}
+//│ ╔══[COMPILATION ERROR] Backtracking assignment is not supported with effect handlers enabled
+//│ ║  l.+2: 	  fun ordinary() = set depth = 0 in depth
+//│ ╙──      	                       ^^^^^^^^^^^^^^^^^^
+
+:ge
+@annotations.async sync fun conflicting() = 1
+//│ ╔══[COMPILATION ERROR] A 'sync' function cannot also be asynchronous
+//│ ║  l.+1: 	@annotations.async sync fun conflicting() = 1
+//│ ╙──      	                   ^^^^
