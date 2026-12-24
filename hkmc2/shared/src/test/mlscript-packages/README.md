@@ -37,9 +37,10 @@ including imports from the package's own sources. Host modules and URLs keep
 their original specifiers.
 
 The build also includes the runtime and quotation support from `std/`.
-It copies static `.js` and `.mjs` files from declared roots, excluding
-generated outputs with corresponding MLscript sources and nested `vendors/`
-directories. It does not scan JavaScript for dependencies.
+It copies static `.js` and `.mjs` files from declared roots without scanning
+JavaScript for dependencies. Globs and asset discovery skip an `.mjs` file
+when a sibling `.mls` source has the same basename. This keeps the selection
+independent of earlier builds. Both scans also skip nested `vendors/` directories.
 
 The build fails if a manifest lists a file that does not exist, if two
 vendored files would be written to the same path, as when two packages

@@ -109,9 +109,9 @@ class PackageModuleResolver(
                 pendingMls.enqueue(path)
             case "mjs" =>
               // A clean checkout has sources but no generated JS yet.
-              val sourceMls = path / os.up / s"${path.baseName}.mls"
-              if os.isFile(sourceMls) then include(sourceMls)
-              else includeStatic(vendor, path)
+              sourceForModule(path) match
+                case S(source) => include(source)
+                case N => includeStatic(vendor, path)
             case "js" =>
               includeStatic(vendor, path)
             case _ => ()
@@ -143,11 +143,19 @@ class PackageModuleResolver(
       targetForSource.toMap,
     )
   
+  /** Find the MLscript source of a .mjs module, even before the compiler emits it. */
+  private def sourceForModule(module: os.Path): Opt[os.Path] =
+    val source = module / os.up / s"${module.baseName}.mls"
+    if os.isFile(source) then S(source) else N
+
   // A dependency may already have been built as a package in its own right. Its
   // generated vendors/ tree must influence neither glob expansion nor asset discovery.
   private def vendorFiles(vendor: VendorRoot): Iterator[os.Path] =
     val generated = vendor.root / "vendors"
-    os.walk(vendor.root, skip = _ === generated).iterator.filter(os.isFile)
+    // A glob matching a generated .mjs would select its source only after a prior build.
+    // Explicit imports can name the module on either a clean or a built checkout.
+    os.walk(vendor.root, skip = _ === generated).iterator.filter: file =>
+      os.isFile(file) && (file.ext =/= "mjs" || sourceForModule(file).isEmpty)
 
   /** Expand manifest file patterns under a vendor root. */
   private def matchedVendorFiles(vendor: VendorRoot): Ls[os.Path] =
@@ -173,12 +181,9 @@ class PackageModuleResolver(
     pattern.exists: ch =>
       ch == '*' || ch == '?' || ch == '[' || ch == ']' || ch == '{' || ch == '}'
   
-  /** Collect all JavaScript assets under a vendor root without scanning them. */
-  private def staticJavaScriptFiles(vendor: VendorRoot): Ls[os.Path] =
-    vendorFiles(vendor).filter: file =>
-      file.ext === "js" ||
-        file.ext === "mjs" && !os.isFile(file / os.up / s"${file.baseName}.mls")
-    .toList
+  /** List static JavaScript assets under a vendor root without scanning their imports. */
+  private def staticJavaScriptFiles(vendor: VendorRoot): Iterator[os.Path] =
+    vendorFiles(vendor).filter(file => file.ext === "js" || file.ext === "mjs")
   
   /** Visit each top-level import once, even if it binds several names. */
   private def foreachImport(file: os.Path)(visit: Str => Unit): Unit =

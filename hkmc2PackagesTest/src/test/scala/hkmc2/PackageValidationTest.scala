@@ -160,3 +160,22 @@ fun First() = Second()""")
       val resolver = resolve(app)
       assert(resolver.vendoredSources.exists(_.source == lib / "src" / "Value.mls"))
       assert(resolver.copiedVendorFiles.isEmpty)
+
+  test("a JavaScript glob selects the same dependencies before and after building the library"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", "fun Main() = 0")
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "*.mjs"))
+      source(lib / "Unused.mls", "fun Unused() = 1")
+      os.write(lib / "Asset.mjs", "export default 2")
+
+      // Building the dependency separately emits Unused.mjs beside its source.
+      // Both builds must select the same modules and keep the static asset.
+      val clean = resolve(app)
+      os.write(lib / "Unused.mjs", "export default 1")
+      val rebuilt = resolve(app)
+      assert(clean.copiedVendorFiles.map(_.source) == (lib / "Asset.mjs") :: Nil)
+      assert(rebuilt.copiedVendorFiles == clean.copiedVendorFiles)
+      assert(!clean.vendoredSources.exists(_.source == lib / "Unused.mls"))
+      assert(rebuilt.vendoredSources.toSet == clean.vendoredSources.toSet)
