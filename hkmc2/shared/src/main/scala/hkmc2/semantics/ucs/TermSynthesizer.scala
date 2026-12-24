@@ -84,6 +84,19 @@ trait TermSynthesizer(using State):
   protected final def internalCall(l: Term, r: Term, s: FlowSymbol): Term =
     Term.Annotated(Annot.Internal, app(l, r, s))
 
+  /** Test whether a matcher may reuse a result for the same input or keep
+    * an unchanged field. Objects must be identical and the signs of zero
+    * must agree, since a guard can observe the sign through division.
+    */
+  protected final def sameMatchValue(left: Term, right: Term)(using Ctx, Config): Term =
+    val args = tup(fld(left), fld(right))
+    config.target match
+      case CompilationTarget.JS(_) =>
+        internalCall(sel(ref(ctx.builtins.Object), "is"), args, "same match value")
+      // Wasm compares boxed values by reference and i31 integers by value.
+      case CompilationTarget.Wasm =>
+        app(State.builtinOpsMap("===").safeRef, args, "reference equality")
+
   protected final def `new`(cls: Term, args: Ls[Term], label: Str): Term.New = 
     Term.New(cls, args, N)(FlowSymbol.neww(), N)
   protected final def rcd(fields: RcdField*): Term.Rcd = Term.Rcd(false, fields.toList)

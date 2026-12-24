@@ -20,6 +20,19 @@ let input = Box(Wrap(0))
 //│ = [Box(1), Box(1), Box(1), Box(7)]
 //│ input = Box(Wrap(0))
 
+// A specialized parameter can preserve its input even though the generic
+// constructor pattern must rebuild the value captured by the alias.
+data class Child(item) extends Box(item)
+pattern Unwrap(pattern P) = Wrap(Box(P) as b) => b | Box(Unwrap(P))
+@naiveMatching pattern Baseline = Unwrap(1) >> Baseline | _
+@refocus pattern Unwrapped = Unwrap(1) >> Unwrapped | _
+
+:expect [Box(1), Box(1), Box(1)]
+let wrapped = Wrap(Child(1))
+[Baseline.apply(wrapped), Unwrapped.apply(wrapped), if wrapped is @compile Unwrapped as x then x]
+//│ = [Box(1), Box(1), Box(1)]
+//│ wrapped = Wrap(Child(1))
+
 // In a final alternative, a parameter can provide the result of the loop.
 @refocus pattern Finish(pattern P) = Step(Inc) >> Finish(P) | P | _
 
@@ -38,6 +51,7 @@ pattern Normalize(pattern P) = Inside(P) >> Normalize(P) | _
 //│ ║  l.+1: 	pattern Normalize(pattern P) = Inside(P) >> Normalize(P) | _
 //│ ║        	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Normalize` with `@unfocused` to accept restarting at the root.
 
 fun first(t) = if t is @compile Normalize(Inc) as x then x
@@ -48,6 +62,7 @@ fun conflict(t) = if t is @compile Normalize(Conflict) as x then x
 //│ ║  l.+1: 	fun conflict(t) = if t is @compile Normalize(Conflict) as x then x
 //│ ║        	                                   ^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Normalize` with `@unfocused` to accept restarting at the root.
 
 fun last(t) = if t is @compile Normalize(Other) as x then x

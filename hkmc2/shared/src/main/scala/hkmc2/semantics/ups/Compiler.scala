@@ -763,12 +763,11 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
         softAssert(!arguments.hasNext, "Each matched field contributes one constructor argument")
         val cls = new Term.NewSel(Compiler.preservedReference(head.constructor), Ident("class"), N)(FlowSymbol.synthSel("class"))
         cls.resolvedTargets = head.symbol :: Nil
-        def objectMethod(name: Str) = sel(ref(ctx.builtins.Object), name)
-        val prototype = internalCall(objectMethod("getPrototypeOf"), tup(fld(input.safeRef)), "matched prototype")
+        val prototype = internalCall(sel(ref(ctx.builtins.Object), "getPrototypeOf"),
+          tup(fld(input.safeRef)), "matched prototype")
         val unchanged = names.lazyZip(values).foldRight[Split](Split.Else(prototype)):
           case ((name, value), next) =>
-            // Signed zero compares equal under === but changes the sign of a quotient.
-            val same = internalCall(objectMethod("is"), tup(fld(originals(name).safeRef), fld(value.safeRef)), "same field")
+            val same = sameMatchValue(originals(name).safeRef, value.safeRef)
             plainTest(same, "sameField")(next)
         // A class prototype is never null. Join the failed checks here so
         // case-of-case cannot copy a wide constructor call into each arm.
@@ -1092,7 +1091,7 @@ object Compiler:
       case _ => false
     loop(pattern)
 
-  private def plainData(head: ClassLikeHead)(using codegen.Erasure): Bool =
+  private[ups] def plainData(head: ClassLikeHead)(using codegen.Erasure): Bool =
     // ADT constructors extend the enclosing data class. Its implicit
     // super() is harmless only if the base adds no state or initialization.
     def emptyBase(parent: Term.New): Bool =

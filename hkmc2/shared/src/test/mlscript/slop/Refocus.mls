@@ -87,7 +87,8 @@ fun misplaced(x) = x is @refocus Plus
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+1: 	@refocus pattern WithArg(pattern P) = Context(P) >> WithArg(P) | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 // A nested opt-out requires an ordinary call, even at an explicit use.
 @naiveMatching pattern SlowStep = Context(Change)

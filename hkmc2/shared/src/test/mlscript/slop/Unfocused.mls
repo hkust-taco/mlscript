@@ -17,6 +17,7 @@ pattern Counting = Count >> Counting | _
 //│ ║  l.+1: 	pattern Counting = Count >> Counting | _
 //│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `Counting` with `@unfocused` to accept restarting at the root.
 
 :expect "won"
@@ -47,11 +48,13 @@ pattern LateCounting = Count >> LateCounting | _
 //│ ║  l.+1: 	fun earlyCounting(x) = if x is @compile LateCounting as result then result
 //│ ║        	                                        ^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `LateCounting` with `@unfocused` to accept restarting at the root.
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+2: 	pattern LateCounting = Count >> LateCounting | _
 //│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `LateCounting` with `@unfocused` to accept restarting at the root.
 
 :w
@@ -60,6 +63,7 @@ fun lateCounting(x) = if x is @compile LateCounting as result then result
 //│ ║  l.+1: 	fun lateCounting(x) = if x is @compile LateCounting as result then result
 //│ ║        	                                       ^^^^^^^^^^^^
 //│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╙── Annotate `LateCounting` with `@unfocused` to accept restarting at the root.
 
 :expect ["won", "won"]
@@ -75,7 +79,8 @@ fun compiledSlowly(x) = if x is @compile Slowly as result then result
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun compiledSlowly(x) = if x is @compile Slowly as result then result
 //│ ║        	                                         ^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 :expect "won"
 compiledSlowly(Box(0))
@@ -88,11 +93,13 @@ fun earlyChecked(x) = if x is @compile Checked as result then result
 //│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
 //│ ║  l.+1: 	fun earlyChecked(x) = if x is @compile Checked as result then result
 //│ ║        	                                       ^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 //│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
 //│ ║  l.+2: 	@refocus pattern Checked = Count >> Checked | _
 //│ ║        	^^^^^^^^
-//│ ╙── A parent and its child may both admit a rewrite.
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
 
 
 // The matcher is a loop, which takes many steps without deep recursion.

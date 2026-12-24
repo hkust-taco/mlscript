@@ -1729,6 +1729,11 @@ transformation on the same input may also share a result. For example, if
 contain `0`. Programs should not depend on whether the boxes compare equal
 by reference or whether mutating one affects the other.
 
+The sign of zero is part of the result. On JavaScript, `0.0` and `-0.0`
+compare equal with `===`, but dividing `1` by them gives opposite signs.
+A matcher that changes a field from `0.0` to `-0.0` must preserve that
+change. A guard that failed on one zero can succeed on the other.
+
 #### When a Pattern Rebuilds Its Result
 
 A constructor, tuple or record pattern returns the matched input when all
@@ -2313,10 +2318,10 @@ A fixed-point pattern can run in three ways. They give the same result.
 2. Compiled matching generates a loop, which takes any number of steps.
    Each step searches from the root, so in a deep value most steps walk
    down to the place where the step before them made its change.
-3. *Refocusing* removes these repeated walks. The loop stays at the place
-   of the last change and looks for the next step in the value it just
-   produced. It moves back towards the root only when nothing there can
-   change any more.
+3. *Refocusing* removes these repeated walks. The loop usually continues
+   at the place of the last change. For rules that read the first few
+   elements of a list, it first goes back a fixed distance towards the
+   root, where another rule may now match.
 
 Refocusing is correct only when the next step is always found at the same
 place as a search from the root would find it. This is the case for
@@ -2349,13 +2354,13 @@ must be able to finish without trying a final alternative on an earlier
 value or going back to try a different step. In `Halving`, for example,
 keeping only the final value `3` would lose the answer `6`.
 
-To resume the search at the last change, the loop also needs two
+To resume the search near the last change, the loop also needs two
 guarantees.
 
-* **The next step has the same priority.** As long as another step is
-  possible there, a search from the root would follow the same path.
-  A rule on a parent or an earlier alternative in a sibling could
-  otherwise take precedence.
+* **The next step has the same priority.** Along the part of the path
+  the loop skips, a search from the root would make the same choices.
+  If a rule on a parent or an earlier alternative in a sibling could
+  take precedence, the loop must return far enough to reconsider it.
 * **The loop can rebuild the result locally.** At each level it can
   put the changed part back into its surroundings using the information
   saved on the way down. The parts it skips must remain valid.
@@ -2392,7 +2397,9 @@ matching. The compiler warns about this when the step searches, unless
   since each level of the value would need a new version of the pattern.
 
 **Further conditions for refocusing.** A loop refocuses when `S` has a
-single step and the step also meets the conditions below. Several steps,
+single step that meets the conditions below, or the conditions at the
+end of this section for rules that read several elements of a list.
+Several steps,
 and two definitions that continue with each other, as in
 `pattern A = P >> B | _` and `pattern B = Q >> A | _`, always search from
 the root.
@@ -2510,8 +2517,114 @@ ordinary matching even under `@compile`. A fixed-point pattern defined
 in a class or in another file keeps its own matcher, and the compiler
 does not check it again at the use.
 
-Refocusing removes the repeated walks from the root. It does not change
-the number of steps or the cost of each rule.
+**Rules that read several elements of a list.** A parser can work on a
+`Stack` of tokens. Its rules read the first few elements of the list,
+and a recursive alternative skips some elements to continue in the rest
+of the list. The step below recognizes one-letter names and sums.
+
+```mlscript
+import "./Stack.mls"
+open Stack.{ ::, Nil }
+
+data class Id(name)
+data class Op(left, op, right)
+pattern Expr = Id | Op
+
+pattern Reduce =
+  | ((("a" ..= "z") as name) :: rest)           => Id(name) :: rest
+  | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
+  | Expr :: "+" :: Reduce
+@refocus pattern Parse = Reduce >> Parse | _
+
+let sum = "a" :: "+" :: "b" :: "+" :: "c" :: Nil
+if sum is Parse(e :: Nil) then e
+// Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+```
+
+`Reduce` does not meet the conditions above. Its second rule matches a
+list that starts with `Id("a") :: "+" :: Id("b")`, in which the recursive
+alternative can still find a step after the first `"+"`. The tokens of
+`a + b + c` show the difference. After the step that turns `"b"` into
+`Id("b")`, a search from the root finds the sum `a + b` at the start of
+the list. A loop that continued at `Id("b")` would go on to `"c"` and
+build `b + c` first, which gives `a + (b + c)`.
+
+For a step of this kind, the loop goes back towards the root after each
+change and searches from there. The compiler works out from the patterns
+how far back a rule could match because of the change. Here the loop
+goes back over one use of the recursive alternative, to `Id("a")`. Going
+back over two would skip four elements, and no rule reads more than
+three. The distance depends only on the patterns, not on the length of
+the list.
+
+The compiler refocuses a step in this way when all of the following
+hold.
+
+* The recursive alternatives have the form given above. They are all
+  patterns on the same data class and continue in the same field of it,
+  after one or more objects of the class. `Expr :: "+" :: Reduce`
+  continues in the rest of the list after two elements.
+* At least one rule comes before the last recursive alternative. Each
+  rule before it is a pattern on that class too. Along that field, it
+  reads one or more objects and then ends in one of three ways: with
+  `_`, with a name, as `rest` above, or with a pattern that matches no
+  object of the class, as `Nil` does in `(x :: Nil) => x`. The result of
+  the rule can use the name.
+* A `where` guard on such a rule reads only names from the other
+  fields, such as the operator between two operands. It does not read
+  a name for the rest of the list or for the whole input of the rule.
+* No two recursive alternatives match the same first element. More
+  precisely, their patterns for the other fields of the outermost object
+  never all match the same values. A rule between two recursive
+  alternatives differs from each earlier one in the same way. For
+  example, a rule that starts with `"("` can follow a recursive
+  alternative that starts with `Expr`.
+
+The rules after the last recursive alternative can be any patterns. As
+in a search from the root, the loop tries them on a value only when no
+earlier rule matches it and the search inside it finds no step.
+
+```mlscript
+pattern Shorten =
+  | (0 :: rest)      => 1 :: rest
+  | 7 :: Shorten
+  | (7 :: 7 :: rest) => 8 :: rest
+@refocus pattern Shortened = Shorten >> Shortened | _
+
+Shortened.apply(7 :: 7 :: 0 :: Nil)    // 8 :: 1 :: Nil
+```
+
+The last rule matches the whole list `7 :: 7 :: 0 :: Nil`. It comes
+after the recursive alternative, so the `0` changes to `1` first. The
+rule then runs on `7 :: 7 :: 1 :: Nil`, in which no other step applies.
+
+With rules after the last recursive alternative, the loop remembers
+suffixes on which the entire step failed. Before searching a suffix it
+checks a fixed number of recent failures. If it finds the same suffix
+there, it skips that search. Suppose the earlier rules do not apply to
+the input. With `Int :: Step` followed by `(0 :: rest) => 1 :: rest`, the
+loop changes the zeros from right to left. After each change it can skip
+`rest`, where it already found no step.
+
+Keeping `rest` alone does not guarantee this saving. Suppose the recursive
+alternative is `Int :: Int :: Step` and the last rule is
+`(0 :: rest) => rest`. The search tries the step at every other position.
+Removing one zero shifts the search onto the positions it skipped. On a
+list of *n* zeros followed by *n* ones, remembering only the last search
+path makes the loop walk the ones after each removal. Earlier rules can
+also take the search past a remembered suffix by reading further into
+the list.
+
+On JavaScript, when the loop reaches the end of a search without using
+the failures from a previous descent, it starts remembering failed steps
+on list cells across searches. It uses a weak set local to the match, so
+discarded prefixes can be collected. In the example, the loop learns
+both sets of positions in the ones and the total search takes linear
+time. WebAssembly keeps only the recent path and can take quadratic time
+in this example.
+
+Refocusing avoids restarting every search at the root. It does not
+change the number of steps or the cost of each rule.
 
 ---
 
@@ -2540,7 +2653,9 @@ itself can be fine.
   sequence.
 * `patternMatcherWorkLimit` bounds the work of generating the matcher of one
   compiled match. A fixed-point pattern shares this budget across its
-  step, side and post matchers.
+  step, side and post matchers. This includes estimating how many failed
+  searches to check for reuse. That analysis counts each specialization
+  of a named pattern once, even when several rules use it.
 
 The work limits count compiler operations. The counts can change as
 the compiler evolves. Each match site has its own budget.

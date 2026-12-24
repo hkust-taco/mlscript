@@ -1,0 +1,25 @@
+#lang(0.3.x)
+
+import "std/Stack.mls".{ Nil, :: }
+import "./ShiftReduce.mls".{ Expr, Id, Op }
+open annotations.{ compile, refocus }
+
+module Nier26 {
+  pattern Ident = ("a" ..= "z") ~ (Ident | "")
+
+  // The NIER parser reduces a single stack of tokens. In a + b + c the
+  // first addition takes priority as soon as b becomes an expression.
+  pattern Reduce(pattern Name) =
+    | ((Name as name) :: rest)                    => Id(name) :: rest
+    | ((Expr as l) :: "+" :: (Expr as r) :: rest) => Op(l, "+", r) :: rest
+    | Expr :: "+" :: Reduce(Name)
+    | ("(" :: (Expr as e) :: ")" :: rest)         => e :: rest
+    | "(" :: Reduce(Name)
+
+  @refocus pattern Parse = Reduce(Ident) >> Parse | _
+  fun parse(xs) = if xs is @compile Parse((Expr as e) :: Nil) then e
+
+  // Use the same single-character test as ShiftReduce to isolate traversal.
+  @refocus pattern Letters = Reduce("a" ..= "z") >> Letters | _
+  fun letters(xs) = if xs is @compile Letters((Expr as e) :: Nil) then e
+}
