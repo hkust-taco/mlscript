@@ -6474,20 +6474,19 @@ final class NewResolver(prelude: Ctx, config: Config):
         if count != args.length && !application.isErroneous then
           resolError(trm, callee.diagnostic(msg"${callee.describe.capitalize} expected ${count} type ${
             "argument".pluralized(count)}, but got ${args.length}"))
-      // Like an application (see applyShape), a type application passes on probes.
-      def instantiate(value: TermShape)(receive: Listener)(using ResolutionContext): Unit = listenInstanceViewsOrProbe(value)(viewed =>
+      // Preserve the original type reference when there is no scheme to specialize.
+      // Intersection components already carry the member view of each conjunct.
+      def specialize(viewed: ShapeObserver.Value, original: TermShape)(using ResolutionContext): TermShape | NoShape =
         val ShapeParts(actual, captured, supplied) = shapeParts(viewed)
         if supplied.nonEmpty then
           checkArity(actual, 0)
-          receive(value)
+          original
         else actual.applicationHead match
           case (callable: CallableTypeShape, marks) =>
             checkArity(callable, callable.tparams.length)
             val supplied = args.map(suppliedArgument)
             instantiateCallable(callable.copy(supplied = S(supplied)),
-              rctx.typeApplicationSite(application), lexicalBinders(application), marks).exit(marks) match
-              case value: TermShape => receive(value)
-              case NoShape => ()
+              rctx.typeApplicationSite(application), lexicalBinders(application), marks).exit(marks)
           case (callee: DefnShape, marks) =>
             val (_, parameters) = definitionParameters(callee)
             // The first consumed parameter list has already bound this scheme.
@@ -6498,19 +6497,27 @@ final class NewResolver(prelude: Ctx, config: Config):
               case Marked(construction: NewShape, _) => construction.argss.isEmpty && !construction.isSaturated
               case _ => false
             checkArity(callee, if unapplied then parameters.length else 0)
-            if !unapplied then receive(value)
+            if !unapplied then original
             else
               val supplied = args.map(suppliedArgument)
               val instances = instantiateDefinition(callee, rctx.typeApplicationSite(application),
                 lexicalBinders(application), marks, rctx.instances.withOverrides(captured), S(supplied))
-              SpecializedShape(callee, supplied, instances).exit(marks) match
-                case specialized: TermShape => receive(specialized)
-                case NoShape => ()
-          // As in a call (see `applyValue`), each component receives the type arguments.
+              SpecializedShape(callee, supplied, instances).exit(marks)
           case (intersection: IntersectionView, marks) =>
-            intersectionComponents(intersection, marks).foreach(instantiate(_)(receive))
-          case _ => receive(value)
-      , receive)
+            // Each component receives the type arguments, but the next call must
+            // see the specialized arrows together to select overloads by arity.
+            val components = List.newBuilder[TermShape]
+            intersectionComponents(intersection, marks).foreach: component =>
+              ShapeObserver.dispatch(component)(part =>
+                specialize(part, part) match
+                  case result: TermShape => components += result
+                  case NoShape => ()
+              , listener)
+            components.result() match
+              case Nil => NoShape
+              case only :: Nil => only
+              case values => IntersectionView(values)
+          case _ => original
       // A value specialization binds its arguments in the type application's
       // scope, after the reference has crossed all intervening captures. By-name
       // definitions execute at the reference itself: supply their arguments there,
@@ -6536,7 +6543,13 @@ final class NewResolver(prelude: Ctx, config: Config):
               case _ => fromSymbol(sym, value => receive(value, false), base, recordValueTarget(base, _), false)
           case value: TermShape => receive(value, false)
       observe(underlying, Nil): (value, invoked) =>
-        if invoked then listener(value) else instantiate(value)(listener)
+        if invoked then listener(value)
+        // Like an application (see applyShape), a type application passes on probes.
+        else listenInstanceViewsOrProbe(value)(viewed =>
+          specialize(viewed, value) match
+            case result: TermShape => listener(result)
+            case NoShape => ()
+        , listener)
     case tuple: (Tup | CtxTup) if tuple.hasLazySpread => tuple.replayShapes(deliver)
     case mut @ Mut(underlying: Tup) if !underlying.hasLazySpread => listener(mutableArray(mut, underlying))
     case Mut(underlying) => listenTerm(underlying)(listener)

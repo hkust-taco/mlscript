@@ -1,0 +1,27 @@
+:.
+
+type ByCount = ([A] -> (() -> Str)) & ([A] -> (A -> A))
+
+// Keep the overloads together for both immediate and saved specializations.
+:expect ["EMPTY", "1.0", "EMPTY", "2.0"]
+private fun check(f: ByCount) = {
+  let saved = f[Int]
+  [f[Int]().toUpperCase(), f[Int](1).toFixed(1), saved().toUpperCase(), saved(2).toFixed(1)]
+}
+private fun choose(...xs) = if xs.length == 0 then 'empty else xs.[0]
+check(choose)
+//│ = ["EMPTY", "1.0", "EMPTY", "2.0"]
+
+// A call outside both arities should report the alternatives together.
+:e
+private fun tooMany(f: ByCount) = f[Int](1, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun tooMany(f: ByCount) = f[Int](1, 2)
+//│ ║        	                                  ^^^^^^^^^^^^
+//│ ╟── No overload accepts 2 arguments.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  l.XX: 	type ByCount = ([A] -> (() -> Str)) & ([A] -> (A -> A))
+//│ ║        	                        ^^^^^^^^^
+//│ ╟── This overload expects 1 argument.
+//│ ║  l.XX: 	type ByCount = ([A] -> (() -> Str)) & ([A] -> (A -> A))
+//│ ╙──      	                                               ^^^^^^
