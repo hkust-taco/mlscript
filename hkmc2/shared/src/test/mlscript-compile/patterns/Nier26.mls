@@ -2,9 +2,38 @@
 
 import "std/Stack.mls".{ Nil, :: }
 import "./ShiftReduce.mls".{ Expr, Id, Op }
-open annotations.{ compile, refocus }
+open annotations.{ compile }
 
 module Nier26 {
+  module Recursive {
+    fun name(s: Str, words) = if words then {
+      let i = 0
+      while i < s.length and s.at(i) is "a" ..= "z" do set i += 1
+      i == s.length and i > 0
+    } else s is "a" ..= "z"
+
+    fun add(lhs, rhs) = if lhs is Nil then rhs else Op(lhs, "+", rhs)
+
+    // Keep the unfinished sums on a stack so deeply nested inputs
+    // need only a tail call for the next operand.
+    fun sum(xs, lhs, parents, words) = if xs is
+      "(" :: tail then sum(tail, Nil, lhs :: parents, words)
+      (Str as s) :: tail and name(s, words) then
+        let e = add(lhs, Id(s))
+        let rest = tail
+        let pending = parents
+        while rest is ")" :: more and pending is left :: prev do
+          set e = add(left, e)
+          set rest = more
+          set pending = prev
+        if rest is
+          "+" :: more then sum(more, e, pending, words)
+          Nil and pending is Nil then e
+
+    fun parse(xs) = sum(xs, Nil, Nil, true)
+    fun letters(xs) = sum(xs, Nil, Nil, false)
+  }
+
   pattern Ident = ("a" ..= "z") ~ (Ident | "")
 
   // The NIER parser reduces a single stack of tokens. In a + b + c the
@@ -16,10 +45,10 @@ module Nier26 {
     | ("(" :: (Expr as e) :: ")" :: rest)         => e :: rest
     | "(" :: Reduce(Name)
 
-  @refocus pattern Parse = Reduce(Ident) >> Parse | _
+  @annotations.refocus pattern Parse = Reduce(Ident) >> Parse | _
   fun parse(xs) = if xs is @compile Parse((Expr as e) :: Nil) then e
 
   // Use the same single-character test as ShiftReduce to isolate traversal.
-  @refocus pattern Letters = Reduce("a" ..= "z") >> Letters | _
+  @annotations.refocus pattern Letters = Reduce("a" ..= "z") >> Letters | _
   fun letters(xs) = if xs is @compile Letters((Expr as e) :: Nil) then e
 }

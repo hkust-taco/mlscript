@@ -44,6 +44,84 @@ Recursive.parse(input(3, true))
 //│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
 
 
+// Both NIER matchers consume the same tokens as the explicit two-stack parser.
+import "../../mlscript-compile/patterns/Nier26.mls"
+import "../../mlscript-compile/Stack.mls"
+import "../../mlscript-compile/Runtime.mls"
+
+fun sums(xs) = {
+  let expected = ShiftReduce.parse(xs)
+  assert xs is ShiftReduce.State(_, tokens)
+  let tree = Runtime.render(expected)
+  assert Runtime.render(Nier26.letters(tokens)) == tree
+  assert Runtime.render(Nier26.Recursive.letters(tokens)) == tree
+  assert Runtime.render(Nier26.parse(tokens)) == tree
+  assert Runtime.render(Nier26.Recursive.parse(tokens)) == tree
+  expected
+}
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+sums(input(3, true))
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+:expect [Op(Id("ab"), "+", Id("cd")), Op(Id("ab"), "+", Id("cd"))]
+fun longNames(xs) = [Nier26.parse(xs), Nier26.Recursive.parse(xs)]
+longNames(Stack.fromArray(["ab", "+", "cd"]))
+//│ = [Op(Id("ab"), "+", Id("cd")), Op(Id("ab"), "+", Id("cd"))]
+
+
+// Both implementations share the binding powers. Pin the expected trees
+// independently, including the boundary between unary minus and powers.
+import "../../mlscript-compile/patterns/Precedence.mls"
+open Precedence.{ Word }
+
+fun expression(tokens) = {
+  let xs = Precedence.input(tokens)
+  let tree = Precedence.parse(xs)
+  assert Runtime.render(tree) == Runtime.render(Precedence.Recursive.parse(xs))
+  tree
+}
+
+:expect Binary(Num(9), "-", Binary(Num(6), "/", Num(3)))
+expression([9, "-", 6, "/", 3])
+//│ = Binary(Num(9), "-", Binary(Num(6), "/", Num(3)))
+
+:expect Binary(Binary(Num(9), "-", Num(6)), "-", Num(3))
+expression([9, "-", 6, "-", 3])
+//│ = Binary(Binary(Num(9), "-", Num(6)), "-", Num(3))
+
+:expect Unary("-", Binary(Num(2), "**", Binary(Num(3), "**", Num(4))))
+expression(["-", 2, "**", 3, "**", 4])
+//│ = Unary("-", Binary(Num(2), "**", Binary(Num(3), "**", Num(4))))
+
+:expect Binary(Unary("-", Num(2)), "**", Unary("-", Num(3)))
+expression(["(", "-", 2, ")", "**", "-", 3])
+//│ = Binary(Unary("-", Num(2)), "**", Unary("-", Num(3)))
+
+:expect Call("tax", Call("net", Binary(Id("price"), "+", Num(1))))
+expression([Word('tax), "(", Word('net), "(", Word('price), "+", 1, ")", ")"])
+//│ = Call("tax", Call("net", Binary(Id("price"), "+", Num(1))))
+
+:expect Binary(Unary("!", Id("a")), "||", Binary(Id("b"), "&&", Id("c")))
+expression(["!", Word('a), "||", Word('b), "&&", Word('c)])
+//│ = Binary(Unary("!", Id("a")), "||", Binary(Id("b"), "&&", Id("c")))
+
+:expect Binary(Binary(Num(7), "%", Num(3)), ">=", Num(1))
+expression([7, "%", 3, ">=", 1])
+//│ = Binary(Binary(Num(7), "%", Num(3)), ">=", Num(1))
+
+:expect [false, false, false, false, false, false]
+[
+  expression([])
+  expression([1, "+"])
+  expression([1, 2])
+  expression(["(", 1])
+  expression([Word('f), "(", ")"])
+  expression([1, ")", "+", 2])
+]
+//│ = [false, false, false, false, false, false]
+
+
 fun parities(odd: Function) = {
   open Parity.{ A, B, Node }
   [odd(Node(A, A, A)), odd(Node(B, A, A))]

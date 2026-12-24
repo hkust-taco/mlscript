@@ -218,8 +218,9 @@ checks them on small inputs during the regular test suite.
   and the tree rewrite shares unchanged branches.
 - **ordinary** removes the match annotations and `@refocus`, then marks every pattern definition
   with `@naiveMatching` on compilers that support it.
-- **compiled** keeps explicit `@compile` at each match site. The two evaluators
-  and list fusion require `@refocus` so losing the context stack fails compilation.
+- **compiled** keeps explicit `@compile` at each match site. Both evaluators,
+  list fusion, the two NIER variants and the precedence parser require `@refocus`
+  so losing the context stack fails compilation.
   The shift-reduce parser uses a flat loop with its own explicit stack. When testing
   a revision whose prelude predates `@refocus`, the harness omits that annotation.
 
@@ -234,6 +235,8 @@ checks them on small inputs during the regular test suite.
 | File scheduling | Four plans built from batches of n operations, with transactions, parallel reads and two conflicting violations | Read-only or commit mode, or the first rejected path and reason |
 | Nested bindings | Balanced invoice tree of n lines, each with a nested quantity and price | Sum of units times price in cents |
 | Shift-reduce parser | n identifiers in a flat sum or a right-nested parenthesized sum | Operators, association and identifier order |
+| NIER parser | The same sums, with either a single-letter range or the recursive identifier grammar | The same complete trees as the shift-reduce parser |
+| Precedence parser | n operands in a disjunction of pricing rules, four per clause | Every clause tree and the left-associated chain joining them |
 
 The [search planner](../hkmc2/shared/src/test/mlscript-compile/patterns/Search.mls) recognizes
 conjunctive and disjunctive normal forms at every document boundary. Each
@@ -245,9 +248,21 @@ Its patterns describe read-only batches and the first violation separately.
 The runner times each application on its whole set of inputs and checks
 every decision outside the timed loop.
 
-The parser carries its own stack. Each step inspects a bounded prefix of the stack and
-input, so ordinary matching already takes linear time. This complements workloads such
-as the evaluators, where ordinary matching can repeatedly traverse the same context.
+[ShiftReduce](../hkmc2/shared/src/test/mlscript-compile/patterns/ShiftReduce.mls)
+keeps separate stacks for pending work and unread tokens. Each transition is local.
+[NIER](../hkmc2/shared/src/test/mlscript-compile/patterns/Nier26.mls) rewrites the
+token stack directly. On a nested sum, ordinary matching repeatedly walks the
+enclosing parentheses. Refocusing keeps that context between steps. Both NIER
+variants receive the same one-letter names. `letters` tests a character range and
+`ident` accepts one or more lowercase letters.
+
+The [precedence parser](../hkmc2/shared/src/test/mlscript-compile/patterns/Precedence.mls)
+consumes a stack of tokens. Each reduction uses one operator of lookahead
+to decide whether to shift or reduce. It supports identifiers, integers,
+grouping, single-argument calls, unary `-` and `!`, and 14 binary operators.
+Exponentiation associates to the right and binds tighter than unary minus.
+The recursive baseline uses precedence climbing. Both implementations share
+the operator table, so the runner spells out the expected trees independently.
 
 Each mode contributes a JVM compilation time for all modules together (compilations
 41–50) and a JavaScript running time for sizes 4, 32 and 256. The chart for size
@@ -269,7 +284,8 @@ Each process warms up for ten batches and measures nine
 per case and size. The batch sizes are 512, 64, 8 and 1 invocations respectively.
 Within each process the score is the geometric mean of median times per invocation,
 giving equal weight to each size and to each workload, including each edit density.
-The flat and nested parser cases each receive half the parser weight. The dashboard shows
+The two ShiftReduce cases each receive half a workload's weight and the four NIER
+cases each receive a quarter. The dashboard shows
 the median of the three scores. The Actions job summary and `patterns.md` show the aggregate
 times and per-case breakdown. Parenthesized ratios divide each pattern time by the
 recursive time, so 2× means twice the time. The final column divides ordinary time by

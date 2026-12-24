@@ -159,6 +159,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Ref(sym) => "reference"
       case Capture(base, thru) => base.describe
       case SimpleRef(sym) => "reference"
+      case ref: SelfRef => s"receiver reference '${ref.tree.name}'"
       case MemberRef(sym) => "member reference"
       case ref: UnresolvedRef if ref.lookup is NameLookup.LeadingDot => "leading-dot selection"
       case UnresolvedRef(Nil, _) => "reference"
@@ -171,9 +172,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case SynthSel(pre, nme) => "selection"
       case DynSel(o, f, arrayIdx, checked) => if checked && arrayIdx then "array index" else "dynamic selection"
       case Tup(fields) => "tuple literal"
+      case CtxTup(fields) => "contextual tuple literal"
       case Mut(_: Tup) => "mutable array literal"
       case Mut(underlying) => s"mutable ${underlying.describe}"
-      case CtxTup(fields) => "contextual tuple literal"
       case IfLike(_, IfLikeForm.ReturningIf, body) => "`if` expression"
       case IfLike(_, IfLikeForm.ImperativeIf, body) => "`if` statement"
       case IfLike(_, IfLikeForm.While, body) => "`while` statement"

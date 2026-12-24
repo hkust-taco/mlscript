@@ -10,6 +10,8 @@ const load = async name => (await import(pathToFileURL(resolve(dir, name + ".mjs
 const evaluator = await load("Evaluator");
 const fusion = await load("Fusion");
 const parser = await load("ShiftReduce");
+const nier = await load("Nier26");
+const precedence = await load("Precedence");
 const parity = await load("Parity");
 const rewrite = await load("Rewrite");
 const search = await load("Search");
@@ -41,6 +43,50 @@ function checkParse(n, nested, tree) {
   }
   assert.ok(tree instanceof parser.Id.class);
   assert.equal(tree.name, identifier(nested ? n - 1 : 0));
+}
+
+// A disjunction of pricing rules. Each clause has four operands, so the
+// operand count stays comparable with the other parsers. Spell out the
+// expected trees independently of both parsers and their precedence table.
+function pricingRules(n) {
+  const { Word, Id, Num, Call, Unary, Binary } = precedence;
+  assert.equal(n % 4, 0);
+  const tokens = [], clauses = [];
+  for (let i = 0; i < n / 4; ++i) {
+    if (i) tokens.push("||");
+    switch (i % 4) {
+      case 0:
+        tokens.push("!", Word("blocked"), "&&", Word("net"), "(", Word("price"), "-", i, ")", "<=", Word("cap"));
+        clauses.push(Binary(Unary("!", Id("blocked")), "&&",
+          Binary(Call("net", Binary(Id("price"), "-", Num(i))), "<=", Id("cap"))));
+        break;
+      case 1:
+        tokens.push("-", Word("rate"), "**", 2, "**", 3, "<", "-", i);
+        clauses.push(Binary(Unary("-", Binary(Id("rate"), "**", Binary(Num(2), "**", Num(3)))),
+          "<", Unary("-", Num(i))));
+        break;
+      case 2:
+        tokens.push(Word("total"), "-", Word("tax"), "-", i, "!=", 0);
+        clauses.push(Binary(Binary(Binary(Id("total"), "-", Id("tax")), "-", Num(i)), "!=", Num(0)));
+        break;
+      case 3:
+        tokens.push("(", Word("units"), "+", i, ")", "*", Word("price"), ">", Word("limit"));
+        clauses.push(Binary(Binary(Binary(Id("units"), "+", Num(i)), "*", Id("price")), ">", Id("limit")));
+        break;
+    }
+  }
+  const input = precedence.input(tokens);
+  function check(tree) {
+    // The || spine can exceed the call stack of a recursive equality check.
+    for (let i = clauses.length - 1; i > 0; --i) {
+      assert.ok(tree instanceof Binary.class);
+      assert.equal(tree.op, "||");
+      assert.deepEqual(tree.rhs, clauses[i]);
+      tree = tree.lhs;
+    }
+    assert.deepEqual(tree, clauses[0]);
+  }
+  return { input, check };
 }
 
 // The two equal subtrees contribute an even number of A's in total.
@@ -145,6 +191,9 @@ for (const size of sizes) {
   const term = evaluator.input(n), list = fusion.input(n);
   const queries = searchWorkload(n), plans = fileWorkload(n);
   const flat = parser.input(n, false), nested = parser.input(n, true);
+  const rules = pricingRules(n);
+  // Both grammars share the exact token lists, AST constructors and checks.
+  const sums = (run, isNested) => measure(reps, run, t => checkParse(n, isNested, t));
   const odd = tree(n, true), even = tree(n, false);
   const normalize = edits => {
     const t = rewriteTree(n, edits);
@@ -177,8 +226,13 @@ for (const size of sizes) {
     cbv: measure(reps, () => evaluator.cbv(term), checkInt),
     cbn: measure(reps, () => evaluator.cbn(term), checkInt),
     fusion: measure(reps, () => fusion.run(list), xs => checkItems(n, xs)),
-    flat: measure(reps, () => parser.parse(flat), t => checkParse(n, false, t)),
-    nested: measure(reps, () => parser.parse(nested), t => checkParse(n, true, t)),
+    flat: sums(() => parser.parse(flat), false),
+    nested: sums(() => parser.parse(nested), true),
+    "nier-letters-flat": sums(() => nier.letters(flat.input), false),
+    "nier-letters-nested": sums(() => nier.letters(nested.input), true),
+    "nier-ident-flat": sums(() => nier.parse(flat.input), false),
+    "nier-ident-nested": sums(() => nier.parse(nested.input), true),
+    precedence: measure(reps, () => precedence.parse(rules.input), rules.check),
     invoice: measure(reps, () => invoice.total(bill), value => assert.equal(value, cents)),
     parity: measure(reps, () => Number(parity.odd(odd)) - Number(parity.odd(even)),
       difference => assert.equal(difference, 1)),
