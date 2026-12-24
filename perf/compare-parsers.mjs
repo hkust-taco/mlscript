@@ -1,6 +1,6 @@
 // Run `sbt ctest` first. Both parsers consume the very same immutable tokens.
-// Keep this comparison separate from the CI series until both revisions can
-// compile the bounded search. Times are microseconds per complete parse.
+// This local comparison rotates the three compiled parsers within a process.
+// Times are microseconds per complete parse.
 import assert from "node:assert/strict";
 import parser from "../hkmc2/shared/src/test/mlscript-compile/patterns/Nier26.mjs";
 import shift from "../hkmc2/shared/src/test/mlscript-compile/patterns/ShiftReduce.mjs";
