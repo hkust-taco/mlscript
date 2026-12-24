@@ -1,0 +1,34 @@
+:.
+
+import "../../mlscript-compile/patterns/Evaluator.mls"
+import "../../mlscript-compile/patterns/Rewrite.mls"
+
+open annotations.{ compile }
+open Evaluator.{ Add, ByValue, Lit, Value }
+open Rewrite.{ Distance, Fork, Leaf, Normalize }
+
+
+// An explicit use calls the matcher in its defining module.
+:expect 3
+if [5, 2] is @compile Distance as d then d
+//│ = 3
+
+// References to other members inside Value and Normalize must resolve
+// in their defining modules, including the recursive call in Normalize.
+:expect true
+Lit(1) is Value
+//│ = true
+
+:expect true
+Lit(1) is @compile Value
+//│ = true
+
+:expect Fork(Leaf(1), Leaf(2))
+if Fork(Leaf(0), Leaf(2)) is @compile Normalize as result then result
+//│ = Fork(Leaf(1), Leaf(2))
+
+// ByValue has its own fixed-point machine. Only the match on its output
+// belongs to the importing file.
+:expect 3
+if Add(Lit(1), Lit(2)) is @compile ByValue(Lit(n)) then n
+//│ = 3

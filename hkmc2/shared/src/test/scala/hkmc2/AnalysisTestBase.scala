@@ -330,3 +330,27 @@ abstract class AnalysisTestBase extends AnyFunSuite:
       // that marked them in the importer would underline unrelated text.
       assert(document.diagnostics.map(_.path) === (dependency.toString :: Nil))
       assert(document.diagnostics.flatMap(_.diagnostics).map(_.theMsg) === ("Name not found: missingName" :: Nil))
+
+  test("analysis and compilation each report a shared import's diagnostics once, even on cache hits"):
+    withSession: (session, dir) =>
+      given CompilerCtx = session
+      val leaf = dir / "Leaf.mls"
+      val main = dir / "Main.mls"
+      session.fs.write(leaf, "#lang(0.3.x)\nval Leaf = missingInLeaf\n")
+      session.fs.write(dir / "Left.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Left = Leaf\n")
+      session.fs.write(dir / "Right.mls", "#lang(0.3.x)\nimport \"./Leaf.mls\"\nval Right = Leaf\n")
+      session.fs.write(main,
+        "#lang(0.3.x)\nimport \"./Left.mls\"\nimport \"./Right.mls\"\nval Main = [Left, Right]\n")
+      def check(groups: Ls[analysis.FileDiagnostics]): Unit =
+        assert(groups.map(_.path) === (leaf.toString :: Nil))
+        assert(groups.head.diagnostics.map(_.theMsg) === ("Name not found: missingInLeaf" :: Nil))
+      val analyzer = new analysis.Analyzer
+      check(analyzer.analyze(main).diagnostics)
+      // The second analysis finds the dependency in the session's cache. An editor replaces the
+      // diagnostics it shows with those of the latest analysis, which must therefore repeat them.
+      check(analyzer.analyze(main).diagnostics)
+      // Compiling the same file must see the error even if analysis built both importers first.
+      val collector = new analysis.FileDiagnostics.Collector
+      MLsCompiler(collector.raiseFor).compileModule(main)
+      check(collector.result)
+      check(analyzer.analyze(main).diagnostics)

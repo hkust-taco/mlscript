@@ -36,8 +36,8 @@ abstract class InvalMLDiffMaker extends JSBackendDiffMaker:
   var invalmlTyper: Opt[InvalTyper] = None
   
   
-  override def processTerm(trm: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
-    super.processTerm(trm, inImport)
+  override def processTerm(trm: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    super.processTerm(trm, imports)
     if invalmlOpt.isSet then
       given Scope = Scope.empty(Scope.Cfg.default)
       given Elaborator.Ctx = curCtx

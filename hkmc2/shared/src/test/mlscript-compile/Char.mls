@@ -2,7 +2,11 @@
 
 
 module Char with
-  pattern AnyChar = (Str as s where s.length is 1) => s
+  /** Matches one UTF-16 code unit, including either half of a surrogate pair.
+    * A character outside the Basic Multilingual Plane, such as `😀`, takes
+    * two consecutive `AnyChar` matches.
+    */
+  pattern AnyChar = "\u0000" ..= "\uffff"
   pattern Lowercase = "a" ..= "z"
   pattern Uppercase = "A" ..= "Z"
   pattern Letter = Lowercase | Uppercase

@@ -1,0 +1,42 @@
+:.
+:js
+
+let state = 0
+//│ state = 0
+
+// Even a failed pattern can change state before the next test. A JavaScript
+// proxy can run user code when checking for the presence of a field.
+:sjs
+:noInline
+fun checkField(obj: dyn) =
+  if state is 0 do
+    set state = 1
+    if obj is {x: _} do return 'present
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let checkField;
+//│ checkField = function checkField(obj) {
+//│   if (state === 0) {
+//│     state = 1;
+//│     if (obj instanceof globalThis.Object) {
+//│       if ("x" in obj) {
+//│         obj.x;
+//│         return "present"
+//│       }
+//│     }
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+let proxy = new! globalThis.Proxy({}, {has: (obj, key) =>
+  set state = 2
+  false})
+set state = 0
+checkField(proxy)
+//│ = "other"
+//│ proxy = {}

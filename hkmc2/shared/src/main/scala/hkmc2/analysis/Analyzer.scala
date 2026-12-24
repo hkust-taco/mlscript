@@ -18,14 +18,15 @@ class Analyzer(using cctx: CompilerCtx):
     * for parsing and elaboration can write to their configured destinations, including files.
     * Each call reads `file` and adds no cache entry for it, so a later compilation builds it in full.
     *
-    * The files that `file` imports are built and cached as for a compilation, which reports
-    * their diagnostics in the request that builds them (see `CompilerCtx.getElaboratedBlock`).
+    * The files that `file` imports are built and cached as for a compilation, and each request
+    * reports their diagnostics, including a request that reuses all of them from the cache
+    * (see `CompilerCtx.getElaboratedBlock`).
     *
-    * The diagnostics of the result are those of this request, grouped by the file that each is
-    * about (see [[FileDiagnostics.Collector]]). */
+    * The diagnostics of the result are those of `file` and of the files it imports, grouped by
+    * the source that produced each diagnostic (see [[FileDiagnostics.Collector]]). */
   def analyze(file: io.Path): AnalysisDocument =
     val diagnostics = new FileDiagnostics.Collector
-    val source = cctx.elaborateForAnalysis(file)(using diagnostics.raiseFor(file))
+    val source = cctx.elaborateForAnalysis(file, diagnostics.raiseFor)
     val builder = SymbolTreeBuilder(file, source.origin, source.term)
     AnalysisDocument(
       "mlscript.symbol-tree",

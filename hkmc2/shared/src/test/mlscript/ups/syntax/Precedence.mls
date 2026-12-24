@@ -1,9 +1,7 @@
 :.
 :ucs ups
 
-// The right binding power of `=>` is lower than the left binding power of `|`.
-// Therefore, if we want to union two transformations, we should parenthesize
-// the second transformation.
+// In a disjunction, `=>` transforms the alternative immediately to its left.
 
 pattern Test = 1 | 2
 //│ elaborated pattern body: 1 ∨ 2
@@ -11,9 +9,8 @@ pattern Test = 1 | 2
 pattern Test = 1 | 2 => 3
 //│ elaborated pattern body: 1 ∨ 2 => 3
 
-// The following two examples are rejected because `4 => 8` is considered as a
-// part of the right hand side term of `1 => 2`. Currently, our implementation
-// does not support patterns as lambda parameters.
+// The next three patterns elaborate identically. The `|` ends the first
+// transformation, so neither transformation needs parentheses.
 
 pattern Test = 1 => 2 | 4 => 8
 //│ elaborated pattern body: 1 => 2 ∨ 4 => 8
@@ -33,13 +30,13 @@ pattern Test = (0 as x) => 2
 //│ elaborated pattern body: (0 as x‹x¹›) => 2
 
 pattern Test(x) = 0 as x | 1 as x
-//│ elaborated pattern body: 0 as x‹x²› ∨ 1 as x‹x²›
+//│ elaborated pattern body: 0 as x‹x²› ∨ 1 as x‹x³›
 
 pattern Test(x) = 0 as x | (1 as x)
-//│ elaborated pattern body: 0 as x‹x³› ∨ 1 as x‹x³›
+//│ elaborated pattern body: 0 as x‹x⁴› ∨ 1 as x‹x⁵›
 
 pattern Test(x) = 0 as x | (1 as x)
-//│ elaborated pattern body: 0 as x‹x⁴› ∨ 1 as x‹x⁴›
+//│ elaborated pattern body: 0 as x‹x⁶› ∨ 1 as x‹x⁷›
 
 pattern Test(x) = (0 as x) | (1 as x)
-//│ elaborated pattern body: 0 as x‹x⁵› ∨ 1 as x‹x⁵›
+//│ elaborated pattern body: 0 as x‹x⁸› ∨ 1 as x‹x⁹›

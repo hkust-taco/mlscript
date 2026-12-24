@@ -10,6 +10,9 @@ pattern P
 
 :e
 pattern Foo1[A]: ...
+//│ ╔══[COMPILATION ERROR] Expected a pattern signature of the form 'Input -> Output'.
+//│ ║  l.+1: 	pattern Foo1[A]: ...
+//│ ╙──      	                 ^^^
 //│ ╔══[COMPILATION ERROR] Pattern definitions must have a body.
 //│ ║  l.+1: 	pattern Foo1[A]: ...
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^
@@ -19,6 +22,9 @@ pattern Foo2[pattern A]: ...
 //│ ╔══[COMPILATION ERROR] Unsupported type parameter shape: type definition
 //│ ║  l.+1: 	pattern Foo2[pattern A]: ...
 //│ ╙──      	             ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Expected a pattern signature of the form 'Input -> Output'.
+//│ ║  l.+1: 	pattern Foo2[pattern A]: ...
+//│ ╙──      	                         ^^^
 //│ ╔══[COMPILATION ERROR] Pattern definitions must have a body.
 //│ ║  l.+1: 	pattern Foo2[pattern A]: ...
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -30,12 +36,10 @@ pattern Foo(pattern T)
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
 
 
-pattern P = P
-
-:breakme // should be rejected
 :e
-:re
-1 is P
-//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
+pattern P = P
+//│ ╔══[COMPILATION ERROR] Expanding this pattern leads to an infinite loop.
+//│ ║  l.+1: 	pattern P = P
+//│ ╙──      	            ^
 
 

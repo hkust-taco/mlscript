@@ -22,8 +22,9 @@ class CompilerCtx(
       * its own module and of the modules it imports, which the units that inline its code import too. */
     val moduleResolver: ModuleResolver,
     cache: CompilerCache,
-    /** Build-local sink for artifacts requested while elaborating the caller, if any. */
-    private val dependencyRecorder: Opt[CompilerCtx.DependencyRecorder],
+    /** The record of the artifact build that this context serves, if any: what the build
+      * depends on and what it reports. The context of a session has none. */
+    private val buildRecorder: Opt[CompilerCtx.BuildRecorder],
     /** Where the prelude and runtime of this compilation session live. Fixed alongside
       * `rootConfig`, and for the same reason: they take part in lowering — the lowered program
       * imports the runtime by path — so a unit lowered against different ones is a different
@@ -60,38 +61,51 @@ class CompilerCtx(
     case S((requester, _)) => cache.withActiveDependency(requester, file)(onCycle)(request)
     case N => request
   
-  private def derive(newFile: io.Path, recorder: CompilerCtx.DependencyRecorder): CompilerCtx =
+  private def derive(newFile: io.Path, recorder: CompilerCtx.BuildRecorder): CompilerCtx =
     CompilerCtx(S(newFile, this), beingCompiled + newFile, fs, moduleResolver, cache, S(recorder), paths, rootConfig)
 
   /** Parses and elaborates `file` for an analysis request (see `analysis.Analyzer`), as a
     * compilation of `file` does before it erases and lowers the result (see `elaborate`).
     *
     * The request neither reads nor adds a cache entry for `file`. The files that `file` imports
-    * are requested from this session's cache, as for a compilation: they report their diagnostics
-    * to the given `Raise`, and an import chain that leads back to `file` is reported as a cycle. */
-  private[hkmc2] def elaborateForAnalysis(file: io.Path)(using Raise): CompilerCtx.ElaboratedSource =
+    * are requested from this session's cache, as for a compilation. Each source reports through
+    * its own `mkRaise` sink whether the request builds or reuses it (see `getElaboratedBlock`),
+    * and an import chain that leads back to `file` is reported as a cycle. */
+  private[hkmc2] def elaborateForAnalysis(file: io.Path, mkRaise: io.Path => Raise): CompilerCtx.ElaboratedSource =
+    given Raise = mkRaise(file)
+    withUnitState: state =>
+      given SymbolPrinter = symbolPrinter(using state)
+      val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, mkRaise(paths.preludeFile)).ctx
+      // The log of this recorder is dropped with it: no artifact is made for `file`, whose own
+      // diagnostics go to the given `Raise` on every analysis.
+      val dependencies = new CompilerCtx.BuildRecorder(file, outermostRequest(mkRaise))
+      val source = elaborate(file, prelude, dependencies, state, new DebugContext)
+      source.term.resolvedFields = Nil
+      source
+
+  // A cache miss owns the unit through ABI publication, including builds with
+  // errors. End temporary resolution before the cache can expose the result,
+  // and unwind outstanding subscriptions if compilation throws.
+  private def withUnitState[A](build: Elaborator.State => A): A =
     val state = new Elaborator.State
-    given SymbolPrinter = symbolPrinter(using state)
-    val prelude = getPrelude(paths.preludeFile)(using TraceLogger.silent, summon[Raise]).ctx
-    val dependencies = new CompilerCtx.DependencyRecorder(summon[Raise], dependencyRecorder)
-    elaborate(file, prelude, dependencies, state, new DebugContext)
+    try build(state) finally state.newResolverState.finish()
+
+  /** The outermost request that a request made through this context belongs to: that of the
+    * artifact build that the context serves, or else a new one with a sink for each source. */
+  private def outermostRequest(mkRaise: io.Path => Raise): CompilerCtx.Request =
+    buildRecorder.fold(new CompilerCtx.Request(mkRaise))(_.request)
 
   /** Records that an import of the artifact being built closes a cycle of source imports, which
     * limits the reuse of the artifact to the current request (see `SourceDependency.CircularImport`). */
   private[hkmc2] def recordImportCycle(): Unit =
-    dependencyRecorder.foreach(_.noteCycle())
-
-  /** Record explicit source imports separately from internal runtime/cache dependencies.
-    * Keep the artifact itself: its symbols, rather than a second path lookup, own the import. */
-  private[hkmc2] def recordSourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc]): Unit =
-    dependencyRecorder.foreach(_.sourceImports += SourceImport(sym, path, artifact, loc))
+    buildRecorder.foreach(_.noteCycle())
 
   /** Resolve a specifier and remember the decision for cached importers.
     * An unsuccessful lookup matters too. Installing a package or a vendor file can
     * change which module wins even when the fallback path has not changed. */
   private[hkmc2] def resolveImport(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
     val result = moduleResolver.tryResolveModulePath(path, from)
-    dependencyRecorder.foreach(_.noteResolution(path, from, result))
+    buildRecorder.foreach(_.noteResolution(path, from, result))
     result
 
   /** For a file import, return the source to elaborate or the deployed JavaScript
@@ -101,7 +115,7 @@ class CompilerCtx(
     // Elaborating an MLscript source records its timestamp. Other files are never
     // elaborated, so their removal would otherwise leave a cached import valid.
     if target.isEmpty || path.ext =/= "mls" then
-      dependencyRecorder.foreach(_.noteFile(path, target))
+      buildRecorder.foreach(_.noteFile(path, target))
     target
 
   private def lookupImportFile(path: io.Path): Opt[io.Path] =
@@ -155,7 +169,7 @@ class CompilerCtx(
     * @param debug Receives the debug settings that the directives of `file` configure, which the
     *   trace loggers of the later phases of a compilation also read. */
   private def elaborate
-        (file: io.Path, prelude: Ctx, dependencies: CompilerCtx.DependencyRecorder, state: Elaborator.State, debug: DebugContext)
+        (file: io.Path, prelude: Ctx, dependencies: CompilerCtx.BuildRecorder, state: Elaborator.State, debug: DebugContext)
         (using Raise, SymbolPrinter)
         : CompilerCtx.ElaboratedSource =
     given Elaborator.State = state
@@ -200,7 +214,7 @@ class CompilerCtx(
     if !config.language.useNewResolution then config.givenIn:
       val resolver = Resolver(TraceLogger.silent)
       resolver.traverseBlock(term)(using Resolver.ICtx.empty)
-    CompilerCtx.ElaboratedSource(parse.origin, parsed, term, config, exportedSymbol, scope)
+    CompilerCtx.ElaboratedSource(parse.origin, parsed, term, config, exportedSymbol, scope, elab.sourceImports)
 
   /** Elaborate (and, when compiler paths are set, lower) a compilation unit, caching the result.
     *
@@ -210,25 +224,40 @@ class CompilerCtx(
     * elaborations of the same file (say, `State.tupleSymbol` from one and the symbols reached
     * through an `import` statement from another), which is silently inconsistent.
     *
-    * The given `Raise` receives the diagnostics of the artifacts that the request builds. A request
-    * made while building an importer reports them to the `Raise` of the outermost request instead:
-    * the importer's `Raise` notes whether the importer has errors, and must not count those of the
-    * artifacts it imports (see [[Artifact.hasErrors]]). A request that reuses a cached artifact
-    * reports nothing. */
+    * The given `Raise` receives the diagnostics of the artifact and of every artifact that its
+    * build requested, transitively, each of them once and in the order in which a build of all
+    * of them reports them. It makes no difference which of these artifacts the request builds
+    * and which it reuses from the cache: every artifact keeps what its build reported
+    * (see [[Artifact.buildLog]]). A host can therefore show the result of the latest request
+    * for a file as the complete state of that file.
+    *
+    * A request made while building an importer delivers these diagnostics to the `Raise` of the
+    * outermost request, skipping the artifacts that this one has already received. The
+    * `Raise` given to such a nested request receives nothing: the importer's own `Raise` notes
+    * whether the importer has errors, and must not count those of the artifacts it imports
+    * (see [[Artifact.hasErrors]]). */
   def getElaboratedBlock
         (file: io.Path, prelude: Ctx)
         (using TL, Raise)
         : Artifact =
+    requestArtifact(file, prelude, _ => summon[Raise])
+
+  /** Fetch a compilation unit and report each diagnostic through the sink for its producing
+    * source, including diagnostics replayed from dependencies. A nested request inherits the
+    * sinks of the outermost request so imported errors never mark the importer as failed. */
+  private[hkmc2] def requestArtifact
+        (file: io.Path, prelude: Ctx, mkRaise: io.Path => Raise)
+        (using TL, Raise)
+        : Artifact =
     
     val lastMod = fs.getLastChangedTimestamp(file)
-    val report = dependencyRecorder.fold(summon[Raise])(_.report)
+    val request = outermostRequest(mkRaise)
     
-    def mk =
-      given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
-      val dependencies = new CompilerCtx.DependencyRecorder(report, dependencyRecorder)
+    def mk = withUnitState: state =>
+      val dependencies = new CompilerCtx.BuildRecorder(file, request)
+      given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(dependencies.report)
       val modulePath = moduleResolver.jsTarget(file).toString
       val debug = new DebugContext
-      val state = new Elaborator.State
       given Elaborator.State = state
 
       given Config = rootConfig
@@ -269,6 +298,7 @@ class CompilerCtx(
       )
       // Prepending runtime imports preserves the fields discovered during resolution.
       blk.resolvedFields = blk0.resolvedFields
+      blk0.resolvedFields = Nil
       val importedModulePaths = CompilerCtx.collectImportedModulePaths(blk)(using state)
       val compilationUnit = CompilationUnit(
         modulePath,
@@ -321,14 +351,17 @@ class CompilerCtx(
           val low = ltl.givenIn:
             new codegen.Lowering()(using artifactConfig, ltl, summon[Raise], state, prelude, summon[SymbolPrinter])
           optimize(low.program(blk, Set.empty))
+      // The local Erasure given is lazy. Lowering must have consumed it
+      // before the discovery list for named fields and mutable copies can go.
+      blk.resolvedFields = Nil
 
       state.publishCompilationUnitAbi:
         CompilationUnitAbi:
           CompilerCtx.allocateModulePrivateExportNames(ir)(using state, summon[Raise])
       Artifact(parsed, blk0, ir, artifactConfig, prelude, state, compilationUnit, rootConfig,
-        dependencies.result, dependencies.sourceImports.toList, reporter.hasErrors, lastMod)
+        dependencies.result, source.sourceImports, dependencies.buildLog, reporter.hasErrors, lastMod)
     
-    val artifact = cache.upsert(file)(
+    val lookup = cache.upsert(file)(
       isCurrent = (cachedFile, art) =>
         // * The root configuration is fixed for a whole compilation session — nothing mutates it —
         // * so a cached artifact was necessarily built with the one we are asking for now.
@@ -347,14 +380,21 @@ class CompilerCtx(
             case SourceDependency.FileTarget(path, target) => lookupImportFile(path) == target
             case SourceDependency.Resolution(path, from, previous) =>
               moduleResolver.tryResolveModulePath(path, from) == previous
-            case SourceDependency.CircularImport(requestId) =>
-              dependencyRecorder.exists(_.requestId is requestId)
+            case SourceDependency.CircularImport(requestId) => request.id is requestId
           },
       create = mk,
     )
-    dependencyRecorder.foreach(_.note(file, artifact))
-    artifact
+    // A fresh build forwarded its diagnostics as it ran. An artifact built by a concurrent
+    // request can be new to this request even if it waited for that build to finish.
+    lookup match
+      case Lookup.Created(artifact) => request.received(artifact)
+      case Lookup.Reused(artifact) => request.deliver(artifact)
+    buildRecorder.foreach(_.note(file, lookup.value))
+    lookup.value
 
+  /** Elaborate the prelude at `file`, caching the result. The given `Raise` receives the
+    * diagnostics of the prelude on every request, whether the request elaborates the prelude
+    * or reuses the cached artifact. */
   def getPrelude
         (file: io.Path)
         (using tl: TL, raise: Raise)
@@ -367,15 +407,18 @@ class CompilerCtx(
     // units would keep referring to whichever elaboration came first, and a body inlined
     // across units would then carry prelude symbols that the importing file does not recognize.
     val lastMod = fs.getLastChangedTimestamp(file)
-    cache.upsertPrelude(file)(
+    val lookup = cache.upsertPrelude(file)(
       isCurrent = art =>
         // * See the corresponding assertion in `getElaboratedBlock` above.
         softAssert(art.config === rootConfig,
           s"Cached prelude for $file was elaborated under a different root configuration")
         art.lastChangedTimestamp >= lastMod,
-      create =
+      create = withUnitState: state =>
+        val diagnostics = collection.mutable.ListBuffer.empty[Diagnostic]
+        given Raise = diagnostic =>
+          diagnostics += diagnostic
+          raise(diagnostic)
         val debug = new DebugContext
-        val state = new Elaborator.State
         given Elaborator.State = state
         given Config = rootConfig
         given CompilerCtx = this
@@ -391,14 +434,26 @@ class CompilerCtx(
         val initCtx = State.init.nestLocal("prelude", isTopLevel = true).withMembers(parse.resultBlk.definedSymbols)
         val elab =
           given Config = elaborationConfig
-          Elaborator(etl, file.up, initCtx)
+          // The prelude cache depends only on this file. Even looking up a missing import
+          // would introduce an untracked dependency, and compiling a source here would
+          // require the very builtin definitions whose erasure we have yet to compute.
+          new Elaborator(etl, file.up, initCtx):
+            override def importPath(path: syntax.Tree.StrLit, alias: Opt[syntax.Tree.Ident])(loc: Opt[Loc])
+                  (using Config, Ctx, ResolutionContext): Nothing =
+              lastWords(s"The prelude must be self-contained, but $file imports '${path.value}'")
         val (blk, ctx) = elaborationConfig.givenIn(elab.importFrom(parse.resultBlk, Nil)(using initCtx))
         // Prelude declarations have no executable program, but their signatures and nominal hierarchy
         // must be erased before any compilation unit can use them.
         given Ctx = ctx
         elaborationConfig.givenIn(codegen.Erasure(blk, summon[Raise]))
-        PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, lastMod),
+        blk.resolvedFields = Nil
+        PreludeArtifact(parse.resultBlk, blk, ctx, state, rootConfig, diagnostics.toList, lastMod),
     )
+    lookup match
+      case Lookup.Created(artifact) => artifact
+      case Lookup.Reused(artifact) =>
+        artifact.diagnostics.foreach(raise)
+        artifact
   
   
 object CompilerCtx:
@@ -435,7 +490,8 @@ object CompilerCtx:
     * @param term The elaborated statements of the file.
     * @param config The configuration of the file: that of the session, as changed by the file's directives.
     * @param exportedSymbol The definition named after the file, which its importers refer to, if any.
-    * @param scope The scope in which the statements of the file were elaborated, nested in the prelude's. */
+    * @param scope The scope in which the statements of the file were elaborated, nested in the prelude's.
+    * @param sourceImports The source bindings and their defining artifacts for the linker. */
   private[hkmc2] final class ElaboratedSource(
     val origin: Origin,
     val tree: syntax.Tree.Block,
@@ -443,18 +499,57 @@ object CompilerCtx:
     val config: Config,
     val exportedSymbol: Opt[BlockMemberSymbol],
     val scope: Ctx,
+    val sourceImports: Ls[SourceImport],
   )
 
-  /** @param report The `Raise` of the outermost request, to which the artifacts requested while
-    *   building the recorder's artifact report their diagnostics.
-    * @param parent The recorder of the build that requests the recorder's artifact, if any. */
-  private[hkmc2] final class DependencyRecorder(val report: Raise, parent: Opt[DependencyRecorder]):
-    /** Identifies the outermost request: all the recorders created while serving it share this token.
-      * An artifact that cut an import cycle keeps the token among its dependencies (see
-      * `SourceDependency.CircularImport`). The token refers to nothing, so a cached artifact
-      * retains neither the diagnostics nor the dependency sets of the request that built it. */
-    val requestId: Object = parent.fold(new Object)(_.requestId)
-    val sourceImports = collection.mutable.ArrayBuffer.empty[SourceImport]
+  /** The diagnostics sink of one outermost artifact request, which the artifact builds that the
+    * request starts share. It passes the diagnostics of each artifact to its sink once, however
+    * many importers request that artifact while the request lasts.
+    *
+    * A request and the builds it starts run on one thread, so the set below needs no lock. */
+  private[hkmc2] final class Request(mkRaise: io.Path => Raise):
+    /** Identifies this request. An artifact that cut an import cycle keeps the token among its
+      * dependencies (see `SourceDependency.CircularImport`). The token refers to nothing, so a
+      * cached artifact retains neither `mkRaise` nor the artifacts delivered to the request that built it. */
+    val id: Object = new Object
+    
+    // The artifacts whose build logs this request has received, from their builds or from `deliver`.
+    private val delivered = MutSet.empty[Artifact]
+    
+    /** Route both fresh and replayed diagnostics by the source that produced them. */
+    def report(event: BuildEvent.Reported): Unit =
+      given Raise = mkRaise(event.file)
+      // A note can point into another file. Only the main message identifies the problem site.
+      event.diagnostic.allMsgs.headOption.flatMap(_._2).foreach: loc =>
+        softAssert(loc.origin.fileName === event.file,
+          s"Diagnostic for ${event.file} has its main location in ${loc.origin.fileName}")
+      raise(event.diagnostic)
+    
+    /** Note that the build of `artifact`, which this request ran, reported the artifact's log. */
+    def received(artifact: Artifact): Unit = delivered += artifact
+    
+    /** Replay the build log of `artifact` unless the request has already received it. */
+    def deliver(artifact: Artifact): Unit =
+      if delivered.add(artifact) then artifact.buildLog.foreach:
+        case event: BuildEvent.Reported => report(event)
+        case BuildEvent.Requested(requested) => deliver(requested)
+  
+  /** Records what one artifact build depends on and what it reports. A build runs on one thread.
+    * @param file The source of this build, including diagnostics that have no location.
+    * @param request The outermost request, which receives the diagnostics of this build and of
+    *   the artifacts requested during it. */
+  private[hkmc2] final class BuildRecorder(file: io.Path, val request: Request):
+    private val events = collection.mutable.ListBuffer.empty[BuildEvent]
+    
+    /** Reports a diagnostic of the artifact being built: records it and passes it to the request. */
+    val report: Raise = diagnostic =>
+      val event = new BuildEvent.Reported(file, diagnostic)
+      events += event
+      request.report(event)
+    
+    /** What the build has reported and requested so far, in order. */
+    def buildLog: Ls[BuildEvent] = events.toList
+    
     // Keep the timestamp in the set element rather than mapping paths to timestamps. If a source
     // changes while one artifact is being built and two branches observe different versions, both
     // versions remain in the snapshot; the older one then makes the artifact immediately stale.
@@ -463,12 +558,13 @@ object CompilerCtx:
     def note(path: io.Path, artifact: Artifact): Unit =
       dependencies += SourceDependency.Present(path, artifact.lastChangedTimestamp)
       dependencies ++= artifact.dependencies
+      events += BuildEvent.Requested(artifact)
 
     def noteFile(path: io.Path, target: Opt[io.Path]): Unit =
       dependencies += SourceDependency.FileTarget(path, target)
 
     def noteCycle(): Unit =
-      dependencies += SourceDependency.CircularImport(requestId)
+      dependencies += SourceDependency.CircularImport(request.id)
 
     def noteResolution(path: Str, from: io.Path, result: Opt[ModuleResolver.ResolvedModule]): Unit =
       dependencies += SourceDependency.Resolution(path, from, result)
@@ -515,6 +611,10 @@ object CompilerCache:
     val rootConfig: Config,
     val dependencies: Set[SourceDependency],
     val sourceImports: Ls[SourceImport],
+    /** What building this artifact reported, and which artifacts the build requested, in order.
+      * Replaying it gives a request that reuses the artifact the diagnostics that the request
+      * building it received (see `CompilerCtx.getElaboratedBlock`). */
+    val buildLog: Ls[BuildEvent],
     /** Whether building this artifact reported an error, not counting the errors of the artifacts
       * it imports. The Wasm backend compiles only artifacts without errors whose imports it
       * compiles too: the IR of an artifact with errors may be incomplete. */
@@ -526,20 +626,47 @@ object CompilerCache:
     // and avoid rebuilding shared dependencies. JS import names already live in the cached frontend
     // artifact, so importers do not need the generated JS.
     // Request dependencies before entering this artifact's lock.
-    private var cachedWasm: Opt[codegen.wasm.text.CompiledWasmFile] = N
+    // The memoized module, with the warnings that building it reported.
+    private var cachedWasm: Opt[(codegen.wasm.text.CompiledWasmFile, Ls[Diagnostic])] = N
     def materialize(outputs: Ls[(io.Path, Str)])(using cctx: CompilerCtx): Unit = synchronized:
       outputs.foreach: (path, content) =>
         if !cctx.fs.exists(path) || cctx.fs.read(path) =/= content then cctx.fs.write(path, content)
 
-    /** The Wasm module of this artifact, built by `build` on the first request that builds it. A
-      * failed build returns `None`, which is not memoized, so that the next request reports its
-      * errors again. The artifact of the runtime unit holds the Wasm system module, which provides
+    /** The Wasm module of this artifact, which `build` compiles on the first request for it.
+      * `build` reports to the `Raise` it is given, and `report` receives these diagnostics on every
+      * request: a request that reuses the memoized module receives the warnings of the build again.
+      * The result is `None` if `build` reported an error, since the module it returns is then
+      * incomplete. Such a module is not memoized, so the next request builds it and reports its
+      * errors again.
+      *
+      * The artifact of the runtime unit holds the Wasm system module, which provides
       * the singleton for the prelude's `()` object (see `WasmCompiler.runtime`). The runtime unit compiles to
       * JavaScript, and no Wasm file can import it, so it has no Wasm module of its own. */
-    def compiledWasm(build: => Opt[codegen.wasm.text.CompiledWasmFile]): Opt[codegen.wasm.text.CompiledWasmFile] =
+    def compiledWasm
+          (report: Raise)
+          (build: Raise => codegen.wasm.text.CompiledWasmFile)
+          : Opt[codegen.wasm.text.CompiledWasmFile] =
       synchronized:
-        if cachedWasm.isEmpty then cachedWasm = build
-        cachedWasm
+        cachedWasm match
+        case S((compiled, warnings)) =>
+          warnings.foreach(report)
+          S(compiled)
+        case N =>
+          val diagnostics = collection.mutable.ListBuffer.empty[Diagnostic]
+          val reporter = new Diagnostic.Reporter(diagnostic =>
+            diagnostics += diagnostic
+            report(diagnostic))
+          val compiled = build(reporter)
+          Option.unless(reporter.hasErrors):
+            cachedWasm = S((compiled, diagnostics.toList))
+            compiled
+
+  /** One step of an artifact build that matters to the diagnostics of the requests using the artifact. */
+  enum BuildEvent:
+    /** The build of `file` reported `diagnostic`. Locations on notes can refer to other sources. */
+    case Reported(file: io.Path, diagnostic: Diagnostic)
+    /** The build requested `artifact`, whose own log holds what that request reported at this point. */
+    case Requested(artifact: Artifact)
 
   /** @param loc The location of the import statement in the importing unit. */
   final case class SourceImport(sym: ImportSymbol, path: io.Path, artifact: Artifact, loc: Opt[Loc])
@@ -548,7 +675,7 @@ object CompilerCache:
     * an artifact or one of its transitive dependencies. */
   enum SourceDependency:
     /** An import that closes a cycle of source imports, in the request that `requestId` identifies
-      * (see `DependencyRecorder.requestId`). No artifact exists yet for the imported file, so the
+      * (see `Request.id`). No artifact exists yet for the imported file, so the
       * importing unit reports an error and binds the import to a placeholder.
       *
       * Which import of a cycle closes it depends on the file that the request starts from, and the
@@ -568,6 +695,8 @@ object CompilerCache:
     val ctx: Elaborator.Ctx,
     val state: Elaborator.State,
     val config: Config,
+    /** What elaborating the prelude reported, in order. */
+    val diagnostics: Ls[Diagnostic],
     val lastChangedTimestamp: Long,
   )
 
@@ -625,6 +754,13 @@ object CompilerCache:
         try request
         finally unregister(from, to)
 
+  /** Whether this caller built the value or obtained one another caller already published.
+    * Only the creator received diagnostics directly from the build. */
+  enum Lookup[+A]:
+    val value: A
+    case Created(value: A)
+    case Reused(value: A)
+
   /** A cache whose expensive computations are serialized per path rather than globally.
     *
     * The supplied maps provide the platform's concurrency semantics: JVM uses `TrieMap`, while
@@ -638,14 +774,14 @@ object CompilerCache:
     private def pathLock(path: io.Path): AnyRef =
       pathLocks.getOrElseUpdate(path, new Object)
 
-    def getOrCreate(path: io.Path)(isCurrent: A => Bool, create: => A): A =
+    def getOrCreate(path: io.Path)(isCurrent: A => Bool, create: => A): Lookup[A] =
       pathLock(path).synchronized:
         entries.get(path) match
-        case S(entry) if isCurrent(entry) => entry
+        case S(entry) if isCurrent(entry) => Lookup.Reused(entry)
         case _ =>
           val entry = create
           entries(path) = entry
-          entry
+          Lookup.Created(entry)
   
 end CompilerCache
 
@@ -675,14 +811,14 @@ trait CompilerCache:
     * one symbol identity for the same file, while unrelated files remain free to elaborate in
     * parallel. Imports recursively acquire their own path locks rather than holding a cache-wide
     * monitor through the entire rebuilding chain. */
-  def upsert(path: io.Path)(isCurrent: (io.Path, Artifact) => Bool, create: => Artifact): Artifact =
+  def upsert(path: io.Path)(isCurrent: (io.Path, Artifact) => Bool, create: => Artifact): Lookup[Artifact] =
     elabCache.getOrCreate(path)(isCurrent(path, _), create)
 
   /** Diff-test and compile-test runners request the Prelude in parallel.
     *
     * Only the first requester for this path elaborates it; concurrent requesters block on that
     * path alone and reuse the same frozen artifact once it is available. */
-  def upsertPrelude(path: io.Path)(isCurrent: PreludeArtifact => Bool, create: => PreludeArtifact): PreludeArtifact =
+  def upsertPrelude(path: io.Path)(isCurrent: PreludeArtifact => Bool, create: => PreludeArtifact): Lookup[PreludeArtifact] =
     preludeCache.getOrCreate(path)(isCurrent, create)
   
 end CompilerCache

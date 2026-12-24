@@ -711,16 +711,17 @@ class CompilerTest extends AnyFunSuite:
       assert(marked == "missingName", js.JSON.stringify(result))
       assert(location.startLine is 4, js.JSON.stringify(result))
 
-  test("compiler says whether it wrote a WASM module whose cached errors it does not report again"):
+  test("compiler says whether it wrote a WASM module whose cached errors it reports again"):
     val (fs, compiler) = createCompiler()
     fs.write("/Broken.mls", "#lang(0.3.x)\n#config(target: Wasm)\nfun Broken() = missing")
     val first = compiler.compile("/Broken.mls")
     assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
     val failureLoader = fs.read(Path("/Broken.mjs"))
     fs.write("/Broken.mjs", "export default () => 42;")
-    // The second request reuses the artifact that the first one built and reported the errors of.
+    // The second request reuses the artifact that the first one built, which keeps its errors.
     val second = compiler.compile("/Broken.mls")
-    assert(!second.compiled && second.diagnostics.isEmpty, js.JSON.stringify(second))
+    assert(!second.compiled, js.JSON.stringify(second))
+    assert(js.JSON.stringify(second.diagnostics) == js.JSON.stringify(first.diagnostics), js.JSON.stringify(second))
     assert(fs.read(Path("/Broken.mjs")) == failureLoader, "A cached failure must replace an existing loader")
     assert(!fs.exists(Path("/Broken.wat")), "A WASM module with errors must not produce WAT")
 
@@ -738,8 +739,10 @@ class CompilerTest extends AnyFunSuite:
     def checkFailure(): Unit =
       val first = compiler.compile("/Main.mls")
       assert(!first.compiled && first.diagnostics.nonEmpty, js.JSON.stringify(first))
+      // The errors are those of the runtime artifact, which the artifact of `Main` requested when it was built.
       val cached = compiler.compile("/Main.mls")
-      assert(!cached.compiled && cached.diagnostics.isEmpty, js.JSON.stringify(cached))
+      assert(!cached.compiled, js.JSON.stringify(cached))
+      assert(js.JSON.stringify(cached.diagnostics) == js.JSON.stringify(first.diagnostics), js.JSON.stringify(cached))
 
     checkFailure()
     assert(watOutputs.forall(path => !fs.exists(path)),

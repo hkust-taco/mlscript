@@ -2,7 +2,6 @@ package hkmc2
 package semantics
 
 import hkmc2.utils.*, shorthands.*
-import codegen.Erasure
 
 /** The interface needed from a type. Member lookup combines the fields of an intersection.
   * Comparing a provided value with a required type visits each component separately.
@@ -121,12 +120,33 @@ object TypeShape:
     protected def sameValue(other: ValueKey): Bool = other match
       case that: CapturedArgument => argument == that.argument
       case _ => false
+  // A live source has a known identity even before it produces its first value.
+  // The resolver can transport types containing it without waiting for that value.
+  sealed trait ValueSource extends TypeShape:
+    def host: Publisher.Data[TermShape]
+  // Constraints may add values to these sources. An omitted argument can
+  // also carry inferred contents, whereas a callable's domain only takes inputs.
+  sealed trait Input extends ValueSource
   // An omitted argument owns one source inference node. It is not a quantified
   // binder and is never instantiated at a call site; marks distinguish its flows.
-  final case class Hole(host: Publisher.Data[TermShape]) extends TypeShape:
+  final case class Hole(host: Publisher.Data[TermShape]) extends Input:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
     protected def sameValue(other: ValueKey): Bool = other match
       case that: Hole => host == that.host
+      case _ => false
+  // A client of an escaping callable can supply its own arguments even if no
+  // local call constrains the domain.
+  final case class Domain(host: Publisher.Data[TermShape]) extends Input:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Domain => host == that.host
+      case _ => false
+  // Only the producer supplies results. A constraint on the consumer cannot
+  // contribute a value, even when the result occurs in an invariant argument.
+  final case class Results(host: Publisher.Data[TermShape]) extends ValueSource:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(host))
+    protected def sameValue(other: ValueKey): Bool = other match
+      case that: Results => host == that.host
       case _ => false
   // Synthesized generic arguments retain inferred value shapes, for example
   // the element union of the Array supertype of a tuple. Singleton annotations
@@ -178,77 +198,346 @@ object TypeShape:
 /** Candidates are published during elaboration. Erasure reads the resulting graph; it
   * never performs lookup or resolves an alias by inspecting an elaborated definition.
   */
-final class TypeResolution(val source: Term, report: Ls[(Message, Opt[Loc])] => Unit) extends Host[TypeShape]:
+final class TypeResolution private (val source: Term, diagnostic: TypeResolution.Diagnostic) extends Host[TypeShape]:
   override def toString: Str = s"TypeResolution($source)"
-  private var reported = false
-  def hasErrors: Bool = reported
+  import TypeResolution.Validation
+  private var validation = Validation.Inferred
+  // The scope of the templates that a synthesized inferred-element or
+  // omitted-argument host receives: the binders that reading its values through
+  // a substitution can require, or N when that scope is not known. Recorded by
+  // the resolver when it creates the host, in the host's owning graph.
+  // The outer option distinguishes a template of unknown scope from a
+  // node that never receives templates.
+  private var templates: Opt[Opt[Set[VarSymbol]]] = N
+  private[semantics] def templateBinders: Opt[Opt[Set[VarSymbol]]] = templates
+  private[semantics] def recordTemplateBinders(binders: Opt[Set[VarSymbol]])(using ResolutionContext): Unit =
+    val open = rctx.canResolve(this)
+    assert(open && templates.isEmpty, "Only the creator of a type template may specify its scope")
+    templates = S(binders)
+
+  def hasErrors: Bool = validation == Validation.Reported
+
+  // Interpreting a value as a possible type (e.g. a parent selection)
+  // does not oblige it to denote a type. Only written types require validation.
+  private[semantics] def requireType()(using ResolutionContext): Unit =
+    if validation == Validation.Inferred && rctx.canResolve(this) then validation = Validation.Written
   def showDbg(using DebugPrinter): Str = s"type of ${source.showDbg}"
   def publish(shape: TypeShape)(using ResolutionContext): Unit =
-    if currentShapes.add(shape) then notifyShapeListeners(shape)
+    inferenceHost.publish(shape)
   def listen(listener: ShapeListener[TypeShape])(using ResolutionContext): Unit =
     subscribeToShapes(listener)
-  def fail(messages: Ls[(Message, Opt[Loc])]): Unit = if !reported then
-    reported = true
-    report(messages)
-  /** Resolution is complete, so each node needs one check per erasure pass.
-    * A path-local cycle guard would revisit shared alias bodies through every
-    * field that references them, expanding a small graph into an exponential tree.
+  def fail(messages: Ls[(Message, Opt[Loc])])(using ResolutionContext): Unit = if !hasErrors then
+    if rctx.canResolve(this) then validation = Validation.Reported
+    diagnostic match
+      case TypeResolution.Diagnostic.Source => rctx.reportResolutionError(source, messages)
+      case TypeResolution.Diagnostic.Derived(parent) => parent.fail(messages)
+      case TypeResolution.Diagnostic.Synthesized => lastWords("A synthesized type cannot fail validation")
+
+  // Captures and selected declarations can put a name's candidates behind
+  // a chain of references. These edges only unwrap syntax or point to the
+  // selected declaration. Stop at an alias, whose body can be recursive.
+  @scala.annotation.tailrec
+  private def target: TypeResolution =
+    if shapes.size != 1 then this else shapes.head match
+      case TypeShape.Reference(base = base) => base.target
+      case _ => this
+
+  /** Check one written type after the block has supplied all candidates.
+    * The syntax walk checks operands, bounds and alias bodies at their own
+    * locations. Following those edges here would revisit shared definitions
+    * once per use and could cross into other compilation units.
     */
-  def validate(visited: scala.collection.mutable.Set[TypeResolution])(using Erasure): Unit = if visited.add(this) then
+  private[semantics] def validate()(using ResolutionContext): Unit =
+    if originalData.completed || validation != Validation.Written then return
     import TypeShape.*
     import Message.MessageContext
+    val resolved = target
     val ambiguousReceiver = source.withoutCaptures match
       case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.sizeCompare(1) > 0
-      case sel: Term.NewSel => sel.hasAmbiguousClass
+      case sel: Term.NewSel => sel.hasAmbiguousClassImpl
       case _ => false
     // A name already reported as missing (see NewResolver.settleUnboundReferences) needs no other error.
     val missingName = source.withoutCaptures match
       case ref: Term.UnresolvedRef => ref.isErroneous
       case _ => false
-    if shapes.isEmpty then
+    if resolved.shapes.isEmpty then
       if !missingName then fail(msg"This type has no resolved target" -> source.toLoc :: Nil)
-    else if ambiguousReceiver || shapes.sizeCompare(1) > 0 then
-      def declarations(resolution: TypeResolution, seen: Set[TypeResolution]): Ls[(Message, Opt[Loc])] =
-        if seen(resolution) then Nil else resolution.shapes.toList.flatMap:
+    else if ambiguousReceiver || resolved.shapes.sizeCompare(1) > 0 then
+      def declarations(resolution: TypeResolution): Ls[(Message, Opt[Loc])] =
+        resolution.shapes.toList.flatMap:
           case Nominal(defn) => msg"candidate: ${defn.sym.describeKind}" -> defn.headerLoc :: Nil
           case Alias(symbol, _) => msg"candidate: ${symbol.describeKind}" -> symbol.defn.flatMap(_.headerLoc).orElse(symbol.toLoc) :: Nil
-          case Reference(base, _, _, _) => declarations(base, seen + resolution)
+          case Reference(base = base) => declarations(base.target)
           case _ => Nil
       val candidates = source.withoutCaptures match
         case ref: Term.UnresolvedRef => ref.resolvedMembers.distinct.map: (prefix, member) =>
           msg"candidate: ${member.describe}" -> member.headerLoc
-        case _ => declarations(this, Set.empty).distinct
+        case _ => declarations(resolved).distinct
       fail(msg"This type is ambiguous, as it has multiple resolved targets" -> source.toLoc :: candidates)
-    shapes.foreachGrowing:
-      case Alias(_, rhs) => rhs.foreach(_.validate(visited))
-      case Reference(base, _, _, _) => base.validate(visited)
-      case Applied(base, args) =>
-        base.validate(visited)
-        args.foreach(_.foreachType(_.validate(visited)))
-        def checkArity(base: TypeResolution, seen: Set[TypeResolution]): Unit = if !seen(base) then
-          def check(name: Str, count: Int, loc: Opt[Loc]): Unit = if args.length > count then
-            fail(msg"Type '$name' accepts at most $count type ${"argument".pluralized(count)}, but got ${args.length}." ->
-              source.toLoc :: (msg"The type parameters are declared here." -> loc) :: Nil)
-          base.shapes.toList match
-            case Nominal(defn) :: Nil => check(defn.sym.nme, defn.tparams.length, defn.headerLoc)
-            case Alias(symbol, _) :: Nil => symbol.defn.foreach(d => check(symbol.nme, d.tparams.length, d.headerLoc))
-            case Reference(inner, _, _, _) :: Nil => checkArity(inner, seen + base)
-            case _ => ()
-        checkArity(base, Set.empty)
-      case Contextual(reference) => reference.tpe.resolution.validate(visited)
-      case Function(_, result) => result.validate(visited)
-      case Polymorphic(params, _, body) =>
-        params.foreach: param =>
-          param.lower.foreach(_.validate(visited))
-          param.upper.foreach(_.validate(visited))
-        body.validate(visited)
-      case Tuple(fields) => fields.foreach(_.tpe.validate(visited))
-      case Record(_, fields) => fields.foreach((_, field) => field.foreachType(_.validate(visited)))
-      case Union(left, right) => left.validate(visited); right.validate(visited)
-      case Intersection(left, right) => left.validate(visited); right.validate(visited)
-      case Negation(base) => base.validate(visited)
-      case Combined(formula) => formula.orderedAtoms.foreach(_.resolution.validate(visited))
+    shapes.foreach:
+      case Applied(base, args) if !base.hasErrors =>
+        // Only the declaration's own parameters count. An alias can omit,
+        // rearrange or duplicate arguments in its body.
+        def check(defn: TypeLikeDef): Unit =
+          val count = defn.tparams.length
+          if args.length > count then
+            fail(msg"Type '${defn.sym.nme}' accepts at most $count type ${"argument".pluralized(count)}, but got ${args.length}." ->
+              source.toLoc :: (msg"The type parameters are declared here." -> defn.headerLoc) :: Nil)
+        base.target.shapes.toList match
+          case Nominal(defn) :: Nil => check(defn)
+          case Alias(symbol, _) :: Nil => symbol.defn.foreach(check)
+          case _ => ()
       case _ => ()
+
+/** Own the identities of the resolver's type graph. A source expression can
+  * have several roles (for example, the input and output of a matcher).
+  * Each factory selects a table and a key for that role. Nodes that can
+  * receive late bounds must be available before following recursive edges.
+  */
+object TypeResolution:
+  private enum Validation:
+    case Inferred, Written, Reported
+
+  private enum Diagnostic:
+    case Source, Synthesized
+    case Derived(parent: TypeResolution)
+
+  private def at(source: Term): TypeResolution =
+    new TypeResolution(source, Diagnostic.Source)
+
+  private def derived(source: TypeResolution): TypeResolution =
+    new TypeResolution(source.source, Diagnostic.Derived(source))
+
+  /** Validating a type node that resolution synthesizes complete cannot report an error. */
+  private def complete(source: Term): TypeResolution =
+    new TypeResolution(source, Diagnostic.Synthesized)
+
+  private def declared(node: TypeResolution)(using ResolutionContext): DeclaredType =
+    DeclaredType(node, Map.empty, TypeSubstitution.empty, true)(N)
+
+  private def fixed(node: TypeResolution, shape: TypeShape)(using ResolutionContext): DeclaredType =
+    node.publish(shape)
+    declared(node)
+
+  // A listener can immediately replay a value which needs the same node.
+  // Store the entire result before connecting any such recursive edges.
+  private def connected[K, V](cache: NewResolverState.Cache[K, V], key: K)(make: => (V, () => Unit))
+      (using ResolutionContext): V =
+    cache.get(key) match
+      case S(value) => value
+      case N =>
+        val (value, connect) = make
+        cache(key) = value
+        connect()
+        value
+
+  /** Interpret a written occurrence once. Install its node before following a
+    * recursive alias. Imported legacy annotations have no stored interpretation.
+    * Their inferred graph and listeners belong to this consumer.
+    */
+  private[semantics] def written(term: Term)(initialize: TypeResolution => Unit)(using ResolutionContext): TypeResolution =
+    term.typeInterpretation.orElse(rctx.state.foreignInterpretations.get(term)) match
+      case S(result) => result
+      case N =>
+        val result = at(term)
+        if rctx.canResolve(term) then term.typeInterpretation = S(result)
+        else rctx.state.foreignInterpretations(term) = result
+        initialize(result)
+        result
+
+  /** Keep one declaration endpoint for each target of a qualified reference.
+    * Captures and substitutions belong to the edges leading to it.
+    */
+  private[semantics] def selected(owner: TypeResolution, symbol: TypeSymbol)(initialize: TypeResolution => Unit)
+      (using ResolutionContext): TypeResolution =
+    connected(rctx.state.selectedTypes, (owner.source, symbol)):
+      val base = derived(owner)
+      (base, () => initialize(base))
+
+  private[semantics] def parameter(param: TypeShape.Parameter)(using ResolutionContext): DeclaredType =
+    // Written uses and declaration notes carry their own locations. The
+    // canonical parameter has no source occurrence.
+    rctx.state.parameterTypes.getOrElseUpdate(param, fixed(at(Term.SimpleRef(param.symbol)(N)), param))
+
+  private[semantics] def extreme(top: Bool)(using ResolutionContext): DeclaredType =
+    rctx.state.extremeTypes.getOrElseUpdate(top, {
+      val node = complete(Term.Missing)
+      fixed(node, if top then TypeShape.Top else TypeShape.Bottom)
+    })
+
+  /** Quantify a parameterless declaration's annotation once for its ordered binders. */
+  private[semantics] def quantified(body: TypeResolution, parameters: Ls[VarSymbol])(using ResolutionContext): TypeResolution =
+    rctx.state.quantifiedTypes.getOrElseUpdate((body, parameters), {
+      val result = derived(body)
+      result.publish(TypeShape.Polymorphic(parameters.map: parameter =>
+        TypeQuantifier(rctx.typeParameter(parameter), N, N)
+      , N, body))
+      result
+    })
+
+  /** Each missing formal position belongs to its source type use. Keeping one
+    * live host preserves late bounds without allocating a quantified parameter.
+    */
+  private[semantics] def omitted(source: TypeResolution, parameter: VarSymbol)(using ResolutionContext): DeclaredType =
+    rctx.state.omittedTypes.getOrElseUpdate((source, parameter), {
+      val resolution = derived(source)
+      val bounds = new TermShapeHost
+      // The hole's bounds are templates written where the type use is. An
+      // unrecorded type use (a synthesized or legacy annotation) gives them no
+      // fixed scope.
+      resolution.recordTemplateBinders(rctx.lexicalBindersOf(source.source))
+      fixed(resolution, TypeShape.Hole(bounds.inferenceHost))
+    })
+
+  // Narrowing a nominal receiver by projection does not infer the narrower
+  // class's arguments. This abstract interface is distinct from an inference hole.
+  // A recursive call can feed a projected field back into the same selection.
+  // A fresh type host per receiver would give every pass a distinct candidate.
+  private[semantics] def projection(sel: Term.NewSel)(using ResolutionContext): DeclaredType =
+    rctx.state.abstractTypes.getOrElseUpdate(sel, fixed(at(sel), TypeShape.Abstract))
+
+  /** Closed nodes share one graph identity. Preserve the current use's argument
+    * witnesses and operand order when reading that identity through a different view.
+    */
+  private[semantics] def synthesized(shape: TypeShape.Combined | TypeShape.Contextual | TypeShape.CapturedArgument)
+      (using ResolutionContext, Raise): DeclaredType =
+    // A combination or captured argument has no distinguished source. Using
+    // its first occurrence as a reporter would misattribute later diagnostics.
+    // A scope transfer, in contrast, belongs to its operand's source.
+    val cached = shape match
+      case TypeShape.Combined(formula) =>
+        rctx.state.combinedTypes.getOrElseUpdate(formula, DeclaredType.closed(complete(Term.Missing), shape))
+      case TypeShape.CapturedArgument(argument) =>
+        rctx.state.capturedArguments.getOrElseUpdate(argument, DeclaredType.closed(complete(Term.Missing), shape))
+      case TypeShape.Contextual(reference) =>
+        rctx.state.contextualTypes.getOrElseUpdate(reference, DeclaredType.closed(derived(reference.tpe.resolution), shape))
+    cached.withInterpretation(shape)
+
+  /** Set up an inferred type exactly once. Connecting its value flow can
+    * immediately replay a candidate which asks for the same type again.
+    */
+  private def inferred[K](cache: NewResolverState.Cache[K, DeclaredType], key: K, source: Term,
+      scope: => Opt[Set[VarSymbol]])(connect: DeclaredType => Unit)(using ResolutionContext): DeclaredType =
+    connected(cache, key):
+      val node = at(source)
+      node.recordTemplateBinders(scope)
+      val result = declared(node)
+      (result, () => connect(result))
+
+  private[semantics] def result(source: Term, instances: TypeSubstitution, scope: => Opt[Set[VarSymbol]])
+      (connect: DeclaredType => Unit)(using ResolutionContext): DeclaredType =
+    inferred(rctx.state.resultTypes, (source, instances), source, scope)(connect)
+
+  private[semantics] def awaited(value: TermShape, source: Term, scope: => Opt[Set[VarSymbol]])
+      (connect: DeclaredType => Unit)(using ResolutionContext): DeclaredType =
+    inferred(rctx.state.awaitedValues, (ShapeIdentity.key(value), rctx.instances), source, scope)(connect)
+
+  private[semantics] def importedParameter(symbol: VarSymbol, sign: Term)(connect: DeclaredType => Unit)
+      (using ResolutionContext): Unit =
+    inferred(rctx.state.signatureParameters, symbol, sign, N): result =>
+      // Bottom keeps the accumulating union distinct from an immutable reference
+      // that normalization could substitute away before later components arrive.
+      result.resolution.publish(TypeShape.Bottom)
+      connect(result)
+
+  /** Each constructor owns a complete application template, including the
+    * constructor head and a separate reference for every formal position.
+    */
+  private[semantics] def application(symbol: ClassSymbol | TypeAliasSymbol)
+      (interpret: Term => TypeResolution)(using ResolutionContext, Elaborator.State, Raise): TypeResolution =
+    connected(rctx.state.appliedTypeTemplates, symbol):
+      val parameters = symbol.defn.get.tparams
+      val member = symbol.defn.get.bsym
+      // The constructor has no written identifier. Its arguments retain their own source origins.
+      val head = Term.MemberRef(member)(N, FlowSymbol.memSym(member))
+      head.resolvedTargets = symbol :: Nil
+      // This head is fully applied and has no lexical binders. Reusing an argument's
+      // source would misclassify it as a bare generic use in that argument's scope.
+      rctx.recordLexicalBinders(head, Set.empty)
+      rctx.recordAppliedTypeArguments(head, parameters.length)
+      val constructor = complete(head)
+      val args = parameters.map: parameter =>
+        val resolution = complete(Term.SimpleRef(parameter.sym)(N))
+        resolution.publish(rctx.typeParameter(parameter.sym))
+        TypeArgumentResolution.Type(resolution)
+      // The application has no written source either. Its root denotes the fully applied head.
+      val template = complete(head)
+      def connect(): Unit =
+        template.publish(TypeShape.Applied(constructor, args))
+        symbol match
+          case cls: ClassSymbol => constructor.publish(TypeShape.Nominal(cls.defn.get))
+          case alias: TypeAliasSymbol =>
+            constructor.publish(TypeShape.Alias(alias, alias.defn.get.rhs.map(interpret)))
+      (template, connect)
+
+  /** A tuple's element union belongs to its canonical layout. Install the
+    * parent before following fields that may refer to that same layout.
+    */
+  private[semantics] def tupleParent(tuple: TupleShape)(make: TypeResolution => NominalInstanceView)
+      (connect: TypeResolution => Unit)(using ResolutionContext): NominalInstanceView =
+    val facts = rctx.tupleFactsOf(tuple)
+    facts.arrayOf(tuple) match
+      case S(parent) => parent
+      case N =>
+        val elements = at(tuple.source)
+        val parent = make(elements)
+        facts.array = S(parent)
+        connect(elements)
+        parent
+
+  private[semantics] def mutableArray(source: Term.Mut)(make: TypeResolution => (TermShape, () => Unit))
+      (using ResolutionContext): TermShape =
+    connected(rctx.state.mutableArrays, source)(make(at(source)))
+
+  /** A deferred element type for one position of a joined tuple spread.
+    * The spread listener owns this slot and supplies all of its alternatives.
+    */
+  private[semantics] def spreadSlot(source: Term, scope: Opt[Set[VarSymbol]])(using ResolutionContext): DeclaredType =
+    val node = at(source)
+    node.recordTemplateBinders(scope)
+    declared(node)
+
+  private[semantics] inline def iteration(source: Term)(inline make: TypeResolution => IterationFlow)
+      (using ResolutionContext): IterationFlow =
+    rctx.spreadFlow(source)(make(at(source)))
+
+  /** The two ends of a pattern parameter are independent even though their
+    * source is also the reference to the matcher object.
+    */
+  private[semantics] def matcher(ref: Term)(make: (TypeResolution, TypeResolution) => (InstanceShape, () => Unit))
+      (using ResolutionContext, Raise): InstanceShape =
+    connected(rctx.state.patternParameterValues, ref)(make(complete(ref), complete(ref)))
+
+  private[semantics] def tested(pattern: Pattern, cls: ClassLikeDef, source: => Term)
+      (using ResolutionContext): DeclaredType =
+    rctx.state.patternTypes.getOrElseUpdate((pattern, cls.sym), fixed(at(source), TypeShape.Nominal(cls)))
+
+  /** A successful test on an unknown value retains that value's diagnostic
+    * witness. Recursive deliveries of the same input share both the argument
+    * and the application that refers to it.
+    */
+  private[semantics] def refinement(ctor: Pattern.Constructor, cls: ClassLikeDef, context: Ls[Marks],
+      input: TermShape, unknown: UnknownValueShape)(transport: => TermShape | NoShape)
+      (using ResolutionContext): DeclaredType =
+    rctx.state.patternRefinements.getOrElseUpdate((ctor, cls.sym, context, ShapeIdentity.key(input)), {
+      val base = tested(ctor, cls, ctor.target).resolution
+      val arg = at(unknown.source)
+      // An unknown value has no dependencies.
+      arg.recordTemplateBinders(S(Set.empty))
+      transport match
+        case value: TermShape => arg.publish(TypeShape.Inferred(value))
+        case NoShape => ()
+      fixed(at(ctor.target), TypeShape.Applied(base, cls.tparams.map(_ => TypeArgumentResolution.Type(arg))))
+    })
+
+  /** Literals share the interface of their class. An operator result locates
+    * its provenance at its own application, even when it has the same class.
+    */
+  private[semantics] def primitive(cls: ClassSymbol, source: Term)(using ResolutionContext): DeclaredType =
+    rctx.state.primitiveTypes.getOrElseUpdate(cls, fixed(at(source), TypeShape.Nominal(cls.defn.get)))
+
+  private[semantics] def operatorResult(cls: ClassSymbol, site: Term.App)(using ResolutionContext): DeclaredType =
+    rctx.operatorResult(site, cls)(fixed(at(site), TypeShape.Nominal(cls.defn.get)))
 
 /** A type with its lexical type-parameter bindings. These bindings describe declared
   * interfaces, not constructor arguments or value-flow capture paths.
@@ -265,7 +554,7 @@ final class DeclaredType private (private[semantics] val reference: DeclaredType
   protected val valueHash: Int = reference.hashCode
   protected def sameValue(other: ValueKey): Bool = other match
     case that: DeclaredType =>
-      if reference.pool eq that.reference.pool then reference eq that.reference
+      if reference.scope eq that.reference.scope then reference eq that.reference
       else DeclaredType.equivalent(reference, that.reference)
     case _ => false
 
@@ -311,7 +600,7 @@ final class DeclaredType private (private[semantics] val reference: DeclaredType
 
   private def rebuilt(bindings: Map[VarSymbol, TypeArgument], instances: TypeSubstitution, positive: Bool,
       plans: Opt[TypeNamespaces])(using ResolutionContext): DeclaredType =
-    val references = rctx.state.typeReferences
+    val references = rctx.state.workspace.typeReferences
     val aliases = plans.fold(Nil)(_.aliases)
     val updated = if bindings is this.bindings then references.updated(reference, instances, positive, aliases)
       else references(resolution, bindings, instances, positive, aliases)
@@ -337,26 +626,11 @@ final class DeclaredType private (private[semantics] val reference: DeclaredType
 object DeclaredType:
   /** A closed synthesized node retains its shape directly. Cache hits can reuse
     * it without subscribing to, or looking up, its already fixed source host.
-    * The node keeps the location and the error reporter of `source`, which must be
-    * the type use that the node's cache key identifies. A node shared by uses with
-    * different sources has no source instead (see `shared`).
+    * Only TypeResolution's memoized factories supply the node.
     */
-  private[semantics] def synthesized(source: TypeResolution, shape: TypeShape)(using ResolutionContext): DeclaredType =
-    closed(new TypeResolution(source.source, source.fail), shape)
-
-  /** A closed synthesized node that every use with the same cache key shares, such as a
-    * Boolean combination of the same atoms. No use is its source, so its first use cannot
-    * become the location or the error reporter of the others: diagnostics about a use cite
-    * that use's own types and witnesses. Such a node is complete by construction, so
-    * validating it can only report an internal error (`invalid`).
-    */
-  private[semantics] def shared(shape: TypeShape)(invalid: Ls[(Message, Opt[Loc])] => Unit)
-      (using ResolutionContext): DeclaredType =
-    closed(new TypeResolution(Term.Missing, invalid), shape)
-
-  private def closed(resolution: TypeResolution, shape: TypeShape)(using ResolutionContext): DeclaredType =
+  private[semantics] def closed(resolution: TypeResolution, shape: TypeShape)(using ResolutionContext): DeclaredType =
     resolution.publish(shape)
-    new DeclaredType(rctx.state.typeReferences(resolution, Map.empty, TypeSubstitution.empty, true, Nil), Map.empty)(N, N, S(shape))
+    new DeclaredType(rctx.state.workspace.typeReferences(resolution, Map.empty, TypeSubstitution.empty, true, Nil), Map.empty)(N, N, S(shape))
 
   /** Canonical bindings retain only interned references. Per-use diagnostic
     * witnesses stay on DeclaredType and cannot keep extra data in the interner.
@@ -377,7 +651,7 @@ object DeclaredType:
   private val emptyBindings = new Bindings(Map.empty)
 
   private[semantics] final class Reference private[DeclaredType] (val resolution: TypeResolution, val bindings: Bindings,
-      val instances: TypeSubstitution, val positive: Bool, val namespaces: Ls[TypeAliasSymbol], val pool: References) extends ValueKey:
+      val instances: TypeSubstitution, val positive: Bool, val namespaces: Ls[TypeAliasSymbol], val scope: Object) extends ValueKey:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(resolution),
       bindings.hashCode, instances.hashCode, positive.hashCode, namespaces.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
@@ -389,13 +663,16 @@ object DeclaredType:
     * once on import and is then compared through canonical child references.
     */
   private[semantics] final class References(substitutions: scala.collection.mutable.Map[TypeSubstitution, TypeSubstitution]):
+    // Canonical child identity is meaningful within one scope. A retained
+    // reference must identify that scope without keeping its interning tables alive.
+    private val scope = new Object
     private val bindings = scala.collection.mutable.HashMap.empty[Bindings, Bindings]
     private val references = scala.collection.mutable.HashMap.empty[Reference, Reference]
     private val imported = new java.util.IdentityHashMap[Reference, Reference]
     private[hkmc2] def size: Int = references.size
     private[hkmc2] def importedCount: Int = imported.size
     def local(reference: Reference): Reference =
-      if reference.pool eq this then reference
+      if reference.scope eq scope then reference
       else
         val known = imported.get(reference)
         if known != null then known
@@ -421,12 +698,12 @@ object DeclaredType:
     private def intern(resolution: TypeResolution, bindings: Bindings, instances: TypeSubstitution,
         positive: Bool, namespaces: Ls[TypeAliasSymbol]): Reference =
       val environment = if instances.isEmpty then TypeSubstitution.empty else substitutions.getOrElseUpdate(instances, instances)
-      val reference = new Reference(resolution, bindings, environment, positive, namespaces, this)
+      val reference = new Reference(resolution, bindings, environment, positive, namespaces, scope)
       references.getOrElseUpdate(reference, reference)
 
   def apply(resolution: TypeResolution, bindings: Map[VarSymbol, TypeArgument],
       instances: TypeSubstitution, positive: Bool)(origin: Opt[TypeInterfaceReason])(using ResolutionContext): DeclaredType =
-    new DeclaredType(rctx.state.typeReferences(resolution, bindings, instances, positive, Nil), bindings)(origin, N, N)
+    new DeclaredType(rctx.state.workspace.typeReferences(resolution, bindings, instances, positive, Nil), bindings)(origin, N, N)
 
   /** Most comparisons stop at reference identity or canonical binding identity.
     * Separate units may retain equivalent DAGs: use a worklist for that boundary,
@@ -436,7 +713,7 @@ object DeclaredType:
   private def equivalent(left: Reference, right: Reference): Bool =
     if left eq right then true
     else if left.hashCode != right.hashCode then false
-    else if left.pool eq right.pool then
+    else if left.scope eq right.scope then
       (left.resolution eq right.resolution) && (left.bindings eq right.bindings) &&
         (left.instances eq right.instances) && left.positive == right.positive && left.namespaces == right.namespaces
     else

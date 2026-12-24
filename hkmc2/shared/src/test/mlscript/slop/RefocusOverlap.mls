@@ -1,0 +1,103 @@
+:.
+:checkIR
+
+open annotations.{ naiveMatching, refocus }
+
+data class Node(item)
+data class Leaf(value)
+
+pattern Step = 0 => 1 | Node(Node(Leaf([1]))) => 'done | Node(Step)
+@refocus pattern Run = Step >> Run | _
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+
+:expect ["done", "done"]
+let input = Node(Node(Leaf([1])))
+[Run.lift(input), Ordinary.lift(input)]
+//│ = ["done", "done"]
+//│ input = Node(Node(Leaf([1])))
+
+// A tuple mismatch within a final alternative rules out every intermediate.
+pattern Reduce = Node([0]) => Node([1, 2]) | Node(Reduce)
+@refocus pattern Finish = Reduce >> Finish | Node([_, _])
+
+:expect Node([1, 2])
+Finish.lift(Node([0]))
+//│ = Node([1, 2])
+
+// Shared record fields can rule out a match even when other keys differ.
+data class Entry(item)
+pattern Write = Entry((key: 0)) => Entry({key: 1}) | Node(Write)
+@refocus pattern Written = Write >> Written | Entry((key: 1))
+
+:expect Entry({key: 1})
+Written.lift(Entry({key: 0}))
+//│ = Entry({key: 1})
+
+// Overlap at a nested field can still make the last alternative win.
+:e
+@refocus pattern Retry = Reduce >> Retry | Node([0])
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Retry = Reduce >> Retry | Node([0])
+//│ ║        	^^^^^^^^
+//│ ╟── A term this pattern can still rewrite
+//│ ║  l.+1: 	@refocus pattern Retry = Reduce >> Retry | Node([0])
+//│ ║        	                         ^^^^^^
+//│ ╟── can also be matched by a trailing alternative.
+//│ ║  l.+1: 	@refocus pattern Retry = Reduce >> Retry | Node([0])
+//│ ╙──      	                                           ^^^^^^^^^
+
+
+// Comparing the rules with a descent visits every rule, and the fields of a
+// rule through the same class next to every alternative of the context. The
+// size of an ordinary evaluator must not make that comparison give up.
+data class Lit(n)
+data class Neg(e)
+data class Add(l, r)
+data class Sub(l, r)
+data class Mul(l, r)
+data class Min(l, r)
+data class Max(l, r)
+data class If(c, t, e)
+
+pattern Fold =
+  | Neg(Lit(a)) => Lit(0 - a)
+  | Add(Lit(0), Lit(b)) => Lit(b)
+  | Add(Lit(a), Lit(0)) => Lit(a)
+  | Add(Lit(a), Lit(b)) => Lit(a + b)
+  | Sub(Lit(a), Lit(0)) => Lit(a)
+  | Sub(Lit(a), Lit(b)) => Lit(a - b)
+  | Mul(Lit(0), Lit(_)) => Lit(0)
+  | Mul(Lit(_), Lit(0)) => Lit(0)
+  | Mul(Lit(1), Lit(b)) => Lit(b)
+  | Mul(Lit(a), Lit(1)) => Lit(a)
+  | Mul(Lit(a), Lit(b)) => Lit(a * b)
+  | Min(Lit(a), Lit(b)) => Lit(if a < b then a else b)
+  | Max(Lit(a), Lit(b)) => Lit(if a < b then b else a)
+  | If(Lit(0), _, e) => e
+  | If(Lit(_), t, _) => t
+pattern Inside =
+  | Fold
+  | Neg(Inside)
+  | Add(Inside, _)
+  | Add(Lit(_), Inside)
+  | Sub(Inside, _)
+  | Sub(Lit(_), Inside)
+  | Mul(Inside, _)
+  | Mul(Lit(_), Inside)
+  | Min(Inside, _)
+  | Min(Lit(_), Inside)
+  | Max(Inside, _)
+  | Max(Lit(_), Inside)
+  | If(Inside, _, _)
+@refocus pattern Eval = Inside >> Eval | _
+@naiveMatching pattern Slow = Inside >> Slow | _
+
+:expect [Lit(-12), Lit(-12)]
+let program = If(Sub(Lit(2), Lit(2)), Lit(7), Mul(Add(Lit(1), Lit(2)), Neg(Max(Lit(3), Lit(4)))))
+[Eval.lift(program), Slow.lift(program)]
+//│ = [Lit(-12), Lit(-12)]
+//│ program = If(
+//│   Sub(Lit(2), Lit(2)),
+//│   Lit(7),
+//│   Mul(Add(Lit(1), Lit(2)), Neg(Max(Lit(3), Lit(4))))
+//│ )

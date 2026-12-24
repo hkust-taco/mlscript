@@ -1,0 +1,39 @@
+:.
+:js
+:checkIR
+
+// The leading transformation rebuilds a lazy concatenation. Its result
+// should have the same interface as the equivalent tuple expression.
+:expect [2, 2]
+let joined = [1, ..[2]]
+[joined.length, joined.materialize().length]
+//│ = [2, 2]
+//│ joined = [1, 2]
+
+:expect [1, 2]
+if [0, 2] is [0 => 1, .._] as result then result
+//│ = [1, 2]
+
+:expect 2
+if [0, 2] is [0 => 1, .._] as result then result.length
+//│ = 2
+
+:expect 2
+if [0, 2] is [0 => 1, .._] as result then result.materialize().length
+//│ = 2
+
+
+// The lazy collection exposes both its methods and the positions of the rebuilt tuple.
+pattern Expand = [1] => ['x, 'y]
+
+:expect [4, "XY", [0, "x", "y", 3]]
+if [0, 1, 2] is [0, ..Expand, 2 => 3] as result then
+  [result.length, result.1.toUpperCase() + result.2.toUpperCase(), [...result.materialize()]]
+//│ = [4, "XY", [0, "x", "y", 3]]
+
+open annotations.{ compile }
+
+:expect [4, "XY", [0, "x", "y", 3]]
+if [0, 1, 2] is @compile [0, ..Expand, 2 => 3] as result then
+  [result.length, result.1.toUpperCase() + result.2.toUpperCase(), [...result.materialize()]]
+//│ = [4, "XY", [0, "x", "y", 3]]

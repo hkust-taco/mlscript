@@ -94,7 +94,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def observations(symbol: ResolvedValues.InputSlot): Iterator[TermShape | TermDefinition] =
     if !config.language.useNewResolution then Iterator.empty
     else
-      val inputs = summon[State].newResolverState.resolvedValues
+      val inputs = summon[State].newResolverState.workspace.resolvedValues
       // A diamond contributes each declaration once; an erroneous cycle must also terminate.
       def family[A](root: A)(children: A => Iterator[A]): Iterator[A] =
         val seen = mutable.Set(root)
@@ -176,7 +176,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     * Its provenance identifies the exposed interface even when the value flowed into a private helper.
     */
   private def externalInputOrigin(symbol: ResolvedValues.InputSlot): Opt[UnknownValueShape] =
-    val inputs = summon[State].newResolverState.resolvedValues
+    val inputs = summon[State].newResolverState.workspace.resolvedValues
     if !config.language.useNewResolution || !inputs.isPrepared(symbol) then N
     else observations(symbol).collect { case value: TermShape => value.applicationHead._1 }.collectFirst:
       case unknown: UnknownValueShape if unknown.fromPublicInterface => unknown
@@ -228,7 +228,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private def declaredParameterType(parameter: Param): Opt[ErasedValueType] =
     val resolver = parameter.sym.getState.newResolverState
     if config.language.useNewResolution && resolver.signatureParameters.get(parameter.sym)(using resolver.context).nonEmpty then
-      val domain = resolver.resolvedValues.observations(parameter.sym)
+      val domain = resolver.workspace.resolvedValues.observations(parameter.sym)
       S(joined(domain.flatMap(valueType).toList).getOrElse(ErasedType.Unknown))
     else declaredType(parameter.sign, parameter.modulefulness)
 
@@ -292,6 +292,12 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
+  /** Which pattern definitions need an internal matcher returning a suspended output.
+    * Lowering uses the same decision at their definitions and their call sites.
+    */
+  private[hkmc2] lazy val deferredOutputs = ups.PatternAnalysis.deferredOutputs
+  private[hkmc2] lazy val requiresDirectMatch = ups.PatternAnalysis.requiresDirectMatch
+
   /** Assign signatures to the methods that lowering generates for a pattern definition.
     * Both take the pattern parameters, whose representations must already be available, followed by
     * the value to match. Only the prefix matcher requires a string.
@@ -300,7 +306,9 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     val arguments = pattern.patternParams.map(_.sym.erasedType)
     def initialize(method: PatternSymbol#Method, input: Opt[ErasedValueType]): Unit =
       if method.term.needsErasure then
-        method.term.initializeErasure(S(ErasedFuncSignature.patternMatcher(arguments, input)))
+        val signature = S(ErasedFuncSignature.patternMatcher(arguments, input))
+        method.term.initializeErasure(signature)
+        if deferredOutputs(pattern.sym) then method.deferred.term.initializeErasure(signature)
     initialize(pattern.sym.unapply, N)
     initialize(pattern.sym.unapplyStringPrefix, S(ErasedType.Str))
 
@@ -334,12 +342,8 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       case cls :: Nil => S(cls)
       case _ => N
 
-    // No erased representation is read until every interpretation has been validated and every
-    // nominal parent header has been published, including forward and external declarations.
-    val validatedTypes = mutable.Set.empty[TypeResolution]
-    statements.foreach:
-      case term: Term => term.typeInterpretation.foreach(_.validate(validatedTypes))
-      case _ => ()
+    // Publish every nominal parent header before reading any erased representation,
+    // including for forward and external declarations.
     statements.foreach:
       case cls: ClassLikeDef =>
         cls.ext.foreach: extension =>

@@ -25,6 +25,7 @@ pattern Rep0[pattern A] = "" | A ~ Rep0[A]
 //│ ╙──      	                                   ^^^^^^^
 
 :e
+:w
 // Hypothetical syntax: separate parameter list for the extraction.
 pattern Rep0(pattern A, B, C)(head) =
   "" | (A as head) ~ Rep0[A]
@@ -36,12 +37,9 @@ pattern Rep0(pattern A, B, C)(head) =
 //│ ╔══[COMPILATION ERROR] Unrecognized pattern (application).
 //│ ║  l.+2: 	  "" | (A as head) ~ Rep0[A]
 //│ ╙──      	                     ^^^^^^^
-//│ ╔══[COMPILATION ERROR] Found an inconsistent variable in disjunction patterns.
+//│ ╔══[WARNING] Unused pattern binding: head.
 //│ ║  l.+2: 	  "" | (A as head) ~ Rep0[A]
-//│ ║        	             ^^^^
-//│ ╟── The variable is missing from this sub-pattern.
-//│ ║  l.+2: 	  "" | (A as head) ~ Rep0[A]
-//│ ╙──      	  ^^
+//│ ╙──      	        ^^^^^^^^^
 //│ ╔══[COMPILATION ERROR] Pattern 'Rep0' does not bind extraction parameter 'B'.
 //│ ║  l.+1: 	pattern Rep0(pattern A, B, C)(head) =
 //│ ╙──      	                        ^

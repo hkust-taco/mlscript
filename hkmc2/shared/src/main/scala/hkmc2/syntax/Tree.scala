@@ -42,27 +42,41 @@ sealed trait Literal extends AutoLocated:
       case MachineNumLit(num) => num.tpe.name
     + " literal"
   
-  /** Whether comparing this literal structurally with a literal of another kind decides that they denote different
-    * values. This is not the case for a literal of a fixed-size number type, which can denote the same value as a
-    * literal of another kind: `Int31(5)` and `5` are the same `i31ref` in Wasm and the same number in JS.
+  /** Whether structural equality suffices to compare this literal with others that pass this test.
+    * A decimal can equal an integer, and distinct large integers can round to the same number.
+    * Fixed-size numbers can also overlap other kinds. For example, `Int31(5)` and `5` are the
+    * same `i31ref` in Wasm and the same number in JS.
     */
   def comparesStructurally: Bool = this match
-    case _: MachineNumLit => false
+    case IntLit(value) => Literal.isSafeInteger(value)
+    case _: DecLit | _: MachineNumLit => false
     case _ => true
   
   // def children: List[Located] = Nil
 
 object Literal:
+  /** Whether binary64 represents this integer exactly and no other integer rounds to it.
+    * JavaScript represents ordinary integer literals as numbers, so proofs about exact
+    * integer comparisons apply directly only within this range.
+    */
+  def isSafeInteger(value: BigInt): Bool = value.abs.bitLength <= 53
+
   /** Whether the literals `l1` and `l2` denote the same value, or `N` when comparing them does not decide it, which is
     * the case when only one of them, or both but of different types, are literals of fixed-size number types
-    * (see [[Literal.comparesStructurally]]).
+    * (see [[Literal.comparesStructurally]]). Ordinary numeric literals compare by their
+    * binary64 values on JS. All ordinary integers supported by Wasm fit exactly in binary64.
     */
   def sameValue(l1: Literal, l2: Literal): Opt[Bool] = (l1, l2) match
     // Numeric comparisons equate the two signs of zero, even though substitution must preserve the sign.
     case (Tree.MachineNumLit(MachineNum.Float32(x)), Tree.MachineNumLit(MachineNum.Float32(y))) => S(x == y)
     case (Tree.MachineNumLit(MachineNum.Float64(x)), Tree.MachineNumLit(MachineNum.Float64(y))) => S(x == y)
     case (Tree.MachineNumLit(n1), Tree.MachineNumLit(n2)) => Option.when(n1.tpe == n2.tpe)(n1 == n2)
-    case _ => Option.when(l1.comparesStructurally && l2.comparesStructurally)(l1 == l2)
+    case (_: Tree.MachineNumLit, _) | (_, _: Tree.MachineNumLit) => N
+    case (Tree.IntLit(x), Tree.IntLit(y)) => S(x == y || !isSafeInteger(x) && x.toDouble == y.toDouble)
+    case (Tree.IntLit(x), Tree.DecLit(y)) => S(x.toDouble == y.toDouble)
+    case (Tree.DecLit(x), Tree.IntLit(y)) => S(x.toDouble == y.toDouble)
+    case (Tree.DecLit(x), Tree.DecLit(y)) => S(x.toDouble == y.toDouble)
+    case _ => S(l1 == l2)
 
 enum SpreadKind:
   case Eager, Lazy
@@ -603,7 +617,11 @@ object OuterKind:
 // Please don't put any of these on the same line...
 case object BlockKind extends OuterKind("block")
 sealed abstract class DeclKind(val str: Str, desc: Str)(using Line) extends OuterKind(desc)
-sealed abstract class TermDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc)
+sealed abstract class TermDefKind(str: Str, desc: Str)(using Line) extends DeclKind(str, desc):
+  /** Whether this kind guarantees that a member stores a value that cannot be reassigned.
+    * Record fields can be mutable, and getters can compute a fresh value on each read.
+    */
+  def isImmutable: Bool = (this is ImmutVal) || (this is Ins)
 sealed abstract class ValLike(str: Str, desc: Str)(using Line) extends TermDefKind(str, desc)
 sealed abstract class Val(str: Str, desc: Str)(using Line) extends ValLike(str, desc)
 case object ImmutVal extends Val("val", "value")
