@@ -72,8 +72,14 @@ private[logicsub] object MemberVariables:
     * may leave those variables at the common level. Never cross a free
     * receiver variable to reach them. Written binders stay first for
     * explicit specialization. */
-  def bindCalls(ty: InfType, receiver: Receiver)(using InfCtx): InfType =
-    val locals = quantify(ty, Nil, Nil, receiver.supplies)
+  def bindCalls(ty: InfType, receiver: Receiver)(using ctx: InfCtx): InfType =
+    // Check the direct dependencies before following any bounds. An
+    // unknown variable might also occur in the bounds of a call root,
+    // where quantifying it would hide a missing receiver dependency.
+    val (roots, others) = apply(ty).partition(ctx.constraintScope.callRoots)
+    require(others.forall(receiver.supplies))
+    if roots.isEmpty then return ty
+    val locals = quantify(Top, Nil, roots, receiver.supplies)
     if locals.isEmpty then ty else ty match
       case p: PolyType => p.copy(tvs = p.tvs ::: locals)
       case f: PolyFunType => PolyType(locals, N, Nil, f)
@@ -523,7 +529,12 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       if lambda.isDefined then WhenInhabited.always(ty) else ty match
         case g: (PolyType | PolyFunType) => new Getter(g)
         case _: InfVar => die
-    private val recursion = new RecursiveBinding(binding(provisional))
+    private val recursion = new RecursiveBinding({
+      // The provisional arrow includes the slots of optional and
+      // higher-rank arguments. Its nested binders belong to that arrow.
+      shared.constraintScope.callRoots ++= MemberVariables(provisional)(using shared)
+      binding(provisional)
+    })
     enclosing.env.update(td.sym, recursion)
 
     def checksCaptures: Bool = explicit.nonEmpty || td.writtenType.nonEmpty
@@ -1897,6 +1908,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         val nested = local.nest
         val args = bindParams(params)(using nested)
         val arrow = PolyFunType(args, freshVar(TempSymbol(N, N, "matched"), ""), freshVar(TempSymbol(N, N, "eff"), ""), FunctionParams(params))
+        group.constraintScope.callRoots ++= MemberVariables(arrow)(using group)
         enclosing += method.term -> arrow
         (method.term, nested, arrow, split)
 
@@ -1933,7 +1945,9 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         case td @ TermDefinition(k = Fun, body = S(body)) =>
           memberSignature(td).foreach: sig =>
             if td.params.isEmpty && !body.isInstanceOf[Term.Lam] then
-              val arrow = PolyFunType(Nil, sig.toType, freshVar(body, "eff"), FunctionParams.fixed(0))
+              val effect = freshVar(body, "eff")
+              ctx.constraintScope.callRoots += effect
+              val arrow = PolyFunType(Nil, sig.toType, effect, FunctionParams.fixed(0))
               ctx.env.update(td.sym, new Getter(arrow))
             else if sig.inputs.isEmpty then ctx += td.sym -> sig.toType
         case _ => ()
@@ -1957,7 +1971,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           case _: PatternDef => true
           case _ => false) then ctx.nestWithOuter(outer) else ctx.nextLevel
       lazy val shared = if strict then ctx else group
-      lazy val links = new RecursiveVariables(shared.lvl)
+      lazy val links = new RecursiveVariables(shared)
       val classes = HashMap.empty[Symbol, PendingClass]
       val constructors = List.newBuilder[(PendingClass, PolyFunType)]
       members.foreach: node =>
@@ -2049,7 +2063,10 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           completed.foreach((cls, _) => cls.linkMembers())
           if recursive then completed.foreach((cls, _) => cls.linkInputs())
           completed.foreach((cls, _) => cls.recordGuarantees())
-          if strict || classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
+          // A strict initializer can force part of a deferred call down
+          // to its own level. Its proxies then occur free in the method.
+          if strict then ConstraintSolver.extrudeScoped(group, ctx, ctx.constraintScope.callRoots.add)(_ => ())
+          else if classes.nonEmpty || inferred.exists(_._1.checksCaptures) then ConstraintSolver.extrudeChecked(group, ctx)
           inferred.foreach((fn, ty) => fn.publish(ty, outer))
           patterns.valuesIterator.foreach(_.publish(outer))
           completed.foreach((cls, fn) => cls.publish(fn))
@@ -2617,6 +2634,10 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         case DefineVar(sym, rhs) =>
           val assigned = local.evaluation.reassigned(sym)
           if assigned || !DefinitionGroups.closure(rhs) then value(sym, assigned)
+          else local.get(sym).foreach: binding =>
+            // A literal closure defers its body until application. Any
+            // storage it closes over takes precedence in bindCalls.
+            local.constraintScope.callRoots ++= MemberVariables(memberValue(binding))
         case td: TermDefinition if !generated(td) && td.k.isInstanceOf[syntax.Val] && !DefinitionGroups.delayed(td) =>
           value(td.sym, td.k === MutVal)
         case obj: ModuleOrObjectDef => value(obj.bsym, false)
@@ -2658,7 +2679,10 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         case _ => ()
       if outputs.nonEmpty then
         val reachable = quantify(instance.copy(refinement = fields), Nil, c.slots, receiver.explicit)
-        reachable.foreach(v => if outputs(v) then c.output(v))
+        reachable.foreach(v => if outputs.remove(v) then c.output(v))
+        // The other results are independent of the constructor. A
+        // method can reopen their bounds up to the receiver boundary.
+        local.constraintScope.callRoots ++= outputs
       val storage = c.instance.toList.map: row =>
         local.unguarded.constrain(SubOr(row, c.result, N))
         c.field(row)
@@ -2840,7 +2864,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         td.body.foreach(body => withReturns(new ReturnTarget(answer))(computation(body)(using clause)))
 
     var escaped = false
-    ConstraintSolver.extrudeScoped(local, ctx): v =>
+    ConstraintSolver.extrudeScoped(local, ctx, _ => ()): v =>
       if v === token && !escaped then
         escaped = true
         val reason = if h.isAbortive then msg"A nonlocal control transfer escapes its enclosing scope."

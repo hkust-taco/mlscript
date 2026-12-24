@@ -611,6 +611,69 @@ m.borrow().x as 1
 //│ Type: 1
 
 
+// One selection returns both the receiver's location and a location from
+// a recursive construction. Only the first write reaches the next call.
+:js
+:expect ["kept", 1]
+class SplitCells() {
+  val cell = { mut x: 1 }
+  fun both() = [cell, new SplitCells().cell]
+}
+let cells = new SplitCells()
+let pair = cells.both()
+set pair.0.x = 'kept
+set pair.1.x = 'fresh
+[cells.both().0.x, cells.both().1.x as 1]
+//│ = ["kept", 1]
+//│ cells = SplitCells()
+//│ pair = [{x: "kept"}, {x: "fresh"}]
+//│ class SplitCells: ['xx] -> () -> SplitCells {
+//│   both: ['app, 'x, 'x1, 'xxx] -> () -> 'app where {
+//│     'xx <: ⊥ ∨ 'x1 <: ⊥ ∨ [Object & {mut x: 'xx}, Object & {mut x: in 'x out 'x1}] <: 'app
+//│     1 <: 'xxx
+//│     'xx <: ⊥ ∨
+//│         'xxx <: 'x1
+//│         'x <: 'xxx
+//│   },
+//│   cell: Object & {mut x: 'xx}
+//│ } with {
+//│   val cell: Object & {mut x: 'xx}
+//│   fun both: ['app, 'x, 'x1, 'xxx] -> () -> 'app where {
+//│     'xx <: ⊥ ∨ 'x1 <: ⊥ ∨ [Object & {mut x: 'xx}, Object & {mut x: in 'x out 'x1}] <: 'app
+//│     1 <: 'xxx
+//│     'xx <: ⊥ ∨
+//│         'xxx <: 'x1
+//│         'x <: 'xxx
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'xx
+//│ fun SplitCells: ['xx] -> () -> SplitCells {
+//│   both: ['app, 'x, 'x1, 'xxx] -> () -> 'app where {
+//│     'xx <: ⊥ ∨ 'x1 <: ⊥ ∨ [Object & {mut x: 'xx}, Object & {mut x: in 'x out 'x1}] <: 'app
+//│     1 <: 'xxx
+//│     'xx <: ⊥ ∨
+//│         'xxx <: 'x1
+//│         'x <: 'xxx
+//│   },
+//│   cell: Object & {mut x: 'xx}
+//│ }
+//│ Where:
+//│   1 <: 'xx
+//│ Type: ["kept" | 1, 1]
+
+:e
+cells.both().0.x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	cells.both().0.x as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "kept"  <:  Int
+//│ Type: Int
+
+
 // Variables that are no locations can also relate the members of an instance: the argument
 // of a generic class with a mutable field, or the type of two closures that share a record.
 // The body of a class computes such a value once for the instance, so all selections on that

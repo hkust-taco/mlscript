@@ -76,11 +76,13 @@ object ConstraintSolver:
     * Only types expressible in the enclosing scope can constrain its variables.
     * Each disjunction crosses the boundary as a whole, including its guards. */
   def extrudeChecked(inner: InfCtx, outer: InfCtx)(using Elaborator.State, CCtx, TL, Raise): Unit =
-    extrudeScoped(inner, outer)(_ => ())
+    extrudeScoped(inner, outer, _ => ())(_ => ())
 
   /** Close a scope and report each rigid variable whose positive occurrence
-    * would have to be widened in a value exported to the enclosing level. */
-  def extrudeScoped(inner: InfCtx, outer: InfCtx)(exported: InfVar => Unit)
+    * would have to be widened in a value exported to the enclosing level.
+    * Call onProxy once per fresh outer variable, before propagating
+    * bounds through the link to the inner variable. */
+  def extrudeScoped(inner: InfCtx, outer: InfCtx, onProxy: InfVar => Unit)(exported: InfVar => Unit)
       (using Elaborator.State, CCtx, TL, Raise): Unit =
     require(inner.lvl === outer.lvl + 1)
     val pending = inner.constraintScope.extruded
@@ -110,6 +112,7 @@ object ConstraintSolver:
               // through other links. Install it once per variable and direction
               // so recursive bounds share the same enclosing variable.
               val proxy = InfVar(outer.lvl, InfVarSymbol(InstSymbol(v.sym), v.sym.hint), false)
+              onProxy(proxy)
               variables.update(key, proxy)
               inner.unguarded.constrain(if pol then SubOr(v, proxy, N) else SubOr(proxy, v, N))
               proxy

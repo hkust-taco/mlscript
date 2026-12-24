@@ -56,6 +56,10 @@ object SubOr:
   * storage entries by the complete, structurally equal fallback D.
   * See `doc/logic-subtyping-constraint-graph.md` for the propagation rules. */
 final class ConstraintScope:
+  // Only these roots can introduce method binders at the receiver's level.
+  // Sibling bodies share provisional calls until their component closes.
+  // A variable that also describes instance storage stays with the receiver.
+  private[logicsub] lazy val callRoots = scala.collection.mutable.HashSet.empty[InfVar]
   private[logicsub] lazy val aliases = new AliasScope
   /** Obligations involving deeper variables that cannot live on their outer
     * endpoint. Generalization collects the live entries from this level. */
@@ -174,11 +178,12 @@ private[logicsub] final case class MemberType(value: InfType, getter: Bool, depe
   * A provisional constructor or member can depend on one of these variables
   * before its defining bound is available. Keep the variable itself when
   * opening an intermediate scheme so that the bound reaches every use. */
-private[logicsub] final class RecursiveVariables(level: Int)(using Elaborator.State):
+private[logicsub] final class RecursiveVariables(shared: InfCtx)(using Elaborator.State):
   private val variables = scala.collection.mutable.HashSet.empty[InfVar]
   def contains(v: InfVar): Bool = variables(v)
   def fresh(sym: Symbol, hint: Str): InfVar =
-    val v = InfVar(level, InfVarSymbol(sym, hint), false)
+    val v = InfVar(shared.lvl, InfVarSymbol(sym, hint), false)
+    shared.constraintScope.callRoots += v
     variables += v
     v
   def interval(sym: Symbol): Wildcard = Wildcard(fresh(sym, ""), fresh(sym, ""))
