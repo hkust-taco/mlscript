@@ -159,3 +159,51 @@ inferred.incr()
 //│ Where:
 //│   0 <: 'count
 //│ Type: [Int, Int]
+
+// A method of the declaring class assigns the private field of an instance of a subclass.
+:js
+:expect 7
+class Base() {
+  private mut val count: Int = 0
+  fun reset(other: Derived) = set other.count = 7
+  fun read() = count
+}
+class Derived() extends Base()
+let derived = new Derived()
+new Base().reset(derived)
+derived.read()
+//│ = 7
+//│ derived = Derived()
+//│ class Base: () -> Base with {
+//│   mut val Base#count: Int
+//│   fun reset: (Derived) -> ()
+//│   fun read: () -> Int
+//│ }
+//│ fun Base: () -> Base
+//│ class Derived: () -> Derived
+//│ fun Derived: () -> Derived
+//│ Type: Int
+
+// A subclass fixes the type argument of its parent, and with it the type of the private field.
+:js
+:e
+class Store[A](seed: A) {
+  private mut val item: A = seed
+  fun fill(other: IntStore, x: A) = set other.item = x
+  fun get() = item
+}
+class IntStore() extends Store[Int](0)
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+3: 	  fun fill(other: IntStore, x: A) = set other.item = x
+//│ ║        	                                        ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  IntStore  <:  Object & {mut Store#item: in A out ⊤}
+//│ ╙── because: cannot constrain  A  <:  Int
+//│ class Store: [A] -> (A) -> Store[A] with {
+//│   val Store#seed: A
+//│   mut val Store#item: A
+//│   fun fill: (IntStore, A) -> ()
+//│   fun get: () -> A
+//│ }
+//│ fun Store: [A] -> (A) -> Store[A]
+//│ class IntStore: () -> IntStore
+//│ fun IntStore: () -> IntStore

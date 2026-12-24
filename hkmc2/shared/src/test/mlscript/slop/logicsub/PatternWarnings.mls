@@ -1,0 +1,25 @@
+:.
+
+// The checker compiles a pattern definition again to type it, and the pattern compiler repeats its warning.
+:js
+:expect true
+:w // TODO: report the warning once
+object note
+pattern Marked = @note 0
+0 is Marked
+//│ ╔══[WARNING] This annotation is not supported here.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ║        	                 ^^^^^
+//│ ╟── Note: Patterns only support the `@compile` annotation.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ╙──      	                       ^
+//│ = true
+//│ ╔══[WARNING] This annotation is not supported here.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ║        	                 ^^^^^
+//│ ╟── Note: Patterns only support the `@compile` annotation.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ╙──      	                       ^
+//│ class note: () -> note
+//│ object note: note
+//│ Type: true

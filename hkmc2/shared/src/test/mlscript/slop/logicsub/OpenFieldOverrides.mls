@@ -1,0 +1,221 @@
+:.
+
+// A subclass can override an open field. The methods of the base class then read the overriding value.
+// When the initializer of the base field is a call, the checker types these methods from the initializer alone,
+// so each `:breakme` program below type-checks and gives a string the type Int.
+
+:js
+fun identity(x) = x
+class Base(val seed) {
+  open val copy = identity(seed)
+  fun read() = copy
+  fun same = copy
+}
+class Derived(seed) extends Base(seed) {
+  override val copy = 'other
+}
+class Middle(seed) extends Base(seed) {
+  fun peek() = this.copy
+}
+class Leaf(seed) extends Middle(seed) {
+  override val copy = 'other
+}
+//│ Signature of identity: ['x] -> ('x) -> 'x
+//│ class Base: ['seed] -> ('seed) -> Base {seed: 'seed, copy: 'seed} with {
+//│   val seed: 'seed
+//│   val copy: 'seed
+//│   fun read: () -> 'seed
+//│   fun same: 'seed
+//│ }
+//│ fun Base: ['seed] -> ('seed) -> Base {seed: 'seed, copy: 'seed}
+//│ class Derived: ['seed, 'x, 'reach, 'res] -> ('seed) -> 'res with {
+//│   val Derived#seed: 'seed
+//│   val copy: "other"
+//│ }
+//│ Where:
+//│   'seed <: ⊥ ∨ 'x <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ "other" <: 'x
+//│   'seed <: 'x
+//│   'reach <: ⊥ ∨ (Derived {seed: 'seed, val Derived#seed: 'seed, copy: "other"}) <: 'res
+//│ fun Derived: ['seed, 'x, 'reach, 'res] -> ('seed) -> 'res
+//│ Where:
+//│   'seed <: ⊥ ∨ 'x <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ "other" <: 'x
+//│   'seed <: 'x
+//│   'reach <: ⊥ ∨ (Derived {seed: 'seed, val Derived#seed: 'seed, copy: "other"}) <: 'res
+//│ class Middle: ['seed, 'reach, 'res] -> ('seed) -> 'res with {
+//│   val Middle#seed: 'seed
+//│   fun peek: ['app] -> () -> 'app where {
+//│     'seed <: ⊥ ∨ Middle {seed: 'seed, copy: 'seed, val Middle#seed: 'seed} <: Base {seed: 'app}
+//│   }
+//│ }
+//│ Where:
+//│   'seed <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ (Middle {seed: 'seed, copy: 'seed, val Middle#seed: 'seed}) <: 'res
+//│ fun Middle: ['seed, 'reach, 'res] -> ('seed) -> 'res
+//│ Where:
+//│   'seed <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ (Middle {seed: 'seed, copy: 'seed, val Middle#seed: 'seed}) <: 'res
+//│ class Leaf: ['seed, 'x, 'reach, 'res] -> ('seed) -> 'res with {
+//│   val Leaf#seed: 'seed
+//│   val copy: "other"
+//│ }
+//│ Where:
+//│   'seed <: ⊥ ∨ 'x <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ "other" <: 'x
+//│   'seed <: 'x
+//│   'reach <: ⊥ ∨ (Leaf {seed: 'seed, val Middle#seed: 'seed, val Leaf#seed: 'seed, copy: "other"}) <: 'res
+//│ fun Leaf: ['seed, 'x, 'reach, 'res] -> ('seed) -> 'res
+//│ Where:
+//│   'seed <: ⊥ ∨ 'x <: ⊥ ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ "other" <: 'x
+//│   'seed <: 'x
+//│   'reach <: ⊥ ∨ (Leaf {seed: 'seed, val Middle#seed: 'seed, val Leaf#seed: 'seed, copy: "other"}) <: 'res
+
+// The field itself has the type of the override.
+:js
+:expect "other"
+new Derived(1).copy
+//│ = "other"
+//│ Type: "other"
+
+:js
+:breakme // TODO: type the methods of the base class from the field of the instance
+:e
+new Derived(1).read() as Int
+//│ = "other"
+//│ Type: Int
+
+:js
+:breakme // TODO: type the methods of the base class from the field of the instance
+:e
+new Derived(1).same as Int
+//│ = "other"
+//│ Type: Int
+
+:js
+:breakme // TODO: type the methods of the base class from the field of the instance
+:e
+new Base(1) { override val copy = 'other }.read() as Int
+//│ = "other"
+//│ Type: Int
+
+// A method of an intermediate class reads the inherited field.
+:js
+:breakme // TODO: type the methods of the base class from the field of the instance
+:e
+new Leaf(1).peek() as Int
+//│ = "other"
+//│ Type: Int
+
+// The checker reports the same programs when the initializer is the parameter itself.
+:js
+class Direct(val seed) {
+  open val copy = seed
+  fun read() = copy
+}
+class Changed(seed) extends Direct(seed) {
+  override val copy = 'other
+}
+//│ class Direct: ['seed] -> ('seed) -> Direct {seed: 'seed, copy: 'seed} with {
+//│   val seed: 'seed
+//│   val copy: 'seed
+//│   fun read: () -> 'seed
+//│ }
+//│ fun Direct: ['seed] -> ('seed) -> Direct {seed: 'seed, copy: 'seed}
+//│ class Changed: ['seed, 'seed1] -> ('seed) -> Changed {seed: 'seed1, val Changed#seed: 'seed, copy: "other"} with {
+//│   val Changed#seed: 'seed
+//│   val copy: "other"
+//│ }
+//│ Where:
+//│   'seed <: 'seed1
+//│   'seed1 <: ⊥ ∨ "other" <: 'seed1
+//│ fun Changed: ['seed, 'seed1] -> ('seed) -> Changed {seed: 'seed1, val Changed#seed: 'seed, copy: "other"}
+//│ Where:
+//│   'seed <: 'seed1
+//│   'seed1 <: ⊥ ∨ "other" <: 'seed1
+
+:js
+:e
+new Changed(1).read() as Int
+//│ = "other"
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Changed(1).read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'seed  <:  Int
+//│ ╙── because: cannot constrain  "other"  <:  Int
+//│ Type: Int
+
+// A method of the base class that requires a number rejects the override.
+:js
+:e
+class Counted(val seed) {
+  open val copy = identity(seed)
+  fun next() = copy + 1
+}
+class Renamed(seed) extends Counted(seed) {
+  override val copy = 'other
+}
+new Renamed(1).next()
+//│ = "other1"
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'seed
+//│ ║  l.+8: 	new Renamed(1).next()
+//│ ║        	            ^
+//│ ╟── because: cannot constrain  1  <:  'seed
+//│ ╟── because: cannot constrain  1  <:  'seed1
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  'reach
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  "other"  <:  'x
+//│ ╟── because: cannot constrain  "other"  <:  Int | Num
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'seed
+//│ ║  l.+8: 	new Renamed(1).next()
+//│ ║        	            ^
+//│ ╟── because: cannot constrain  1  <:  'seed
+//│ ╟── because: cannot constrain  1  <:  'seed1
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  'reach
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  "other"  <:  'x
+//│ ╙── because: cannot constrain  "other"  <:  Int | Num
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'seed
+//│ ║  l.+8: 	new Renamed(1).next()
+//│ ║        	            ^
+//│ ╟── because: cannot constrain  1  <:  'seed
+//│ ╟── because: cannot constrain  1  <:  'seed1
+//│ ╟── because: cannot constrain  1  <:  'x
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  'reach
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  "other"  <:  'x
+//│ ╙── because: cannot constrain  "other"  <:  Int | Num | BigInt
+//│ class Counted: ['seed] -> ('seed) -> Counted {seed: 'seed, copy: 'seed} with {
+//│   val seed: 'seed
+//│   val copy: 'seed
+//│   fun next: ['app] -> () -> 'app where {
+//│     'seed <: ¬Num | Int ∨ Num <: 'app
+//│     'seed >:< Int => Int <: 'app
+//│   }
+//│ }
+//│ Where:
+//│   'seed <: Num
+//│   'seed <: Num | BigInt
+//│   'seed <: Num | Str
+//│   'seed <: Num | BigInt | Str
+//│ fun Counted: ['seed] -> ('seed) -> Counted {seed: 'seed, copy: 'seed}
+//│ Where:
+//│   'seed <: Num
+//│   'seed <: Num | BigInt
+//│   'seed <: Num | Str
+//│   'seed <: Num | BigInt | Str
+//│ class Renamed: (⊥) -> ⊥ with {
+//│   val Renamed#seed: ⊥
+//│   val copy: "other"
+//│ }
+//│ fun Renamed: (⊥) -> ⊥
+//│ Type: Int
