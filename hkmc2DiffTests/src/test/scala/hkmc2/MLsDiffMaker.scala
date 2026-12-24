@@ -179,6 +179,7 @@ abstract class MLsDiffMaker extends DiffMaker:
         .orElse(Config.default.patMatConsequentSharingThreshold),
       stageCode = stageCode.isSet,
       target = if wasm.isSet then CompilationTarget.Wasm else CompilationTarget.JS(emitCastComments = !noCastComments.isSet),
+      targetDirective = N,
       rewriteWhileLoops = rewriteWhile.isSet,
 
       qqEnabled = importQQ.isSet,

@@ -7,14 +7,31 @@ import Config.*
 import Message.MessageContext
 
 
+/** Choices shared by the source modules of one program. Each file keeps its own
+  * language version and local options, including whether to emit JS cast comments. */
+final case class CompilationProfile(backend: Backend, binaryVersion: Int):
+  def directory: Str = s"abi${binaryVersion}_${backend.id}"
+
+object CompilationProfile:
+  // All supported source languages, including a missing #lang, share this binary interface.
+  val currentBinaryVersion = 1
+
+enum Backend(val displayName: Str, val id: Str):
+  case JS extends Backend("JavaScript", "js")
+  case Wasm extends Backend("Wasm", "wasm")
+
+  val profile = CompilationProfile(this, CompilationProfile.currentBinaryVersion)
+
 /** The compilation target of a program, with a name for diagnostics independent of its backend options. */
-enum CompilationTarget(val displayName: Str):
+enum CompilationTarget(val backend: Backend):
   // Cast comments expose the IR coercions that JavaScript otherwise erases.
-  case JS(emitCastComments: Bool) extends CompilationTarget("JavaScript")
-  case Wasm extends CompilationTarget("Wasm")
+  case JS(emitCastComments: Bool) extends CompilationTarget(Backend.JS)
+  case Wasm extends CompilationTarget(Backend.Wasm)
+
+  def displayName: Str = backend.displayName
 
   /** Compares backend choices, ignoring options such as JavaScript cast comments. */
-  def sameBackend(that: CompilationTarget): Bool = ordinal == that.ordinal
+  def sameBackend(that: CompilationTarget): Bool = backend == that.backend
 
 
 def config(using Config): Config = summon
@@ -35,6 +52,8 @@ case class Config(
   patternMatcherWorkLimit: Int,
   stageCode: Bool,
   target: CompilationTarget,
+  // A file declaring the default target is constrained too. Retain the directive for import diagnostics.
+  targetDirective: Opt[Located],
   rewriteWhileLoops: Bool,
   qqEnabled: Bool,
   funcToCls: Bool,
@@ -48,6 +67,17 @@ case class Config(
   checkInvariants: Bool,
 ):
   
+  /** Initial options for a file requested under `profile`, before its own directives.
+    * The importer's other settings never affect an imported file. */
+  def forProfile(profile: CompilationProfile): Config =
+    if target.backend == profile.backend then
+      if targetDirective.isEmpty then this else copy(targetDirective = N)
+    else
+      val requested = profile.backend match
+        case Backend.Wasm => CompilationTarget.Wasm
+        case Backend.JS => CompilationTarget.JS(emitCastComments = false)
+      copy(target = requested, targetDirective = N)
+
   def stackSafety: Opt[StackSafety] = effectHandlers.flatMap(_.stackSafety)
 
   def checkInstantiateEffect: Bool = effectHandlers.exists(_.checkInstantiateEffect)
@@ -94,6 +124,7 @@ object Config:
     patternCompilationWorkLimit = default.patternCompilationWorkLimit,
     patternMatcherWorkLimit = default.patternMatcherWorkLimit,
     target = CompilationTarget.JS(emitCastComments = false),
+    targetDirective = N,
     rewriteWhileLoops = false,
     stageCode = false,
     qqEnabled = false,
@@ -842,7 +873,7 @@ object ConfigParser:
   private def parseField(name: Str, value: Tree)(using Raise): Config => Config = name match
     case "language" => parseLanguageOverride(value)
     case "target" =>
-      parsedField(value)(parseCompilationTarget)(v => _.copy(target = v))
+      parsedField(value)(parseCompilationTarget)(v => _.copy(target = v, targetDirective = S(value)))
     case "noOpt" =>
       parsedField(value)(parseBool):
         case true => _.copy(optimizer = Optimizer.NoOpt)

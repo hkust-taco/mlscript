@@ -6,7 +6,7 @@ import hkmc2.utils.*, shorthands.*
 private[io] class JavaFileSystem extends FileSystem:
   def read(path: Path): String = os.read(unwrap(path))
 
-  def write(path: Path, content: String): Unit = os.write.over(unwrap(path), content)
+  def write(path: Path, content: String): Unit = os.write.over(unwrap(path), content, createFolders = true)
 
   def append(path: Path, content: String): Unit = os.write.append(unwrap(path), content)
 

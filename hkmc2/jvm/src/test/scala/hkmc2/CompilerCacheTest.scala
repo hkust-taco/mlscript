@@ -456,6 +456,35 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       executionContext.shutdownNow()
       os.remove.all(tempDir)
 
+  test("concurrent requests publish one identity per backend for an unpinned file"):
+    // A worksheet cannot race requests for different backends or observe cached symbol identity.
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-profiles-")
+    try
+      val file: io.Path = dir/"PortableCounter.mls"
+      os.copy(TestFolders.compileTestDir(os.pwd)/"slop"/"PortableCounter.mls", dir/"PortableCounter.mls")
+      val cctx = TestFolders.compilerCtx(os.pwd)
+      given DebugPrinter = new DebugPrinter(None)
+      given utils.TraceLogger = utils.TraceLogger.silent
+      given Raise = diagnostic => fail(diagnostic.toString)
+      val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
+      val start = new CountDownLatch(2)
+      def request(backend: Backend): CompilerCache.Artifact =
+        cctx.requestArtifact(file, prelude, backend.profile, _ => summon[Raise])
+      val jobs = List(Backend.Wasm, Backend.JS, Backend.JS, Backend.Wasm).map: backend =>
+        Future:
+          start.countDown()
+          assert(start.await(startupTimeout.toMillis, TimeUnit.MILLISECONDS))
+          request(backend)
+      val artifacts = Await.result(Future.sequence(jobs), completionTimeout)
+      val js = cctx.getElaboratedBlock(file, prelude)
+      val wasm = request(Backend.Wasm)
+      assert(artifacts == List(wasm, js, js, wasm))
+      assert(js.state ne wasm.state)
+      assert(js.compilationUnit.outputPath == (file.up / "PortableCounter.mjs"))
+      assert(wasm.compilationUnit.outputPath == (file.up / ".mls-build" / "abi1_wasm" / "PortableCounter.mjs"))
+    finally os.remove.all(dir)
+
   test("JavaScript and WASM compilation preserve the shared runtime IR"):
     // Cross-backend cache isolation is not observable through source-language diff tests.
     import io.PlatformPath.given

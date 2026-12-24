@@ -807,11 +807,12 @@ object Elaborator:
 
   /** Immutable semantic metadata published before a compilation unit is optimized. */
   final case class CompilationUnit(
-    modulePath: Str,
+    outputPath: io.Path,
     defaultExport: Opt[BlockMemberSymbol],
     config: Config,
     importedModulePaths: Map[ImportSymbol, (Str, ImportKind)],
   ):
+    val modulePath: Str = outputPath.toString
     def externalImport(sym: ImportSymbol, isForeign: Bool): Opt[ExternalModuleImport] =
       importedModulePaths.get(sym) match
       case S((path, kind)) => S(ExternalModuleImport.Public(sym, path, kind))
