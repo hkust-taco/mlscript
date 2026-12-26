@@ -28,6 +28,12 @@ hidden("a")
 //│ ╙──      	       ^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
+// No caller in its block reads the result of `unread`, which therefore returns no value.
+private fun unread() = [1, 2]
+
+let result = unread()
+//│ result = undefined
+
 
 let counter = 1
 //│ counter = 1

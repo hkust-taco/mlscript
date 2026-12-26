@@ -12,13 +12,13 @@ pattern CalculateBMI = ((:weight, :height)) => weight / (height * height)
 
 pattern Rounded = (Num as value) => Math.round(value)
 
-({weight: 70, height: 1.75}) is CalculateBMI as Rounded(22)
+({weight: 70, height: 1.75}) is CalculateBMI >> Rounded(22)
 //│ = false
 
-({weight: 70, height: 1.75}) is CalculateBMI as Rounded(23)
+({weight: 70, height: 1.75}) is CalculateBMI >> Rounded(23)
 //│ = true
 
-pattern RoundedBMI = CalculateBMI as Rounded
+pattern RoundedBMI = CalculateBMI >> Rounded
 
 fun bmi(record) = if record is RoundedBMI as value then value
 
@@ -49,11 +49,12 @@ bmi of weight: 70, height: 1.75
 bmi of height: 1.75
 //│ = None
 
-:todo // Make it happen!
+// Specialize MatchOrNone and use RoundedBMI's own matcher for the chain.
 fun bmi'(record) = if record is (@compile MatchOrNone(RoundedBMI)) as value then value
-//│ ╔══[COMPILATION ERROR] Pattern chaining is not supported in pattern compilation.
-//│ ║  l.XX: 	pattern RoundedBMI = CalculateBMI as Rounded
-//│ ╙──      	                     ^^^^^^^^^^^^^^^^^^^^^^^
+
+:expect [Some(23), None]
+[bmi'({weight: 70, height: 1.75}), bmi'({height: 1.75})]
+//│ = [Some(23), None]
 
 // Calculate the area of different shapes
 pattern ShapeArea = 
@@ -131,3 +132,44 @@ parseIntegerLiteral of "0o673264673"
 
 parseIntegerLiteral of "0k1234"
 //│ = None
+
+
+// Check the optimization that reuses the original record for field tests.
+// The language permits a matcher to rebuild an equivalent record.
+pattern Check = (a: 1, b: 2)
+let input = {a: 1, b: 2}
+//│ input = {a: 1, b: 2}
+
+:expect true
+Check.apply(input) === input
+//│ = true
+
+:expect true
+if input is @compile (Check as whole) then whole === input
+//│ = true
+
+// The first field changes. Both the match result and an alias inside a
+// transformation must see that field alongside the unchanged second field.
+pattern Edit = (a: 1 => 3, b: 2)
+pattern Capture = (Edit as whole) => whole
+pattern Wrapped = [Edit]
+
+:expect [{a: 3, b: 2}, {a: 3, b: 2}, {a: 1, b: 2}]
+[Edit.apply(input), Capture.apply(input), input]
+//│ = [{a: 3, b: 2}, {a: 3, b: 2}, {a: 1, b: 2}]
+
+:expect {a: 3, b: 2}
+if input is @compile Capture as result then result
+//│ = {a: 3, b: 2}
+
+:expect [{a: 3, b: 2}]
+Wrapped.apply([input])
+//│ = [{a: 3, b: 2}]
+
+:expect [{a: 3, b: 2}]
+if [input] is @compile Wrapped as result then result
+//│ = [{a: 3, b: 2}]
+
+:expect false
+{a: 1, b: 0} is Edit
+//│ = false

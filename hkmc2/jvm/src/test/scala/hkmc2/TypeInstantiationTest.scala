@@ -10,8 +10,8 @@ class TypeInstantiationTest extends AnyFunSuite:
   test("a definition and static site allocate their binder group once"):
     given owner: Elaborator.State = new Elaborator.State
     val state = owner.newResolverState.context
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
-    val otherScheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
+    val otherScheme = testResolution(Term.UnitVal())
     val a = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     val b = new VarSymbol(new syntax.Tree.Ident("B"), mut = false)
     val firstSite = FlowSymbol.app()
@@ -35,7 +35,7 @@ class TypeInstantiationTest extends AnyFunSuite:
   test("instances do not copy checking candidates or listeners and cannot be reinstantiated"):
     given owner: Elaborator.State = new Elaborator.State
     given state: ResolutionContext = owner.newResolverState.context
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     val parameter = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     parameter.inferenceHost.publish(DynShape())
     parameter.subscribeToShapes(_ => ())
@@ -56,7 +56,7 @@ class TypeInstantiationTest extends AnyFunSuite:
     val field = BlockMemberSymbol("next", Nil)
     val site = source.fieldProjectionSite(field)
     assert(consumer.inGraph(source).fieldProjectionSite(field) eq site)
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     val parameter = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     val instances = consumer.instantiateTypeParameters(scheme, site, List(parameter), None)
     val views = List(consumer, consumer.withInstances(instances), consumer.inGraph(source),
@@ -73,7 +73,7 @@ class TypeInstantiationTest extends AnyFunSuite:
     val source = owner.newResolverState.context
     val first = new Elaborator.State().newResolverState.context
     val second = new Elaborator.State().newResolverState.context
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     val parameter = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     val site = FlowSymbol.app()
     val left = first.instantiateTypeParameters(scheme, site, List(parameter), None)(parameter)
@@ -87,7 +87,7 @@ class TypeInstantiationTest extends AnyFunSuite:
   test("activation views compose flatly and share their consumer's hosts"):
     given owner: Elaborator.State = new Elaborator.State
     val source = owner.newResolverState.context
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     val parameter = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     val local = new VarSymbol(new syntax.Tree.Ident("value"), mut = false)
     val first = source.instantiateTypeParameters(scheme, FlowSymbol.app(), List(parameter), None)
@@ -109,26 +109,30 @@ class TypeInstantiationTest extends AnyFunSuite:
     // importer accidentally extending another context's mutable cache value.
     given owner: Elaborator.State = new Elaborator.State
     val source = owner.newResolverState.context
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     val parameter = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     val first = source.withInstances(source.instantiateTypeParameters(scheme, FlowSymbol.app(), List(parameter), None))
     val second = source.withInstances(source.instantiateTypeParameters(scheme, FlowSymbol.app(), List(parameter), None))
     val key = new Object
-    source.state.reportedArities.update(key, scala.collection.mutable.Set(0))(using source)
-    first.state.reportedArities.get(key)(using first).get += 1
-    assert(second.state.reportedArities.get(key)(using second).get.toSet == Set(0))
+    val initial = DynShape()
+    val local = UnknownValueShape.at(Term.UnitVal())
+    val imported = UnknownValueShape.at(Term.Error())
+    def inputs(context: ResolutionContext) = context.spreadInputsOf(key).seen
+    inputs(source) += initial
+    inputs(first) += local
+    assert(inputs(second).toSet == Set.single(initial))
     val consumer = new Elaborator.State().newResolverState.context.inGraph(source)
-    consumer.state.reportedArities.get(key)(using consumer).get += 2
-    assert(source.state.reportedArities.get(key)(using source).get.toSet == Set(0))
-    assert(first.state.reportedArities.get(key)(using first).get.toSet == Set(0, 1))
-    assert(consumer.state.reportedArities.get(key)(using consumer).get.toSet == Set(0, 2))
+    inputs(consumer) += imported
+    assert(inputs(source).toSet == Set.single(initial))
+    assert(inputs(first).toSet == Set(initial, local))
+    assert(inputs(consumer).toSet == Set(initial, imported))
 
   test("imported activation views retain consumer substitutions without mutating exporter hosts"):
     given owner: Elaborator.State = new Elaborator.State
     val source = owner.newResolverState.context
     val consumer = new Elaborator.State().newResolverState.context
     val other = new Elaborator.State().newResolverState.context
-    val scheme = new TypeResolution(Term.UnitVal(), _ => fail("Unexpected type error"))
+    val scheme = testResolution(Term.UnitVal())
     val parameter = new VarSymbol(new syntax.Tree.Ident("A"), mut = false)
     val local = new VarSymbol(new syntax.Tree.Ident("value"), mut = false)
     val sourceSubstitution = source.instantiateTypeParameters(scheme, FlowSymbol.app(), List(parameter), None)

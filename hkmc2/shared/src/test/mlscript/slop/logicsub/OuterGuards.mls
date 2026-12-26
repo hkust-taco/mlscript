@@ -1,0 +1,48 @@
+:.
+
+// Each call supplies its exact ambient region. Inside inner, that region
+// includes the ambient region of wrap. A flexible alias for the inner
+// component would put Object & {0: x} & ~outer in a lower bound.
+fun envId: [outer P] -> () -> (P -> P)
+
+:w
+fun wrap[A](x) = {
+  fun inner[B]() = envId()
+  inner()([x])
+}
+//│ Signature of inner: [outer] -> () -> (outer1 | outer) -> outer1 | outer
+//│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
+//│ ║  l.+1: 	fun wrap[A](x) = {
+//│ ║        	            ^
+//│ ╟── This function body is unreachable.
+//│ ║  l.+2: 	  fun inner[B]() = envId()
+//│ ║        	                   ^^^^^^^
+//│ ║  l.+3: 	  inner()([x])
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ Signature of wrap: [outer] -> (⊥) -> outer
+
+// With no ambient regions at the call site, wrap cannot return.
+:w
+(x, y) =>
+  let z = wrap(x)
+  y as Int
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  y as Int
+//│ ╙──      	  ^^^^^^^^
+//│ Type: (⊥, ⊤) -> ⊥
+
+// Opening a nested scheme must retain the enclosing region as well.
+fun preserve: [outer P] -> P -> P
+fun preserve(x) = {
+  fun inner[B]() = envId()
+  inner()(x)
+}
+//│ Signature of inner: [outer] -> () -> (P | outer) -> P | outer
+
+:e
+envId()(1)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	envId()(1)
+//│ ║        	^^^^^^^^^^
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Type: ⊥

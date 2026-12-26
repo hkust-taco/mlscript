@@ -1,5 +1,5 @@
 package hkmc2
-package typing
+package semantics.legacy
 
 import hkmc2.utils.*, shorthands.*
 import syntax.SpreadKind

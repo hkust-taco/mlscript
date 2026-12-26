@@ -30,7 +30,7 @@ object ImportSelection:
     case _ => N
 
 
-class Importer extends NewResolver:
+class Importer:
   self: Elaborator =>
   import tl.*
 

@@ -12,7 +12,7 @@ pattern Nullable(pattern T) = null | T
 
 // This creates an inline object with `unapply` method and pass it to
 // `Nullable.unapply`.
-fun isPositiveOrNull(x) = x is Nullable(((Int as x) => x > 0) as true)
+fun isPositiveOrNull(x) = x is Nullable(((Int as x) => x > 0) >> true)
 
 isPositiveOrNull of 0
 //│ = false
@@ -47,13 +47,13 @@ open Option.{ Some, None }
 
 pattern Optional(pattern T) = (null => None) | ((T as x) => Some(x))
 
-null is Optional(Int) as None
+null is Optional(Int) >> None
 //│ = true
 
-42 is Optional(Int) as Some(42)
+42 is Optional(Int) >> Some(42)
 //│ = true
 
-null is Optional(Int) as Some(42)
+null is Optional(Int) >> Some(42)
 //│ = false
 
 :e

@@ -74,12 +74,6 @@ fun scoped(x) = set x = 1 in x
 //│ ╟── Defined here:
 //│ ║  l.+1: 	fun scoped(x) = set x = 1 in x
 //│ ╙──      	           ^
-//│ ╔══[COMPILATION ERROR] Cannot assign to immutable parameter 'x'
-//│ ║  l.+1: 	fun scoped(x) = set x = 1 in x
-//│ ║        	                    ^
-//│ ╟── Defined here:
-//│ ║  l.+1: 	fun scoped(x) = set x = 1 in x
-//│ ╙──      	           ^
 
 :ge
 fun optional(x?) = set x = 1

@@ -1,0 +1,202 @@
+:.
+:checkIR
+
+// Exercise both implementations in the same compiled modules. The benchmark
+// harness separates them to measure each implementation's compilation cost.
+import "../../mlscript-compile/patterns/Evaluator.mls"
+import "../../mlscript-compile/patterns/Fusion.mls"
+import "../../mlscript-compile/patterns/ShiftReduce.mls"
+import "../../mlscript-compile/patterns/Parity.mls"
+import "../../mlscript-compile/patterns/Rewrite.mls"
+import "../../mlscript-compile/patterns/Search.mls"
+import "../../mlscript-compile/patterns/FilePlan.mls"
+import "../../mlscript-compile/patterns/Invoice.mls"
+
+:expect [4, 4, 4, 4]
+fun evaluate(term) =
+  [Evaluator.cbv(term), Evaluator.cbn(term), Evaluator.Recursive.cbv(term), Evaluator.Recursive.cbn(term)]
+evaluate(Evaluator.input(4))
+//│ = [4, 4, 4, 4]
+
+:expect [Cons(Item(2), Cons(Item(1), Nil)), Cons(Item(2), Cons(Item(1), Nil))]
+fun fuse(list) = [Fusion.run(list), Fusion.Recursive.run(list)]
+fuse(Fusion.input(3))
+//│ = [Cons(Item(2), Cons(Item(1), Nil)), Cons(Item(2), Cons(Item(1), Nil))]
+
+
+// Reductions take priority over shifts, unless a parenthesis separates the operands.
+open ShiftReduce.{ parse, Recursive, input }
+
+:expect Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+parse(input(3, false))
+//│ = Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+
+:expect Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+Recursive.parse(input(3, false))
+//│ = Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+parse(input(3, true))
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+Recursive.parse(input(3, true))
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+
+// Both NIER matchers consume the same tokens as the explicit two-stack parser.
+import "../../mlscript-compile/patterns/Nier26.mls"
+import "../../mlscript-compile/Stack.mls"
+import "../../mlscript-compile/Runtime.mls"
+
+fun sums(xs) = {
+  let expected = ShiftReduce.parse(xs)
+  assert xs is ShiftReduce.State(_, tokens)
+  let tree = Runtime.render(expected)
+  assert Runtime.render(Nier26.letters(tokens)) == tree
+  assert Runtime.render(Nier26.Recursive.letters(tokens)) == tree
+  assert Runtime.render(Nier26.parse(tokens)) == tree
+  assert Runtime.render(Nier26.Recursive.parse(tokens)) == tree
+  expected
+}
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+sums(input(3, true))
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+:expect [Op(Id("ab"), "+", Id("cd")), Op(Id("ab"), "+", Id("cd"))]
+fun longNames(xs) = [Nier26.parse(xs), Nier26.Recursive.parse(xs)]
+longNames(Stack.fromArray(["ab", "+", "cd"]))
+//│ = [Op(Id("ab"), "+", Id("cd")), Op(Id("ab"), "+", Id("cd"))]
+
+
+// Both implementations share the binding powers. Pin the expected trees
+// independently, including the boundary between unary minus and powers.
+import "../../mlscript-compile/patterns/Precedence.mls"
+open Precedence.{ Word }
+
+fun expression(tokens) = {
+  let xs = Precedence.input(tokens)
+  let tree = Precedence.parse(xs)
+  assert Runtime.render(tree) == Runtime.render(Precedence.Recursive.parse(xs))
+  tree
+}
+
+:expect Binary(Num(9), "-", Binary(Num(6), "/", Num(3)))
+expression([9, "-", 6, "/", 3])
+//│ = Binary(Num(9), "-", Binary(Num(6), "/", Num(3)))
+
+:expect Binary(Binary(Num(9), "-", Num(6)), "-", Num(3))
+expression([9, "-", 6, "-", 3])
+//│ = Binary(Binary(Num(9), "-", Num(6)), "-", Num(3))
+
+:expect Unary("-", Binary(Num(2), "**", Binary(Num(3), "**", Num(4))))
+expression(["-", 2, "**", 3, "**", 4])
+//│ = Unary("-", Binary(Num(2), "**", Binary(Num(3), "**", Num(4))))
+
+:expect Binary(Unary("-", Num(2)), "**", Unary("-", Num(3)))
+expression(["(", "-", 2, ")", "**", "-", 3])
+//│ = Binary(Unary("-", Num(2)), "**", Unary("-", Num(3)))
+
+:expect Call("tax", Call("net", Binary(Id("price"), "+", Num(1))))
+expression([Word('tax), "(", Word('net), "(", Word('price), "+", 1, ")", ")"])
+//│ = Call("tax", Call("net", Binary(Id("price"), "+", Num(1))))
+
+:expect Binary(Unary("!", Id("a")), "||", Binary(Id("b"), "&&", Id("c")))
+expression(["!", Word('a), "||", Word('b), "&&", Word('c)])
+//│ = Binary(Unary("!", Id("a")), "||", Binary(Id("b"), "&&", Id("c")))
+
+:expect Binary(Binary(Num(7), "%", Num(3)), ">=", Num(1))
+expression([7, "%", 3, ">=", 1])
+//│ = Binary(Binary(Num(7), "%", Num(3)), ">=", Num(1))
+
+:expect [false, false, false, false, false, false]
+[
+  expression([])
+  expression([1, "+"])
+  expression([1, 2])
+  expression(["(", 1])
+  expression([Word('f), "(", ")"])
+  expression([1, ")", "+", 2])
+]
+//│ = [false, false, false, false, false, false]
+
+
+fun parities(odd: Function) = {
+  open Parity.{ A, B, Node }
+  [odd(Node(A, A, A)), odd(Node(B, A, A))]
+}
+
+:expect [[true, false], [true, false]]
+[parities(Parity.odd), parities(Parity.Recursive.odd)]
+//│ = [[true, false], [true, false]]
+
+fun rewrites(normalize: Function) = {
+  open Rewrite.{ Fork, Leaf }
+  [normalize(Leaf(2)), normalize(Fork(Leaf(0), Leaf(2))), normalize(Fork(Leaf(0), Leaf(0)))]
+}
+
+:expect [Leaf(2), Fork(Leaf(1), Leaf(2)), Fork(Leaf(1), Leaf(1))]
+rewrites(Rewrite.normalize)
+//│ = [Leaf(2), Fork(Leaf(1), Leaf(2)), Fork(Leaf(1), Leaf(1))]
+
+:expect [Leaf(2), Fork(Leaf(1), Leaf(2)), Fork(Leaf(1), Leaf(1))]
+rewrites(Rewrite.Recursive.normalize)
+//│ = [Leaf(2), Fork(Leaf(1), Leaf(2)), Fork(Leaf(1), Leaf(1))]
+
+fun distances(distance: Function) = [distance([1, 3]), distance([5, 2]), distance([2, 2])]
+
+:expect [[2, 3, 0], [2, 3, 0]]
+[distances(Rewrite.distance), distances(Rewrite.Recursive.distance)]
+//│ = [[2, 3, 0], [2, 3, 0]]
+
+
+// Nested documents start fresh clauses, but every document must use the same index.
+fun routes(plan: Function) = {
+  open Search.{ Both, Either, Eq, Exists, Nested }
+  let x = Eq('price, 10)
+  let y = Exists('stock)
+  let bitmap = Nested('offers, Both(x, Either(x, y)))
+  let probes = Nested('offers, Either(x, Both(x, y)))
+  [plan(bitmap), plan(probes), plan(x), plan(Both(bitmap, probes))]
+}
+
+:expect ["bitmap", "probes", "either", "scan"]
+routes(Search.plan)
+//│ = ["bitmap", "probes", "either", "scan"]
+
+:expect ["bitmap", "probes", "either", "scan"]
+routes(Search.Recursive.plan)
+//│ = ["bitmap", "probes", "either", "scan"]
+
+
+// Report the first violation even when two different restrictions apply.
+fun decisions(schedule: Function) = {
+  open FilePlan.{ Batch, Copy, Delete, Parallel, Read, Transaction }
+  let copy = Transaction(Parallel(Copy('tmp, 'target)))
+  let del = Delete('old)
+  [
+    schedule(Parallel(Read('src)))
+    schedule(Transaction(del))
+    schedule(Batch(copy, del))
+    schedule(Batch(del, copy))
+  ]
+}
+
+:expect ["reads", "commit", Denied("target", "parallel"), Denied("old", "unlocked")]
+decisions(FilePlan.schedule)
+//│ = ["reads", "commit", Denied("target", "parallel"), Denied("old", "unlocked")]
+
+:expect ["reads", "commit", Denied("target", "parallel"), Denied("old", "unlocked")]
+decisions(FilePlan.Recursive.schedule)
+//│ = ["reads", "commit", Denied("target", "parallel"), Denied("old", "unlocked")]
+
+
+fun invoiceTotal(total: Function) = {
+  open Invoice.{ Batch, Line, Quantity, Price }
+  total(Batch(Line(Quantity(3), Price(7)), Batch(Line(Quantity(2), Price(5)), Line(Quantity(4), Price(9)))))
+}
+
+:expect [67, 67]
+[invoiceTotal(Invoice.total), invoiceTotal(Invoice.Recursive.total)]
+//│ = [67, 67]

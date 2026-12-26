@@ -1,0 +1,8 @@
+// Imported by OverloadArityImports.
+#lang(0.3.x, strictResolution: true)
+
+module OverloadArityBase {
+  type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+  fun byArity: ByArity
+  fun byArity(...xs) = if xs.length == 1 then 'one else xs.length
+}

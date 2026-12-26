@@ -1,0 +1,99 @@
+:.
+:js
+:checkIR
+
+// Two uses of the same declaration can have different receivers.
+class Offset(val k: Int) with
+  pattern Shift = (Int as n) => n + k
+let low = Offset(2)
+let high = Offset(5)
+pattern Shifts = [low.Shift, high.Shift]
+//│ high = Offset(5)
+//│ low = Offset(2)
+
+:expect [9, 12]
+Shifts.apply([7, 7])
+//│ = [9, 12]
+
+// An object defined in a class exists once for each instance of the class.
+class Scale(val factor: Int) {
+  object Unit {
+    pattern Times = (Int as x) => x * factor
+    pattern ScaleBy(pattern P) = (P as x) => x * factor
+    pattern Word = ("a" ~ "b") => factor
+  }
+}
+let double = Scale(2)
+pattern Doubled = [double.Unit.Times]
+//│ double = Scale(2)
+
+:expect [14]
+Doubled.apply([7])
+//│ = [14]
+
+// A part of a sequence is copied. The copy reads `factor` from the instance
+// that the use selects `Unit` through, and a variable that holds `Unit` does
+// not show this instance.
+pattern Tagged = double.Unit.Word ~ "c"
+
+:expect "2c"
+Tagged.apply("abc")
+//│ = "2c"
+
+let unit = double.Unit
+//│ unit = Unit { Times: pattern Times, ScaleBy: pattern ScaleBy, Word: pattern Word }
+
+:e
+pattern Lost = unit.Word ~ "c"
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+1: 	pattern Lost = unit.Word ~ "c"
+//│ ║        	               ^^^^^^^^^
+//│ ╟── The definition reads the members of `Scale`, and the use does not tell which instance of `Scale` the pattern belongs to.
+//│ ║  l.XX: 	class Scale(val factor: Int) {
+//│ ║        	      ^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Unit.Word`.
+
+open annotations.{ compile }
+
+:expect 14
+if 7 is @compile unit.ScaleBy(Int) as y then y
+//│ = 14
+
+:expect [14]
+if [7] is @compile [unit.ScaleBy(Int)] as ys then ys
+//│ = [14]
+
+// A use that selects the object through the instance gets a copy. The
+// matcher calls the pattern of an object that the use computes.
+:expect [[14], [14]]
+[
+  if [7] is @compile [double.Unit.ScaleBy(Int)] as ys then ys,
+  if [7] is @compile [Scale(2).Unit.ScaleBy(Int)] as ys then ys
+]
+//│ = [[14], [14]]
+
+// The argument of `ScaleBy` mentions the parameter of `Pair`, so a compiled
+// matcher of `Pair` needs a copy of `ScaleBy`.
+pattern Pair(pattern P) = [P, unit.ScaleBy(P)]
+
+:e
+fun pair(x) = if x is @compile Pair(0) as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `ScaleBy` to this use.
+//│ ║  l.XX: 	pattern Pair(pattern P) = [P, unit.ScaleBy(P)]
+//│ ║        	                              ^^^^^^^^^^^^^^^
+//│ ╟── The definition reads the members of `Scale`, and the use does not tell which instance of `Scale` the pattern belongs to.
+//│ ║  l.XX: 	class Scale(val factor: Int) {
+//│ ║        	      ^^^^^
+//│ ╙── Select the pattern through that instance, as in `x.Unit.ScaleBy`.
+
+:expect [0, 0]
+if [0, 0] is Pair(0) as r then r
+//│ = [0, 0]
+
+// The input bounds recursion, but each call adds a tuple to its pattern
+// argument. Eagerly specializing every call would never finish.
+pattern Nested(pattern P) = P | [0, Nested([P])]
+
+:expect [true, false]
+[[0, [0, [[1]]]] is Nested(1), [0, [0, [1]]] is Nested(1)]
+//│ = [true, false]

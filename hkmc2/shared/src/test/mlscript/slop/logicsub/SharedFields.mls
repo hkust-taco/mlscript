@@ -1,0 +1,243 @@
+:.
+
+// Classes can declare fields of the same name separately. A selection from a
+// receiver of several such classes reads the field of the class of the receiver.
+// Its type is the union of the types of the fields of the classes that the
+// receiver can be an instance of.
+
+:js
+:expect ["a", 1]
+class Left(val shared: Int)
+class Wide(val shared: Str)
+fun readShared(v: Left | Wide) = v.shared
+[readShared(new Wide("a")), readShared(new Left(1))]
+//│ = ["a", 1]
+//│ Signature of readShared: (Left | Wide) -> Str | Int
+//│ Type: Object & {0: Str | Int, 1: Str | Int}
+
+// The receiver must be an instance of one of the declaring classes.
+class Other(val shared: Bool)
+
+:e
+readShared(new Other(true))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	readShared(new Other(true))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Other  <:  Left | Wide
+//│ Type: Str | Int
+
+// Each class bounds its own type arguments.
+class Box[A](val content: A)
+class Pair[A, B](val content: A, val other: B)
+fun contentOf(v: Box[Int] | Pair[Str, Bool]) = v.content
+fun sameContent[A](v: Box[A] | Pair[A, Int]) = v.content
+//│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Str | Int
+//│ Signature of sameContent: [A] -> (Box[A] | Pair[A, Int]) -> A
+
+// An inherited field belongs to the class that declares it.
+class Child() extends Left(1)
+fun inheritedShared(v: Child | Wide) = v.shared
+//│ Signature of inheritedShared: (Child | Wide) -> Str | Int
+
+// A branch that tests the class of the receiver excludes the fields of the
+// other classes.
+:js
+:expect [1, 0, "no", "a"]
+fun narrowed(v: Left | Wide) = if v is Left then v.shared else 0
+fun remaining(v: Left | Wide) = if v is Left then "no" else v.shared
+[narrowed(new Left(1)), narrowed(new Wide("a")), remaining(new Left(1)), remaining(new Wide("a"))]
+//│ = [1, 0, "no", "a"]
+//│ Signature of narrowed: (Left | Wide) -> Int
+//│ Signature of remaining: (Left | Wide) -> Str
+//│ Type: Object & {0: Int, 1: Int, 2: Str, 3: Str}
+
+fun narrowedChild(v: Child | Wide) = if v is Child then v.shared else 0
+fun narrowedContent(v: Box[Int] | Pair[Str, Bool]) = if v is Box then v.content else 0
+//│ Signature of narrowedChild: (Child | Wide) -> Int
+//│ Signature of narrowedContent: (Box[Int] | Pair[Str, Bool]) -> Int
+
+// A test on another value keeps the classes that can reach the branch.
+:js
+:expect [1, 0, 1, true]
+class Third(val shared: Bool)
+fun guarded(v: Left | Wide | Third, b: Bool) = if
+  v is Left and b then 0
+  v is Wide then 1
+  else v.shared
+[guarded(new Left(1), false), guarded(new Left(1), true), guarded(new Wide("a"), true), guarded(new Third(true), true)]
+//│ = [1, 0, 1, true]
+//│ Signature of guarded: (Left | Wide | Third, Bool) -> Bool | Int | 1 | 0
+//│ Type: Object & {0: Bool | Int | 1 | 0, 1: Bool | Int | 1 | 0, 2: Bool | Int | 1 | 0, 3: Bool | Int | 1 | 0}
+
+// A function with an inferred parameter type reads the field of the class of
+// each argument.
+:js
+:expect [1, "a"]
+fun perArgument() = {
+  fun read(v) = v.shared
+  [read(new Left(1)), read(new Wide("a"))]
+}
+perArgument()
+//│ = [1, "a"]
+//│ Signature of read: ['v, 'tmp] -> ('v) -> 'tmp
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'v >:< Wide => Str <: 'tmp
+//│   'v <: Wide | Left
+//│ Signature of perArgument: () -> Object & {0: Int, 1: Str}
+//│ Type: Object & {0: Int, 1: Str}
+
+fun narrowedArgument() = {
+  fun read(v) = if v is Left then v.shared else 0
+  [read(new Left(1)), read(new Wide("a"))]
+}
+//│ Signature of read: ['v, 'res] -> ('v) -> 'res
+//│ Where:
+//│   'v <: Left ∨ 0 <: 'res
+//│   'v >:< Left => Int <: 'res
+//│ Signature of narrowedArgument: () -> Object & {0: Int, 1: 0}
+
+// A nested function can read the field of a value that an enclosing function
+// receives.
+:js
+:expect [1, "a"]
+fun perEnclosingArgument() = {
+  fun enclosing(v) = {
+    fun read() = v.shared
+    read()
+  }
+  [enclosing(new Left(1)), enclosing(new Wide("a"))]
+}
+perEnclosingArgument()
+//│ = [1, "a"]
+//│ Signature of read: ['tmp] -> () -> 'tmp
+//│ Where:
+//│   'v >:< Wide => Str <: 'tmp
+//│   'v <: Wide | Left
+//│   'v >:< Left => Int <: 'tmp
+//│ Signature of enclosing: ['v, 'tmp] -> ('v) -> 'tmp
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'v >:< Wide => Str <: 'tmp
+//│   'v <: Wide | Left
+//│ Signature of perEnclosingArgument: () -> Object & {0: Int, 1: Str}
+//│ Type: Object & {0: Int, 1: Str}
+
+// A function that uses the field at the type of one class accepts the instances
+// of that class alone. The call that passes an instance of another class is the
+// error.
+:e
+fun usedAtOneType() = {
+  fun use(x: Int) = x
+  fun read(v) = use(v.shared)
+  [read(new Left(1)), read(new Wide("a"))]
+}
+//│ Signature of use: (Int) -> Int
+//│ Signature of read: ['v, 'tmp, 'app] -> ('v) -> 'app
+//│ Where:
+//│   'v >:< Left => Int <: 'tmp
+//│   'tmp <: ⊥ ∨ Int <: 'app
+//│   'tmp <: Int
+//│   'v <: Left
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	  [read(new Left(1)), read(new Wide("a"))]
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  Wide  <:  'v
+//│ ╙── because: cannot constrain  Wide  <:  Left
+//│ Signature of usedAtOneType: () -> ⊥
+
+// The use can be in the branch of its class.
+fun usedInBranch() = {
+  fun use(x: Int) = x
+  fun read(v) = if v is Left then use(v.shared) else 0
+  [read(new Left(1)), read(new Wide("a"))]
+}
+//│ Signature of use: (Int) -> Int
+//│ Signature of read: ['v, 'res] -> ('v) -> 'res
+//│ Where:
+//│   'v <: Left ∨ 0 <: 'res
+//│   'v >:< Left => Int <: 'res
+//│ Signature of usedInBranch: () -> Object & {0: Int, 1: 0}
+
+// A class test can leave one declaration even when the selection resolves to
+// several. Keep the callback's polymorphic parameter and open a selected
+// identity function independently at each use.
+:js
+:expect [3, [1, "ok"]]
+class Apply(val run: ([T] -> T -> T) -> Int)
+class Identity(val run: [T] -> T -> T)
+fun applyIdentity(v: Apply | Identity) = if v is Apply then v.run(x => x) else 0
+fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
+  let id = v.run
+  [id(1) as Int, id('ok) as Str]
+}
+[applyIdentity(new Apply(f => f(3))), reuseIdentity(new Identity(x => x))]
+//│ = [3, [1, "ok"]]
+//│ Signature of applyIdentity: (Apply | Identity) -> Int
+//│ Signature of reuseIdentity: (Apply | Identity) -> Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}
+//│ Type: Object & {0: Int, 1: Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}}
+
+// All owners give the field the same type. A true flag short-circuits
+// the call for both annotated and inferred receivers.
+class Ready(val ok: true)
+class Done(val ok: true)
+fun keepTrue(v: Ready | Done, run: () ->{Str} Bool): true = v.ok || run()
+//│ Signature of keepTrue: (Ready | Done, () ->{Str} Bool) -> true
+
+fun inferredFlag() = {
+  fun read(v): true = v.ok || false
+  [read(new Ready(true)), read(new Done(true))]
+}
+//│ Signature of read: (Done | Ready) -> true
+//│ Signature of inferredFlag: () -> Object & {0: true, 1: true}
+
+:w
+fun branch(v: Ready | Done) = if v.ok then 1 else 0
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun branch(v: Ready | Done) = if v.ok then 1 else 0
+//│ ╙──      	                                                  ^
+//│ Signature of branch: (Ready | Done) -> 1
+
+// Neither read can produce a value for the tuple.
+class First(val value: Nothing)
+class Second(val value: Nothing)
+
+:w
+fun stop(v: First | Second) = [v.value, 2 as 1]
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun stop(v: First | Second) = [v.value, 2 as 1]
+//│ ╙──      	                                        ^^^^^^
+//│ Signature of stop: (First | Second) -> ⊥
+
+// Both declarations, including the inherited one, guarantee an integer.
+// The test must see their union to rule out the else branch.
+class Even(val n: 2)
+class Odd(val n: 1)
+class One() extends Odd(1)
+
+:w
+fun number(v: Even | One) = if v.n is Int then 1 else 0
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+1: 	fun number(v: Even | One) = if v.n is Int then 1 else 0
+//│ ╙──      	                                                      ^
+//│ Signature of number: (Even | One) -> 1
+
+// Calling a selected function must account for the effects of each
+// possible implementation. Only the class test rules out the Str effect.
+class Count(val call: () ->{Bool} Int)
+class Text(val call: () ->{Str} Str)
+fun callEither(v: Count | Text) = v.call()
+fun callCount(v: Count | Text) = if v is Count then v.call() else 0
+//│ Signature of callEither: (Count | Text) ->{Bool | Str} Int | Str
+//│ Signature of callCount: (Count | Text) ->{Bool} Int
+
+:e
+fun missingEffect: (Count | Text) ->{Bool} (Int | Str)
+fun missingEffect(v) = v.call()
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Count | Text) ->{Bool} Int | Str
+//│ ║  l.+2: 	fun missingEffect(v) = v.call()
+//│ ║        	                 ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'eff  <:  Bool
+//│ ╙── because: cannot constrain  Str  <:  Bool

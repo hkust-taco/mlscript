@@ -63,3 +63,22 @@ eager(true)
 //│ ║  l.+1: 	private fun eager(flag: Bool) = (if flag then () => Item(3) else {other: 0})()
 //│ ╙──      	                                                                  ^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// An arity error on a callable candidate must leave a second, non-callable
+// candidate visible. The latter prevents lowering even on the callable path.
+:e
+private fun mixed(flag: Bool) = (if flag then (x, y) => [x, y] else {other: 0})(1)
+mixed(true)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun mixed(flag: Bool) = (if flag then (x, y) => [x, y] else {other: 0})(1)
+//│ ║        	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function literal expected 2 arguments, but got 1
+//│ ║  l.+1: 	private fun mixed(flag: Bool) = (if flag then (x, y) => [x, y] else {other: 0})(1)
+//│ ╙──      	                                              ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	private fun mixed(flag: Bool) = (if flag then (x, y) => [x, y] else {other: 0})(1)
+//│ ║        	                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Record literal cannot be called like a function.
+//│ ║  l.+1: 	private fun mixed(flag: Bool) = (if flag then (x, y) => [x, y] else {other: 0})(1)
+//│ ╙──      	                                                                     ^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

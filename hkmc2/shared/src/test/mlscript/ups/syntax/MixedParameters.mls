@@ -112,3 +112,34 @@ if 0 is CaptureBit(ZeroToOne as _) then "discarded explicitly"
 
 if 0 is CaptureBit(Bit) then "output preserving"
 //│ = "output preserving"
+
+
+// A declared extraction can change the output without an explicit transform.
+open annotations.{ compile }
+data class Box(value)
+pattern First(x) = [x, _]
+pattern Reverse(y, x) = [x, y]
+pattern Project = [First, Box(Reverse)]
+
+:expect [1, Box([4, 3])]
+Project.apply([[1, 2], Box([3, 4])])
+//│ = [1, Box([4, 3])]
+
+:expect [1, Box([4, 3])]
+if [[1, 2], Box([3, 4])] is @compile Project as result then result
+//│ = [1, Box([4, 3])]
+
+:expect 1
+if [1, 2] is @compile First as result then result
+//│ = 1
+
+:expect [2, 1]
+if [1, 2] is @compile Reverse as result then result
+//│ = [2, 1]
+
+// A mixed definition can extract the output of a transformed argument.
+pattern Tagged(pattern T, item) = ["tag", T as item]
+
+:expect 1
+if ["tag", 0] is @compile Tagged(ZeroToOne) as result then result
+//│ = 1

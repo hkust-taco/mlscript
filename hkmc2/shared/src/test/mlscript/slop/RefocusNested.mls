@@ -1,0 +1,138 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+
+data class Add(left, right)
+data class Wrap(tag, child)
+
+// Tuple and Wrap are intermediate layers. Neither is a focus of Step.
+pattern Step =
+  | 0 => 1
+  | 1 => 2
+  | [2] => 'wrong
+  | Wrap(42, 2) => 'wrong
+  | Add([Step], _)
+  | Add(_, Wrap(42, Step))
+@refocus pattern Run = Step >> Run | _
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+
+:expect [Add([2], Wrap(42, 2)), Add([2], Wrap(42, 2)), Add([2], Wrap(42, 2))]
+let input = Add([0], Wrap(42, 0))
+[Run.apply(input), Ordinary.apply(input), if input is @compile Run(y) then y]
+//│ = [Add([2], Wrap(42, 2)), Add([2], Wrap(42, 2)), Add([2], Wrap(42, 2))]
+//│ input = Add([0], Wrap(42, 0))
+
+// A failed path must try the next descent without leaving a partial frame.
+:expect [Add([], Wrap(42, 2)), Add([2], Wrap(0, 0)), Add(0, 1)]
+[Run.apply(Add([], Wrap(42, 0))), Run.apply(Add([1], Wrap(0, 0))), Run.apply(Add(0, 1))]
+//│ = [Add([], Wrap(42, 2)), Add([2], Wrap(0, 0)), Add(0, 1)]
+
+pattern Walk = 0 => 1 | [Walk, _] | [_, Walk]
+@refocus pattern All = Walk >> All | _
+
+:expect [[[1, 1], 1], [0]]
+[All.apply([[0, 0], 0]), All.apply([0])]
+//│ = [[[1, 1], 1], [0]]
+
+// Neither the tuple nor the intermediate constructor is a rewrite site.
+pattern Deep = 0 => 1 | Add(Wrap(42, [Deep, 5]), _)
+@refocus pattern DeepRun = Deep >> DeepRun | _
+
+:expect Add(Wrap(42, [1, 5]), 0)
+DeepRun.apply(Add(Wrap(42, [0, 5]), 0))
+//│ = Add(Wrap(42, [1, 5]), 0)
+
+// Walking down a long path must not use one JS call per layer.
+fun deep(n) = {
+  let x = 0
+  let i = 0
+  while i < n do
+    set x = Add([x], 0)
+    set i += 1
+  set x = Run.apply(x)
+  while x is Add([y], _) do set x = y
+  x
+}
+
+:expect 2
+deep(10000)
+//│ = 2
+
+:w
+pattern Conflict = 0 => 1 | 1 => 2 | Add([1], _) => 'won | Add([Conflict], _)
+pattern Root = Conflict >> Root | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+2: 	pattern Root = Conflict >> Root | _
+//│ ║        	               ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── Annotate `Root` with `@unfocused` to accept restarting at the root.
+
+:expect "won"
+Root.apply(Add([0], 0))
+//│ = "won"
+
+:e
+@refocus pattern Unsafe = Conflict >> Unsafe | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Unsafe = Conflict >> Unsafe | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.
+
+:e
+pattern Two = 0 => 1 | Add([Two, Two], _)
+@refocus pattern Both = Two >> Both | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern Both = Two >> Both | _
+//│ ║        	^^^^^^^^
+//│ ╙── Each descent must contain exactly one recursive occurrence of the step.
+
+
+// Two descents into the same field must use the same pattern for that
+// field. The loop records for each field whether its search is finished,
+// and one record cannot stand for two different paths.
+pattern SamePath = 0 => 1 | Add([SamePath], 1) | Add([SamePath], 2)
+@refocus pattern SamePathRun = SamePath >> SamePathRun | _
+
+:expect Add([1], 2)
+SamePathRun.apply(Add([0], 2))
+//│ = Add([1], 2)
+
+:e
+pattern TwoPaths = 0 => 1 | Add([TwoPaths], _) | Add([TwoPaths, _], _)
+@refocus pattern TwoPathsRun = TwoPaths >> TwoPathsRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern TwoPathsRun = TwoPaths >> TwoPathsRun | _
+//│ ║        	^^^^^^^^
+//│ ╙── Two descents through the same field follow different paths.
+
+// A step inside the tuple replaces the whole right field. The compiler
+// requires `_` for this field in the earlier alternative, even where
+// every such step preserves the test, as with `[_]`.
+:e
+pattern Deeper = 0 => 1 | Add(Deeper, [_]) | Add(_, [Deeper])
+@refocus pattern DeeperRun = Deeper >> DeeperRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern DeeperRun = Deeper >> DeeperRun | _
+//│ ║        	^^^^^^^^
+//│ ╙── Rewriting one child may give another child priority.
+
+// An instance of a data class without a parent class is never a tuple.
+pattern Mixed = 0 => 1 | [Mixed] | Wrap(42, Mixed)
+@refocus pattern MixedRun = Mixed >> MixedRun | _
+
+:expect Wrap(42, [1])
+MixedRun.apply(Wrap(42, [0]))
+//│ = Wrap(42, [1])
+
+// The compiler does not rule out that a class with a parent is an array.
+class Base
+data class Sub(item) extends Base
+
+:e
+pattern MixedSub = 0 => 1 | [MixedSub] | Sub(MixedSub)
+@refocus pattern MixedSubRun = MixedSub >> MixedSubRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern MixedSubRun = MixedSub >> MixedSubRun | _
+//│ ║        	^^^^^^^^
+//│ ╙── A value may match both a class descent and a tuple descent.
