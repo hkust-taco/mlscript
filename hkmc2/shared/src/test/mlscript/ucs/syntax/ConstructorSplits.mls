@@ -112,8 +112,26 @@ fun firstIsZero(x) = x is (Pair(0) \ _)
 [firstIsZero(Pair(0, 1)), firstIsZero(Pair(1, 0)), firstIsZero(None)]
 //│ = [true, false, false]
 
+// The second `and` line applies to the whole condition before it, which includes the first split
+// (see `LeadingAnd.mls`). The definition is rejected, and what is compiled for it despite the error
+// returns arbitrary results.
+:e
+fun chooseSome(a, b) = if true
+  and a is Some \
+    0 then 1
+  and b is Some(
+    1 then 2
+  )
+  else 0
+//│ ╔══[COMPILATION ERROR] Unrecognized pattern (infix operator 'then').
+//│ ║  l.+3: 	    0 then 1
+//│ ╙──      	    ^^^^^^^^
+
+[chooseSome(Some(0), Some(1)), chooseSome(None, Some(1)), chooseSome(None, None)]
+//│ = [2, 0, 0]
+
 // A constructor split completes its branch before the next alternative.
-fun chooseSome(a, b) = if
+fun chooseSomeBranches(a, b) = if true and
   a is Some \
     0 then 1
   b is Some(
@@ -122,5 +140,5 @@ fun chooseSome(a, b) = if
   else 0
 
 :expect [1, 2, 0]
-[chooseSome(Some(0), Some(1)), chooseSome(None, Some(1)), chooseSome(None, None)]
+[chooseSomeBranches(Some(0), Some(1)), chooseSomeBranches(None, Some(1)), chooseSomeBranches(None, None)]
 //│ = [1, 2, 0]

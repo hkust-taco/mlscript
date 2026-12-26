@@ -73,16 +73,219 @@ fun negated(x) = if x ===
 
 
 
-// `and` and `or` across lines
+// Lines that each start with `and`
 
 
-// Line breaks do not change how `and` and `or` group: each function computes `(p and a) or (b and c)`.
-// The two calls tell this grouping from `((p and a) or b) and c` and from `p and ((a or b) and c)`.
+// Such lines are not branches that share the condition before them: a line that follows a consequent
+// continues that consequent, as it would on the same line (see `ucs/syntax/LeadingAnd.mls`).
+// Most layouts of this section are rejected for this reason. Each one is followed by the form that
+// shares a condition: an `and` that ends a line, with the branches indented after it.
+
+// Another branch of the enclosing split follows the lines.
+:e
+:re
+fun following(a, b, c) = if a is
+  Some(av)
+    and b then 1
+    and c then 2
+  None then 3
+[following(Some(1), true, false), following(Some(1), false, true), following(None, false, false)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	    and b then 1
+//│ ║        	               ^
+//│ ║  l.+4: 	    and c then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [1, 2, 3]
+fun followingShared(a, b, c) = if a is
+  Some(av) and
+    b then 1
+    c then 2
+  None then 3
+[followingShared(Some(1), true, false), followingShared(Some(1), false, true), followingShared(None, false, false)]
+//│ = [1, 2, 3]
+
+// Indented lines that start with `and` below such a line.
+:e
+:re
+fun nestedClauses(p, q, r, s, t) = if p
+  and q
+    and r then 1
+    and s then 2
+  and t then 3
+  else 0
+[
+  nestedClauses(true, true, true, false, false)
+  nestedClauses(true, true, false, true, false)
+  nestedClauses(true, false, true, true, true)
+  nestedClauses(true, true, false, false, true)
+  nestedClauses(false, true, true, true, true)
+]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+1: 	fun nestedClauses(p, q, r, s, t) = if p
+//│ ║        	                                      ^
+//│ ║  l.+2: 	  and q
+//│ ║        	^^^^^^^
+//│ ║  l.+3: 	    and r then 1
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	    and s then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A branch can share a further condition with branches of its own.
+:expect [1, 2, 3, 3, 0]
+fun nestedShared(p, q, r, s, t) = if
+  p and
+    q and
+      r then 1
+      s then 2
+    t then 3
+  else 0
+[
+  nestedShared(true, true, true, false, false)
+  nestedShared(true, true, false, true, false)
+  nestedShared(true, false, true, true, true)
+  nestedShared(true, true, false, false, true)
+  nestedShared(false, true, true, true, true)
+]
+//│ = [1, 2, 3, 3, 0]
+
+// Consequents that are indented blocks.
+:e
+:re
+fun blocks(p, q, r) = if p
+  and q then
+    print('first)
+    1
+  and r then
+    2
+  else 3
+[blocks(true, true, false), blocks(true, false, true), blocks(true, false, false)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	    print('first)
+//│ ║        	    ^^^^^^^^^^^^^
+//│ ║  l.+4: 	    1
+//│ ║        	^^^^^
+//│ ║  l.+5: 	  and r then
+//│ ║        	^^^^^^^^^^^^
+//│ ║  l.+6: 	    2
+//│ ╙──      	^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [1, 2, 3, 3]
+fun blocksShared(p, q, r) = if
+  p and
+    q then
+      print('first)
+      1
+    r then
+      2
+  else 3
+[blocksShared(true, true, false), blocksShared(true, false, true), blocksShared(true, false, false), blocksShared(false, true, true)]
+//│ > first
+//│ = [1, 2, 3, 3]
+
+// Consequents that start on the line after their condition.
+:e
+:re
+fun nextLine(p, q, r) = if p
+  and q
+  then 1
+  and r
+  then 2
+  else 3
+[nextLine(true, true, false), nextLine(true, false, true), nextLine(true, false, false)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	  then 1
+//│ ║        	       ^
+//│ ║  l.+4: 	  and r
+//│ ║        	^^^^^^^^
+//│ ║  l.+5: 	  then 2
+//│ ╙──      	^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect [1, 2, 3, 3]
+fun nextLineShared(p, q, r) = if
+  p and
+    q
+    then 1
+    r
+    then 2
+  else 3
+[nextLineShared(true, true, false), nextLineShared(true, false, true), nextLineShared(true, false, false), nextLineShared(false, true, true)]
+//│ = [1, 2, 3, 3]
+
+// A conditional inside parentheses.
+:e
+:re
+fun parenthesized(p, q, r) = (if p
+  and q then 1
+  and r then 2
+  else 3) + 10
+[parenthesized(true, true, false), parenthesized(true, false, true), parenthesized(true, false, false), parenthesized(false, true, true)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+2: 	  and q then 1
+//│ ║        	             ^
+//│ ║  l.+3: 	  and r then 2
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Branches inside parentheses end at an `else` on its own line.
+:expect [11, 12, 13, 13]
+fun parenthesizedShared(p, q, r) = (if
+  p and
+    q then 1
+    r then 2
+  else 3) + 10
+[parenthesizedShared(true, true, false), parenthesizedShared(true, false, true), parenthesizedShared(true, false, false), parenthesizedShared(false, true, true)]
+//│ = [11, 12, 13, 13]
+
+// A wildcard on the last line.
+:e
+:re
+fun wildcardClause(a, b) = if a is
+  Some(av)
+    and b then 1
+    and _ then 2
+  None then 3
+[wildcardClause(Some(1), true), wildcardClause(Some(1), false), wildcardClause(None, true)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	    and b then 1
+//│ ║        	               ^
+//│ ║  l.+4: 	    and _ then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A wildcard branch accepts the remaining cases of the shared condition.
+:expect [1, 2, 3]
+fun wildcardShared(a, b) = if a is
+  Some(av) and
+    b then 1
+    _ then 2
+  None then 3
+[wildcardShared(Some(1), true), wildcardShared(Some(1), false), wildcardShared(None, true)]
+//│ = [1, 2, 3]
+
+// Line breaks do not change how `and` and `or` group: `flat` and `spread` both compute `(p and a) or (b and c)`.
+// The first two calls tell this grouping from `((p and a) or b) and c`,
+// and the last two from `p and ((a or b) and c)`.
+:expect [1, 1, 1, 1]
 fun flat(p, a, b, c) = if p and a or b and c then 1 else 0
 fun spread(p, a, b, c) = if p
   and a or b
   and c then 1
   else 0
+[
+  flat(true, true, false, false)
+  spread(true, true, false, false)
+  flat(false, false, true, true)
+  spread(false, false, true, true)
+]
+//│ = [1, 1, 1, 1]
+
+// The same holds with a comment between the lines, in curly braces, and outside of a conditional.
+:expect [1, 1, 1, 1, 1, 1, true, true]
 fun commented(p, a, b, c) = if p
   and a or b
   // A comment line between two lines of the condition.
@@ -95,46 +298,60 @@ fun braced(p, a, b, c) = if p {
 fun value(p, a, b, c) = p
   and a or b
   and c
-
-:expect [1, 1, 1, 1, true]
 [
-  flat(true, true, false, false)
-  spread(true, true, false, false)
-  commented(true, true, false, false)
-  braced(true, true, false, false)
-  value(true, true, false, false)
+  flat(true, true, false, false), flat(false, false, true, true)
+  commented(true, true, false, false), commented(false, false, true, true)
+  braced(true, true, false, false), braced(false, false, true, true)
+  value(true, true, false, false), value(false, false, true, true)
 ]
-//│ = [1, 1, 1, 1, true]
+//│ = [1, 1, 1, 1, 1, 1, true, true]
 
-:expect [1, 1, 1, 1, true]
-[
-  flat(false, false, true, true)
-  spread(false, false, true, true)
-  commented(false, false, true, true)
-  braced(false, false, true, true)
-  value(false, false, true, true)
-]
-//│ = [1, 1, 1, 1, true]
-
-// An `or` on a line that starts with `and` ends the conjunction: the condition is `(p and q) or r`.
-fun orInLine(p, q, r) = if p
+// An `or` on a line that starts with `and` ends the conjunction: the condition of `oneClause` is `(p and q) or r`.
+// In `twoClauses`, the last line continues the consequent of the line before it.
+:e
+:re
+fun oneClause(p, q, r) = if p
   and q or r then 1
   else 0
+fun twoClauses(p, q, r) = if p
+  and q or r then 1
+  and false then 2
+  else 0
+[oneClause(false, false, true), twoClauses(false, false, true)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+5: 	  and q or r then 1
+//│ ║        	                  ^
+//│ ║  l.+6: 	  and false then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:expect 1
+oneClause(false, false, true)
+//│ = 1
+
+// In a branch of a shared condition, `or` stays inside its branch: the first branch tests `p and (q or r)`.
+:expect [0, 1, 2, 0]
+fun twoShared(p, q, r) = if
+  p and
+    q or r then 1
+    true then 2
+  else 0
+[twoShared(false, false, true), twoShared(true, false, true), twoShared(true, false, false), twoShared(false, true, true)]
+//│ = [0, 1, 2, 0]
 
 // A line that starts with `or` applies to the conjunction before it: the condition is `(x and y) or z`.
-fun orLine(x, y, z) = if x
+:expect [1, 1, 0]
+fun orAfterAnd(x, y, z) = if x
   and y
   or z then 1
   else 0
+[orAfterAnd(true, false, true), orAfterAnd(true, true, false), orAfterAnd(true, false, false)]
+//│ = [1, 1, 0]
 
-:expect [1, 1]
-[orInLine(false, false, true), orLine(true, false, true)]
-//│ = [1, 1]
-
-// After a consequent, a line that starts with `or` continues that consequent, like one that starts with `and`
-// (see `ucs/syntax/LeadingAnd.mls`), which leaves a `then` inside it.
+// After a consequent, a line that starts with `or` continues that consequent, like one that starts with `and`,
+// which leaves a `then` inside it.
 :e
-fun orBranch(x, y, z) = if x
+fun orLine(x, y, z) = if x
   and y then 1
   or z then 2
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
@@ -143,26 +360,93 @@ fun orBranch(x, y, z) = if x
 //│ ║  l.+3: 	  or z then 2
 //│ ╙──      	^^^^^^^^^^^^^^
 
+// Without a `then` of its own, the last line is part of the consequent before it, here `1 and b`.
+// That conjunction is `false`, since `1` is not `true`.
+fun trailing(p, a, b) = if p
+  and a then 1
+  and b
+  else 0
+[trailing(true, true, true), trailing(true, true, false), trailing(true, false, true)]
+//│ = [false, false, 0]
+
+// `and` binds tighter than `or`, so the first line continues `y` alone,
+// and the second line continues the consequent of the first.
+:e
+fun afterOr(x, y, b, c) = if x or y
+  and b then 1
+  and c then 2
+  else 0
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+2: 	  and b then 1
+//│ ║        	             ^
+//│ ║  l.+3: 	  and c then 2
+//│ ╙──      	^^^^^^^^^^^^^^
+
+// A line that starts with `and` after an `else` continues the expression of that `else`.
+:e
+fun afterElse(p, q, r) = if p
+  and q then 1
+  else 2
+  and r then 3
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	  else 2
+//│ ║        	       ^
+//│ ║  l.+4: 	  and r then 3
+//│ ╙──      	^^^^^^^^^^^^^^
+
 
 
 // `else` after indented lines and blocks
 
 
+// The second `and` line continues the consequent of the first one, which rejects the definition.
+// The `else` below these lines is reported as making the last branch unreachable (see `alignedElse`).
+:e
+:w
+:re
+fun aligned(a, b, c) = if a is
+  Some(av)
+    and b then 1
+    and c then 2
+    else 0
+  None then 3
+[aligned(Some(1), true, true), aligned(Some(1), false, true), aligned(Some(1), false, false), aligned(None, true, true)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	    and b then 1
+//│ ║        	               ^
+//│ ║  l.+4: 	    and c then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ ╔══[WARNING] This catch-all clause makes the following branches unreachable.
+//│ ║  l.+5: 	    else 0
+//│ ║        	    ^^^^^^
+//│ ╟── This branch is unreachable.
+//│ ║  l.+1: 	fun aligned(a, b, c) = if a is
+//│ ║        	                          ^^^^
+//│ ║  l.+2: 	  Some(av)
+//│ ║        	^^^^^^^^^^
+//│ ║  l.+3: 	    and b then 1
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	    and c then 2
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	... (more lines omitted) ...
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 // An `else` on a line of its own after the lines of a condition belongs to the enclosing split,
 // whatever its indentation: it also applies when `a` is `None`, and the branch after it is unreachable.
 :w
-fun aligned(a, b) = if a is
+fun alignedElse(a, b) = if a is
   Some(av)
     and b then 1
     else 0
   None then 3
-[aligned(Some(1), true), aligned(Some(1), false), aligned(None, true)]
+[alignedElse(Some(1), true), alignedElse(Some(1), false), alignedElse(None, true)]
 //│ ╔══[WARNING] This catch-all clause makes the following branches unreachable.
 //│ ║  l.+4: 	    else 0
 //│ ║        	    ^^^^^^
 //│ ╟── This branch is unreachable.
-//│ ║  l.+1: 	fun aligned(a, b) = if a is
-//│ ║        	                       ^^^^
+//│ ║  l.+1: 	fun alignedElse(a, b) = if a is
+//│ ║        	                           ^^^^
 //│ ║  l.+2: 	  Some(av)
 //│ ║        	^^^^^^^^^^
 //│ ║  l.+3: 	    and b then 1
@@ -197,30 +481,29 @@ fun alignedThen(a) = if a is
 //│ ╙──      	^^^^^^^^^^^^^
 //│ = [1, 0]
 
-// An `else` that ends the last line of an indented continuation belongs to the enclosing conditional,
-// inside parentheses as well.
+// An `else` that ends the last line of an indented continuation belongs to the enclosing conditional.
+:expect [true, false, 2]
 fun sameLine(a, x, y) =
   if a then
     x
       and y else 2
-fun parenthesized(a, x, y) =
+[sameLine(true, true, true), sameLine(true, true, false), sameLine(false, true, true)]
+//│ = [true, false, 2]
+
+// The same holds inside parentheses.
+:expect [true, false, 2]
+fun sameLineInParens(a, x, y) =
   (if a then
     x
       and y else 2)
-
-:expect [true, false, 2, true, false, 2]
-[
-  sameLine(true, true, true), sameLine(true, true, false), sameLine(false, true, true)
-  parenthesized(true, true, true), parenthesized(true, true, false), parenthesized(false, true, true)
-]
-//│ = [true, false, 2, true, false, 2]
+[sameLineInParens(true, true, true), sameLineInParens(true, true, false), sameLineInParens(false, true, true)]
+//│ = [true, false, 2]
 
 // When that line is the last one of a branch, the `else` also belongs to the enclosing conditional.
+:expect [1, 0, 0]
 fun lastBranch(a, b) = if a is
   Some(av)
     and b then 1 else 0
-
-:expect [1, 0, 0]
 [lastBranch(Some(1), true), lastBranch(Some(1), false), lastBranch(None, true)]
 //│ = [1, 0, 0]
 
@@ -244,13 +527,17 @@ fun indentedBranch(a, b) = if a is
 
 // A statement cannot follow an `else` that ends a line of an indented block:
 // the `else` belongs to the enclosing conditional, which the statement would then leave.
+// The function is compiled without its `else` despite the error, so the second call matches no branch.
 :pe
+:re
 fun escaping(a) =
   if a then
     print('consequent) else print('alternative)
     print('after)
 escaping(true)
+escaping(false)
 //│ ╔══[PARSE ERROR] Unexpected 'else' keyword here
 //│ ║  l.+3: 	    print('consequent) else print('alternative)
 //│ ╙──      	                       ^^^^
 //│ > consequent
+//│ ═══[RUNTIME ERROR] Error: match error
