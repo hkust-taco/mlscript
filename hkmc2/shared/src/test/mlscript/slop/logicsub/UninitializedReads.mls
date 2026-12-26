@@ -2,13 +2,15 @@
 
 // A variable declared without a value holds `undefined` until an assignment defines it,
 // and so does a field before the constructor reaches its definition.
-// The checker gives a read the type of the values that definitions supply,
+// The checker does not check initialization, which is out of its scope for now
+// (see "Initialization" in doc/logic-subtyping-constraint-graph.md).
+// It gives a read the type of the values that definitions supply,
 // which is `Nothing` when no definition precedes the read.
-// Each `:breakme` program below type-checks and computes with `undefined`.
+// Each `:breakme` program below therefore type-checks and computes with `undefined`.
 
 // Only the method `put` defines the variable.
 :js
-:breakme // TODO: reject the read, or give it the type of `undefined`
+:breakme // TODO: reject the read once the type system tracks initialization
 :e
 class Deferred() {
   let value
@@ -26,7 +28,7 @@ new Deferred().peek + 1
 
 // The constructor copies the variable before any call of `put`.
 :js
-:breakme // TODO: reject the read, or give it the type of `undefined`
+:breakme // TODO: reject the read once the type system tracks initialization
 :e
 class Copied() {
   let value
@@ -44,7 +46,7 @@ new Copied().seen + 1
 
 // A field initializer reads a field that a later statement of the class body defines.
 :js
-:breakme // TODO: reject the read, or give it the type of `undefined`
+:breakme // TODO: reject the read once the type system tracks initialization
 :e
 class Ordered() {
   val first = second
@@ -65,7 +67,7 @@ new Ordered().first + 1
 
 // The read of a local variable precedes its definition.
 :js
-:breakme // TODO: reject the read, or give it the type of `undefined`
+:breakme // TODO: reject the read once the type system tracks initialization
 :e
 private fun early() = {
   let x

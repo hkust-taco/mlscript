@@ -1013,6 +1013,19 @@ The step's `value` admits both yielded elements and the final return.
 
 [Handlers and escaping closures](../hkmc2/shared/src/test/mlscript/slop/logicsub/Handlers.mls) · [Control transfers](../hkmc2/shared/src/test/mlscript/slop/logicsub/ControlTransfers.mls) · [Async functions and generators](../hkmc2/shared/src/test/mlscript/slop/logicsub/ResultWrappers.mls)
 
+### Initialization
+
+The checker does not check that a variable or a field holds a value when
+the program reads it. A `let` declared without a value, a field read
+before the statement of the class body that defines it, and a local
+variable read before its definition all hold `undefined` at that point.
+The checker gives each read the type of the values that the definitions
+supply, so these programs type-check and compute with `undefined`.
+Initialization checking is out of scope for now. A later refinement of
+the type system will rule these reads out.
+
+[Reads before initialization](../hkmc2/shared/src/test/mlscript/slop/logicsub/UninitializedReads.mls)
+
 ## Solving under a shared guard
 
 At generalization and when displaying an inferred type, the simplifier takes
