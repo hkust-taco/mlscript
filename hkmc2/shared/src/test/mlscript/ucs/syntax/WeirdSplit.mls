@@ -26,7 +26,8 @@ fun f(x) =
 //│ ║        	        ^
 //│ ╙── Use a prefix '=>' to introduce an implicit lambda, as in `foo(=> _ + 1)`
 
-// The second `and` line continues the consequent of the first one (see `LeadingAnd.mls`).
+// The second `and` line would continue the consequent of the first one (see `LeadingAnd.mls`).
+:pe
 :e
 fun f(x, s, t) =
   if x
@@ -34,6 +35,12 @@ fun f(x, s, t) =
       and t then 0
       and s then 2
     is _ then 1
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+5: 	      and s then 2
+//│ ║        	      ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+4: 	      and t then 0
+//│ ╙──      	            ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+4: 	      and t then 0
 //│ ║        	                 ^

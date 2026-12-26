@@ -50,16 +50,25 @@ fun continued(a, b) = if a is
 
 
 // Lines that each start with `and` are not branches that share the condition before them:
-// a line that follows a consequent continues that consequent, as it would on the same line.
-// The layouts below are rejected for this reason, most of them because a `then` ends up inside a consequent.
+// by precedence, a line that follows a consequent would continue that consequent, as it would on the same line.
+// A line that starts with `and` has to continue the whole expression before it, so such a line is a parse error.
+// What is compiled despite that error keeps the grouping that precedence gives,
+// which is why most layouts below also report a `then` inside a consequent.
 // Each one is followed by the form that shares a condition: an `and` that ends a line,
 // with the branches indented after it.
+:pe
 :e
 fun choose(a, b, c) = if a is
   Some(av)
     and b is Some(bv) then av + bv
     and c is Some(cv) then av * cv
   else -1
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    and c is Some(cv) then av * cv
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and b is Some(bv) then av + bv
+//│ ╙──      	                      ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	    and b is Some(bv) then av + bv
 //│ ║        	                           ^^^^^^^
@@ -81,7 +90,8 @@ fun chooseShared(a, b, c) = if a is
 [chooseShared(Some(2), Some(3), Some(4)), chooseShared(Some(2), None, Some(4)), chooseShared(Some(2), None, None), chooseShared(None, Some(3), Some(4))]
 //│ = [5, 8, -1, -1]
 
-// The first two lines continue the condition; the last one continues the consequent of the second.
+// The first two lines continue the condition; the last one would continue the consequent of the second.
+:pe
 :e
 fun chained(a, b, c) = if a is
   Some(av)
@@ -89,6 +99,12 @@ fun chained(a, b, c) = if a is
     and bv > 0 then av + bv
     and c is Some(bv) then av * bv
   else -1
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+5: 	    and c is Some(bv) then av * bv
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+4: 	    and bv > 0 then av + bv
+//│ ╙──      	               ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+4: 	    and bv > 0 then av + bv
 //│ ║        	                    ^^^^^^^
@@ -198,6 +214,7 @@ fun bracesInline(a, b, c) = if a is Some(av) and { b is Some(bv) then av + bv, c
 ]
 //│ = [5, 8, -1, 5, 8, -1, -1]
 
+:pe
 :e
 let trace = ""
 fun check(label, value) =
@@ -207,6 +224,12 @@ fun ordered(a, b, c) = if check("a", a)
   and check("b", b) then 1
   and check("c", c) then 2
   else 3
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+7: 	  and check("c", c) then 2
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+6: 	  and check("b", b) then 1
+//│ ╙──      	                    ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+6: 	  and check("b", b) then 1
 //│ ║        	                         ^
@@ -231,22 +254,46 @@ fun orderedShared(a, b, c) = if
 [orderedShared(true, true, true), orderedShared(true, false, true), orderedShared(true, false, false), orderedShared(false, true, true), trace]
 //│ = [1, 2, 3, 3, "ababcabca"]
 
+// FIXME: an `else` at the indentation of the branches should also apply when the shared condition does not hold,
+// so that the call below returns 3.
 fun innerElse(a, b, c) = if check("a", a) and
   check("b", b) then 1
   check("c", c) then 2
   else 3
 
-:re
+:fixme
 innerElse(false, true, true)
 //│ ═══[RUNTIME ERROR] Error: match error
 
+// Such an `else` can use the variables that the shared condition binds.
+fun larger(pair) = if pair is [x, y] and
+  x > y then x
+  else y
+
+:expect [2, 3]
+[larger([2, 1]), larger([1, 3])]
+//│ = [2, 3]
+
 // A conditional inside a condition extends over the lines that follow it, as it does on one line:
-// the lines after it continue its `else` branch, and the outer conditional is left without a consequent.
+// the lines after it would continue its `else` branch, and the outer conditional is left without a consequent.
+:pe
 :e
 fun conditional(a, b) = if true
   and if a then b else false
   and true then 1
   and true then 2
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  and true then 1
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and if a then b else false
+//│ ╙──      	  ^^^
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and true then 2
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  and true then 1
+//│ ╙──      	           ^^^^
 //│ ╔══[COMPILATION ERROR] Unrecognized term split (if expression)
 //│ ║  l.+2: 	  and if a then b else false
 //│ ║        	         ^^^^^^^^^^^^^^^^^^^
@@ -283,7 +330,8 @@ else 2
 [both(true, true, true), both(true, false, true), both(false, true, true), applied(false, false, false), applied(true, true, true)]
 //│ = [true, false, false, 1, 2]
 
-// The second `and` line continues the body of the first `do`, so the loop is rejected and does not run.
+// The second `and` line would continue the body of the first `do`, so the loop is rejected and does not run.
+:pe
 :e
 :re
 let remaining = 3
@@ -292,6 +340,12 @@ while remaining > 0
     set remaining -= 2
   and remaining == 1 do
     set remaining -= 1
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+5: 	  and remaining == 1 do
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  and remaining > 1 do
+//│ ╙──      	                    ^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'do' here
 //│ ║  l.+4: 	    set remaining -= 2
 //│ ║        	        ^^^^^^^^^^^^^^
@@ -315,12 +369,19 @@ while remaining > 0 and
 remaining
 //│ = 0
 
-// The second line continues the consequent of the first one.
+// The second line would continue the consequent of the first one.
+:pe
 :e
 fun invalid(a, b) = if a is Some(av)
   and b is Some(bv) then av + bv
   and true then bv
     
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  and true then bv
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and b is Some(bv) then av + bv
+//│ ╙──      	                    ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+2: 	  and b is Some(bv) then av + bv
 //│ ║        	                         ^^^^^^^
@@ -336,13 +397,30 @@ fun invalidShared(a, b) = if a is Some(av) and
 //│ ║  l.+3: 	  true then bv
 //│ ╙──      	            ^^
 
-// Without a `then` of its own, a line that follows a consequent is part of that consequent, here `x and y`.
+// Without a `then` of its own, a line that follows a consequent would be part of that consequent, here `x and y`.
+// It is rejected like the lines above. What is compiled despite the error computes that conjunction.
+:pe
 fun consequent(p, q, x, y) = if p
   and q then x
   and y
   else 0
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  and y
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and q then x
+//│ ╙──      	        ^^^^
 
 :expect [true, false, 0]
 [consequent(true, true, true, true), consequent(true, true, true, false), consequent(true, false, true, true)]
 //│ = [true, false, 0]
 
+// A line that is indented further than the consequent continues it.
+fun consequentIndented(p, q, x, y) = if p
+  and q then x
+    and y
+  else 0
+
+:expect [true, false, 0]
+[consequentIndented(true, true, true, true), consequentIndented(true, true, true, false), consequentIndented(true, false, true, true)]
+//│ = [true, false, 0]

@@ -183,6 +183,36 @@ abstract class Parser(
   protected var indent = 0
   private var _cur: Ls[TokLoc] = preprocessTokens(tokens)
   
+  // * The location of the innermost keyword whose right operand this parser is in the middle of parsing,
+  // * or `N` when it is not parsing such an operand.
+  // * Only `rightOperandOf` sets it, for the time it takes to parse an operand, and only the case of
+  // * `exprContImpl` for keywords that start a line reads it, to reject lines that continue that operand alone.
+  // * It is part of the parser's state because the methods that parse an operand call each other
+  // * from about 75 places (`expr`, `simpleExpr`, `exprCont`, `exprJux`, `parseRule`, `blockOf`),
+  // * which would all have to pass it along as a parameter.
+  // * A nested parser (see `rec`) starts with `N`: the lines of a bracketed or indented block continue
+  // * the expressions of that block, whichever operand the block itself is part of.
+  // * Two kinds of operands are not tracked. The right operand of a symbolic operator binds tighter than
+  // * every keyword that can start a line, so it does not take such a line, unless the operator stands alone
+  // * on its line, in which case its operands are the lines around it. The expression of an `else`
+  // * is parsed by the rule of its conditional (see `ParseRules.ifLike`), like the expression of a `let`:
+  // * a line that starts with an infix keyword continues these expressions without error.
+  private var rightOperandKeywordLoc: Opt[Loc] = N
+  
+  /** Parses with `parse` the right operand of an infix keyword located at `keywordLoc`, such as the
+    * consequent of a `then`, the body of a `=>`, or the arguments of an `of`.
+    * A line that starts with an infix keyword at the indentation of the lines before it is expected to
+    * continue the whole expression written on these lines. `parse` reports an error for such a line
+    * when it continues the operand, which makes the line apply to the end of that expression only:
+    * after `and q then x`, the line `and y` would make the consequent `x and y`.
+    * Lines indented further than the operand are part of it and continue it without error. */
+  private inline def rightOperandOf[A](keywordLoc: Opt[Loc])(inline parse: A): A =
+    val enclosing = rightOperandKeywordLoc
+    rightOperandKeywordLoc = keywordLoc
+    val res = parse
+    rightOperandKeywordLoc = enclosing
+    res
+  
   private def preprocessTokens(tokens: Ls[TokLoc]): Ls[TokLoc] =
     // Flat token streams can exceed the JavaScript stack even without nested syntax.
     // Keep nonempty suffixes in reverse order so rebuilding can share unchanged tails.
@@ -1063,8 +1093,9 @@ abstract class Parser(
         case _ :: (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _ if kw.leftPrecOrMin > prec =>
           consume
           consume
-          val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
-          continueWith(Quoted(InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(S(l0)), Unquoted(rhs))))
+          val kwLoc = S(l0)
+          val rhs = rightOperandOf(kwLoc)(effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines))
+          continueWith(Quoted(InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(kwLoc), Unquoted(rhs))))
         case _ :: (br @ Bracketed(Round, _), loc) :: _ =>
           consume
           consume
@@ -1107,9 +1138,10 @@ abstract class Parser(
       case (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _
       if kw.leftPrecOrMin > prec =>
         consume
-        val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+        val kwLoc = S(l0)
+        val rhs = rightOperandOf(kwLoc)(effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines))
         val res = acc match
-          case _ => InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(S(l0)), rhs)
+          case _ => InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(kwLoc), rhs)
         continueWith(res)
         
       case (IDENT("!", _), l0) :: (br @ Bracketed(bk, toks), l1) :: _ =>
@@ -1284,16 +1316,23 @@ abstract class Parser(
         val as = bracketedBlock(br)
         val res = App(acc, Tup(as).withLoc(S(loc)))
         continueWith(res)
-      case (KEYWORD(Keyword.`of`), _) :: _ if prec <= AppPrec =>
+      case (KEYWORD(Keyword.`of`), l0) :: _ if prec <= AppPrec =>
         consume
-        val as = blockMaybeIndented
+        val as = rightOperandOf(S(l0))(blockMaybeIndented)
         val res = App(acc, Tup(as))
         continueWith(res)
       
-      case (_: NEWLINE_COMMA, _) :: (KEYWORD(kw), _) :: _
+      case (sep: NEWLINE_COMMA, _) :: (KEYWORD(kw), kwLoc) :: _
       if kw.canStartInfixOnNewLine && newlineLeftPrec(kw) > prec
       && infixRules.kwAlts.contains(kw.name)
       =>
+        // * This case applies to the innermost expression that the keyword can continue by precedence.
+        // * While a right operand is parsed, that expression is the operand or a part of it (see `rightOperandOf`).
+        // * Parsing goes on after the error with the grouping that precedence gives.
+        if rightOperandKeywordLoc.isDefined then err(
+          msg"This ${kw.toString} ${if sep is NEWLINE then "starts a line" else "follows a comma"} but does not continue the whole expression before it" -> S(kwLoc) ::
+          msg"as it is parsed as part of the expression after the keyword here" -> rightOperandKeywordLoc ::
+          Nil)
         consume
         continueWith(acc)
         
@@ -1308,7 +1347,8 @@ abstract class Parser(
       
       case (KEYWORD(kw), l0) :: _ if kw.leftPrecOrMin > prec =>
         if verbose then printDbg(s"$$ found keyword: ${kw.name} (${kw.leftPrecOrMin})")
-        infixRules.getKwAlt(kw, S(l0)) match
+        val kwLoc = S(l0)
+        infixRules.getKwAlt(kw, kwLoc) match
           case S(subRule) =>
             consume
             /* // * Disabled for the sake of consistency
@@ -1326,7 +1366,7 @@ abstract class Parser(
             subRule.exprAlt match
               case S(exprAlt) =>
                 if verbose then printDbg("$ parsing the right-hand side")
-                val rhs = expr(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+                val rhs = rightOperandOf(kwLoc)(expr(kw.rightPrecOrMin, allowNewlines = allowNewlines))
                 parseRule(kw.rightPrecOrMin, exprAlt.rest, allowNewlines = allowNewlines).map: rest =>
                   continueWith(exprAlt.k(rhs, rest)(acc)) // FIXME prec??
                 .getOrElse(errExpr)

@@ -204,13 +204,20 @@ if x is
 //│         kw = Keywrd of keyword 'then'
 //│         rhs = Ident of "C"
 
-// The second `and` line continues the consequent `z` of the first one.
+// The second `and` line would continue the consequent `z` of the first one, which is an error.
 // Branches that share a condition follow an `and` that ends a line (see `LeadingAnd.mls`).
+:pe
 if x is
   A(u, v, w)
     and v is B then z
     and w is B then z
   B then C
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    and w is B then z
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and v is B then z
+//│ ╙──      	               ^^^^
 //│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
 //│ IfLike:
 //│   kw = Keywrd of keyword 'if'

@@ -115,6 +115,7 @@ fun firstIsZero(x) = x is (Pair(0) \ _)
 // The second `and` line applies to the whole condition before it, which includes the first split
 // (see `LeadingAnd.mls`). The definition is rejected, and what is compiled for it despite the error
 // returns arbitrary results.
+:pe
 :e
 fun chooseSome(a, b) = if true
   and a is Some \
@@ -123,6 +124,12 @@ fun chooseSome(a, b) = if true
     1 then 2
   )
   else 0
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and b is Some(
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and a is Some \
+//│ ╙──      	                ^
 //│ ╔══[COMPILATION ERROR] Unrecognized pattern (infix operator 'then').
 //│ ║  l.+3: 	    0 then 1
 //│ ╙──      	    ^^^^^^^^

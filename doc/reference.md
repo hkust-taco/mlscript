@@ -1274,8 +1274,8 @@ if x is
 
 The branches can also stand in braces: `Some(v) and { v > 0 then "positive", v < 0 then "negative" }`.
 
-A condition can continue on the following lines. A line that starts with `and` or `or` continues the
-expression before it, and line breaks do not change how `and` and `or` group:
+A condition can continue on the following lines. A line that starts with `and` or `or` applies to
+the whole condition written before it:
 
 ```mlscript
 if x is
@@ -1285,8 +1285,19 @@ if x is
   else "other"
 ```
 
-After a `then`, such a line continues the result of that `then`, so it does not start another branch.
-Write branches that share a condition after an `and` that ends a line, as in the example before this one.
+Such a line cannot follow a `then`: it would continue the result of that `then`, so it does not start
+another branch, and it is reported as an error. Write branches that share a condition after an `and`
+that ends a line, as in the example with `Some(v) and` above.
+
+```mlscript
+if x is
+  Some(v)
+    and v > 0 then "positive"
+    and v < 0 then "negative"   // error: this line would continue "positive"
+  else "other"
+```
+
+See [Keyword Continuations](#keyword-continuations) for the general rule.
 
 ### Cross-Scrutinee Matching
 
@@ -3682,6 +3693,32 @@ See [Newline Operator Rules](#newline-operator-rules) for the spacing distinctio
 ```mlscript
 2
   + 2             // = 4
+```
+
+### Keyword Continuations
+
+A line that starts with an infix keyword, such as `and`, `or`, `then`, `as` or `|`, continues the
+expression written before it at the same indentation, and it has to apply to that whole expression.
+It is an error when it could only apply to the end of that expression, as `and` does after an `or`,
+because `and` binds tighter:
+
+```mlscript
+a
+or b
+and c             // error: this line would only apply to `b`
+```
+
+The same holds after the result of a `then`, the body of a `=>`, the arguments of an `of`,
+and the right side of any other infix keyword. Indent a line further to continue the end of the
+line before it, or use parentheses to say what a line applies to:
+
+```mlscript
+a
+or b
+  and c           // a or (b and c)
+
+(a or b)
+and c             // (a or b) and c
 ```
 
 ### Dot Selections on New Lines

@@ -76,12 +76,15 @@ fun negated(x) = if x ===
 // Lines that each start with `and`
 
 
-// Such lines are not branches that share the condition before them: a line that follows a consequent
-// continues that consequent, as it would on the same line (see `ucs/syntax/LeadingAnd.mls`).
+// Such lines are not branches that share the condition before them: by precedence, a line that follows
+// a consequent would continue that consequent, as it would on the same line (see `ucs/syntax/LeadingAnd.mls`).
+// A line that starts with `and` has to continue the whole expression before it, so such a line is a parse error.
+// What is compiled despite that error keeps the grouping that precedence gives.
 // Most layouts of this section are rejected for this reason. Each one is followed by the form that
 // shares a condition: an `and` that ends a line, with the branches indented after it.
 
 // Another branch of the enclosing split follows the lines.
+:pe
 :e
 :re
 fun following(a, b, c) = if a is
@@ -90,6 +93,12 @@ fun following(a, b, c) = if a is
     and c then 2
   None then 3
 [following(Some(1), true, false), following(Some(1), false, true), following(None, false, false)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    and c then 2
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and b then 1
+//│ ╙──      	          ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	    and b then 1
 //│ ║        	               ^
@@ -107,6 +116,7 @@ fun followingShared(a, b, c) = if a is
 //│ = [1, 2, 3]
 
 // Indented lines that start with `and` below such a line.
+:pe
 :e
 :re
 fun nestedClauses(p, q, r, s, t) = if p
@@ -122,6 +132,12 @@ fun nestedClauses(p, q, r, s, t) = if p
   nestedClauses(true, true, false, false, true)
   nestedClauses(false, true, true, true, true)
 ]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    and s then 2
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and r then 1
+//│ ╙──      	          ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+1: 	fun nestedClauses(p, q, r, s, t) = if p
 //│ ║        	                                      ^
@@ -152,6 +168,7 @@ fun nestedShared(p, q, r, s, t) = if
 //│ = [1, 2, 3, 3, 0]
 
 // Consequents that are indented blocks.
+:pe
 :e
 :re
 fun blocks(p, q, r) = if p
@@ -162,6 +179,12 @@ fun blocks(p, q, r) = if p
     2
   else 3
 [blocks(true, true, false), blocks(true, false, true), blocks(true, false, false)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+5: 	  and r then
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and q then
+//│ ╙──      	        ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	    print('first)
 //│ ║        	    ^^^^^^^^^^^^^
@@ -187,6 +210,7 @@ fun blocksShared(p, q, r) = if
 //│ = [1, 2, 3, 3]
 
 // Consequents that start on the line after their condition.
+:pe
 :e
 :re
 fun nextLine(p, q, r) = if p
@@ -196,6 +220,18 @@ fun nextLine(p, q, r) = if p
   then 2
   else 3
 [nextLine(true, true, false), nextLine(true, false, true), nextLine(true, false, false)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and r
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  then 1
+//│ ╙──      	  ^^^^
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+5: 	  then 2
+//│ ║        	  ^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  then 1
+//│ ╙──      	  ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	  then 1
 //│ ║        	       ^
@@ -217,6 +253,7 @@ fun nextLineShared(p, q, r) = if
 //│ = [1, 2, 3, 3]
 
 // A conditional inside parentheses.
+:pe
 :e
 :re
 fun parenthesized(p, q, r) = (if p
@@ -224,6 +261,12 @@ fun parenthesized(p, q, r) = (if p
   and r then 2
   else 3) + 10
 [parenthesized(true, true, false), parenthesized(true, false, true), parenthesized(true, false, false), parenthesized(false, true, true)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  and r then 2
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and q then 1
+//│ ╙──      	        ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+2: 	  and q then 1
 //│ ║        	             ^
@@ -242,6 +285,7 @@ fun parenthesizedShared(p, q, r) = (if
 //│ = [11, 12, 13, 13]
 
 // A wildcard on the last line.
+:pe
 :e
 :re
 fun wildcardClause(a, b) = if a is
@@ -250,6 +294,12 @@ fun wildcardClause(a, b) = if a is
     and _ then 2
   None then 3
 [wildcardClause(Some(1), true), wildcardClause(Some(1), false), wildcardClause(None, true)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    and _ then 2
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and b then 1
+//│ ╙──      	          ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	    and b then 1
 //│ ║        	               ^
@@ -267,9 +317,12 @@ fun wildcardShared(a, b) = if a is
 [wildcardShared(Some(1), true), wildcardShared(Some(1), false), wildcardShared(None, true)]
 //│ = [1, 2, 3]
 
-// Line breaks do not change how `and` and `or` group: `flat` and `spread` both compute `(p and a) or (b and c)`.
-// The first two calls tell this grouping from `((p and a) or b) and c`,
+// `and` binds tighter than `or`: `flat` computes `(p and a) or (b and c)`.
+// The last line of `spread` would therefore continue `b` alone and not the lines before it, which is an error.
+// What is compiled for `spread` despite the error groups like `flat`:
+// the first two calls tell this grouping from `((p and a) or b) and c`,
 // and the last two from `p and ((a or b) and c)`.
+:pe
 :expect [1, 1, 1, 1]
 fun flat(p, a, b, c) = if p and a or b and c then 1 else 0
 fun spread(p, a, b, c) = if p
@@ -282,9 +335,16 @@ fun spread(p, a, b, c) = if p
   flat(false, false, true, true)
   spread(false, false, true, true)
 ]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and c then 1
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  and a or b
+//│ ╙──      	        ^^
 //│ = [1, 1, 1, 1]
 
 // The same holds with a comment between the lines, in curly braces, and outside of a conditional.
+:pe
 :expect [1, 1, 1, 1, 1, 1, true, true]
 fun commented(p, a, b, c) = if p
   and a or b
@@ -304,10 +364,45 @@ fun value(p, a, b, c) = p
   braced(true, true, false, false), braced(false, false, true, true)
   value(true, true, false, false), value(false, false, true, true)
 ]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and c then 1
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and a or b
+//│ ╙──      	        ^^
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+8: 	  and c
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+7: 	  and a or b
+//│ ╙──      	        ^^
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+12: 	  and c
+//│ ║         	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+11: 	  and a or b
+//│ ╙──       	        ^^
 //│ = [1, 1, 1, 1, 1, 1, true, true]
 
+// A last line that is indented further continues `b`, and parentheses make the last line apply to what they enclose.
+:expect [1, 0, 0, 1]
+fun spreadIndented(p, a, b, c) = if p
+  and a or b
+    and c then 1
+  else 0
+fun spreadParenthesized(p, a, b, c) = if (p
+  and a or b)
+  and c then 1
+  else 0
+[
+  spreadIndented(true, true, false, false), spreadIndented(false, false, true, false)
+  spreadParenthesized(true, true, false, false), spreadParenthesized(false, false, true, true)
+]
+//│ = [1, 0, 0, 1]
+
 // An `or` on a line that starts with `and` ends the conjunction: the condition of `oneClause` is `(p and q) or r`.
-// In `twoClauses`, the last line continues the consequent of the line before it.
+// In `twoClauses`, the last line would continue the consequent of the line before it.
+:pe
 :e
 :re
 fun oneClause(p, q, r) = if p
@@ -318,6 +413,12 @@ fun twoClauses(p, q, r) = if p
   and false then 2
   else 0
 [oneClause(false, false, true), twoClauses(false, false, true)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+6: 	  and false then 2
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+5: 	  and q or r then 1
+//│ ╙──      	             ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+5: 	  and q or r then 1
 //│ ║        	                  ^
@@ -348,34 +449,55 @@ fun orAfterAnd(x, y, z) = if x
 [orAfterAnd(true, false, true), orAfterAnd(true, true, false), orAfterAnd(true, false, false)]
 //│ = [1, 1, 0]
 
-// After a consequent, a line that starts with `or` continues that consequent, like one that starts with `and`,
-// which leaves a `then` inside it.
+// After a consequent, a line that starts with `or` would continue that consequent, like one that starts with `and`.
+:pe
 :e
 fun orLine(x, y, z) = if x
   and y then 1
   or z then 2
+//│ ╔══[PARSE ERROR] This keyword 'or' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  or z then 2
+//│ ║        	  ^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and y then 1
+//│ ╙──      	        ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+2: 	  and y then 1
 //│ ║        	             ^
 //│ ║  l.+3: 	  or z then 2
 //│ ╙──      	^^^^^^^^^^^^^^
 
-// Without a `then` of its own, the last line is part of the consequent before it, here `1 and b`.
-// That conjunction is `false`, since `1` is not `true`.
+// Without a `then` of its own, the last line would be part of the consequent before it, here `1 and b`.
+// It is rejected as well. What is compiled despite the error computes that conjunction,
+// which is `false` since `1` is not `true`.
+:pe
 fun trailing(p, a, b) = if p
   and a then 1
   and b
   else 0
 [trailing(true, true, true), trailing(true, true, false), trailing(true, false, true)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  and b
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and a then 1
+//│ ╙──      	        ^^^^
 //│ = [false, false, 0]
 
-// `and` binds tighter than `or`, so the first line continues `y` alone,
-// and the second line continues the consequent of the first.
+// `and` binds tighter than `or`, so the first line, which is indented, continues `y` alone.
+// The second line would continue the consequent of the first.
+:pe
 :e
 fun afterOr(x, y, b, c) = if x or y
   and b then 1
   and c then 2
   else 0
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  and c then 2
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  and b then 1
+//│ ╙──      	        ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+2: 	  and b then 1
 //│ ║        	             ^
@@ -399,8 +521,9 @@ fun afterElse(p, q, r) = if p
 // `else` after indented lines and blocks
 
 
-// The second `and` line continues the consequent of the first one, which rejects the definition.
+// The second `and` line would continue the consequent of the first one, which rejects the definition.
 // The `else` below these lines is reported as making the last branch unreachable (see `alignedElse`).
+:pe
 :e
 :w
 :re
@@ -411,6 +534,12 @@ fun aligned(a, b, c) = if a is
     else 0
   None then 3
 [aligned(Some(1), true, true), aligned(Some(1), false, true), aligned(Some(1), false, false), aligned(None, true, true)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    and c then 2
+//│ ║        	    ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and b then 1
+//│ ╙──      	          ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	    and b then 1
 //│ ║        	               ^
@@ -541,3 +670,185 @@ escaping(false)
 //│ ╙──      	                       ^^^^
 //│ > consequent
 //│ ═══[RUNTIME ERROR] Error: match error
+
+
+
+// Lines that would continue a right operand only
+
+
+// A line that starts with an infix keyword has to continue the whole expression before it.
+// It is an error when the line would continue the right operand of a keyword of an earlier line alone:
+// below, the body of a lambda, the arguments of `of`, the result type of a function type, and the value of a field.
+// What is compiled despite the error keeps the grouping that precedence gives.
+:pe
+:expect false
+let positive = x => x > 0
+and false
+positive(1)
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	and false
+//│ ║        	^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	let positive = x => x > 0
+//│ ╙──      	                 ^^
+//│ = false
+//│ positive = fun
+
+fun id(x) = x
+
+:pe
+:e
+fun viaOf(x) = if id of x
+then 1
+else 2
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	then 1
+//│ ║        	^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	fun viaOf(x) = if id of x
+//│ ╙──      	                     ^^
+//│ ╔══[COMPILATION ERROR] Unrecognized term split (application)
+//│ ║  l.+1: 	fun viaOf(x) = if id of x
+//│ ║        	                  ^^^^^^^
+//│ ║  l.+2: 	then 1
+//│ ╙──      	^^^^^^
+
+:pe
+:expect false
+fun viaOfAnd(x, y) = id of x
+and y
+viaOfAnd(true, false)
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	and y
+//│ ║        	^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	fun viaOfAnd(x, y) = id of x
+//│ ╙──      	                        ^^
+//│ = false
+
+:pe
+type Callback = Int -> Int
+| Str -> Str
+//│ ╔══[PARSE ERROR] This keyword '|' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	| Str -> Str
+//│ ║        	^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	type Callback = Int -> Int
+//│ ╙──      	                    ^^
+
+:pe
+:expect [1, 2]
+fun field(c) =
+  let r =
+    key: if c
+    then 1
+    else 2
+  r.key
+[field(true), field(false)]
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    then 1
+//│ ║        	    ^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    key: if c
+//│ ╙──      	       ^
+//│ = [1, 2]
+
+// `and` binds tighter than `or`, so a line that starts with `and` would continue the right operand
+// of an `or` that starts the line before it.
+:pe
+:expect true
+fun precedence(a, b, c) =
+  a
+  or b
+  and c
+precedence(true, false, false)
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and c
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  or b
+//│ ╙──      	  ^^
+//│ = true
+
+// Indenting that line further makes it continue the right operand, and parentheses delimit what it applies to.
+:expect [true, false]
+fun indentedAnd(a, b, c) =
+  a
+  or b
+    and c
+fun parenthesizedOr(a, b, c) =
+  (a or b)
+  and c
+[indentedAnd(true, false, false), parenthesizedOr(true, false, false)]
+//│ = [true, false]
+
+// The error is also reported after a comma that no space follows, where the keyword continues the item before it.
+:pe
+:e
+fun afterComma(p, a, b) = if p { and a then 1,and b then 2 } else 0
+//│ ╔══[PARSE ERROR] This keyword 'and' follows a comma but does not continue the whole expression before it
+//│ ║  l.+1: 	fun afterComma(p, a, b) = if p { and a then 1,and b then 2 } else 0
+//│ ║        	                                              ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	fun afterComma(p, a, b) = if p { and a then 1,and b then 2 } else 0
+//│ ╙──      	                                       ^^^^
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+1: 	fun afterComma(p, a, b) = if p { and a then 1,and b then 2 } else 0
+//│ ╙──      	                                            ^^^^^^^^^^^^^^
+
+// A `then` on a line of its own belongs to the `if` before it. When that `if` is itself the right operand
+// of a keyword, the line continues that operand only, which is the same error.
+:pe
+:expect [1, 2]
+let sign = x => if x > 0
+then 1
+else 2
+[sign(1), sign(-1)]
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	then 1
+//│ ║        	^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	let sign = x => if x > 0
+//│ ╙──      	             ^^
+//│ = [1, 2]
+//│ sign = fun sign
+
+// A line that is indented further than the operand continues it.
+:expect [true, false, 1, 2]
+let digit = x => x > 0
+  and x < 10
+let indentedSign = x => if x > 0
+  then 1
+  else 2
+[digit(5), digit(50), indentedSign(1), indentedSign(-1)]
+//│ = [true, false, 1, 2]
+//│ digit = fun
+//│ indentedSign = fun indentedSign
+
+// The expression of a binding is not the right operand of an infix keyword: the line continues that expression.
+:expect false
+fun bound(a, b) =
+  let r = a
+  and b
+  r
+bound(true, false)
+//│ = false
+
+// A chain of `else if` can keep each `then` on a line of its own.
+:expect [1, 2, 3]
+fun chain(a, c) =
+  if a
+  then 1
+  else if c
+  then 2
+  else 3
+[chain(true, false), chain(false, true), chain(false, false)]
+//│ = [1, 2, 3]
+
+// The result of an `else` is not the right operand of an infix keyword either:
+// the last line continues it without an error, which makes the alternative `2 and b`.
+:expect [1, false]
+fun alternative(a, b) = if a then 1 else 2
+and b
+[alternative(true, true), alternative(false, true)]
+//│ = [1, false]
