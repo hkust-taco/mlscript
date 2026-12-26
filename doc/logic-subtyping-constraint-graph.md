@@ -1117,3 +1117,12 @@ produce a cross product, composing nested suffixes can expand them, and
 closure can generate more obligations. Sharing the continuation in `probe`
 avoids duplicating that arm per incoming path. It gives no polynomial bound
 on the size of an arbitrary inferred scheme or on the whole solver.
+
+Simplification visits an inferred type as a tree. A type that uses one
+component twice at each of `n` levels, such as the type of a pair of a pair
+of a pair, has `n` distinct components and `2^n` occurrences of them.
+`TypeSimplifier.Rewrite` keeps no record of the types that it has rewritten
+and rewrites each occurrence, and the other traversals of the simplifier
+visit each occurrence as well.
+
+[Shared components](../hkmc2/shared/src/test/mlscript/slop/logicsub/SharedComponents.mls)
