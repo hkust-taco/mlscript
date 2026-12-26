@@ -62,12 +62,11 @@ def main():
     except subprocess.CalledProcessError:
         ap.error("the baseline must be an ancestor of HEAD in the local Git history")
     head = confirm.git("rev-parse", "HEAD").strip()
-    confirm.checkout_base(args.base, args.base_dir)
-    confirm.install_base_dependencies(args.base_dir)
-    stage_applications(args.base_dir)
-    checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
+    base = confirm.build_base(args.base, args.base_dir, scala_js=False)
+    stage_applications(base.root)
+    bench.build(bench.ROOT, scala_js=False)
+    checkouts = {"base": base, "head": bench.Checkout()}
     for checkout in checkouts.values():
-        bench.build(checkout.root, scala_js=False)
         # Resolve both classpaths before timing so no sbt build separates the first pair.
         _ = checkout.java
 

@@ -120,6 +120,8 @@ def build_base(sha, directory, *, scala_js):
     """Prepare the baseline checkout for measurements with the current harness."""
     checkout_base(sha, directory)
     install_base_dependencies(directory)
+    # Even if only the JVM is needed initially, a flag can trigger linking later.
+    bench.copy_inputs(bench.ROOT, directory, [bench.PERF_CORE, bench.PERF_JVM, bench.PERF_JS])
     bench.build(directory, scala_js=scala_js)
     return bench.Checkout(directory)
 

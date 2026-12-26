@@ -37,6 +37,12 @@ JS_BUNDLE = "hkmc2Perf/js/target/scala-3.8.4/hkmc2perf-opt/Perf.mjs"
 # Always this checkout's harness, so that both sides of a comparison are measured the same way.
 RUN_JS = os.path.join(ROOT, "perf", "run-js.mjs")
 
+# These drivers belong to the measurement procedure, even though sbt builds them
+# together with the compiler under test.
+PERF_CORE = "hkmc2Perf/shared/src/main/scala/hkmc2/perf/PerfCore.scala"
+PERF_JVM = "hkmc2Perf/jvm/src/main/scala/hkmc2/perf/PerfMain.scala"
+PERF_JS = "hkmc2Perf/js/src/main/scala/hkmc2/perf/PerfJS.scala"
+
 # The sample applications: a driver module whose `run()` the execution benchmark calls.
 APPS = {
     "parsing": "hkmc2Perf/bench/ParsingBench.mls",
@@ -520,13 +526,27 @@ def workload_files(step, app):
     return step_files(ROOT, step, app)
 
 
-def workload_id(step, app):
+def workload_id(step, app, n):
     """Track sources, drivers and aggregation rules separately for each measurement step.
     Compiler revisions and the number of independent samples do not identify the workload."""
     digest = source_digest(ROOT, workload_files(step, app))
+    # Keep the warm-up and measured window in the identity. PR and push runs
+    # deliberately pool different numbers of independent processes.
+    if step in (run_patterns, run_large_patterns, run_strings):
+        keys = ("pattern_warmup", "pattern_run")
+    else:
+        keys = {jvm_warm: ("warmup", "jvm_warm"), js_compile: ("js_compile",),
+                run: ("run_warmup", "run")}.get(step, ())
+    digest.update(json.dumps([n[k] for k in keys]).encode())
+    digest.update(inspect.getsource(step).encode())
     if step in (run, run_patterns, run_large_patterns, run_strings):
         # Older samples can include modules last emitted by the Scala.js compiler.
         digest.update(b"JVM-emitted JS")
+    else:
+        driver = PERF_JS if step in (js_compile, js_retain, js_worksheet) else PERF_JVM
+        harness = Path(__file__).resolve().parent.parent
+        for path in (PERF_CORE, driver):
+            digest.update((harness / path).read_bytes())
     if step in (run_patterns, run_large_patterns):
         sizes = patterns.SHARED if step is run_patterns else patterns.LARGE
         digest.update(patterns.RUNNER.read_bytes())
@@ -553,7 +573,7 @@ def measure(checkout, n):
         files = run_step(checkout, results, step, app, n)
         # The dashboard preserves the custom benchmark's extra string, including the
         # sample description that follows the workload ID.
-        tag = workload_id(step, app)
+        tag = workload_id(step, app, n)
         for entry in results.time[before[0]:] + results.memory[before[1]:]:
             entry["extra"] = (tag + " " + entry.get("extra", "")).rstrip()
         if step is jvm_warm:

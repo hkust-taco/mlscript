@@ -90,6 +90,22 @@ class CheckoutBaseTests(unittest.TestCase):
 
 
 class DependencyTests(unittest.TestCase):
+    def test_baseline_build_uses_the_current_measurement_drivers(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(confirm, "checkout_base"), \
+                patch.object(confirm, "install_base_dependencies"), patch.object(bench, "build") as build:
+            paths = (bench.PERF_CORE, bench.PERF_JVM, bench.PERF_JS)
+            for path in paths:
+                Path(root, path).parent.mkdir(parents=True)
+                Path(root, path).write_text("incompatible driver")
+
+            def check_sources(directory, *, scala_js):
+                for path in paths:
+                    self.assertEqual(Path(directory, path).read_bytes(), Path(bench.ROOT, path).read_bytes())
+
+            build.side_effect = check_sources
+            confirm.build_base("a" * 40, root, scala_js=False)
+            build.assert_called_once()
+
     def test_baseline_installs_its_own_locked_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:
             base, head_modules = Path(tmp, "base"), Path(tmp, "head", "node_modules")

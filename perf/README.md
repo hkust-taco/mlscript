@@ -25,7 +25,9 @@ tested baseline, it publishes the PR's measurements without attributing any chan
 A metric name alone cannot identify a workload. For example, adding a case to the pattern
 suite changes the geometric mean even when the input sizes and metric name stay the same.
 Each measurement records a fingerprint of the source paths and contents, including imports
-and generated pattern variants. Node measurements also track their JS driver. Pattern runs
+and generated pattern variants. Timing and memory fingerprints also cover the measurement
+step, its warm-up and sampling window, and the relevant Scala or Node driver. The worker
+builds both compilers with the same Scala measurement drivers. Pattern runs
 include the selected sizes, workload groups and scoring function. Changing only the pattern
 driver therefore leaves compilation and byte counts reusable.
 

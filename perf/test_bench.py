@@ -78,9 +78,21 @@ class CheckoutTests(unittest.TestCase):
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_sampling_windows_and_compiler_drivers_are_part_of_the_measurement(self):
+        n = bench.iterations(False)
+        for step in (bench.jvm_warm, bench.js_compile, bench.run, bench.run_strings):
+            app = "stress" if step is bench.run_strings else "parsing"
+            with self.subTest(step=step.__name__):
+                tag = bench.workload_id(step, app, n)
+                self.assertNotEqual(tag, bench.workload_id(step, app, bench.iterations(True)))
+                more = dict(n, jvm_warm_procs=7, js_procs=7, run_procs=7, pattern_procs=7)
+                self.assertEqual(tag, bench.workload_id(step, app, more))
+                with patch.object(bench, "PERF_JVM", __file__):
+                    self.assertEqual(tag != bench.workload_id(step, app, n), step is bench.jvm_warm)
+
     def test_pattern_driver_sizes_and_scoring_only_invalidate_the_runs_that_use_them(self):
         def tags():
-            return [bench.workload_id(step, "compiled") for step in
+            return [bench.workload_id(step, "compiled", bench.iterations(False)) for step in
                     (bench.jvm_warm, bench.run_patterns, bench.run_large_patterns)]
 
         warm, shared, large = tags()
@@ -106,9 +118,9 @@ class WorkloadTests(unittest.TestCase):
             Path(tmp, "dep.mls").write_text("one")
             Path(tmp, "b.mls").write_text("other")
             steps = [(bench.jvm_warm, "a"), (bench.run, "a"), (bench.js_worksheet, None), (bench.jvm_warm, "b")]
-            old = [bench.workload_id(*step) for step in steps]
+            old = [bench.workload_id(*step, bench.iterations(False)) for step in steps]
             Path(tmp, "dep.mls").write_text("two")
-            self.assertEqual([bench.workload_id(*step) != tag for step, tag in zip(steps, old)],
+            self.assertEqual([bench.workload_id(*step, bench.iterations(False)) != tag for step, tag in zip(steps, old)],
                              [True, True, True, False])
 
     def test_node_steps_track_the_js_driver_and_pattern_runs_track_the_runtime(self):
@@ -125,9 +137,9 @@ class WorkloadTests(unittest.TestCase):
                      (bench.jvm_warm, "compiled"), (bench.run_patterns, "compiled"), (bench.run_large_patterns, "compiled")]
 
             def changed(path):
-                old = [bench.workload_id(*step) for step in steps]
+                old = [bench.workload_id(*step, bench.iterations(False)) for step in steps]
                 Path(tmp, path).write_text("two")
-                return [bench.workload_id(*step) != tag for step, tag in zip(steps, old)]
+                return [bench.workload_id(*step, bench.iterations(False)) != tag for step, tag in zip(steps, old)]
 
             self.assertEqual(changed("driver.mjs"), [False, True, True, True, False, True, False, False, False])
             # ShiftReduce imports std/Stack.mls. Only execution also depends on the runtime.
@@ -144,8 +156,8 @@ class WorkloadTests(unittest.TestCase):
 
         with patch.object(bench, "steps", return_value=steps), patch.object(bench, "run_step", side_effect=run_step), \
                 patch.object(bench, "log"):
-            results = bench.measure(bench.Checkout(), {})
-        cold, run = (bench.workload_id(step, app) for step, app, _ in steps)
+            results = bench.measure(bench.Checkout(), bench.iterations(False))
+        cold, run = (bench.workload_id(step, app, bench.iterations(False)) for step, app, _ in steps)
         self.assertNotEqual(cold, run)
         self.assertEqual([b["extra"] for b in results.time], [cold + " described", run + " described"])
         self.assertEqual([b["extra"] for b in results.memory], [cold, run])
