@@ -91,7 +91,11 @@ For each application:
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
 | `... peak RSS` | Peak resident memory of the process (median when several processes run) |
 | `JS output size` | Total bytes in the emitted driver and its transitive MLscript imports |
-| `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
+| `run / JS` | Median time of the app's `run()` in the JVM compiler's emitted JavaScript, after warm-up runs |
+
+The Scala.js compiler measures application compilation on an isolated copy of its inputs.
+This keeps the JVM compiler's output, including the shared runtime, intact for all execution
+benchmarks regardless of which compilation steps a recheck selects.
 
 For JS retained heap, Node runs GC before and after an event-loop turn at each sampling
 point. The warm-up context can survive several collections in a single turn. Subtracting

@@ -13,6 +13,37 @@ import pr_page
 
 
 class CheckoutTests(unittest.TestCase):
+    def test_scala_js_compilations_cannot_replace_modules_used_by_execution_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = bench.Checkout(tmp)
+            bundle = Path(checkout.js_bundle)
+            bundle.parent.mkdir(parents=True)
+            bundle.write_text(r"""
+                import {readFileSync, writeFileSync} from 'node:fs';
+                export function compileFiles(files) {
+                  for (const f of files) {
+                    if (readFileSync(f, 'utf8') !== 'source') throw Error('wrong input');
+                    writeFileSync(f.replace(/\.mls$/, '.mjs'), 'Scala.js');
+                  }
+                  return new Array(10000).fill(1);
+                }
+                export function timeCompile(files, count) {
+                  compileFiles(files);
+                  return Array(count).fill(1);
+                }
+            """)
+            files = [bench.RUNTIME, "app.mls"]
+            for f in [bench.PRELUDE, *files]:
+                path = Path(tmp, f)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("source")
+            for f in files:
+                Path(tmp, f).with_suffix(".mjs").write_text("JVM")
+            for step in (bench.js_compile, bench.js_retain):
+                step(checkout, bench.Results(), "app", files, bench.iterations(True))
+                for f in files:
+                    self.assertEqual(Path(tmp, f).with_suffix(".mjs").read_text(), "JVM")
+
     def test_retained_heap_excludes_warmup_objects_released_after_a_gc_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             bundle = Path(tmp, "compiler.mjs")

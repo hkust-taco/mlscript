@@ -41,7 +41,7 @@ class StringBenchmarks(unittest.TestCase):
             plan = [step for step in bench.steps() if step[1] in strings.MODULES]
             n = dict(bench.iterations(False), jvm_warm_procs=1, pattern_procs=1)
             for suite in strings.MODULES:
-                confirm.copy_inputs(bench.ROOT, root, strings.files(suite))
+                bench.copy_inputs(bench.ROOT, root, strings.files(suite))
             Path(root, "hkmc2Perf/bench/strings/unused.mjs").write_bytes(b"unused")
 
             def measure(cmd):

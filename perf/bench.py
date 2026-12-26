@@ -20,9 +20,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 import compare
@@ -198,6 +200,16 @@ def source_files(files, root):
     return sorted(seen)
 
 
+def copy_inputs(source, root, files):
+    """Stage `files` of the checkout at `source`, including imports, under the benchmark root `root`."""
+    for path in source_files(files, source):
+        dest = Path(root, path)
+        if Path(path).is_absolute() or not dest.resolve().is_relative_to(Path(root).resolve()):
+            raise ValueError(f"Benchmark source outside checkout: {path}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(source, path), dest)
+
+
 def closure(files, root=ROOT):
     """The MLscript sources that `files` import, transitively, including themselves.
     An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
@@ -347,11 +359,23 @@ def jvm_retain(c, r, app, files, n):
     r.mb(f"{app} / compile / JVM retained heap", heap, "heap held by a compilation's context, after GC")
 
 
+def measure_js_compiler(checkout, files, cmd, count):
+    """Measure the Scala.js compiler on a private copy of the application's inputs."""
+    # Both compilers write .mjs next to their inputs, including the shared runtime.
+    # A JS compilation between the JVM build and a run would change which compiler's
+    # output we time depending on the other steps selected for a recheck.
+    with tempfile.TemporaryDirectory() as root:
+        copy_inputs(checkout.root, root, [PRELUDE, RUNTIME, *files])
+        isolated = Checkout(root)
+        for _ in range(count):
+            yield isolated.measure(cmd)
+
+
 def js_compile(c, r, app, files, n):
     """The Scala.js compiler under Node.js, as used by in-browser tools."""
     cold, warm, rss = [], [], []
-    for _ in range(n["js_procs"]):
-        _, peak, res = c.measure(NODE + [RUN_JS, "compile", c.js_bundle, str(n["js_compile"])] + files)
+    cmd = NODE + [RUN_JS, "compile", c.js_bundle, str(n["js_compile"])] + files
+    for _, peak, res in measure_js_compiler(c, files, cmd, n["js_procs"]):
         cold += res["times_ms"][:1]
         warm += res["times_ms"][1:]
         rss.append(peak)
@@ -365,12 +389,12 @@ def js_compile(c, r, app, files, n):
 
 def js_retain(c, r, app, files, n):
     cmd = NODE + ["--expose-gc", RUN_JS, "retain", c.js_bundle] + files
-    heap = [c.measure(cmd)[2]["retained_heap_bytes"] for _ in range(n["js_retain"])]
+    heap = [res["retained_heap_bytes"] for _, _, res in measure_js_compiler(c, files, cmd, n["js_retain"])]
     r.mb(f"{app} / compile / JS retained heap", heap, "heap held by a compilation's context, after GC")
 
 
 def run(c, r, app, files, n):
-    """The emitted JavaScript, which the compilations of the other steps wrote next to the sources."""
+    """Run the JavaScript emitted by the JVM compiler, including its compiled dependencies."""
     module = os.path.splitext(APPS[app])[0] + ".mjs"
     times, rss = [], []
     for _ in range(n["run_procs"]):
@@ -490,6 +514,9 @@ def workload_id(step, app):
     """Track sources, drivers and aggregation rules separately for each measurement step.
     Compiler revisions and the number of independent samples do not identify the workload."""
     digest = source_digest(ROOT, workload_files(step, app))
+    if step in (run, run_patterns, run_large_patterns, run_strings):
+        # Older samples can include modules last emitted by the Scala.js compiler.
+        digest.update(b"JVM-emitted JS")
     if step in (run_patterns, run_large_patterns):
         sizes = patterns.SHARED if step is run_patterns else patterns.LARGE
         digest.update(patterns.RUNNER.read_bytes())

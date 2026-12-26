@@ -231,6 +231,10 @@ class ConfirmationPlanTests(unittest.TestCase):
 
         def measure(checkout, cmd):
             side = Path(checkout.root).name
+            if bench.RUN_JS in cmd:
+                # A Scala.js compiler process can run in an isolated input directory.
+                bundle = Path(cmd[cmd.index(bench.RUN_JS) + 2])
+                side = bundle.parents[len(Path(bench.JS_BUNDLE).parts) - 1].name
             commands.append((side, cmd))
             value = 1 if side == "baseline" else 2
             count = int(cmd[-2]) if "compile" in cmd else 1
@@ -243,6 +247,7 @@ class ConfirmationPlanTests(unittest.TestCase):
                 patch.object(compare, "load_results"), patch.object(compare, "fetch_data", return_value=None), \
                 patch.object(confirm, "recheck_plan", return_value=(names, {"id": "a" * 40}, candidates, {})), \
                 patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
+                patch.object(bench, "copy_inputs"), \
                 patch.object(bench, "closure", return_value=["app.mls"]), \
                 patch.object(bench.Results, "js_output"), \
                 patch.object(bench.Checkout, "java", ["java"]), \
@@ -667,7 +672,7 @@ class PRBaselineTests(unittest.TestCase):
             if mode == "ordinary":
                 raise SystemExit("unsupported input")
 
-        with patch.object(confirm, "copy_inputs"), patch.object(bench.Results, "js_output"), \
+        with patch.object(bench, "copy_inputs"), patch.object(bench.Results, "js_output"), \
                 patch.object(bench, "run_step", side_effect=run_step), \
                 patch.object(confirm, "compile_for_run", side_effect=compile_for_run) as compile_run:
             confirm.refresh(bench.Checkout(), plan)
@@ -686,7 +691,7 @@ class PRBaselineTests(unittest.TestCase):
         for first, expected in (([], [bench.jvm_warm, ["java", "compile", "1", "Runtime.mls"], *runs]),
                                 ([app], [bench.jvm_warm, bench.jvm_warm, *runs])):
             events = []
-            with self.subTest(first=first), patch.object(confirm, "copy_inputs"), \
+            with self.subTest(first=first), patch.object(bench, "copy_inputs"), \
                     patch.object(bench.Results, "js_output"), \
                     patch.object(bench, "run_step", side_effect=lambda c, r, step, mode, n: events.append(step)), \
                     patch.object(bench, "closure", return_value=["Runtime.mls"]), \

@@ -28,7 +28,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import statistics
 import subprocess
 import sys
@@ -125,16 +124,6 @@ def build_base(sha, directory, *, scala_js):
     return bench.Checkout(directory)
 
 
-def copy_inputs(source, root, files):
-    """Stage `files` of the checkout at `source`, including imports, under the benchmark root `root`."""
-    for path in bench.source_files(files, source):
-        dest = Path(root, path)
-        if Path(path).is_absolute() or not dest.resolve().is_relative_to(Path(root).resolve()):
-            raise ValueError(f"Benchmark source outside checkout: {path}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path(source, path), dest)
-
-
 def needs_js(plan):
     """Only steps loading the Scala.js compiler need its linked bundle."""
     return any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet) for step, _, _ in plan)
@@ -144,7 +133,7 @@ def refresh(checkout, plan):
     """Measure missing baseline steps with the initial run's sampling plan. The dedicated
     worktree keeps these inputs for alternating rechecks until checkout_base resets it."""
     files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
-    copy_inputs(bench.ROOT, checkout.root, files)
+    bench.copy_inputs(bench.ROOT, checkout.root, files)
     measured = bench.Results()
     emitted = set()
     failed = set()
@@ -265,8 +254,8 @@ def compile_sizes(baseline, changed):
         # The baseline compiler gets its own: it can reject the declarations of a later
         # revision, which would cost every size comparison of this run. The current sources
         # come second, so a workload that imports the runtime compiles the current one.
-        copy_inputs(baseline.root, root, [bench.PRELUDE, bench.RUNTIME])
-        copy_inputs(bench.ROOT, root, files)
+        bench.copy_inputs(baseline.root, root, [bench.PRELUDE, bench.RUNTIME])
+        bench.copy_inputs(bench.ROOT, root, files)
         try:
             bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
         except SystemExit:
