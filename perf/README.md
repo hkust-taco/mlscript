@@ -230,7 +230,8 @@ checks them on small inputs during the regular test suite.
   list fusion, the two NIER variants and the precedence parser require `@refocus`
   so losing the context stack fails compilation.
   The shift-reduce parser uses a flat loop with its own explicit stack. When testing
-  a revision whose prelude predates `@refocus`, the harness omits that annotation.
+  a baseline whose prelude predates `@refocus`, the harness keeps the head's annotations.
+  If the baseline rejects them, the report omits that comparison.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|

@@ -129,11 +129,16 @@ def needs_js(plan):
     return any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet) for step, _, _ in plan)
 
 
+def stage_plan(checkout, plan):
+    """Prepare all source dependencies needed by this selection of measurements."""
+    files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
+    bench.stage_inputs(checkout.root, files)
+
+
 def refresh(checkout, plan):
     """Measure missing baseline steps with the initial run's sampling plan. The dedicated
     worktree keeps these inputs for alternating rechecks until checkout_base resets it."""
-    files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
-    bench.copy_inputs(bench.ROOT, checkout.root, files)
+    stage_plan(checkout, plan)
     measured = bench.Results()
     emitted = set()
     failed = set()
@@ -339,6 +344,9 @@ def measure_again(flags, candidates, checkouts, rounds):
     def entry(name):
         return {"name": name, "unit": candidates[name][1], "base": [], "head": []}
 
+    # Rechecks can reuse a published value without a refresh. They can also share
+    # just some workloads with a refresh. Stage every selected input in either case.
+    stage_plan(checkouts["base"], selected_steps(flags, initial=False))
     pending = {name: entry(name) for name in flags}
     incidental = {}
     stopped = []

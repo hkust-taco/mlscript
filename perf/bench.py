@@ -210,6 +210,14 @@ def copy_inputs(source, root, files):
         shutil.copyfile(Path(source, path), dest)
 
 
+def stage_inputs(root, files):
+    """Copy the current inputs into a baseline checkout and verify the resolved source set."""
+    copy_inputs(ROOT, root, files)
+    # A .mjs import can resolve to an additional .mls source in an older checkout.
+    if source_digest(root, files).digest() != source_digest(ROOT, files).digest():
+        sys.exit("Cannot compare revisions with different benchmark inputs")
+
+
 def closure(files, root=ROOT):
     """The MLscript sources that `files` import, transitively, including themselves.
     An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
@@ -491,7 +499,9 @@ def step_files(root, step, app):
     if app in strings.MODULES:
         return strings.files(app) if step is jvm_warm else []
     if app in patterns.MODES:
-        return patterns.prepare(root, app) if step is jvm_warm else []
+        # Generate the same annotations for both compilers. A baseline that rejects the
+        # current syntax cannot supply a comparable measurement of this variant.
+        return patterns.prepare(root, app, Path(ROOT, PRELUDE)) if step is jvm_warm else []
     return closure([APPS[app]], root) if app else []
 
 

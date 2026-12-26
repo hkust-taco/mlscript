@@ -112,6 +112,11 @@ class DependencyTests(unittest.TestCase):
 
 
 class MeasureAgainTests(unittest.TestCase):
+    def setUp(self):
+        stage = patch.object(confirm, "stage_plan")
+        stage.start()
+        self.addCleanup(stage.stop)
+
     def test_only_the_flag_keeps_a_shared_step_running(self):
         time = "finger-tree-stress / compile / JVM warm (40 warm-ups)"
         allocation = "finger-tree-stress / compile / JVM allocated (40 warm-ups)"
@@ -247,7 +252,7 @@ class ConfirmationPlanTests(unittest.TestCase):
                 patch.object(compare, "load_results"), patch.object(compare, "fetch_data", return_value=None), \
                 patch.object(confirm, "recheck_plan", return_value=(names, {"id": "a" * 40}, candidates, {})), \
                 patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
-                patch.object(bench, "copy_inputs"), \
+                patch.object(bench, "copy_inputs"), patch.object(bench, "stage_inputs"), \
                 patch.object(bench, "closure", return_value=["app.mls"]), \
                 patch.object(bench.Results, "js_output"), \
                 patch.object(bench.Checkout, "java", ["java"]), \
@@ -373,6 +378,26 @@ class PRBaselineTests(unittest.TestCase):
     SHA = "a" * 40
     TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
     MEMORY = {"name": "nofib / compile / JS retained heap", "unit": "MB", "value": 344}
+
+    def test_recheck_without_a_refresh_stages_the_current_imports_before_the_first_pair(self):
+        name = "parsing / compile / JVM cold"
+
+        def measure(checkout, cmd):
+            self.assertEqual(cmd, ["java", "compile", "1", "app.mls", "lib.mls"])
+            self.assertEqual(Path(checkout.root, "lib.mls").read_text(), "current library")
+            return 1, bench.MB, {"times_ms": [1]}
+
+        with tempfile.TemporaryDirectory() as head, tempfile.TemporaryDirectory() as base, \
+                patch.object(bench, "ROOT", head), patch.object(bench, "APPS", {"parsing": "app.mls"}), \
+                patch.object(bench.Checkout, "java", ["java"]), patch.object(bench.Checkout, "measure", measure):
+            Path(head, "app.mls").write_text('import "./lib.mjs"')
+            Path(head, "lib.mls").write_text("current library")
+            Path(base, "app.mls").write_text("old app")
+            Path(base, "lib.mls").write_text("old library")
+            checkouts = {"base": bench.Checkout(base), "head": bench.Checkout(head)}
+            metric, = confirm.measure_again([name], {name: (0.1, "ms")}, checkouts, 2)
+            self.assertEqual(metric["base"], [1, 1])
+            self.assertEqual(metric["head"], [1, 1])
 
     def test_depth_one_merge_pins_the_tested_target_for_rechecks_and_publication(self):
         identity = ("-c", "user.name=Test", "-c", "user.email=test@example.org")
@@ -672,7 +697,7 @@ class PRBaselineTests(unittest.TestCase):
             if mode == "ordinary":
                 raise SystemExit("unsupported input")
 
-        with patch.object(bench, "copy_inputs"), patch.object(bench.Results, "js_output"), \
+        with patch.object(bench, "stage_inputs"), patch.object(bench.Results, "js_output"), \
                 patch.object(bench, "run_step", side_effect=run_step), \
                 patch.object(confirm, "compile_for_run", side_effect=compile_for_run) as compile_run:
             confirm.refresh(bench.Checkout(), plan)
@@ -691,7 +716,7 @@ class PRBaselineTests(unittest.TestCase):
         for first, expected in (([], [bench.jvm_warm, ["java", "compile", "1", "Runtime.mls"], *runs]),
                                 ([app], [bench.jvm_warm, bench.jvm_warm, *runs])):
             events = []
-            with self.subTest(first=first), patch.object(bench, "copy_inputs"), \
+            with self.subTest(first=first), patch.object(bench, "stage_inputs"), \
                     patch.object(bench.Results, "js_output"), \
                     patch.object(bench, "run_step", side_effect=lambda c, r, step, mode, n: events.append(step)), \
                     patch.object(bench, "closure", return_value=["Runtime.mls"]), \
