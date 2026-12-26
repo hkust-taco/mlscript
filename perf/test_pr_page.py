@@ -357,15 +357,23 @@ class DataTests(unittest.TestCase):
 
 class PublishTests(unittest.TestCase):
     def test_warning_requires_two_distinct_commits_and_quotes_the_branch_name(self):
-        target = {"sha": "a" * 40, "ref": "stack/`topic`"}
-        for tested in (target["sha"], None):
-            self.assertEqual(pr_page.base_warning(tested, target, "org/repo"), "")
-        self.assertIn("`` stack/`topic` ``", pr_page.base_warning("b" * 40, target, "org/repo"))
+        ref = "stack/`topic`"
+        with patch.object(pr_page, "api", return_value={"object": {"sha": "a" * 40}}) as api:
+            self.assertIsNone(pr_page.base_change(None, ref, "org/repo"))
+            api.assert_not_called()
+            self.assertIsNone(pr_page.base_change("a" * 40, ref, "org/repo"))
+            api.assert_called_once_with("/repos/org/repo/git/ref/heads/stack/%60topic%60")
+            change = pr_page.base_change("b" * 40, ref, "org/repo")
+            self.assertIn("`` stack/`topic` ``", pr_page.base_warning(change, "org/repo"))
+
+    def test_failed_branch_lookup_cannot_establish_a_change(self):
+        with patch.object(pr_page, "api", side_effect=OSError):
+            self.assertIsNone(pr_page.base_change("a" * 40, "deleted", "org/repo"))
 
     def test_changed_measurements_survive_publication_and_filter_history_by_input(self):
         sha = "a" * 40
         run = {"repository": {"full_name": "org/repo"}, "html_url": "run"}
-        pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": sha}}
+        pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "d" * 40}}
         commit = {"id": "b" * 40, "url": "head"}
         name = "ordinary / patterns / run / JS (4 to 256)"
         tag = "sha256:" + "c" * 64
@@ -377,11 +385,15 @@ class PublishTests(unittest.TestCase):
             old = {"commit": {"id": "old"}, "benches": [bench(name, 25, "us", extra=tag)]}
             base = {"commit": {"id": sha, "url": "base"}, "benches": [bench(name, 103.3, "us", extra="legacy")]}
             pr_page.write_page(root / "dev/bench", {"entries": {"Time": [old, base], "Memory": []}})
-            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            # The PR reports an older branch point, but the tested target is the live tip.
+            with patch.object(pr_page, "api", return_value={"object": {"sha": sha}}):
+                pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
             data = pr_page.compare.parse_data((root / "pr/730/data.js").read_text())
+            self.assertNotIn("baseChange", data["pr"])
             self.assertEqual(data["pr"]["noiseRanges"], {name: [25, 25]})
             for file in ("comment.md", "summary.md"):
                 report = (root / "report" / file).read_text()
+                self.assertNotIn("> [!WARNING]", report)
                 self.assertIn("-22.8%", report)
                 self.assertNotIn("103.3", report)
                 # The range holds a value other than the fresh baseline, so the noise rule applied.
@@ -404,7 +416,8 @@ class PublishTests(unittest.TestCase):
             record.write_text(json.dumps({"sha": sha}))
             self.assertEqual(pr_page.comparison_history(root, run, root), (sha, None))
             record.write_text(json.dumps({"sha": sha, "results": measured, "url": "unsafe"}))
-            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            with patch.object(pr_page, "api", return_value={"object": {"sha": pr["base"]["sha"]}}):
+                pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
             data = pr_page.compare.parse_data((root / "pr/720/data.js").read_text())
             self.assertEqual(data["pr"]["base"], sha)
             self.assertEqual(data["pr"]["baseChange"], {"tested": sha, "ref": "hkmc2", "tip": "b" * 40})
@@ -458,7 +471,9 @@ class PublishTests(unittest.TestCase):
             (root / "memory.json").write_text(json.dumps([bench("m", 20, "MB")]))
             pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7",
                   "base": {"ref": "hkmc2", "sha": base["id"]}}
-            advanced = {**pr, "base": {"ref": "hkmc2", "sha": newer["id"]}}
+            # The target advances between attempts while the PR's base.sha stays fixed.
+            initial = {"object": {"sha": base["id"]}}
+            advanced = {"object": {"sha": newer["id"]}}
             commit = {"sha": "0123456789", "commit": {"message": "Feature", "committer": {"date": "2026-01-01"}}}
             run = {"head_sha": commit["sha"], "html_url": "https://example.org/run",
                    "repository": {"id": 1, "full_name": "org/repo"},
@@ -467,7 +482,8 @@ class PublishTests(unittest.TestCase):
             event.write_text(json.dumps({"workflow_run": run}))
             argv = ["pr_page.py", "--publish", "--pages", str(pages), "--out", str(out),
                     "--event", str(event), "--results", str(root)]
-            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit, advanced]), \
+            replies = [pr, commit, initial, pr, advanced]
+            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=replies), \
                     patch.object(pr_page.time, "sleep") as sleep:
                 pr_page.main()
             sleep.assert_called_once()

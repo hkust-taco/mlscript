@@ -24,6 +24,7 @@ here and only ever handled as data.
 """
 
 import argparse
+from http.client import HTTPException
 import itertools
 import json
 import math
@@ -288,11 +289,26 @@ def metric_row(bench, old, change, marked):
             f"{change:+.1%}{compare.mark(change, marked)} |")
 
 
-def base_warning(tested, target, repo):
+def base_change(tested, ref, repo):
+    """Describe a difference between the tested base and the current target branch, if known."""
+    if not tested:
+        return None
+    # The PR's base.sha can name the branch point even when the target has advanced.
+    # Only the live ref tells us where that branch points at publication.
+    try:
+        tip = api(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(ref)}")["object"]["sha"]
+    except (OSError, HTTPException, ValueError) as error:
+        # A deleted branch or a failed lookup doesn't invalidate the measured comparison.
+        print(f"Could not check the PR target branch ({type(error).__name__}).", file=sys.stderr)
+        return None
+    if tested == tip:
+        return None
+    return {"tested": tested, "ref": ref, "tip": tip}
+
+
+def base_warning(change, repo):
     """Warn when the PR targets a different commit at publication, even without baseline measurements."""
-    if not tested or tested == target["sha"]:
-        return ""
-    ref, tip = target["ref"], target["sha"]
+    tested, ref, tip = change["tested"], change["ref"], change["tip"]
     # Git allows backticks in branch names. Keep the whole ref inside one Markdown code span.
     fence = "`" * (1 + max(map(len, re.findall(r"`+", ref)), default=0))
     branch = f"{fence} {ref} {fence}" if "`" in ref else f"`{ref}`"
@@ -416,7 +432,9 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
 def write_report(pages, out, results, confirmation, run, pr, commit, results_dir):
     """Write the PR pages, comment and summary against the tested base."""
     tested, history = comparison_history(results_dir, run, pages)
-    warning = base_warning(tested, pr["base"], run["repository"]["full_name"])
+    repo = run["repository"]["full_name"]
+    change = base_change(tested, pr["base"]["ref"], repo)
+    warning = base_warning(change, repo) if change else ""
     base, base_commit = compare.baseline(history, results)
     ranges = compare.noise_ranges(history, base_commit, results)
 
@@ -434,8 +452,8 @@ def write_report(pages, out, results, confirmation, run, pr, commit, results_dir
         json.dump(runs, f, separators=(",", ":"), ensure_ascii=False)
 
     data = pr_data(history, runs, pr, base_commit, ranges)
-    if warning:
-        data["pr"]["baseChange"] = {"tested": tested, "ref": pr["base"]["ref"], "tip": pr["base"]["sha"]}
+    if change:
+        data["pr"]["baseChange"] = change
     run_dir = commit["id"][:8]
     write_page(os.path.join(pr_dir, run_dir), data)
     write_page(pr_dir, data)

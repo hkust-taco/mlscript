@@ -41,9 +41,10 @@ Historical timing and memory results without fingerprints cannot establish that 
 match a tagged measurement. The first comparison against an untagged base therefore needs
 a fresh baseline. After publication, matching steps reuse those tagged measurements.
 
-If the target branch points to a different commit when the publisher writes the report,
-the PR comment, job summary and dashboard flag the difference and show both commits.
-The comparison and any rechecks remain tied to the tested base.
+The publisher checks the live target branch on each publication attempt. If the tip
+differs from the tested base, the PR comment, job summary and dashboard flag the
+difference and show both commits. If the lookup fails, the publisher logs the failure
+and omits the warning. The comparison and any rechecks remain tied to the tested base.
 
 Pushes to `hkmc2` check for regressions even if the PR had no performance run.
 Before selecting up to five time or memory regressions to recheck, the worker skips metrics the
