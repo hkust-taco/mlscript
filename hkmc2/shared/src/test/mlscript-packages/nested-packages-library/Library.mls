@@ -1,0 +1,9 @@
+#lang(0.3.x)
+
+// A path without a leading `./` is relative to this file too.
+import "Sibling.mls"
+import "dependency/Leaf.mls"
+import "./offset.js"
+
+module Library with
+  fun total() = Sibling.count() + Leaf.count() + offset.value
