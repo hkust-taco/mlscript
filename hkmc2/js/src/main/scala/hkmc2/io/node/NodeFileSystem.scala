@@ -19,6 +19,8 @@ private[io] class NodeFileSystem extends FileSystem:
     fs.readFileSync(path.toString, "utf8")
   
   def write(path: Path, content: String): Unit =
+    if !fs.existsSync(path.up.toString) then
+      fs.mkdirSync(path.up.toString, js.Dynamic.literal(recursive = true))
     fs.writeFileSync(path.toString, content)
   
   def append(path: Path, content: String): Unit =

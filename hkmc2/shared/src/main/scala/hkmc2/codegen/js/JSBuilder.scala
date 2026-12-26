@@ -1147,7 +1147,8 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
   // * TODO: make JSBuilder never raise;
   // *    Currently, it may raise if the IR is invalid (symbol not defined).
   // *    Instead, run an IR well-formedness checking pass before the backend codegen.
-  def program(exprt: Opt[BlockMemberSymbol], modulePath: io.Path)(using Raise, Scope): Document =
+  def program(exprt: Opt[BlockMemberSymbol], modulePath: io.Path,
+      linked: collection.Map[ImportSymbol, Str])(using Raise, Scope): Document =
     // Only a worksheet has a caller to receive the final expression. A module
     // evaluates it for effects, leaving returns inside functions untouched.
     val main = p.main.mapReturn:
@@ -1156,19 +1157,21 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
     scope.allocateName(State.prettyPrintSymbol)
     doc"""const ${scope.lookup_!(State.definitionMetadataSymbol, N)} = globalThis.Symbol.for("mlscript.definitionMetadata");"""
       :/: doc"""const ${scope.lookup_!(State.prettyPrintSymbol, N)} = globalThis.Symbol.for("mlscript.prettyPrint");"""
-      :/: programBodyImpl(main, exprt, modulePath.up, exportPrivates = true)
+      :/: programBodyImpl(main, exprt, modulePath.up, linked, exportPrivates = true)
   
   def programBody(exprt: Opt[BlockMemberSymbol], wd: io.Path)(using Raise, Scope): Document =
-    programBodyImpl(p.main, exprt, wd, exportPrivates = false)
+    programBodyImpl(p.main, exprt, wd, Map.empty, exportPrivates = false)
 
-  private def programBodyImpl(main: Block, exprt: Opt[BlockMemberSymbol], wd: io.Path, exportPrivates: Bool)
+  private def programBodyImpl(main: Block, exprt: Opt[BlockMemberSymbol], wd: io.Path,
+      linked: collection.Map[ImportSymbol, Str], exportPrivates: Bool)
       (using Raise, Scope): Document =
     allocatePrivateAccessorNames()
     reserveNames()
     val imports = bindImports()
     // Generate import statements.
     val imps = imports.bindings.map: imp =>
-      val path = importLiteral(imp.specifier, S(wd))
+      // An inlined body may refer to a dynamic binding from another unit.
+      val path = importLiteral(linked.getOrElse(imp.local, imp.specifier), S(wd))
       val name = scope.lookup_!(imp.local, N)
       imp.kind match
       case ImportKind.Default => doc"import $name from $path;"

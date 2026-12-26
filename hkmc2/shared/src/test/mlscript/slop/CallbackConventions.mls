@@ -1,0 +1,19 @@
+:.
+
+import "../../mlscript-compile/slop/PlainCallbacks.mjs"
+
+// Both callbacks return their first argument. Keep the calls out of line to
+// exercise the calling convention at the boundary between the two files.
+
+// A native function consumes the first argument of .call as its receiver.
+:fixme
+:expect 2
+PlainCallbacks.send()
+//│ ═══[RUNTIME ERROR] Expected: '2', got: '3'
+//│ = 3
+
+// A direct call to the wrapper bypasses its MLscript call method.
+:fixme
+:expect 2
+PlainCallbacks.receive()
+//│ ═══[RUNTIME ERROR] Expected: '2', got: '()'

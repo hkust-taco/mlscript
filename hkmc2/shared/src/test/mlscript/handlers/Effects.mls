@@ -113,9 +113,6 @@ result
 //│   }
 //│   constructor() {
 //│     super();
-//│     if (runtime.curEffect !== null) {
-//│       runtime.illegalEffect("in a constructor");
-//│     }
 //│   }
 //│   perform(arg) {
 //│     let Handler$h$perform$here;

@@ -1,8 +1,11 @@
 #lang(0.3.x)
+// Wasm uses the symbols of this JS library to generate its separate system module.
+#config(target: JS)
 import "./RuntimeJS.mjs"
-import "./Rendering.mjs"
-import "./LazyFingerTree.mjs"
-import "./Iter.mjs"
+// Each helper uses Runtime's symbols. Defer linking until this module has published them.
+import dyn "./Rendering.mls"
+import dyn "./LazyFingerTree.mls"
+import dyn "./Iter.mls"
 
 open annotations.{ pure }
 
@@ -73,12 +76,12 @@ val try_catch = RuntimeJS.try_catch
 
 class EffectHandle(_reified: EffectSig) with
   val reified = _reified
-  fun resumeWith(value) =
+  sync fun resumeWith(value) =
     _try(() => resume(reified.contTrace)(value))
-  fun raise() =
+  sync fun raise() =
     set curEffect = reified
 
-fun _try(f: () -> Any) =
+sync fun _try(f: () -> Any) =
   let res = f()
   if curEffect !== null then
     let tmp = curEffect
@@ -650,6 +653,9 @@ module TraceLogger with
 // The packed array mixes functions, counters, debug tables, and arbitrary saved values.
 // Casts below decode slots whose types are fixed by this layout.
 
+// The functions implementing suspension and resumption inspect this state between
+// calls. Automatic checks would unwind before the protocol could handle the effect,
+// and a depth check inside checkDepth would recurse into itself.
 mut val curEffect: EffectSig | null = null
 mut val resumeValue: Any = null
 mut val resumeArr: Array | null = null
@@ -662,7 +668,7 @@ object PrintStackEffect
 open js.{ plainField }
 
 data class FunctionContFrame(@plainField mut val next: FunctionContFrame | null, saved: Array) with
-  fun resume(value) =
+  sync fun resume(value) =
     let
       i = 0
       f = saved.[0] as Function
@@ -684,7 +690,7 @@ data class FunctionContFrame(@plainField mut val next: FunctionContFrame | null,
     set
       resumeIdx = currentArgList + argListLength + 2
     f.apply(saved.[4], saved.slice(currentArgList + 1, currentArgList + 1 + argListLength))
-  fun getLocals: Array[LocalVarInfo] =
+  sync fun getLocals: Array[LocalVarInfo] =
     let debugInfo = saved.[3] as Array
     let i = 0
     let cur = 6
@@ -730,15 +736,15 @@ data class CustomStackError(stack: Str) with
   fun toString() = stack
 
 
-fun resetEffects() =
+sync fun resetEffects() =
   set
     curEffect = null
     resumePc = -1
 
-fun raisePrintStackEffect(showLocals) =
+sync fun raisePrintStackEffect(showLocals) =
   mkEffect(PrintStackEffect, showLocals)
 
-fun topLevelEffect(debug) =
+sync fun topLevelEffect(debug) =
   let tr = curEffect
   let v = null
   while tr is EffectSig and tr.handler === PrintStackEffect do
@@ -753,12 +759,12 @@ fun topLevelEffect(debug) =
   else
     v
 
-fun illegalEffect(position) =
+sync fun illegalEffect(position) =
   let tmp = curEffect
   set curEffect = null
   throw CustomStackError(showStackTrace("Error: Effect " + tmp.handler!constructor!name + " is raised " + position, tmp, false, false))
 
-fun showStackTrace(header: Str, tr: EffectSig, debug: Bool, showLocals: Bool) =
+sync fun showStackTrace(header: Str, tr: EffectSig, debug: Bool, showLocals: Bool) =
   let
     msg = header
     curHandler = tr.contTrace
@@ -786,7 +792,7 @@ fun showStackTrace(header: Str, tr: EffectSig, debug: Bool, showLocals: Bool) =
       set msg += "\n\tat tail position"
   msg
 
-fun showFunctionContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): Str =
+sync fun showFunctionContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): Str =
   let =reps
   if cont is FunctionContFrame as frame then
     let result = frame!constructor!name + "(pc=" + frame.saved.[1]
@@ -804,7 +810,7 @@ fun showFunctionContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): St
   else
     "(NOT CONT)"
 
-fun showHandlerContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): Str =
+sync fun showHandlerContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): Str =
   let =reps
   if cont is HandlerContFrame as frame then
     let result = frame.handler!constructor!name
@@ -822,10 +828,10 @@ fun showHandlerContChain(cont: Any, hl: Map[Str, Set], vis: Set, reps: Int): Str
   else
     "(NOT HANDLER CONT)"
 
-fun debugCont(cont) = console.log(showFunctionContChain(cont, new Map(), new Set(), 0))
-fun debugHandler(cont) = console.log(showHandlerContChain(cont, new Map(), new Set(), 0))
+sync fun debugCont(cont) = console.log(showFunctionContChain(cont, new Map(), new Set(), 0))
+sync fun debugHandler(cont) = console.log(showHandlerContChain(cont, new Map(), new Set(), 0))
 
-fun debugContTrace(contTrace) =
+sync fun debugContTrace(contTrace) =
   if contTrace is ContTrace as contTrace then
     console.log("resumed: ", contTrace.resumed)
     if contTrace.last === contTrace do
@@ -846,7 +852,7 @@ fun debugContTrace(contTrace) =
     console.log("Not a cont trace:")
     console.log(contTrace)
 
-fun debugEff(eff) =
+sync fun debugEff(eff) =
   if eff is EffectSig as eff then
     console.log("Debug EffectSig:")
     console.log("handler: ", eff.handler!constructor!name)
@@ -857,19 +863,19 @@ fun debugEff(eff) =
     console.log(eff)
 
 // runtime implementations
-fun unwind(...saved) =
+sync fun unwind(...saved) =
   set
     curEffect.contTrace.last.next = new mut FunctionContFrame(null, saved)
     curEffect.contTrace.last = curEffect.contTrace.last.next
 
-fun mkEffect(handler: Any, handlerFun: Function | Bool | null) =
+sync fun mkEffect(handler: Any, handlerFun: Function | Bool | null) =
   let res = new mut EffectSig(new mut ContTrace(null, null, null, null, false), handler, handlerFun)
   set
     res.contTrace.last = res.contTrace
     res.contTrace.lastHandler = res.contTrace
     curEffect = res
 
-fun handleBlockImpl(cur: EffectSig, handler: Any) =
+sync fun handleBlockImpl(cur: EffectSig, handler: Any) =
   let handlerFrame = new mut HandlerContFrame(null, null, handler)
   set
     cur.contTrace.lastHandler.nextHandler = handlerFrame
@@ -877,14 +883,14 @@ fun handleBlockImpl(cur: EffectSig, handler: Any) =
     cur.contTrace.last = handlerFrame
   handleEffects(cur)
 
-fun enterHandleBlock(handler: Any, body: () -> Any) =
+sync fun enterHandleBlock(handler: Any, body: () -> Any) =
   let tmp = body()
   if curEffect === null then
     tmp
   else
     handleBlockImpl(curEffect, handler)
 
-fun handleEffects(cur: Any): Any =
+sync fun handleEffects(cur: Any): Any =
   let =cur
   while cur is
     EffectSig as effect then
@@ -898,7 +904,7 @@ fun handleEffects(cur: Any): Any =
       return cur
 
 // return either new effect, final result or the same continuation if there is no handler
-fun handleEffect(cur: EffectSig): Any =
+sync fun handleEffect(cur: EffectSig): Any =
   let =cur
   // debugEff(cur)
   // find the handle block corresponding to the current effect
@@ -950,13 +956,13 @@ fun handleEffect(cur: EffectSig): Any =
     // resume the unlinked handle blocks
     resumeContTrace(saved, tmp)
 
-fun resume(contTrace: ContTrace)(value: Any): Any =
+sync fun resume(contTrace: ContTrace)(value: Any): Any =
   if contTrace.resumed do
     throw Error("Multiple resumption")
   set contTrace.resumed = true
   handleEffects(resumeContTrace(contTrace, value))
 
-fun resumeContTrace(contTrace: ContTrace, value: Any): Any =
+sync fun resumeContTrace(contTrace: ContTrace, value: Any): Any =
   let =value
   let cont = contTrace.next
   let handlerCont = contTrace.nextHandler
@@ -986,9 +992,9 @@ fun resumeContTrace(contTrace: ContTrace, value: Any): Any =
 // js async
 object AsyncEffectMarker
 
-fun await(promise: Promise) =
+sync fun await(promise: Promise) =
   mkEffect(AsyncEffectMarker, (resume: Any -> Any) =>
-    fun continuation(value) =
+    sync fun continuation(value) =
       let r = resume(value)
       if curEffect !== null do
         illegalEffect("in exported async function")
@@ -996,7 +1002,7 @@ fun await(promise: Promise) =
     promise.then(continuation)
   )
 
-fun toJsAsync(thunk: () -> Any) =
+sync fun toJsAsync(thunk: () -> Any) =
   let r = enterHandleBlock(AsyncEffectMarker, thunk)
   if curEffect !== null do
     illegalEffect("in exported async function")
@@ -1008,18 +1014,21 @@ mut val stackDepth: Int = 0
 mut val stackHandler: Any = null
 mut val stackResume: Function | null = null
 
-object StackDelayHandler with
-  fun delay() = mkEffect of this, k =>
-    set stackResume = k
+// The handler runs at the depth limit. Its callback must store the resumption
+// before another depth check can suspend it.
+private sync fun rememberStackResume(k) = set stackResume = k
 
-fun checkDepth() =
+object StackDelayHandler with
+  sync fun delay() = mkEffect(this, rememberStackResume)
+
+sync fun checkDepth() =
   if stackDepth >= stackLimit && stackHandler !== null then
     // this is a tail call to effectful function
     (stackHandler as StackDelayHandler).delay()
   else
     ()
 
-fun runStackSafe(limit: Int, f: () -> Any) =
+sync fun runStackSafe(limit: Int, f: () -> Any) =
   set stackLimit = limit in...
   set stackDepth = 1 in...
   set stackHandler = StackDelayHandler in...

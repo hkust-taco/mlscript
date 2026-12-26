@@ -46,7 +46,7 @@ object Elaborator:
   
   // TODO: rename to ScopeKind?
   enum OuterCtx:
-    case Function(returnHandlerSymbol: TempSymbol, sym: Opt[DefinitionSymbol[?]])(val isGenerator: Bool, val isAsync: Bool)
+    case Function(returnHandlerSymbol: TempSymbol, sym: Opt[DefinitionSymbol[?]])(val isGenerator: Bool, val isAsync: Bool, val isSync: Bool)
     case InnerScope(innerSymbol: InnerSymbol)
     case LocalScope(nameHint: Str, isTopLevel: Bool)
     case LambdaOrHandlerBlock
@@ -307,12 +307,12 @@ object Elaborator:
       case _: OuterCtx.LocalScope =>
         parent.fold(false)(_.inGenerator)
       case _: (OuterCtx.LambdaOrHandlerBlock.type | OuterCtx.InnerScope | OuterCtx.NonReturnContext) => false
-    def inAsync: Bool = outer match
-      case f: OuterCtx.Function => f.isAsync
-      case _: OuterCtx.LocalScope =>
-        parent.fold(false)(_.inAsync)
-      case _: (OuterCtx.LambdaOrHandlerBlock.type | OuterCtx.InnerScope | OuterCtx.NonReturnContext) => false
-    def potentiallyInstrumented(using Config): Bool = config.effectHandlers.isDefined || inAsync
+    // Only lexical blocks share the enclosing frame. A lambda or local function
+    // in a sync body makes its own decision, including mandatory async lowering.
+    def potentiallyInstrumented(using Config): Bool = outer match
+      case f: OuterCtx.Function => f.isAsync || (!f.isSync && config.effectHandlers.isDefined)
+      case _: OuterCtx.LocalScope => parent.fold(config.effectHandlers.isDefined)(_.potentiallyInstrumented)
+      case _ => config.effectHandlers.isDefined
     
     // * Invariant: We expect that the top-level context only contain hard-coded symbols like `globalThis`
     // * and that built-in symbols like Int and Str be imported into another nested context on top of it.
@@ -807,11 +807,12 @@ object Elaborator:
 
   /** Immutable semantic metadata published before a compilation unit is optimized. */
   final case class CompilationUnit(
-    modulePath: Str,
+    outputPath: io.Path,
     defaultExport: Opt[BlockMemberSymbol],
     config: Config,
     importedModulePaths: Map[ImportSymbol, (Str, ImportKind)],
   ):
+    val modulePath: Str = outputPath.toString
     def externalImport(sym: ImportSymbol, isForeign: Bool): Opt[ExternalModuleImport] =
       importedModulePaths.get(sym) match
       case S((path, kind)) => S(ExternalModuleImport.Public(sym, path, kind))
@@ -860,6 +861,9 @@ object Elaborator:
       _compilationUnit.flatMap(_.externalImport(sym, this isnt importingState))
     def compilationUnitPrivateName(sym: BlockMemberSymbol): Opt[Str] =
       _compilationUnitAbi.flatMap(_.privateExportNames.get(sym))
+    /** The JS deployment path used as the base URL of quotations in a compiled module. */
+    def compilationUnitOutput: Opt[io.Path] = _compilationUnit.map(_.outputPath)
+
     /** Root worksheet states have no fixed compilation-unit configuration. */
     def compilationUnitConfig: Opt[Config] =
       _compilationUnit.map(_.config)
@@ -869,7 +873,7 @@ object Elaborator:
       cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(blk, N))
     def initRuntimeSymbolsFromFile(file: io.Path, prelude: Ctx)(using TL, Raise, CompilerCtx): Unit =
       if cachedRuntimeSymbols.isEmpty then
-        val artifact = CompilerCtx.get.getElaboratedBlock(file, prelude)
+        val artifact = CompilerCtx.get.runtimeArtifact(file, prelude)
         cachedRuntimeSymbols = S(RuntimeSymbols.fromBlock(artifact.term, S(artifact)))
     /** The runtime dependency of a unit that links against the runtime. */
     def runtimeArtifact: CompilerCache.Artifact =
@@ -1095,6 +1099,7 @@ extends Importer:
       | Keyword.`declare`
       | Keyword.`data`
       | Keyword.`staged`
+      | Keyword.`sync`
       | Keyword.`virtual`
       | Keyword.`open`
       | Keyword.`override`
@@ -2623,7 +2628,13 @@ extends Importer:
   /** Bring selected paths into scope and return the one file dependency, if present.
     * A string supplies a receiver directly, without exposing an intermediate binding.
     * All selectors retain their receivers, including aliases for methods and types. */
-  private def importSelector(keyword: Keyword, tree: Tree, loc: Opt[Loc]): Ctxl[(Ctx, Opt[Import])] =
+  private def importSelector(keyword: Keyword, arg: Tree, loc: Opt[Loc]): Ctxl[(Ctx, Opt[Import])] =
+    val (tree, dynamic) = arg match
+      case Jux(Keywrd(Keyword.`dyn`), body) => (body, true)
+      case _ => (arg, false)
+    if dynamic && (keyword != Keyword.`import` || ImportSelection.fileRoot(tree).isEmpty) then
+      raise(ErrorReport(msg"Expected a source file after 'import dyn'" -> loc :: Nil))
+      return (ctx, N)
     tree match
     case id: Ident =>
       if lang.warnLegacyImportSyntax then
@@ -2638,7 +2649,7 @@ extends Importer:
         val alias = tree match
           case InfixApp(_: StrLit, Keywrd(Keyword.`as`), id: Ident) => S(id)
           case _ => N
-        val (id, file) = importPath(path, alias)(loc)
+        val (id, file) = importPath(path, alias, dynamic)(loc)
         def selectFrom(sym: RefSymbol): Ctx =
           select(S(SelectorPath(Ctx.RefElem(sym)(S(id)), id, N)))
         val imported = file match
@@ -2930,7 +2941,7 @@ extends Importer:
     val extras = annotations.filter:
       case Annot.Modifier(Keyword.`private` | Keyword.`public`) if sigVisibility.nonEmpty => false
       case Annot.Modifier(mod) if sigModifiers(mod) => false
-      case Annot.Modifier(Keyword.`declare` | Keyword.`staged`) => true
+      case Annot.Modifier(Keyword.`declare` | Keyword.`staged` | Keyword.`sync`) => true
       case m: Annot.Modifier =>
         warn(m, msg"This modifier belongs on the signature of '$name', not on its definition",
           msg"signature here" -> sig.toLoc)
@@ -3326,15 +3337,18 @@ extends Importer:
                 case S(rhs) => S:
                   val hasGeneratorAnnotation = defnAnnotations.exists(_.isInstanceOf[Annot.Generator])
                   val hasAsyncAnnotation = defnAnnotations.exists(_.isInstanceOf[Annot.Async])
+                  val sync = Annot.syncModifierOf(defnAnnotations)
+                  if hasAsyncAnnotation && sync.isDefined then
+                    raise(ErrorReport(msg"A 'sync' function cannot also be asynchronous" -> sync.flatMap(_.toLoc) :: Nil))
                   val hasParamLists = writtenBeforeBody.nonEmpty || placeholders.nonEmpty
                   if !hasParamLists && hasGeneratorAnnotation then
                     raise(ErrorReport(msg"Generators are not supported on functions without a parameter list" -> statementLoc :: Nil))
                   // * Elaborate a function body with `elaborate`, in a context where an explicit `return` returns from
                   // * that function. A `return` in a lambda nested in the body reaches the function through the
                   // * handler that the body then installs.
-                  def functionBody(isGenerator: Bool, isAsync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
+                  def functionBody(isGenerator: Bool, isAsync: Bool, isSync: Bool)(elaborate: Ctxl[Term])(using Ctx): Term =
                     val nonLocalRetHandler = TempSymbol(N, initErasedType = N, s"nonLocalRetHandler$$${id.name}")
-                    ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync)).givenIn:
+                    ctx.nest(OuterCtx.Function(nonLocalRetHandler, S(tsym))(isGenerator, isAsync, isSync)).givenIn:
                       val b = elaborate
                       if nonLocalRetHandler.directRefs.isEmpty then b else
                         mkEffectHandleAbortive(
@@ -3353,8 +3367,8 @@ extends Importer:
                   def returnedFunction(params: Tree, rest: Ls[Tree])(using Ctx): Term = rest match
                     case next :: rest => lambda(params, N)(returnedFunction(next, rest))
                     case Nil => lambda(params, returnedResultTree):
-                      functionBody(isGenerator = false, isAsync = false)(term(rhs, Trm))
-                  functionBody(hasParamLists && hasGeneratorAnnotation, hasAsyncAnnotation)(literal match
+                      functionBody(isGenerator = false, isAsync = false, isSync = false)(term(rhs, Trm))
+                  functionBody(hasParamLists && hasGeneratorAnnotation, hasAsyncAnnotation, sync.isDefined && (k is Fun))(literal match
                     case S(FunctionLiteral(_, caseTree: Case, S(_))) => caseSplit(caseParams.get.params.head.sym, caseTree)
                     case S(FunctionLiteral(_, PrefixApp(_, body), S(_))) =>
                       given UnderCtx = UnderCtx(placeholders)

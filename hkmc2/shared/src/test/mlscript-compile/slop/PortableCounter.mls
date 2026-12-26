@@ -1,0 +1,8 @@
+#lang(0.3.x)
+
+// Both JS and Wasm import this file without a target directive.
+module PortableCounter with
+  let count = 0
+  fun next() =
+    set count += 1
+    count

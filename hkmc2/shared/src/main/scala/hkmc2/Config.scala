@@ -7,14 +7,44 @@ import Config.*
 import Message.MessageContext
 
 
+/** Choices shared by the source modules of one program. Each file keeps its own
+  * language version and local options, including whether to emit JS cast comments. */
+final case class CompilationProfile(backend: Backend, binaryVersion: Int, preset: Optimizer.Preset,
+    instrumentation: Instrumentation):
+  def directory: Str = s"abi${binaryVersion}_${backend.id}${instrumentation.suffix}_${preset.id}"
+
+object CompilationProfile:
+  // All supported source languages, including a missing #lang, share this binary interface.
+  val currentBinaryVersion = 1
+
+/** Minimum instrumentation for ordinary functions. The active computation supplies
+  * the numeric stack limit, so changing it does not create another library. */
+enum Instrumentation(val suffix: Str):
+  case Ordinary extends Instrumentation("")
+  case Handlers extends Instrumentation("_handlers")
+  case StackSafe extends Instrumentation("_stacksafe")
+
+  def requiredFrom(current: Opt[EffectHandlers]): Opt[EffectHandlers] = this match
+    case Ordinary => N
+    case Handlers => S(current.getOrElse(EffectHandlers(debug = false, stackSafety = N)).copy(stackSafety = N))
+    case StackSafe =>
+      val local = current.getOrElse(EffectHandlers(debug = false, stackSafety = N))
+      S(local.copy(stackSafety = local.stackSafety.orElse(S(StackSafety.default))))
+
+enum Backend(val displayName: Str, val id: Str):
+  case JS extends Backend("JavaScript", "js")
+  case Wasm extends Backend("Wasm", "wasm")
+
 /** The compilation target of a program, with a name for diagnostics independent of its backend options. */
-enum CompilationTarget(val displayName: Str):
+enum CompilationTarget(val backend: Backend):
   // Cast comments expose the IR coercions that JavaScript otherwise erases.
-  case JS(emitCastComments: Bool) extends CompilationTarget("JavaScript")
-  case Wasm extends CompilationTarget("Wasm")
+  case JS(emitCastComments: Bool) extends CompilationTarget(Backend.JS)
+  case Wasm extends CompilationTarget(Backend.Wasm)
+
+  def displayName: Str = backend.displayName
 
   /** Compares backend choices, ignoring options such as JavaScript cast comments. */
-  def sameBackend(that: CompilationTarget): Bool = ordinal == that.ordinal
+  def sameBackend(that: CompilationTarget): Bool = backend == that.backend
 
 
 def config(using Config): Config = summon
@@ -35,6 +65,9 @@ case class Config(
   patternMatcherWorkLimit: Int,
   stageCode: Bool,
   target: CompilationTarget,
+  // A file declaring the default target is constrained too. Retain the directive for import diagnostics.
+  targetDirective: Opt[Located],
+  handlersDirective: Opt[Located],
   rewriteWhileLoops: Bool,
   qqEnabled: Bool,
   funcToCls: Bool,
@@ -48,6 +81,23 @@ case class Config(
   checkInvariants: Bool,
 ):
   
+  /** The profile selected by this configuration when compiling an entry point. */
+  def profile: CompilationProfile =
+    val level = if stackSafety.isDefined then Instrumentation.StackSafe
+      else if effectHandlers.isDefined then Instrumentation.Handlers
+      else Instrumentation.Ordinary
+    CompilationProfile(target.backend, CompilationProfile.currentBinaryVersion, optimizer.preset, level)
+
+  /** Initial options for a file requested under `profile`, before its own directives.
+    * The importer's other settings never affect an imported file. */
+  def forProfile(profile: CompilationProfile): Config =
+    val requested = if target.backend == profile.backend then target else profile.backend match
+      case Backend.Wasm => CompilationTarget.Wasm
+      case Backend.JS => CompilationTarget.JS(emitCastComments = false)
+    val initial = if optimizer.preset == profile.preset then optimizer else profile.preset.options
+    copy(target = requested, targetDirective = N, optimizer = initial,
+      effectHandlers = profile.instrumentation.requiredFrom(effectHandlers), handlersDirective = N)
+
   def stackSafety: Opt[StackSafety] = effectHandlers.flatMap(_.stackSafety)
 
   def checkInstantiateEffect: Bool = effectHandlers.exists(_.checkInstantiateEffect)
@@ -94,6 +144,8 @@ object Config:
     patternCompilationWorkLimit = default.patternCompilationWorkLimit,
     patternMatcherWorkLimit = default.patternMatcherWorkLimit,
     target = CompilationTarget.JS(emitCastComments = false),
+    targetDirective = N,
+    handlersDirective = N,
     rewriteWhileLoops = false,
     stageCode = false,
     qqEnabled = false,
@@ -377,6 +429,8 @@ object Config:
     configModify(config)
   
   case class Optimizer(
+    // Fine-grained overrides preserve the identity of the preset that initialized them.
+    preset: Optimizer.Preset,
     deforest: Opt[Deforest],
     tailRecOpt: Bool,
     inlining: Opt[Inliner],
@@ -389,7 +443,16 @@ object Config:
   )
   
   object Optimizer:
+    enum Preset(val id: Str):
+      case FastOpt extends Preset("fastopt")
+      case NoOpt extends Preset("noopt")
+
+      def options: Optimizer = this match
+        case Preset.FastOpt => Optimizer.FastOpt
+        case Preset.NoOpt => Optimizer.NoOpt
+
     val NoOpt = Optimizer(
+      Preset.NoOpt,
       N,
       false,
       N,
@@ -401,6 +464,7 @@ object Config:
     )
     
     val FastOpt = Optimizer(
+      preset = Preset.FastOpt,
       deforest = N,
       tailRecOpt = true,
       inlining = S(Inliner(default.inlineThreshold)),
@@ -842,7 +906,7 @@ object ConfigParser:
   private def parseField(name: Str, value: Tree)(using Raise): Config => Config = name match
     case "language" => parseLanguageOverride(value)
     case "target" =>
-      parsedField(value)(parseCompilationTarget)(v => _.copy(target = v))
+      parsedField(value)(parseCompilationTarget)(v => _.copy(target = v, targetDirective = S(value)))
     case "noOpt" =>
       parsedField(value)(parseBool):
         case true => _.copy(optimizer = Optimizer.NoOpt)
@@ -870,7 +934,7 @@ object ConfigParser:
     case "effectHandlers" =>
       optionalFieldWithCurrent(value)(_.effectHandlers)(
         (tree, current) => parseEffectHandlers(tree, current)
-      )(v => _.copy(effectHandlers = v))
+      )(v => _.copy(effectHandlers = v, handlersDirective = S(value)))
     case "liftDefns" =>
       optionalField(value)(_ => S(Config.LiftDefns()))(v => _.copy(liftDefns = v))
     case "deforest" =>

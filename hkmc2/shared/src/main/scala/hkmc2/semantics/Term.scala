@@ -98,6 +98,10 @@ object Annot:
   val Private = Modifier(Keyword.`private`)(N)
   val Internal = InternalCall()(N)
   
+  /** A synchronous body manages any suspension protocol itself. */
+  def syncModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
+    case mod @ Annot.Modifier(Keyword.`sync`) => mod
+
   /** The `declare` modifier in `annotations`, if present. */
   def declareModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
     case mod @ Annot.Modifier(Keyword.`declare`) => mod

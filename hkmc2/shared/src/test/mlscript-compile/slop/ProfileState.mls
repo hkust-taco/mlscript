@@ -1,0 +1,17 @@
+#lang(0.3.x)
+
+let count = 0
+val initial = 42
+
+module ProfileState {
+  class Cell(val value)
+
+  @annotations.inline
+  fun next() = {
+    set count += 1
+    count
+  }
+
+  @annotations.inline
+  fun make() = new Cell(initial)
+}

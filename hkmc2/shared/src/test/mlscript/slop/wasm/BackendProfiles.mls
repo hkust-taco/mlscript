@@ -1,0 +1,16 @@
+:.
+:noInline
+import "../../../mlscript-compile/slop/PortableCounter.mls" as First
+import "../../../mlscript-compile/slop/PortableCounter.mls" as Second
+//│ Wasm result:
+//│ = {}
+
+:expect 1
+First.next()
+//│ Wasm result:
+//│ = 1
+
+:expect 2
+Second.next()
+//│ Wasm result:
+//│ = 2

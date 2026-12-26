@@ -1,0 +1,12 @@
+#lang(0.3.x)
+#config(inlining: 50, noFreeze: true)
+
+import "./Unoptimized.mls"
+import "./ProfileState.mls"
+
+module ProfileDiamond {
+  fun next() = [Unoptimized.next(), ProfileState.next()]
+  fun accepts(cell) = cell is ProfileState.Cell
+  fun shared() = accepts(Unoptimized.make())
+  fun cell() = ProfileState.make()
+}

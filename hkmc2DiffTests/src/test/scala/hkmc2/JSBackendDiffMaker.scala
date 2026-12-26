@@ -112,6 +112,15 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
         using summon[TL], summon[Raise], cctx)
     
     if noCodeGen.isUnset then
+      // Compilation tests build standalone modules. A worksheet can request another
+      // variant, and the REPL needs its entire graph on disk before the first import.
+      if js.isSet && config.target.backend == Backend.JS then
+        imports.foreach: imp =>
+          val art = imp.artifact
+          if !art.hasErrors && art.profile.backend == Backend.JS && art.profile != art.standalone then
+            val report: io.Path => Raise = _ => summon[Raise]
+            new MLsCompiler(report).emitJsGraph(imp.path, art, ltl, cctx.outermostRequest(report))
+
       given Elaborator.Ctx = curCtx
       given codegen.Erasure = codegen.Erasure(blk, summon[Raise])
       lazy val blockPrinter =

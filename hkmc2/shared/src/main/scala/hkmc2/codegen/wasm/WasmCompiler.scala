@@ -14,6 +14,16 @@ final case class WasmRuntime(path: io.Path, watPath: io.Path, compiled: Compiled
 final case class WasmGraph(runtime: WasmRuntime, files: Vector[(Artifact, io.Path, CompiledWasmFile)])
 
 object WasmCompiler:
+  /** The shared outputs that both backends must protect from unrelated writers. */
+  private[hkmc2] final class SupportPaths(using cctx: CompilerCtx):
+    // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
+    // overwrite checks must refer to that output even when the resolver renames or moves it.
+    val hostSource = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls"
+    val runtimeLoaderPath = cctx.moduleResolver.jsTarget(hostSource)
+    val runtimeWatPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.wat"
+
+    def reserved(path: io.Path): Bool = path == runtimeLoaderPath || path == runtimeWatPath
+
   /** Native ES-module operations and raw foreign-call results are the host boundary.
     * Boxing prevents MLscript's ordinary foreign-call conversion from replacing undefined with Unit. */
   val nativeBridge: Str =
@@ -29,17 +39,8 @@ object WasmCompiler:
 /** Materializes a graph of cached frontend artifacts. Backend memoization and output writing
   * are separate: a valid memoized artifact must still restore missing output files. */
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
-  // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
-  // overwrite checks must refer to that output even when the resolver renames or moves it.
-  private val runtimeLoaderPath = cctx.moduleResolver.jsTarget(cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls")
-  private val runtimeWatPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.wat"
-
-  private def reserved(path: io.Path): Bool = path == runtimeLoaderPath || path == runtimeWatPath
-
-  /** The JavaScript loader of the Wasm module compiled from `source`. Importers and hosts load a
-    * Wasm compilation unit through its loader, so the loader is written where the session's module
-    * resolver deploys the JavaScript output of `source`. */
-  private def loaderPath(source: io.Path): io.Path = cctx.moduleResolver.jsTarget(source)
+  private val supportPaths = new WasmCompiler.SupportPaths
+  import supportPaths.*
 
   /** The WAT text of the module that `loader` instantiates. */
   private def watPath(loader: io.Path): io.Path =
@@ -47,7 +48,7 @@ final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
     loader.up / (loader.baseName + ".wat")
 
   private def emitFailureLoader(file: io.Path, artifact: Artifact): Unit =
-    val out = loaderPath(file)
+    val out = artifact.compilationUnit.outputPath
     val message = makeStringLiteral(s"Cannot run ${file.last} because its compilation failed.")
     // Declare the normal exports so static imports reach this error during evaluation.
     val loader = s"""throw new Error($message);
@@ -104,7 +105,7 @@ export default undefined;
     def visit(path: io.Path, art: Artifact): Bool =
       if !seen.add(art) then true
       else
-        val out = loaderPath(path)
+        val out = art.compilationUnit.outputPath
         art.sourceImports.forall(dep => visit(dep.path, dep.artifact))
           && claim(path, out) && claim(path, watPath(out))
     visit(file, artifact)
@@ -131,7 +132,7 @@ export default undefined;
       val failed = mutable.Set.empty[Artifact]
 
       def build(path: io.Path, art: Artifact): Opt[CompiledWasmFile] =
-        val out = loaderPath(path)
+        val out = art.compilationUnit.outputPath
         val wat = watPath(out)
         val dependencies = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]
         def include(a: Artifact): Unit = a.sourceImports.foreach: dep =>
@@ -153,8 +154,8 @@ export default undefined;
           // The loader resolves these URLs against its own location, which a module resolver
           // may place in another directory than the source.
           val outDir = out.up
-          val dependencyPaths = imported.iterator.map { case (source, _) =>
-            makeStringLiteral(specifier(loaderPath(source), outDir))
+          val dependencyPaths = dependencies.keysIterator.map { dependency =>
+            makeStringLiteral(specifier(dependency.compilationUnit.outputPath, outDir))
           }.mkString("[", ", ", "]")
           val metadata = s"""{ runtime: { path: ${makeStringLiteral(specifier(support.watPath, outDir))}, entry: ${makeStringLiteral(support.compiled.module.entryName)} },
   wat: ${makeStringLiteral(specifier(wat, outDir))}, entry: ${makeStringLiteral(compiled.module.entryName)}, pages: ${compiled.module.systemMemMinPages},

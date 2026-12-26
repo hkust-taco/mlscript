@@ -53,14 +53,14 @@ object HandlerLowering:
       case Ctor => true
       case ModCtor(trulyNested) => trulyNested
       case TopLevel => false
-    def inAsync = this match
-      case FunctionLike(ctx) => ctx.inAsync
-      case _ => false
+    def instrument(enabled: Bool) = this match
+      case FunctionLike(ctx) => ctx.instrument
+      case _ => enabled
     
   
   // currentFun: path to the current function for resumption
   // thisPath: path to `this` binding if the function is a method, `this` will be rebinded on resumption
-  private case class FunctionCtx(currentFun: Path, thisPath: Option[Path], resumeInfo: ResumeInfo, debugInfo: DebugInfo, inGetter: Bool, inAsync: Bool):
+  private case class FunctionCtx(currentFun: Path, thisPath: Option[Path], resumeInfo: ResumeInfo, debugInfo: DebugInfo, inGetter: Bool, instrument: Bool):
     def doUnwind(loc: Value, state: Path, restoreList: List[LocalVarSymbol])(using paths: HandlerPaths): Block =
       // An active effect makes the caller ignore this return value. Discard the
       // bookkeeping call's Unit result and return undefined, which fits every
@@ -105,6 +105,10 @@ object HandlerLowering:
 
   object EffectfulResult:
     def unapply(r: Result)(using Config): Bool = r match
+      // A parent constructor obeys the same suspension rules as a new expression.
+      // An unconditional effect check here would read the runtime during eager
+      // initialization of its dependencies, e.g. Stack.Nil extends Stack.Base.
+      case Call(Value.SimpleRef(sym: BuiltinSymbol), _) if sym.nme === "super" => config.checkInstantiateEffect
       case c: Call if c.metadata.mayRaiseEffects => true
       case _: Instantiate if config.checkInstantiateEffect => true
       case _ => false
@@ -544,11 +548,14 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     dfs(entry, List.empty)
     ret.sortBy(x => x.headOption.getOrElse(BigInt(-1))).toList
 
-  private def lifterReport(using Line, FileName)(msgs: Ls[Message -> Opt[Loc]])(using Name) =
-    if opt.fold(false)(_.softLifterError) then
-      WarningReport(msgs, source = Diagnostic.Source.Compilation)
+  private def lifterReport(kind: Str, loc: Opt[Loc])(using Line, FileName, Name) =
+    if config.liftDefns.isEmpty then
+      ErrorReport(msg"Handler instrumentation of a nested $kind requires definition lifting" -> loc :: Nil,
+        source = Diagnostic.Source.Compilation)
     else
-      InternalError(msgs, source = Diagnostic.Source.Compilation)
+      val msgs = msg"Unexpected nested $kind: lambdas may not function correctly." -> loc :: Nil
+      if opt.exists(_.softLifterError) then WarningReport(msgs, source = Diagnostic.Source.Compilation)
+      else InternalError(msgs, source = Diagnostic.Source.Compilation)
 
   /**
    * The actual translation:
@@ -584,7 +591,8 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
             S(length -> Call(State.builtinOpsMap("+").asSimpleRef,
               (intLit(pl.params.length).asArg :: restLength.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultFun, N)))
       val newCtx = HandlerCtx.FunctionLike(FunctionCtx(funcPath, thisPath, ResumeInfo(rtArgLists, sortedVars, L(fun.sym)),
-        DebugInfo(debugNme, if debugEnabled then debugInfoSym.asSimpleRef else unit), thisPath.isDefined && fun.params.isEmpty, fun.async))
+        DebugInfo(debugNme, if debugEnabled then debugInfoSym.asSimpleRef else unit), thisPath.isDefined && fun.params.isEmpty,
+        fun.async || (opt.isDefined && !fun.sync)))
       val bod2 = translateBlock(fun.body, newCtx, scopedVars)
       val fun2 = if fun.body is bod2 then fun else
         fun.withBody(bod2)
@@ -601,12 +609,12 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       override def applyDefn(defn: Defn)(k: Defn => Block): Block = defn match
         case fun: FunDefn =>
           if h.currentBlockIsTrulyNested && opt.isDefined then
-            raise(lifterReport(msg"Unexpected nested function: lambdas may not function correctly." -> fun.sym.toLoc :: Nil))
+            raise(lifterReport("function", fun.sym.toLoc))
           val (debugInfoSym, debugInfo, fun2) = translateFunLike(fun, fun.sym.asMemberRef(fun.dSym), N, fun.sym.nme)
           if debugEnabled then Scoped(Set.single(debugInfoSym), Assign(debugInfoSym, Tuple(false, debugInfo)(N), k(fun2))) else k(fun2)
         case defn @ ClsLikeDefn(owner, isym, sym, ctorSym, kind, paramsOpt, auxParams, parentPath, methods, privateFields, publicFields, preCtor, ctor, companion, bufferable, termCompanion, _) =>
           if h.currentBlockIsTrulyNested && opt.isDefined then
-            raise(lifterReport(msg"Unexpected nested class: lambdas may not function correctly." -> isym.toLoc :: Nil))
+            raise(lifterReport("class", isym.toLoc))
           val debugInfos = mutable.ArrayBuffer.empty[(TempSymbol, List[Arg])]
           val newMtds = methods.mapConserve: f =>
             val (debugInfoSym, debugInfo, fun2) = translateFunLike(f, isym.asThis.sel(f.dSym),
@@ -646,7 +654,8 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
           else k(c2)
         case _ => super.applyDefn(defn)(k)
     val b = preTransform.applyBlock(blk)
-    if !opt.isDefined && !h.inAsync then
+    // Visit nested definitions even when the enclosing frame opts out.
+    if !h.instrument(opt.isDefined) then
       return b
     if !h.currentBlockIsTrulyNested then
       return postTranslateTopLevelCtx(b)
@@ -836,7 +845,10 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
     val ctx = HandlerCtx.TopLevel
     val transformed = blockBuilder
         .staticif(
-          opt.fold(false)(!_.doNotInstrumentTopLevelModCtor),
+          // Only worksheet blocks can follow an aborted computation in the same
+          // runtime. Static modules share the initialization in Runtime.mls.
+          // Resetting here would access Runtime before a cyclic import initializes it.
+          State.compilationUnitConfig.isEmpty && opt.exists(!_.doNotInstrumentTopLevelModCtor),
           _.assign(NoSymbol, Call(paths.resetEffects, Nil ne_:: Nil)(CallMetadata.defaultMlsFun, N))
         )
         .rest(translateBlock(prog.main, ctx, Set.empty))

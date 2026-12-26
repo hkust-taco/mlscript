@@ -192,8 +192,8 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
         val entry = JSBuilder.makeStringLiteral(runtime.compiled.module.entryName)
         if !executeSetup(s"const $wasmWorksheetNme = await $wasmSuppNme.worksheet($runtimeUrl, $entry, ${WasmCompiler.nativeBridge});") then return
         wasmSessionInitialized = true
-      val files = linkedFiles.valuesIterator.map: (source, _) =>
-        val out = cctx.moduleResolver.jsTarget(source)
+      val files = linkedFiles.keysIterator.map: artifact =>
+        val out = artifact.compilationUnit.outputPath
         JSBuilder.makeStringLiteral(new java.io.File(out.toString).toURI.toASCIIString)
       .mkString("[", ", ", "]")
       if !executeSetup(s"await $wasmWorksheetNme.loadFiles($files);") then return

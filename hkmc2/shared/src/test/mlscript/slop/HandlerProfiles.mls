@@ -1,0 +1,19 @@
+:.
+
+import "../../mlscript-compile/slop/HandlerClient.mjs"
+import "../../mlscript-compile/slop/StackClient.mjs"
+import "../../mlscript-compile/slop/ProfileCallback.mjs"
+
+// An ordinary library frame must resume after its callback.
+:expect 42
+HandlerClient()
+//│ = 42
+
+// After the trampoline exits, the runtime restores both parts of the stack state.
+:expect [12000, 0, 0]
+StackClient()
+//│ = [12000, 0, 0]
+
+:expect 42
+ProfileCallback.apply(() => 41)
+//│ = 42

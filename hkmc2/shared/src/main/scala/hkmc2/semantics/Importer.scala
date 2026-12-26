@@ -47,7 +47,7 @@ class Importer:
     * An explicit alias takes precedence over the resolver's suggested name.
     * An import of a path that names no file, or of a file with an unsupported extension, is
     * reported as an error and has no statement. */
-  def importPath(rawPath: StrLit, alias: Opt[Ident])(loc: Opt[Loc])
+  def importPath(rawPath: StrLit, alias: Opt[Ident], dynamic: Bool)(loc: Opt[Loc])
         (using cfg: Config, ctx: Elaborator.Ctx, rs: ResolutionContext): (Ident, Opt[Import]) =
     // The namespace marker belongs to the import clause. Strip it before resolving
     // vendor prefixes, URLs and source paths so all forms share one cache key.
@@ -74,6 +74,13 @@ class Importer:
       if newResolution then sym.currentShapes.add(DynShape())
       Import(sym, specifier, file, kind)(loc)
     
+    if dynamic then resolved match
+      case ModuleResolver.ResolvedModule.File(file, _) if file.ext === "mls" && cfg.target.backend == Backend.JS =>
+      case _ =>
+        raise(ErrorReport(msg"'import dyn' requires an MLscript source and a JavaScript target" -> loc :: Nil,
+          source = Diagnostic.Source.Compilation))
+        return (id, N)
+
     val stmt = resolved match
     case ModuleResolver.ResolvedModule.Verbatim(specifier, name) =>
       dynamicImport(wd / io.RelPath(name), specifier)
@@ -94,6 +101,13 @@ class Importer:
         // the asset's own path unless the resolver relocates it.
         dynamicImport(file, target.toString)
         
+      case "mls" if dynamic =>
+        // Binding this symbol requires no elaboration of the target. The linker will
+        // select its deployed URL after the current file has published its symbols.
+        val binding = dynamicImport(file, cctx.standaloneTarget(file).toString)
+        cctx.deferImport(binding)
+        binding
+
       case "mls" =>
         def reportCycle(files: Ls[io.Path]): Import =
           cctx.recordImportCycle()
@@ -110,19 +124,18 @@ class Importer:
             
             val artifact = tl.trace(dbg">>> Importing $file"):
               given TL = tl
-              cctx.getElaboratedBlock(file, prelude)
+              cctx.requestArtifact(file, prelude, S(cctx.importProfile(cfg)), cctx.outermostRequest(_ => raise))
             
-            // Source imports link the bindings that each unit's own backend compiles. Reporting a mismatch here
-            // makes it an error of the importing unit, which its artifact records like any other.
-            if !artifact.config.target.sameBackend(cfg.target) then raise(ErrorReport(
-              msg"Cannot import ${artifact.config.target.displayName} source '$path' from a ${cfg.target.displayName} compilation unit" ->
-                loc :: Nil,
-              source = Diagnostic.Source.Compilation))
+            // The importing source owns a conflict even on a cache hit.
+            artifact.checkImport(path, loc, cctx.importProfile(cfg))
             
             val jsPath = artifact.compilationUnit.modulePath
             if namespace then
               // A JavaScript namespace is a dynamic object, including for .mls output.
+              // JS must emit the source even though the binding has no static members.
               // It cannot stand in for a source symbol in the WASM linker.
+              if cfg.target.backend == Backend.JS then
+                resolvedImports += CompilerCache.SourceImport(sym, file, artifact, loc)
               dynamicImport(file, jsPath)
             else
               // Only the lexical binding takes the resolver's name or alias. The file's

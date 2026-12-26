@@ -1,0 +1,13 @@
+#lang(0.3.x)
+#config(noOpt: true)
+
+import dyn "./DynamicHelper.mls" as Helper
+import "../Iter.mls"
+import "../Runtime.mls"
+
+module DynamicRoot {
+  class Item
+  fun make() = new Item
+  fun check() = Helper(make())
+  fun shared() = Runtime.Tuple.isArrayLike(Iter.mapping([1, 2], x => x + 1))
+}
