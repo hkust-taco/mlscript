@@ -10,6 +10,8 @@ import bench
 import compare
 import patterns
 import pr_page
+import strings
+import verify
 
 
 class CheckoutTests(unittest.TestCase):
@@ -219,6 +221,57 @@ class ResultsTests(unittest.TestCase):
             self.assertIsNone(pr_page.load_confirmation(tmp))
             self.assertFalse(Path(tmp, "pr-base.json").exists())
             self.assertFalse(Path(tmp, "checkout.sha").exists())
+
+
+class ArtifactTests(unittest.TestCase):
+    def test_aggregate_samples_must_come_from_the_recorded_batches(self):
+        n = bench.iterations(False)
+        cases = {case: [1] * n["pattern_run"] for case in patterns.CASES}
+        groups = strings.GROUPS["typical"]
+        processes = [{case: [1] * n["pattern_run"] for cases in groups.values() for case in cases}]
+        name = patterns.run_name("compiled", patterns.LARGE)
+        samples = {strings.run_name("typical", group): [1] for group in groups}
+        samples[name] = [1]
+        raw = {"samples": samples, "pattern_runs_us": {name: [{"8192": cases}]},
+               "string_runs_us": {"typical": processes}}
+        for step, app, case, data in ((bench.run_large_patterns, "compiled", "cbv", cases),
+                                      (bench.run_strings, "typical", "route", processes[0])):
+            names = next(names for s, a, names in bench.steps() if s is step and a == app)
+            verify.check_batches(step, app, names, raw, n)
+            data[case] = [2] * n["pattern_run"]
+            with self.assertRaisesRegex(ValueError, "scores"):
+                verify.check_batches(step, app, names, raw, n)
+
+    def test_verification_rejects_plausible_but_inconsistent_results(self):
+        app = "finger-tree-stress"
+        step, _, names = next(s for s in bench.steps() if s[1] == app)
+        n = bench.iterations(False)
+        curves = [list(range(1, 51)) for _ in range(n["jvm_warm_procs"])]
+        files = bench.step_files(bench.ROOT, step, app)
+        module = str(Path(files[0]).with_suffix(".mjs"))
+        tag = bench.workload_id(step, app, n)
+        size = "sha256:" + bench.source_digest(bench.ROOT, files).hexdigest()
+        measured = bench.Results()
+        measured.ms(names[0], [t for curve in curves for t in curve[40:]], tag)
+        measured.mb(names[1], [bench.MB] * (len(curves) * 10), tag)
+        measured.add(bench.size_name(app), "B", [20], size)
+        raw = {"samples": measured.samples, "meta": {"iterations": n},
+               "jvm_times_ms": {app: curves}, "js_bytes": {app: {module: 20}}}
+        with patch.object(bench, "steps", return_value=[(step, app, names)]):
+            verify.verify(measured.series(), raw)
+            for fields, key, wrong in (
+                (measured.time[0], "value", 44.5),
+                (measured.time[0], "range", "1 .. 50"),
+                (measured.time[0], "unit", "us"),
+                (measured.memory[0], "extra", "sha256:other"),
+                (measured.samples, names[1], [1]),
+                (raw["jvm_times_ms"], app, [curve[::-1] for curve in curves]),
+                (raw["js_bytes"], app, {"leftover.mjs": 20}),
+                (raw["js_bytes"], app, {module: 19}),
+                (raw["meta"], "iterations", bench.iterations(True)),
+            ):
+                with self.subTest(key=key), patch.dict(fields, {key: wrong}), self.assertRaises(ValueError):
+                    verify.verify(measured.series(), raw)
 
 
 class TimingPrecisionTests(unittest.TestCase):

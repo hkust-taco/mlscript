@@ -678,6 +678,10 @@ Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `pattern
 then measures flagged time and memory metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
 `node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
+Before uploading a full run, CI runs `python3 perf/verify.py perf/results` to check the
+medians and ranges against raw samples, pattern and string scores against their batches,
+JVM timing windows against the complete curves,
+and the sample counts, source fingerprints and output module totals against the suite.
 
 ## Setting up the runner
 

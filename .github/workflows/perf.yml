@@ -124,6 +124,7 @@ jobs:
       - name: Test the benchmark harness
         if: ${{ !inputs.jvm_baseline }}
         run: |
+          python3 perf/verify.py perf/results
           python3 -m unittest discover -s perf
           node --test perf/test_dashboard.mjs
 
