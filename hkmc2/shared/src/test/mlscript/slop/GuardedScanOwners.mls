@@ -60,9 +60,9 @@ module Early {
 //│ = [[0, 9], true]
 
 
-// The guard of this predicate records its calls. A scan must call it as
-// often and in the same order as ordinary matching, which the definitions
-// marked `@naiveMatching` use.
+// Record guard calls to spot repeated work in these scans by comparing
+// their traces with ordinary matching (`@naiveMatching`). Guards must be
+// observationally pure, so programs cannot rely on the call count or order.
 let probes = 1
 fun positive(n) = {
   set probes = probes * 10 + n
