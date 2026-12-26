@@ -2,9 +2,10 @@
 """Measures flagged metrics again, alternating with the comparison baseline.
 
     python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
-        [--pr-base <sha> | --regressions-only]
+        [--pr-head <sha> | --pr-base <sha> | --regressions-only]
 
-With --pr-base, use the exact base of the tested merge and refresh missing or changed
+With --pr-head, verify the checked-out merge and compare against its first parent.
+Use --pr-base to supply a known base directly. Both modes refresh missing or changed
 measurements with this run's inputs. Otherwise use the latest complete hkmc2 results.
 The worker builds the baseline in a Git worktree at <base-dir> if needed. It repeats
 the measurements flagged by compare.py on both checkouts in alternating order
@@ -50,6 +51,17 @@ def git(*args):
         bench.log(proc.stderr.rstrip())
         proc.check_returncode()
     return proc.stdout
+
+
+def tested_base(pr_head):
+    """Return the target commit of the checked-out PR merge, or stop if the merge doesn't match."""
+    # The PR event's base SHA can be the branch point, many commits behind the tested merge.
+    # A depth-one checkout hides HEAD^1 from revision traversal but retains the parent headers.
+    header = git("cat-file", "commit", "HEAD").partition("\n\n")[0]
+    parents = [line.removeprefix("parent ") for line in header.splitlines() if line.startswith("parent ")]
+    if len(parents) != 2 or parents[1] != pr_head:
+        raise SystemExit(f"Expected a two-parent merge of PR head {pr_head}, found parents {parents}")
+    return parents[0]
 
 
 def is_legacy_baseline(directory, records):
@@ -380,10 +392,13 @@ def main():
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--regressions-only", action="store_true",
                       help="On hkmc2 pushes, spend the recheck budget only on regressions.")
-    mode.add_argument("--pr-base", help="Full base SHA from the pull request event.")
+    mode.add_argument("--pr-head", help="Full PR head SHA expected as the second parent of the tested merge.")
+    mode.add_argument("--pr-base", help="Explicit base commit SHA for a local comparison.")
     args = ap.parse_args()
     if not 1 <= args.rounds <= 100:
         ap.error("--rounds must be between 1 and 100")
+    if args.pr_head is not None:
+        args.pr_base = tested_base(args.pr_head)
     if args.pr_base is not None and not re.fullmatch("[0-9a-f]{40}", args.pr_base):
         ap.error("--pr-base must be a full commit SHA")
 

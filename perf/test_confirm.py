@@ -369,6 +369,39 @@ class PRBaselineTests(unittest.TestCase):
     TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
     MEMORY = {"name": "nofib / compile / JS retained heap", "unit": "MB", "value": 344}
 
+    def test_depth_one_merge_pins_the_tested_target_for_rechecks_and_publication(self):
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.org")
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream, checkout = Path(tmp, "upstream"), Path(tmp, "checkout")
+            upstream.mkdir()
+            with patch.object(bench, "ROOT", str(upstream)):
+                confirm.git("init", "-b", "target")
+                confirm.git(*identity, "commit", "--allow-empty", "-m", "branch point")
+                confirm.git("checkout", "-b", "feature")
+                confirm.git(*identity, "commit", "--allow-empty", "-m", "PR head")
+                head = confirm.git("rev-parse", "HEAD").strip()
+                with self.assertRaises(SystemExit):
+                    confirm.tested_base(head)
+                confirm.git("checkout", "target")
+                confirm.git(*identity, "commit", "--allow-empty", "-m", "unrelated optimization")
+                base = confirm.git("rev-parse", "HEAD").strip()
+                confirm.git(*identity, "merge", "feature", "-m", f"test merge\n\nparent {self.SHA}")
+                confirm.git("clone", "--depth=1", "--no-local", upstream, checkout)
+
+            results = {"time": [self.TIME], "memory": []}
+            history = compare.measured_history({"id": base}, {"time": [dict(self.TIME, value=60)], "memory": []})
+            with patch.object(bench, "ROOT", str(checkout)), \
+                    patch("sys.argv", ["confirm", "--results", tmp, "--pr-head", head]), \
+                    patch.object(compare, "load_results", return_value=results), \
+                    patch.object(compare, "fetch_data", return_value=history), patch.object(confirm, "build_base") as build, \
+                    patch.object(confirm, "measure_again", return_value=[]):
+                with self.assertRaises(SystemExit):
+                    confirm.tested_base(base)
+                confirm.main()
+                self.assertEqual(build.call_args.args[0], base)
+                self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": base})
+                self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], base)
+
     def test_changed_sources_compile_once_on_the_base_even_with_no_initial_size_delta(self):
         apps = {"one": "one.mls", "two": "two.mls", "same": "same.mls"}
         with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), patch.object(bench, "APPS", apps):

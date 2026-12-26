@@ -10,10 +10,13 @@ a comment summarizing the changes from the base of the merge that GitHub tested.
 `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/` shows every measured commit of the PR.
 These pages are kept after the PR is closed, as a record of how its commits performed.
 
-The worker records the pull request event's base SHA in `pr-base.json`. The PR can change
-targets or `hkmc2` can advance while the job runs. The worker and publisher use each available
-series through that exact commit. If only some series have been published, the worker keeps
-their matching measurements and fills in the missing ones.
+The worker records the first parent of the checked-out merge in `pr-base.json`. The pull
+request event's base SHA can predate changes already in that merge. The worker checks
+that the merge has two parents and that the second matches the event's PR head before
+comparing. The PR can change targets or `hkmc2` can advance while the job runs.
+The worker and publisher use each available series through the tested commit. If only some
+series have been published, the worker keeps their matching measurements and fills in the
+missing ones.
 For an unpublished base, such as another branch in a stack, the worker runs the suite once
 on that checkout with the same harness and sampling plan, saves the measurements in
 `pr-base.json`, and reuses the build for rechecks. If the publisher cannot recover the

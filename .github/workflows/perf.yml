@@ -104,12 +104,12 @@ jobs:
         timeout-minutes: 65
         env:
           PR_CONFIRMATIONS: ${{ steps.previous.outputs.confirmed }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             args=(--regressions-only)
           else
-            args=(--pr-base "$PR_BASE_SHA")
+            args=(--pr-head "$PR_HEAD_SHA")
           fi
           caffeinate -dimsu python3 perf/confirm.py --results perf/results "${args[@]}"
 
