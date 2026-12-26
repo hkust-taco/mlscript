@@ -178,29 +178,6 @@ callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str & 'x  <:  Int
 //│ ╟── because: cannot constrain  'x  <:  ¬Str
 //│ ╙── because: cannot constrain  Str  <:  ¬Str
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
-//│ ║  l.+1: 	callDiagonal as (((Int, Int) -> Int, Int | Str, Int | Str) -> Int)
-//│ ║        	^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('f, 'x, 'y) ->{'eff} 'res  <:  ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
-//│ ╟── because: cannot constrain  [(Int, Int) -> Int, Int | Str, Int | Str]  <:  ['f, 'x, 'y]
-//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
-//│ ╟── because: cannot constrain  Int | Str  <:  'y
-//│ ╟── because: cannot constrain  Str  <:  'y
-//│ ╟── because: cannot constrain  Str  <:  Int
-//│ ╟── because: cannot constrain  'x  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  'f  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  (Int, Int) -> Int  <:  ('x & Str, 'y & ¬Int) ->{'eff1} 'app
-//│ ╟── because: cannot constrain  ['x & Str, 'y & ¬Int]  <:  [Int, Int]
-//│ ╟── because: cannot constrain  Str & 'x  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  Str  <:  Int
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╟── because: cannot constrain  'y  <:  Int
-//│ ╙── because: cannot constrain  Str  <:  Int
 //│ Type: ((Int, Int) -> Int, Int | Str, Int | Str) -> Int
 
 
@@ -267,22 +244,6 @@ throughSame as ((Int | Str, Int | Str) -> Int)
 //│ ╟── because: cannot constrain  Str  <:  ¬Str
 //│ ╟── because: cannot constrain  'y1  <:  Str
 //│ ╙── because: cannot constrain  Int  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Int | Str) -> Int
-//│ ║  l.+1: 	throughSame as ((Int | Str, Int | Str) -> Int)
-//│ ║        	^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x, 'y) -> 'res  <:  (Int | Str, Int | Str) -> Int
-//│ ╟── because: cannot constrain  [Int | Str, Int | Str]  <:  ['x, 'y]
-//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
-//│ ╟── because: cannot constrain  Int | Str  <:  'y
-//│ ╟── because: cannot constrain  Str  <:  'y
-//│ ╟── because: cannot constrain  Str  <:  Int
-//│ ╟── because: cannot constrain  'x  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  'y  <:  'y1 | Int
-//│ ╟── because: cannot constrain  'y  <:  Int | 'y1
-//│ ╟── because: cannot constrain  Str  <:  Int | 'y1
-//│ ╟── because: cannot constrain  Str  <:  'y1
-//│ ╙── because: cannot constrain  Str  <:  Int
 //│ Type: (Int | Str, Int | Str) -> Int
 
 

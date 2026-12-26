@@ -59,12 +59,6 @@ fun subtract(a, b) = if
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  [Int, Int | Tru | Fls]  <:  [Int, Int]
 //│ ╙── because: cannot constrain  Int | Tru | Fls  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+3: 	  a is Int and b is Int then a + negate(b)
-//│ ║        	                             ^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Int  <:  ¬Int
-//│ ╟── because: cannot constrain  [Int, Int | Tru | Fls]  <:  [Int, Int]
-//│ ╙── because: cannot constrain  Int | Tru | Fls  <:  Int
 
 fun negate: (Int -> Int) & ((Tru | Fls) -> (Tru | Fls))
 fun negate(x) = if x is

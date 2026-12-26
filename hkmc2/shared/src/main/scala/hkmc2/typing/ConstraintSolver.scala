@@ -10,14 +10,16 @@ import hkmc2.utils.*, shorthands.*
 import utils.*
 import utils.Scope
 
-/** Records visits and unconditional fallback selections for one root constraint
+/** Records visits, reported failures and unconditional fallback selections for one root constraint
   * and its recursive propagation. A visit includes the continuation because
   * the same failed comparison can require different obligations there.
   * A selected fallback is keyed by its owning scope so later conjuncts in
   * this propagation can skip installing redundant parents in that scope.
-  * A fresh `CCtx.init` starts both sets empty. */
+  * A fresh `CCtx.init` starts every set empty. */
 final class Cache:
   val visited = mutable.HashSet.empty[(KCtx, (Type, Type))]
+  /** The outermost comparisons whose failure the checker reported (see `InfCtx.err`). */
+  private[logicsub] val reported = mutable.HashSet.empty[(Type, Type)]
   private[logicsub] val facts = new StructuralFacts
   private val forced = mutable.HashSet.empty[(ConstraintScope, Ls[SubOr])]
 

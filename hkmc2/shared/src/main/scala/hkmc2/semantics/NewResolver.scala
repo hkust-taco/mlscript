@@ -147,10 +147,13 @@ final class NewResolver(prelude: Ctx, config: Config):
                   case field: RcdField if field.refinesMember && field.key.isDefined => field
                 if references.nonEmpty then listenTypeViews(declaredType(l, Map.empty)): base =>
                   references.foreach: field =>
+                    def reject(reason: Message) = result.fail(
+                      msg"Cannot refine '${field.sym.nme}' because ${reason}." -> field.field.toLoc ::
+                        msg"The base type is here." -> left.toLoc :: Nil)
                     base.getMember(field.key.get).visibleFrom(_ => false, reportInaccessible = false) match
-                      case MemberLookup.Missing | _: MemberLookup.Unknown =>
-                        result.fail(msg"Cannot refine '${field.sym.nme}' because the base type has no such public member." ->
-                          field.field.toLoc :: msg"The base type is here." -> left.toLoc :: Nil)
+                      case MemberLookup.Missing => reject(msg"the base type has no such public member")
+                      // A type parameter, for example, stands for types whose members are not known here.
+                      case _: MemberLookup.Unknown => reject(msg"the members of the base type are unknown")
                       case _ => ()
               case _ => ()
           case Neg(base) => result.publish(TypeShape.Negation(typeResolution(base)))

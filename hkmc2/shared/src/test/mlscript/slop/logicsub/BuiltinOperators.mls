@@ -28,12 +28,6 @@ fun append(x: Str, y: Str) = x + y
 //│ ╟── because: cannot constrain  [1, "x"]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╟── because: cannot constrain  "x"  <:  ⊥
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	1 + 'x
-//│ ║        	^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (1, "x") ->{'eff} 'app
-//│ ╟── because: cannot constrain  [1, "x"]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╙── because: cannot constrain  "x"  <:  ⊥
 //│ Type: ⊥
 
 :e
@@ -44,13 +38,6 @@ fun append(x: Str, y: Str) = x + y
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
 //│ ╟── because: cannot constrain  ["x", 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  "x"  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	'x + 1
-//│ ║        	^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ("x", 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ["x", 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  "x"  <:  ⊥
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ Type: ⊥
 
 // Generalization must preserve the relationship between both arguments and the result.
@@ -127,24 +114,6 @@ combine(1, 'a)
 //│ ╟── because: cannot constrain  'x  <:  Str
 //│ ╟── because: cannot constrain  'x  <:  Str
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	combine(1, 'a)
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  [1, "a"]  <:  ['x, 'y]
-//│ ╟── because: cannot constrain  "a"  <:  'y
-//│ ╟── because: cannot constrain  "a"  <:  Num | BigInt
-//│ ╟── because: cannot constrain  ¬Num & ¬Str & 'x | Int & 'x  <:  ⊥
-//│ ╟── because: cannot constrain  'x  <:  ¬Int
-//│ ╙── because: cannot constrain  1  <:  ¬Int
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	combine(1, 'a)
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  [1, "a"]  <:  ['x, 'y]
-//│ ╟── because: cannot constrain  "a"  <:  'y
-//│ ╟── because: cannot constrain  "a"  <:  Num
-//│ ╟── because: cannot constrain  'x  <:  BigInt | Str
-//│ ╟── because: cannot constrain  'x  <:  BigInt | Str
-//│ ╙── because: cannot constrain  1  <:  BigInt | Str
 //│ Type: ⊥
 
 // A stored operator keeps its binary overloads. Direct calls select an
@@ -178,13 +147,6 @@ fun mixed(a: BigInt, b: Num) = a * b
 //│ ╟── because: cannot constrain  ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (BigInt, Num) ->{'eff} 'app
 //│ ╟── because: cannot constrain  [BigInt, Num]  <:  [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  BigInt  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	fun mixed(a: BigInt, b: Num) = a * b
-//│ ║        	                               ^^^^^
-//│ ╟── because: cannot constrain  ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (BigInt, Num) ->{'eff} 'app
-//│ ╟── because: cannot constrain  [BigInt, Num]  <:  [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  BigInt  <:  ⊥
-//│ ╙── because: cannot constrain  Num & ¬Num | Int  <:  ⊥
 //│ Signature of mixed: (BigInt, Num) -> ⊥
 
 :js

@@ -65,29 +65,6 @@ f(id, strint)
 //│ ╟── because: cannot constrain  Int | Str  <:  'x2
 //│ ╟── because: cannot constrain  Str  <:  'x2
 //│ ╙── because: cannot constrain  Str  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	f(id, strint)
-//│ ║        	^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  [((Int) -> Int) & ((Str) -> Str), Int | Str]  <:  ['x1, 'x2]
-//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int) -> Int)  <:  ⊥
-//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
-//│ ╟── because: cannot constrain  Int | Str  <:  'x2
-//│ ╟── because: cannot constrain  Str  <:  'x2
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  'app
-//│ ╟── because: cannot constrain  Str  <:  Int
-//│ ╟── because: cannot constrain  'x1  <:  ('x2) ->{'eff} 'app1
-//│ ╟── because: cannot constrain  ((Str) -> Str) & ((Int) -> Int)  <:  ('x2) ->{'eff} 'app1
-//│ ╟── because: cannot constrain  ['x2]  <:  ¬[Str]
-//│ ╟── because: cannot constrain  Str & 'x2  <:  ⊥
-//│ ╟── because: cannot constrain  'x2  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  ¬Str
-//│ ╟── because: cannot constrain  Str  <:  'app1
-//│ ╟── because: cannot constrain  Str  <:  ⊥
-//│ ╟── because: cannot constrain  'x2  <:  ⊥
-//│ ╟── because: cannot constrain  Str  <:  ⊥
-//│ ╟── because: cannot constrain  'x2  <:  Str
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: Int | Str
 
 // without union elimination rule, type test on x2 is required
@@ -506,42 +483,6 @@ example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
 //│ ╟── because: cannot constrain  Int | Str  <:  'input
 //│ ╟── because: cannot constrain  Str  <:  'input
 //│ ╙── because: cannot constrain  Str  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in member reference with expected type (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
-//│ ║  l.+1: 	example14 as (Int | Str, {fst: Int, snd: Any}) -> Int
-//│ ║        	^^^^^^^^^
-//│ ╟── because: cannot constrain  ('input, 'extra) ->{'eff} 'res  <:  (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
-//│ ╟── because: cannot constrain  [Int | Str, Object & {fst: Int, snd: ⊤}]  <:  ['input, 'extra]
-//│ ╟── because: cannot constrain  Int | Str  <:  'input
-//│ ╟── because: cannot constrain  Str  <:  'input
-//│ ╟── because: cannot constrain  Str  <:  Int
-//│ ╟── because: cannot constrain  Fls  <:  'res1
-//│ ╟── because: cannot constrain  Fls  <:  'app
-//│ ╟── because: cannot constrain  Fls  <:  'x
-//│ ╟── because: cannot constrain  Fls  <:  ¬Fls
-//│ ╟── because: cannot constrain  Fls  <:  'res2
-//│ ╟── because: cannot constrain  Fls  <:  'app1
-//│ ╟── because: cannot constrain  Fls  <:  Tru
-//│ ╟── because: cannot constrain  'reach  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'extra  <:  Object & {fst: 'tmp ! 'eff1}
-//│ ╟── because: cannot constrain  Object & {fst: Int, snd: ⊤}  <:  Object & {fst: 'tmp ! 'eff1}
-//│ ╟── because: cannot constrain  Int  <:  'tmp
-//│ ╟── because: cannot constrain  Int  <:  ⊥
-//│ ╟── because: cannot constrain  'res3  <:  ⊥
-//│ ╟── because: cannot constrain  Tru  <:  ⊥
-//│ ╟── because: cannot constrain  'reach  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  'reach1
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'tmp  <:  ⊥
-//│ ╟── because: cannot constrain  Int  <:  ⊥
-//│ ╟── because: cannot constrain  'res3  <:  'app2
-//│ ╟── because: cannot constrain  Tru  <:  'app2
-//│ ╟── because: cannot constrain  Tru  <:  ¬Tru
-//│ ╟── because: cannot constrain  'reach1  <:  ⊥
-//│ ╟── because: cannot constrain  ⊤  <:  ⊥
-//│ ╟── because: cannot constrain  'input  <:  Str
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: (Int | Str, Object & {fst: Int, snd: ⊤}) -> Int
 
 // using direct type test instead of predicate functions

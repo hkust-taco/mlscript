@@ -15,19 +15,6 @@ counted() + 1
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1) ->{'eff} 'app
 //│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}  <:  BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+5: 	counted() + 1
-//│ ║        	^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}  <:  BigInt
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+5: 	counted() + 1
-//│ ║        	^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╙── because: cannot constrain  Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}  <:  ⊥
 //│ Signature of counted: () -> Object & {val next: (() -> Object & {val value: 0 | 1, val done: Bool})}
 //│ Type: ⊥
 
@@ -42,13 +29,6 @@ pending + 1
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Promise[out 1], 1) ->{'eff} 'app
 //│ ╟── because: cannot constrain  [Promise[out 1], 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  Promise[out 1]  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+4: 	pending + 1
-//│ ║        	^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Promise[out 1], 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  [Promise[out 1], 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  Promise[out 1]  <:  ⊥
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
 //│ Signature of later: () -> Promise[out 1]
 //│ Type: ⊥
 
@@ -64,19 +44,6 @@ declared() + 1
 //│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}, 1) ->{'eff} 'app
 //│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
 //│ ╙── because: cannot constrain  Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}  <:  BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+4: 	declared() + 1
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}  <:  BigInt
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+4: 	declared() + 1
-//│ ║        	^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  (Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  [Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╙── because: cannot constrain  Object & {val next: (() -> Object & {val value: ⊤, val done: Bool})}  <:  ⊥
 //│ Type: ⊥
 
 class Holder with
@@ -131,14 +98,6 @@ counted().next().value as Str
 //│ ╟── because: cannot constrain  0 | 1  <:  ⊥
 //│ ╟── because: cannot constrain  'tmp  <:  Str
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
-//│ ║  l.+1: 	counted().next().value as Str
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'app  <:  ⊥
-//│ ╟── because: cannot constrain  Object & {val value: 0 | 1, val done: Bool}  <:  ⊥
-//│ ╟── because: cannot constrain  0 | 1  <:  ⊥
-//│ ╟── because: cannot constrain  'tmp  <:  Str
-//│ ╙── because: cannot constrain  0  <:  Str
 //│ Type: Str
 
 @annotations.generator

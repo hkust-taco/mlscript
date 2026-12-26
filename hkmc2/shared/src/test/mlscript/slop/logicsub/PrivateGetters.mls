@@ -165,23 +165,6 @@ set c.get.value += 1
 //│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'A | Int & ¬Int & 'A  <:  ⊥
 //│ ╟── because: cannot constrain  'A  <:  Int | Num | BigInt
 //│ ╙── because: cannot constrain  "later"  <:  Int | Num | BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	set c.get.value += 1
-//│ ║        	    ^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('A, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['A, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'A | Int & ¬Int & 'A  <:  ⊥
-//│ ╟── because: cannot constrain  'A  <:  Int | Num | BigInt
-//│ ╟── because: cannot constrain  "later"  <:  Int | Num | BigInt
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	set c.get.value += 1
-//│ ║        	    ^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('A, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['A, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'A | Int & ¬Int & 'A  <:  ⊥
-//│ ╟── because: cannot constrain  'A  <:  Int | Num
-//│ ╙── because: cannot constrain  "later"  <:  Int | Num
 
 
 let c = new C

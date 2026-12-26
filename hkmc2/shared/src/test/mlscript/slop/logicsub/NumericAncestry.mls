@@ -65,11 +65,6 @@ fun wrongOrder(x: Leaf[Int, Str]) = x as Pair[Int, Str]
 //│ ║        	                                    ^
 //│ ╟── because: cannot constrain  Leaf[Int, Str]  <:  Pair[Int, Str]
 //│ ╙── because: cannot constrain  Str  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Pair[Int, Str]
-//│ ║  l.+1: 	fun wrongOrder(x: Leaf[Int, Str]) = x as Pair[Int, Str]
-//│ ║        	                                    ^
-//│ ╟── because: cannot constrain  Leaf[Int, Str]  <:  Pair[Int, Str]
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Signature of wrongOrder: (Leaf[Int, Str]) -> Pair[Int, Str]
 
 :e
@@ -98,11 +93,6 @@ fun throughBothWrong(x: Leaf[Int, Str] & Pair[Str, Int]) = x as Pair[Int, Str]
 //│ ║        	                                                           ^
 //│ ╟── because: cannot constrain  Pair[Str, Int] & Leaf[Int, Str]  <:  Pair[Int, Str]
 //│ ╙── because: cannot constrain  Str  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Pair[Int, Str]
-//│ ║  l.+1: 	fun throughBothWrong(x: Leaf[Int, Str] & Pair[Str, Int]) = x as Pair[Int, Str]
-//│ ║        	                                                           ^
-//│ ╟── because: cannot constrain  Pair[Str, Int] & Leaf[Int, Str]  <:  Pair[Int, Str]
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Signature of throughBothWrong: (Leaf[Int, Str] & Pair[Str, Int]) -> Pair[Int, Str]
 
 // An alias with no known runtime tag cannot prove that its values exclude a class.

@@ -45,12 +45,6 @@ fun simple(c: C) = c as C { get: Box[in out Int] }
 //│ ╟── because: cannot constrain  C  <:  C {get: Box[in out Int]}
 //│ ╟── because: cannot constrain  Box[in 1]  <:  Box[in out Int]
 //│ ╙── because: cannot constrain  ⊤  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type C {get: Box[in out Int]}
-//│ ║  l.+1: 	fun simple(c: C) = c as C { get: Box[in out Int] }
-//│ ║        	                   ^
-//│ ╟── because: cannot constrain  C  <:  C {get: Box[in out Int]}
-//│ ╟── because: cannot constrain  Box[in 1]  <:  Box[in out Int]
-//│ ╙── because: cannot constrain  Int  <:  1
 //│ Signature of simple: (C) -> C {get: Box[in out Int]}
 
 fun via(c: C { get: Box[in out Int] }) = c as (C & { fun get: Box[in out Int] })
@@ -174,6 +168,23 @@ fun missing(x: C { typo: Int }) = x
 //│ ║  l.+1: 	fun missing(x: C { typo: Int }) = x
 //│ ╙──      	               ^
 //│ Signature of missing: (C {fun typo: Int}) -> C {fun typo: Int}
+
+// The members of a type parameter are unknown.
+:e
+fun generic[A](x: A { get: Int }) = x
+//│ ╔══[COMPILATION ERROR] Resolution error in composition
+//│ ║  l.+1: 	fun generic[A](x: A { get: Int }) = x
+//│ ║        	                  ^^^^^^^^^^^^
+//│ ╟── Cannot refine 'get' because the members of the base type are unknown.
+//│ ║  l.+1: 	fun generic[A](x: A { get: Int }) = x
+//│ ║        	                      ^^^
+//│ ╟── The base type is here.
+//│ ║  l.+1: 	fun generic[A](x: A { get: Int }) = x
+//│ ╙──      	                  ^
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun generic[A](x: A { get: Int }) = x
+//│ ╙──      	                  ^^^^^^^^^^^^
+//│ Signature of generic: (‹error›) -> ‹error›
 
 type View = Holder { get: Cell[Int] }
 fun viaAlias(x: View) = x.get.value as Int

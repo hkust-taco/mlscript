@@ -34,13 +34,6 @@ fun specialized() = (x => x) as (Int -> Int)
 //│ ╟── because: cannot constrain  (Int) -> Int  <:  (A) -> A
 //│ ╟── because: cannot constrain  [A]  <:  [Int]
 //│ ╙── because: cannot constrain  A  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type (A) -> A
-//│ ║  l.+2: 	fun specialized() = (x => x) as (Int -> Int)
-//│ ║        	                     ^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  (Int) -> Int  <:  (A) -> A
-//│ ╟── because: cannot constrain  [A]  <:  ⊥
-//│ ╟── because: cannot constrain  A  <:  ⊥
-//│ ╙── because: cannot constrain  Int  <:  A
 
 // A callback taking a polymorphic identity can specialize it to Int.
 fun higher: () -> (([A] -> A -> A) -> Int)
@@ -58,13 +51,6 @@ fun badHigher() = (f => f(1)) as (([B] -> B -> B) -> Int)
 //│ ╟── because: cannot constrain  (Int) -> Int  <:  (B) -> B
 //│ ╟── because: cannot constrain  [B]  <:  [Int]
 //│ ╙── because: cannot constrain  B  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in type ascription with expected type ((Int) -> Int) -> Int
-//│ ║  l.+2: 	fun badHigher() = (f => f(1)) as (([B] -> B -> B) -> Int)
-//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  (Int) -> Int  <:  (B) -> B
-//│ ╟── because: cannot constrain  [B]  <:  ⊥
-//│ ╟── because: cannot constrain  B  <:  ⊥
-//│ ╙── because: cannot constrain  Int  <:  B
 
 // The effect of evaluating the operand survives the written annotation.
 :e

@@ -106,11 +106,6 @@ derived.state as Int
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'state  <:  Int
 //│ ╙── because: cannot constrain  "initial"  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
-//│ ║  l.+1: 	derived.state as Int
-//│ ║        	^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'state  <:  Int
-//│ ╙── because: cannot constrain  "changed"  <:  Int
 //│ Type: Int
 
 :js
@@ -122,9 +117,4 @@ derived.baseState() as Str
 //│ ║        	^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  'state  <:  Str
 //│ ╙── because: cannot constrain  1  <:  Str
-//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
-//│ ║  l.+1: 	derived.baseState() as Str
-//│ ║        	^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  'state  <:  Str
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: Str

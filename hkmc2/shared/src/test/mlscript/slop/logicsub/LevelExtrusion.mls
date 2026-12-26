@@ -385,14 +385,6 @@ class Restricted() {
 //│ ╟── because: cannot constrain  [Caller[A]]  <:  [Caller[Int]]
 //│ ╟── because: cannot constrain  Caller[A]  <:  Caller[Int]
 //│ ╙── because: cannot constrain  A  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in block
-//│ ║  l.+5: 	  fun read(s: Caller[Int]) = s.run(true)
-//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  (Caller[Int]) ->{'eff} 'app  <:  'read
-//│ ╟── because: cannot constrain  (Caller[Int]) ->{'eff} 'app  <:  (Caller[A]) ->{'eff1} 'app1
-//│ ╟── because: cannot constrain  [Caller[A]]  <:  [Caller[Int]]
-//│ ╟── because: cannot constrain  Caller[A]  <:  Caller[Int]
-//│ ╙── because: cannot constrain  Int  <:  A
 //│ class Caller: [A] -> (A) -> Caller[A] with {
 //│   val x: A
 //│   fun run: ['app, 'eff, 'eff1, 'app1] -> (Bool) ->{'eff} A | 'app where {

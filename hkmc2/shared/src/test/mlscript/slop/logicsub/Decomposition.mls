@@ -34,11 +34,6 @@ fun unionField(x: Int | Str) = [x] as Nothing
 //│ ║        	                               ^^^
 //│ ╟── because: cannot constrain  [Int | Str]  <:  ⊥
 //│ ╙── because: cannot constrain  Int | Str  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type ⊥
-//│ ║  l.+1: 	fun unionField(x: Int | Str) = [x] as Nothing
-//│ ║        	                               ^^^
-//│ ╟── because: cannot constrain  [Int | Str]  <:  ⊥
-//│ ╙── because: cannot constrain  Int | Str  <:  ⊥
 //│ Signature of unionField: (Int | Str) -> ⊥
 
 // Only the live overload contributes a result and a latent effect.

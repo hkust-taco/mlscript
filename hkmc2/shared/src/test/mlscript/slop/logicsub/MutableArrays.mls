@@ -254,38 +254,6 @@ new mut Point(1) as Str
 //│ ╟── because: cannot constrain  ⊤  <:  'x
 //│ ╟── because: cannot constrain  ⊤  <:  Int | Num
 //│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	[1, 2, 3].map(x => x + 1)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) ->{'eff} 'app  <:  ('T, drop Int, drop Array[in 'T1 out 'T]) -> 'U
-//│ ╟── because: cannot constrain  ['T, Int, Array[in 'T1 out 'T]]  <:  ['x, ⊤, ⊤]
-//│ ╟── because: cannot constrain  'T  <:  'x
-//│ ╟── because: cannot constrain  ⊤  <:  'x
-//│ ╙── because: cannot constrain  ⊤  <:  Int | Num
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	[1, 2, 3].map(x => x + 1)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) ->{'eff} 'app  <:  ('T, drop Int, drop Array[in 'T1 out 'T]) -> 'U
-//│ ╟── because: cannot constrain  ['T, Int, Array[in 'T1 out 'T]]  <:  ['x, ⊤, ⊤]
-//│ ╟── because: cannot constrain  'T  <:  'x
-//│ ╟── because: cannot constrain  ⊤  <:  'x
-//│ ╙── because: cannot constrain  ⊤  <:  Int | Num | BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	[1, 2, 3].map(x => x + 1)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) ->{'eff} 'app  <:  ('T, drop Int, drop Array[in 'T1 out 'T]) -> 'U
-//│ ╟── because: cannot constrain  ['T, Int, Array[in 'T1 out 'T]]  <:  ['x, ⊤, ⊤]
-//│ ╟── because: cannot constrain  'T  <:  'x
-//│ ╟── because: cannot constrain  ⊤  <:  'x
-//│ ╙── because: cannot constrain  ⊤  <:  Int | Num | Str
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	[1, 2, 3].map(x => x + 1)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ('x) ->{'eff} 'app  <:  ('T, drop Int, drop Array[in 'T1 out 'T]) -> 'U
-//│ ╟── because: cannot constrain  ['T, Int, Array[in 'T1 out 'T]]  <:  ['x, ⊤, ⊤]
-//│ ╟── because: cannot constrain  'T  <:  'x
-//│ ╟── because: cannot constrain  ⊤  <:  'x
-//│ ╙── because: cannot constrain  ⊤  <:  Int | Num | BigInt | Str
 //│ Type: Array['U]
 //│ Where:
 //│   Int <: 'U

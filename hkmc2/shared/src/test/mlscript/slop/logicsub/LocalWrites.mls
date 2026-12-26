@@ -47,13 +47,6 @@ fun changed(x: Int | Str) = {
 //│ ╟── because: cannot constrain  Int  <:  ¬Int
 //│ ╟── because: cannot constrain  'v  <:  Int
 //│ ╙── because: cannot constrain  "later"  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
-//│ ║  l.+5: 	    v as Int
-//│ ║        	    ^
-//│ ╟── because: cannot constrain  'v  <:  ¬Int
-//│ ╟── because: cannot constrain  Int  <:  ¬Int
-//│ ╟── because: cannot constrain  'v  <:  Int
-//│ ╙── because: cannot constrain  Str  <:  Int
 //│ Signature of changed: (Int | Str) -> Int
 
 
@@ -88,23 +81,6 @@ pick(false) + 1
 //│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
 //│ ╟── because: cannot constrain  'chosen  <:  Int | Num | BigInt
 //│ ╙── because: cannot constrain  "other"  <:  Int | Num | BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	pick(false) + 1
-//│ ║        	^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('chosen, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['chosen, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
-//│ ╟── because: cannot constrain  'chosen  <:  Int | Num | BigInt
-//│ ╟── because: cannot constrain  "other"  <:  Int | Num | BigInt
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	pick(false) + 1
-//│ ║        	^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('chosen, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['chosen, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
-//│ ╟── because: cannot constrain  'chosen  <:  Int | Num
-//│ ╙── because: cannot constrain  "other"  <:  Int | Num
 //│ Type: ⊥
 
 // A definition that follows other statements writes the location that earlier closures read.
@@ -126,23 +102,6 @@ overwritten()
 //│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'value | Int & ¬Int & 'value  <:  ⊥
 //│ ╟── because: cannot constrain  'value  <:  Int | Num | BigInt
 //│ ╙── because: cannot constrain  "text"  <:  Int | Num | BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+5: 	  read() + 1
-//│ ║        	  ^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('value, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['value, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'value | Int & ¬Int & 'value  <:  ⊥
-//│ ╟── because: cannot constrain  'value  <:  Int | Num | BigInt
-//│ ╟── because: cannot constrain  "text"  <:  Int | Num | BigInt
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+5: 	  read() + 1
-//│ ║        	  ^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('value, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['value, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'value | Int & ¬Int & 'value  <:  ⊥
-//│ ╟── because: cannot constrain  'value  <:  Int | Num
-//│ ╙── because: cannot constrain  "text"  <:  Int | Num
 //│ Signature of overwritten: () -> Int
 //│ Type: Int
 
@@ -178,23 +137,6 @@ Registry.read() + 1
 //│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'latest | Int & ¬Int & 'latest  <:  ⊥
 //│ ╟── because: cannot constrain  'latest  <:  Int | Num | BigInt
 //│ ╙── because: cannot constrain  "text"  <:  Int | Num | BigInt
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+7: 	Registry.read() + 1
-//│ ║        	^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('latest, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['latest, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'latest | Int & ¬Int & 'latest  <:  ⊥
-//│ ╟── because: cannot constrain  'latest  <:  Int | Num | BigInt
-//│ ╟── because: cannot constrain  "text"  <:  Int | Num | BigInt
-//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+7: 	Registry.read() + 1
-//│ ║        	^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('latest, 1) ->{'eff} 'app
-//│ ╟── because: cannot constrain  ['latest, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
-//│ ╟── because: cannot constrain  ¬Int & ¬Num & 'latest | Int & ¬Int & 'latest  <:  ⊥
-//│ ╟── because: cannot constrain  'latest  <:  Int | Num
-//│ ╙── because: cannot constrain  "text"  <:  Int | Num
 //│ Signature of record: ('latest) -> ()
 //│ Where:
 //│   "text" <: 'latest

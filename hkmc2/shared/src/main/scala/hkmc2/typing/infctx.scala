@@ -564,7 +564,10 @@ class InfCtx(
   def err(parents: Ls[(Type, Type)], origin: Term, exp: Opt[InfType])
      (using CCtx, TL, Raise, Scope) = 
    given InfCtx = this
-   raise(ErrorReport(
+   // The solver can refute one comparison through several derivations: one for each overload of a
+   // callee, for example, or for each value that reaches a variable. Their reports would all repeat
+   // the header, the location and the outermost comparison of the first one, the only one raised here.
+   if parents.lastOption.forall(summon[CCtx].cache.reported.add) then raise(ErrorReport(
        summon[CCtx].diagnostic(msg"Type error in ${origin.describe}${exp match
            case S(ty) => msg" with expected type ${ty.show}"
            case N => msg""

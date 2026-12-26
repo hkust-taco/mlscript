@@ -68,12 +68,6 @@ capture(intContainer)
 //│ ╟── because: cannot constrain  Container[Int]  <:  'container
 //│ ╟── because: cannot constrain  Container[Int]  <:  Container[in ⊤ out ⊥]
 //│ ╙── because: cannot constrain  Int  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	capture(intContainer)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Container[Int]  <:  'container
-//│ ╟── because: cannot constrain  Container[Int]  <:  Container[in ⊤ out ⊥]
-//│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Type: ['A] -> () -> Container['A]
 
 // Token has no fields, so Token[Nothing] can have ordinary values. Its read
