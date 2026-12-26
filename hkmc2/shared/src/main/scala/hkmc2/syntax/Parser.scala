@@ -304,11 +304,39 @@ abstract class Parser(
     printDbg(s"Concluded with $res")
     res
   
+  /** Runs `f`, skips the spaces and line breaks that follow what `f` consumed,
+    * and returns the result of `f` along with the remaining tokens.
+    * Callers put these tokens back in front of their own tokens, so that an enclosing rule parses them.
+    * The returned tokens start with a `NEWLINE` when a line break was skipped:
+    * the enclosing rule then sees them on a line of their own, as they were written.
+    * For instance, an `else` that ends the last line of an indented block continues that line,
+    * while an `else` written on the next line starts a line of the enclosing block. */
   final def continueWith[R](f: this.type => R): (R, Ls[TokLoc]) =
     val res = f(this)
-    val rest = cur.dropWhile(tk => (tk._1 === SPACE || tk._1 === NEWLINE) && { consume; true })
+    var brokeLine = false
+    val rest = cur.dropWhile: tk =>
+      (tk._1 === SPACE || tk._1 === NEWLINE) && { if tk._1 === NEWLINE then brokeLine = true; consume; true }
     printDbg(s"Continued with $res, $rest")
-    (res, rest)
+    (res, rest match
+      case (_, loc) :: _ if brokeLine => (NEWLINE, loc.left) :: rest
+      case _ => rest)
+  
+  /** Parses the statements of a block `br` that a rule accepts in place of an expression,
+    * such as the indented consequent of a conditional.
+    * The last line of an indented block may end with the `else` of the enclosing conditional,
+    * as the line `x else y` does below `if c then`: the tokens from that `else` on are left to the enclosing rule.
+    * Any other token that the block cannot parse is reported as an error in the block.
+    * This includes an `else` with further lines after it: handing these lines to the enclosing rule
+    * would move them out of the block they are indented in.
+    * A curly-brace block always ends at its closing brace. */
+  private def expressionBlock(br: BRACKETS): Ls[Tree] =
+    val nested = rec(bracketContents(br), S(br.innerLoc), br.describe)
+    if br.k is Curly then nested.concludeWith(_.block(allowNewlines = true)) else
+      val (body, rest) = nested.continueWith(_.block(allowNewlines = true))
+      rest match
+        case (KEYWORD(Keyword.`else`), _) :: tail if !tail.exists(_._1 === NEWLINE) => cur = rest ::: cur
+        case _ => nested.concludeWith(_ => ())
+      body
   
   
   final def maybeIndented[R](f: (Parser, Bool) => R): R =
@@ -615,7 +643,7 @@ abstract class Parser(
         case S(exprAlt) =>
           consume
           if verbose then printDbg("$ found blockAlt; proceed with block")
-          val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.block(allowNewlines = true))
+          val stmts = expressionBlock(br)
           val e = locatedBlock(br, loc, stmts)
           blockContinuation(e, prec, exprAlt.infixes, exprAlt.rest).map(exprAlt.k.tupled)
         case N =>
@@ -886,12 +914,6 @@ abstract class Parser(
       case (_: NEWLINE_COMMA | SPACE, _) :: _ => consume; true
       // * Items are parsed with `CommaPrecNext` so that commas separate them (see below),
       // * as in `x \ { key: "A", value: 1 }`, instead of being reported as unexpected.
-      case (KEYWORD(kw), loc) :: _ if kw isnt Keyword.__ =>
-        prefixRules.getKwAlt(kw, S(loc)) match
-        case S(subRule) =>
-          consume
-          parseRule(CommaPrecNext, subRule, allowNewlines = false).getOrElse(errExpr)
-        case N => expr(CommaPrecNext, allowNewlines = false)
       case _ => expr(CommaPrecNext, allowNewlines = false)
     item match
       case true => splitItem(acc) // continue
@@ -916,7 +938,7 @@ abstract class Parser(
         (e :: acc, S(e))
       case _ => exprCont(SplitPoint(), prec, allowNewlines = false) match
         case SplitPoint() => // * Note: nothing was parsed!
-          // * Kludge to accommodate the kludge for `then` below
+          // A previous continuation may have consumed the whole branch.
           (acc, N)
         case e => (e :: acc, S(e))
     yeetSpaces match
@@ -927,14 +949,6 @@ abstract class Parser(
     case (SELECT(nme, dyn), l0) :: rest =>
       assert(SelPrec <= prec)
       ??? // TODO?
-    case (IDENT("then", false), l0) :: rest if e.isDefined =>
-      // * Kludge – when we have a proper generally splittable syntax, this will be handled by construction
-      consume
-      val rhs = expr(Keyword.`then`.rightPrecOrMin, allowNewlines = false)
-      e match
-      case N => die
-      case S(e) =>
-        opSplitImpl(lhs, splittingOpLoc, prec, InfixApp(e, new Keywrd(Keyword.`then`).withLoc(S(l0)), rhs) :: acc)
     case (IDENT(op, true), l0) :: rest =>
       assert(opPrec(op)._1 <= prec)
       if rest.collectFirst{ case (_: NEWLINE_COMMA | IDENT("then", false), _) => }.isEmpty // TODO dedup
@@ -949,6 +963,17 @@ abstract class Parser(
           Nil)
         val rhs = expr(opPrec(op)._2, allowNewlines = false)
         opSplitImpl(OpApp(lhs, Ident(op).withLoc(S(l0)), rhs :: Nil), splittingOpLoc, prec, newAcc)
+    case (KEYWORD(kw), _) :: _ if e.isDefined && infixRules.kwAlts.contains(kw.name) =>
+      // * `prec` is the precedence that the left-hand side of the split was parsed with. It also bounds
+      // * the branch `e`, which therefore stops before an infix keyword that binds more loosely:
+      // * in `x is Box(v) and v` followed by the indented line `> 0 and ok then a`, the branch `> 0`
+      // * is parsed as part of the right operand of the first `and` and stops before the second one.
+      // * The rest of the line still belongs to the branch, which continues here like an item
+      // * of an operand split (see `splitItem`): up to the end of the line or the next comma.
+      e match
+      case N => die
+      case S(e) =>
+        opSplitImpl(lhs, splittingOpLoc, prec, exprCont(e, CommaPrecNext, allowNewlines = false) :: acc)
     case (tok, loc) :: _ => // TODO indented op block
       err(msg"Unexpected ${tok.describe} in this operator split inner position" -> S(loc)::
           msg"Note: the operator split starts here" -> S(splittingOpLoc)
@@ -1014,9 +1039,7 @@ abstract class Parser(
   private def indentedExprCont(br: BRACKETS, acc: Tree, prec: Int, allowNewlines: Bool): Tree =
     val (res, rest) = rec(br.contents, S(br.innerLoc), br.describe).continueWith:
       _.exprCont(acc, prec, allowNewlines = true)
-    rest match
-      case (_, l) :: _ => cur = (NEWLINE, l.left) :: rest ::: cur
-      case _ =>
+    cur = rest ::: cur
     exprCont(res, prec, allowNewlines = allowNewlines)
   
   

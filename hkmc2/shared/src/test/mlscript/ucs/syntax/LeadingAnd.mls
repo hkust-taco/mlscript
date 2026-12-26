@@ -1,0 +1,348 @@
+:.
+:js
+
+import "../../../mlscript-compile/Option.mls"
+open Option.{ Some, None }
+
+
+
+
+
+
+
+// A line that starts with `and` continues the condition before it.
+fun f(a, b) = if a is
+  Some(av)
+    and b is Some(bv) then av + bv
+
+:expect 5
+f(Some(2), Some(3))
+//│ = 5
+
+fun f(a, b) = if a is Some(av)
+    and b is Some(bv)
+    then av + bv
+
+:expect 5
+f(Some(2), Some(3))
+//│ = 5
+
+fun f(a, b) = if a is
+  Some(av)
+    and b is Some(bv)
+    then av + bv
+
+:expect 5
+f(Some(2), Some(3))
+//│ = 5
+
+// Each line adds a condition to the ones before it and sees their bindings.
+fun continued(a, b) = if a is
+  Some(av)
+    and b is Some(bv)
+    and bv > 0 then av + bv
+  else -1
+
+:expect [5, -1, -1, -1]
+[continued(Some(2), Some(3)), continued(Some(2), Some(-3)), continued(Some(2), None), continued(None, Some(3))]
+//│ = [5, -1, -1, -1]
+
+
+
+// Lines that each start with `and` are not branches that share the condition before them:
+// a line that follows a consequent continues that consequent, as it would on the same line.
+// The layouts below are rejected for this reason, most of them because a `then` ends up inside a consequent.
+// Each one is followed by the form that shares a condition: an `and` that ends a line,
+// with the branches indented after it.
+:e
+fun choose(a, b, c) = if a is
+  Some(av)
+    and b is Some(bv) then av + bv
+    and c is Some(cv) then av * cv
+  else -1
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	    and b is Some(bv) then av + bv
+//│ ║        	                           ^^^^^^^
+//│ ║  l.+4: 	    and c is Some(cv) then av * cv
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:re
+[choose(Some(2), Some(3), Some(4)), choose(Some(2), None, Some(4)), choose(Some(2), None, None), choose(None, Some(3), Some(4))]
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Each branch sees the bindings of the shared condition.
+fun chooseShared(a, b, c) = if a is
+  Some(av) and
+    b is Some(bv) then av + bv
+    c is Some(cv) then av * cv
+  else -1
+
+:expect [5, 8, -1, -1]
+[chooseShared(Some(2), Some(3), Some(4)), chooseShared(Some(2), None, Some(4)), chooseShared(Some(2), None, None), chooseShared(None, Some(3), Some(4))]
+//│ = [5, 8, -1, -1]
+
+// The first two lines continue the condition; the last one continues the consequent of the second.
+:e
+fun chained(a, b, c) = if a is
+  Some(av)
+    and b is Some(bv)
+    and bv > 0 then av + bv
+    and c is Some(bv) then av * bv
+  else -1
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+4: 	    and bv > 0 then av + bv
+//│ ║        	                    ^^^^^^^
+//│ ║  l.+5: 	    and c is Some(bv) then av * bv
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:re
+[chained(Some(2), Some(3), Some(4)), chained(Some(2), Some(-3), Some(4)), chained(Some(2), None, Some(4)), chained(None, Some(3), Some(4))]
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// A branch can continue its own condition on an indented line that starts with `and`.
+fun chainedShared(a, b, c) = if a is
+  Some(av) and
+    b is Some(bv)
+      and bv > 0 then av + bv
+    c is Some(bv) then av * bv
+  else -1
+
+:expect [5, 8, 8, -1]
+[chainedShared(Some(2), Some(3), Some(4)), chainedShared(Some(2), Some(-3), Some(4)), chainedShared(Some(2), None, Some(4)), chainedShared(None, Some(3), Some(4))]
+//│ = [5, 8, 8, -1]
+
+// The second `and` line applies to the whole condition before it, which includes the nested split.
+// The definition is rejected, and what is compiled for it despite the error returns arbitrary results.
+:e
+fun nested(a, b, c) = if a is
+  Some(av)
+    and b is
+      Some(bv) then av + bv
+    and c is
+      Some(cv) then av * cv
+  else -1
+//│ ╔══[COMPILATION ERROR] Unrecognized pattern (infix operator 'then').
+//│ ║  l.+4: 	      Some(bv) then av + bv
+//│ ╙──      	      ^^^^^^^^^^^^^^^^^^^^^
+
+[nested(Some(2), Some(3), Some(4)), nested(Some(2), None, Some(4)), nested(None, Some(3), Some(4))]
+//│ = [8, 8, -1]
+
+// A branch can be a nested split.
+fun nestedShared(a, b, c) = if a is
+  Some(av) and
+    b is
+      Some(bv) then av + bv
+    c is
+      Some(cv) then av * cv
+  else -1
+
+:expect [5, 8, -1]
+[nestedShared(Some(2), Some(3), Some(4)), nestedShared(Some(2), None, Some(4)), nestedShared(None, Some(3), Some(4))]
+//│ = [5, 8, -1]
+
+// A branch can share a further condition with branches of its own.
+fun sharedTwice(a, b, c) = if a is
+  Some(av) and
+    b is Some(bv) and
+      bv > 0 then av + bv
+      c is Some(cv) then av * cv
+    else 0
+  else -1
+
+:expect [5, 8, 0, 0, -1]
+[sharedTwice(Some(2), Some(3), Some(4)), sharedTwice(Some(2), Some(-3), Some(4)), sharedTwice(Some(2), Some(-3), None), sharedTwice(Some(2), None, Some(4)), sharedTwice(None, Some(3), Some(4))]
+//│ = [5, 8, 0, 0, -1]
+
+// In curly braces, a comma ends the expression that the first line continues,
+// so the items that follow cannot start with `and`.
+// The definition is rejected, and what is compiled for it despite the error returns arbitrary results.
+:pe
+fun braces(a, b, c) = if a is Some(av) {
+  and b is Some(bv) then av + bv,
+  // Commas, newlines, and comments all separate clauses.
+  and c is Some(cv) then av * cv
+} else -1
+//│ ╔══[PARSE ERROR] Unexpected comma in this position
+//│ ║  l.+2: 	  and b is Some(bv) then av + bv,
+//│ ╙──      	                                ^
+//│ ╔══[PARSE ERROR] Unexpected comment here
+//│ ║  l.+3: 	  // Commas, newlines, and comments all separate clauses.
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[braces(Some(2), Some(3), Some(4)), braces(Some(2), None, Some(4)), braces(None, Some(3), Some(4))]
+//│ = [5, -1, -1]
+
+:pe
+fun commas(p, a, b) = if p { and a, and b } then 1 else 0
+//│ ╔══[PARSE ERROR] Unexpected comma in this position
+//│ ║  l.+1: 	fun commas(p, a, b) = if p { and a, and b } then 1 else 0
+//│ ╙──      	                                  ^
+//│ ╔══[PARSE ERROR] Unexpected 'and' keyword here
+//│ ║  l.+1: 	fun commas(p, a, b) = if p { and a, and b } then 1 else 0
+//│ ╙──      	                                    ^^^
+
+// The branches of a shared condition can stand in curly braces after the `and`.
+fun bracesShared(a, b, c) = if a is Some(av) and {
+  b is Some(bv) then av + bv,
+  // Commas, newlines, and comments all separate branches.
+  c is Some(cv) then av * cv
+} else -1
+
+fun bracesInline(a, b, c) = if a is Some(av) and { b is Some(bv) then av + bv, c is Some(cv) then av * cv } else -1
+
+:expect [5, 8, -1, 5, 8, -1, -1]
+[
+  bracesShared(Some(2), Some(3), Some(4)), bracesShared(Some(2), None, Some(4)), bracesShared(None, Some(3), Some(4))
+  bracesInline(Some(2), Some(3), Some(4)), bracesInline(Some(2), None, Some(4)), bracesInline(Some(2), None, None), bracesInline(None, Some(3), Some(4))
+]
+//│ = [5, 8, -1, 5, 8, -1, -1]
+
+:e
+let trace = ""
+fun check(label, value) =
+  set trace = trace + label
+  value
+fun ordered(a, b, c) = if check("a", a)
+  and check("b", b) then 1
+  and check("c", c) then 2
+  else 3
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+6: 	  and check("b", b) then 1
+//│ ║        	                         ^
+//│ ║  l.+7: 	  and check("c", c) then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ trace = ""
+
+:re
+[ordered(true, true, true), ordered(true, false, true), ordered(true, false, false), ordered(false, true, true), trace]
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The shared condition runs once, and successful branches skip later guards.
+// An `else` written at the indentation of the branches would only apply when the shared condition holds.
+set trace = ""
+fun orderedShared(a, b, c) = if
+  check("a", a) and
+    check("b", b) then 1
+    check("c", c) then 2
+  else 3
+
+:expect [1, 2, 3, 3, "ababcabca"]
+[orderedShared(true, true, true), orderedShared(true, false, true), orderedShared(true, false, false), orderedShared(false, true, true), trace]
+//│ = [1, 2, 3, 3, "ababcabca"]
+
+fun innerElse(a, b, c) = if check("a", a) and
+  check("b", b) then 1
+  check("c", c) then 2
+  else 3
+
+:re
+innerElse(false, true, true)
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// A conditional inside a condition extends over the lines that follow it, as it does on one line:
+// the lines after it continue its `else` branch, and the outer conditional is left without a consequent.
+:e
+fun conditional(a, b) = if true
+  and if a then b else false
+  and true then 1
+  and true then 2
+//│ ╔══[COMPILATION ERROR] Unrecognized term split (if expression)
+//│ ║  l.+2: 	  and if a then b else false
+//│ ║        	         ^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	  and true then 1
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  and true then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+
+:re
+[conditional(true, true), conditional(true, false), conditional(false, true)]
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// Parentheses end the inner conditional, so that the next line continues the outer condition.
+fun parenthesizedConditional(a, b) = if true
+  and (if a then b else false)
+  and true then 1
+  else 2
+
+:expect [1, 2, 2]
+[parenthesizedConditional(true, true), parenthesizedConditional(true, false), parenthesizedConditional(false, true)]
+//│ = [1, 2, 2]
+
+// A conjunction over several lines can also be a value or the argument of an application.
+fun both(a, b, c) = a
+  and b
+  and c
+fun negate(x) = not x
+fun applied(a, b, c) = if negate \ a
+  and b
+  and c then 1
+else 2
+
+:expect [true, false, false, 1, 2]
+[both(true, true, true), both(true, false, true), both(false, true, true), applied(false, false, false), applied(true, true, true)]
+//│ = [true, false, false, 1, 2]
+
+// The second `and` line continues the body of the first `do`, so the loop is rejected and does not run.
+:e
+:re
+let remaining = 3
+while remaining > 0
+  and remaining > 1 do
+    set remaining -= 2
+  and remaining == 1 do
+    set remaining -= 1
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'do' here
+//│ ║  l.+4: 	    set remaining -= 2
+//│ ║        	        ^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  and remaining == 1 do
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+6: 	    set remaining -= 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ remaining = 3
+
+remaining
+//│ = 3
+
+while remaining > 0 and
+  remaining > 1 do
+    set remaining -= 2
+  remaining == 1 do
+    set remaining -= 1
+
+:expect 0
+remaining
+//│ = 0
+
+// The second line continues the consequent of the first one.
+:e
+fun invalid(a, b) = if a is Some(av)
+  and b is Some(bv) then av + bv
+  and true then bv
+    
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+2: 	  and b is Some(bv) then av + bv
+//│ ║        	                         ^^^^^^^
+//│ ║  l.+3: 	  and true then bv
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+// Bindings introduced by a branch do not escape into later branches.
+:e
+fun invalidShared(a, b) = if a is Some(av) and
+  b is Some(bv) then av + bv
+  true then bv
+//│ ╔══[COMPILATION ERROR] Name not found: bv
+//│ ║  l.+3: 	  true then bv
+//│ ╙──      	            ^^
+
+// Without a `then` of its own, a line that follows a consequent is part of that consequent, here `x and y`.
+fun consequent(p, q, x, y) = if p
+  and q then x
+  and y
+  else 0
+
+:expect [true, false, 0]
+[consequent(true, true, true, true), consequent(true, true, true, false), consequent(true, false, true, true)]
+//│ = [true, false, 0]
+

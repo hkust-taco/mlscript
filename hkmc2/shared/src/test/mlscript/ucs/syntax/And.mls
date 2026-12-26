@@ -204,6 +204,8 @@ if x is
 //│         kw = Keywrd of keyword 'then'
 //│         rhs = Ident of "C"
 
+// The second `and` line continues the consequent `z` of the first one.
+// Branches that share a condition follow an `and` that ends a line (see `LeadingAnd.mls`).
 if x is
   A(u, v, w)
     and v is B then z
@@ -246,3 +248,38 @@ if x is
 //│         rhs = Ident of "C"
 
 
+if p
+  and q or r then z
+//│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
+//│ IfLike:
+//│   kw = Keywrd of keyword 'if'
+//│   split = InfixApp:
+//│     lhs = InfixApp:
+//│       lhs = InfixApp:
+//│         lhs = Ident of "p"
+//│         kw = Keywrd of keyword 'and'
+//│         rhs = Ident of "q"
+//│       kw = Keywrd of keyword 'or'
+//│       rhs = Ident of "r"
+//│     kw = Keywrd of keyword 'then'
+//│     rhs = Ident of "z"
+
+if test \ p
+  and q
+  and r then z
+//│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
+//│ IfLike:
+//│   kw = Keywrd of keyword 'if'
+//│   split = InfixApp:
+//│     lhs = InfixApp:
+//│       lhs = Ident of "test"
+//│       kw = Keywrd of keyword '\'
+//│       rhs = InfixApp:
+//│         lhs = InfixApp:
+//│           lhs = Ident of "p"
+//│           kw = Keywrd of keyword 'and'
+//│           rhs = Ident of "q"
+//│         kw = Keywrd of keyword 'and'
+//│         rhs = Ident of "r"
+//│     kw = Keywrd of keyword 'then'
+//│     rhs = Ident of "z"

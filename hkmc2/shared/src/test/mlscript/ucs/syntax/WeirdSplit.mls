@@ -1,0 +1,57 @@
+:.
+:js
+
+data class A()
+data class B()
+
+fun f(x) =
+  if x
+    is
+      A then 0
+      B then 1
+
+:expect [0, 1]
+[f(A()), f(B())]
+//│ = [0, 1]
+
+// Precedence problem: should we restructure terms when pushing them to the stack?
+:e
+fun f(x) =
+  if x ==
+    1
+      + 2 then 0
+      + _ then 1
+//│ ╔══[COMPILATION ERROR] Illegal position for '_' placeholder
+//│ ║  l.+5: 	      + _ then 1
+//│ ║        	        ^
+//│ ╙── Use a prefix '=>' to introduce an implicit lambda, as in `foo(=> _ + 1)`
+
+// The second `and` line continues the consequent of the first one (see `LeadingAnd.mls`).
+:e
+fun f(x, s, t) =
+  if x
+    is A()
+      and t then 0
+      and s then 2
+    is _ then 1
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+4: 	      and t then 0
+//│ ║        	                 ^
+//│ ║  l.+5: 	      and s then 2
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+
+:re
+[f(A(), true, true), f(A(), true, false), f(A(), false, false), f(B(), true, true)]
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Branches that share a condition follow an `and` that ends the line.
+fun g(x, s, t) =
+  if x
+    is A() and
+      t then 0
+      s then 2
+    is _ then 1
+
+:expect [0, 2, 1, 1]
+[g(A(), true, true), g(A(), true, false), g(A(), false, false), g(B(), true, true)]
+//│ = [0, 2, 1, 1]
