@@ -89,7 +89,7 @@ fun deferred(x: HasGet[Str]) = () => x.get
 
 fun snapshot(x: { get: Int ! Str }) = { ...x }
 fun extract(x: { get: Int ! Str }) = if x is {get: n} then n
-//│ Signature of snapshot: (Object & {get: Int ! Str}) ->{Str} Object & {val get: Int}
+//│ Signature of snapshot: (Object & {get: Int ! Str}) ->{Str} Object
 //│ Signature of extract: (Object & {get: Int ! Str}) ->{Str} Int
 
 // Even a pure getter that never returns cannot supply a stored value.
@@ -180,9 +180,22 @@ fun forbid(x) = if x is {get: n} then n
 :e
 fun copied: ({get: Int ! Str}) -> ({val get: Int})
 fun copied(x) = { ...x }
+//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {val get: Int}
+//│ ║  l.+2: 	fun copied(x) = { ...x }
+//│ ║        	                     ^
+//│ ╙── because: cannot constrain  Object  <:  Object & {val get: Int}
 //│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Object & {get: Int ! Str}) -> Object & {val get: Int}
 //│ ║  l.+2: 	fun copied(x) = { ...x }
 //│ ║        	          ^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+// The spread has the effect of the read whichever fields the copy has (see SpreadCopies.mls).
+:e
+fun copiedEffect: ({get: Int ! Str}) -> Object
+fun copiedEffect(x) = { ...x }
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Object & {get: Int ! Str}) -> Object
+//│ ║  l.+2: 	fun copiedEffect(x) = { ...x }
+//│ ║        	                ^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  Str  <:  ⊥
 
 fun keepStored(x: {val f: (() -> Int)}) = x

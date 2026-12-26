@@ -123,8 +123,8 @@ upper bounds. A definition `x = e` that is written apart from the `let` of
 its variable is such a write: a branch, a closure or a method can run
 between the two. The constructor scheme quantifies that variable, and each
 method opening connects both ends to the selected receiver. A spread
-copies the source's read type and allocates fresh storage for each writable
-destination field.
+copies the read type of each stored field of its source and allocates fresh
+storage for each writable destination field.
 
 A mutable array literal such as `mut [1, 2]` allocates one such location for
 all its elements and has the type `Array[T]` of that location. A call to `pop`
@@ -775,7 +775,7 @@ keeps the effects of evaluating the receiver, key and arguments in each case.
 A standalone `{a: T}` requires a pure read. It means the same as
 `Object {fun a: T}`. Writing `{a: T ! E}` permits a read with effect `E`.
 Passing the receiver around performs no read. Selection, extraction by a
-record pattern and copying a field in a spread account for the effect.
+record pattern and a spread of the receiver account for the effect.
 
 A field type that spells out parameter lists declares a method, as in
 `{run: () ->{E} T}`: calling `run` performs `E`. A class implements this
@@ -789,9 +789,23 @@ it is pure, and the program can keep its value. A stored function and a
 getter that returns one supply both members. A method supplies the first
 one only, so a record pattern cannot bind it either.
 
-The checker types a spread as a read of every property that the type of its
-operand declares. At run time the spread copies the properties that the
-operand stores, which leaves out the getters and the methods of a class.
+A spread copies the properties that its operand holds itself. A record
+holds its fields and an instance holds its `val` fields, whereas the getters
+and the methods of a class stay with the class. The copy therefore has the
+fields that the type of the operand declares with `val` or `mut`, each as a
+field of its own. A property that the type declares without either keyword
+can be a getter, so the copy has no field of that name. An earlier field of
+the literal with that name has no type either, because an operand that holds
+the property replaces it. The spread accounts for the read effect of every
+property: an object that JavaScript code creates can hold a getter, which
+the spread calls.
+
+Two kinds of members escape this rule. A class keeps a public `mut val` in a
+private field behind a getter and a setter. Its instances supply a `val` or
+`mut` field of a record type without holding that property, so the copy of
+such an instance misses a field that its type has. A declaration of a
+JavaScript class has the same result when it gives as a `val` a property
+that a spread leaves out, such as `message` of `Error`.
 
 A bare key in a refinement refers to an existing public member.
 For `class C(val x) { fun y = throw 'missing }`, the type

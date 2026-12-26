@@ -2168,8 +2168,17 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
             case Term.Rcd(_, stats) if !stats.exists(_.isInstanceOf[RcdSpread]) => ()
             case _ => fields.clear()
           row.refinement.foreach: (l, f) =>
+            // The spread reads and copies the properties that the operand holds itself. The type
+            // of a property that is not a stored field does not tell whether the operand holds it.
+            // An instance leaves its getters and its methods to its class, so its copy has none
+            // of them. An object that JavaScript code creates can hold a getter, which the spread
+            // calls. The spread therefore has the read effect of every property, and the copy
+            // only has the stored fields.
+            // A class keeps a public `mut val` in a private field behind a getter and a setter,
+            // so its instances do not hold that property either, and the copy misses a field
+            // that its type has (see SpreadCopies.mls).
             ctx.evaluation.emit(WhenInhabited.always(f.readEffect))
-            store(l, f.read, record.mut, term)
+            if f.strict then store(l, f.read, record.mut, term)
         case Bot => ()
         case ty if ty === ctx.prim.recovery => ()
         case _ =>

@@ -1037,7 +1037,8 @@ mut {}               // fresh empty mutable record
 Only mutable fields can be assigned. Declare an individual field mutable with `mut a: value`,
 or make every field mutable with `mut {...}`. A spread copies the current values of its source's
 fields. A copied field does not keep the `mut` of its source: it is mutable only when the
-destination is `mut {...}`.
+destination is `mut {...}`. The source can also be an instance of a class: the spread copies its
+`val` fields and leaves out its getters and methods, which belong to the class.
 
 The compiler rejects an assignment that selects a field of a record through which the field is
 not mutable, or a field that a record type does not make mutable. With eager resolution, one such
