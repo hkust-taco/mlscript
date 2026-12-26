@@ -881,15 +881,17 @@ external subclasses and direct construction with `new`. A subclass of the enclos
 cannot replace the object itself.
 The compiler rejects `open` on patterns.
 
-### Default projections for type arguments
+### `in` and `out` on type parameters
 
 ```mlscript
 abstract class List[out T]       // List[A] means List[out A]
 abstract class Consumer[in T]    // Consumer[A] means Consumer[in A]
 ```
 
-These defaults abbreviate [type arguments](#generic-type-parameters) in type
-expressions. Class bodies may use the parameter in both inputs and outputs.
+A type parameter declared with `out` or `in` gives this meaning to a plain
+[type argument](#generic-type-parameters) wherever the class is used as a type.
+The declaration places no restriction on the class body, which may use the
+parameter both for the values that it accepts and for those that it returns.
 
 ### Instantiation
 
@@ -3149,7 +3151,9 @@ checked against `Int`, and upper bounds must accept `Int`. Passing an ordinary
 integer value to `x: A` instead contributes only a lower bound; it does not fix
 all uses of `A` to `Int`.
 
-Use-site type arguments have input and output parts:
+A type argument has two parts. Its input is the type of the values that the
+program can pass in through the type, such as the values written to a mutable
+field. Its output is the type of the values that the program gets out of it:
 
 | Argument | Input | Output |
 | --- | --- | --- |
@@ -3159,13 +3163,15 @@ Use-site type arguments have input and output parts:
 | `in T out U` | `T` | `U` |
 | `in out T` | `T` | `T` |
 
-The first row applies to a parameter with no default. A declaration's `in`
-or `out` is shorthand at uses of the class as a type. An explicit argument
-such as `in S out T` always supplies its own endpoints. Write `in out T` as
-shorthand for `in T out T`. The type printer uses this form when a bare
-argument would select a default projection. The compiler applies
-any parameter bounds to the resulting interval. It imposes no variance
-check on the definition. In particular, the following class is valid.
+The first row applies to a type parameter declared without `in` or `out`.
+For a parameter declared with `out`, a plain argument `S` means `out S`, and
+for a parameter declared with `in` it means `in S`. An argument written with
+`in` or `out` means what it says whatever the declaration: `in S out T` always
+has the input `S` and the output `T`, and `in out T` is short for `in T out T`.
+Printed types use `in out T` where a plain `T` would mean `in T` or `out T`.
+The bounds of the type parameter apply to both parts of its argument.
+The compiler does not check how the class uses a parameter declared with `in`
+or `out`. In particular, the following class is valid.
 
 ```mlscript
 class Box[out A](mut val value: A)
@@ -3182,19 +3188,29 @@ so even writing `2` through `b` would be an error. Inside `put`, the input is
 specializes the constructor with `Int`, giving the result the exact type
 `Box[in out Int]`. Both functions accept that instance.
 
-The logic-subtyping checker gives `Box(1)` and `new Box(1)` the type
-`Box[in out X]` with one fresh variable `X` and the bound `1 <: X`.
-Writing a string through any alias adds another lower bound on `X`.
-This succeeds unless some use requires an incompatible bound, such as
-a read at type `Int`. Each construction has its own variable. An ordinary
-call returning an exact type argument follows the same rule. A function
-that promises only a projected result retains that projection.
+A construction that leaves the type argument out, such as `Box(1)` or
+`new Box(1)`, lets the logic-subtyping checker infer it. The checker infers one
+type for the contents of that box, which is both the input and the output of the
+argument. This type includes every value that the program stores in the box:
+the `1` of the construction, and each value written later through any reference
+to the same box. Writing a string to the box is therefore accepted, unless some
+part of the program reads the contents as an `Int`. Each construction has its own
+inferred type, and so does each call of a function whose result type is written
+with a plain argument, such as `Box[A]`. A function whose result type is written
+with `out` alone promises only what the program can read from the result.
 
-Substitution selects the output part in positive positions and the input
-part in negative positions. Function inputs and type-argument input parts
-reverse polarity. Results and type-argument output parts preserve it.
-An invariant argument must be interpreted in both polarities. For example,
-a method input `Ref[T]` on `Receiver[in Child out Base]` becomes
+A member of a class mentions the type parameters of the class. A use of the
+member replaces each parameter with one of the two parts of its argument, which
+the polarity of the position selects. A position is positive where the member
+gives values to the program, as in its result, and negative where the member
+takes values from the program, as in its parameters. The output replaces a type
+parameter in a positive position, and the input replaces it in a negative one.
+The parameter types of a function and the input of a type argument have the
+opposite polarity of the type that contains them. Its result type and the output
+of a type argument have the same polarity. A plain argument of a parameter declared
+without `in` or `out` is both an input and an output, so each of its two parts
+is replaced separately. For example, on a receiver of type
+`Receiver[in Child out Base]`, a method parameter of type `Ref[T]` has the type
 `Ref[in Base out Child]`.
 
 Each explicit generic parameter is instantiated once at the expression that
