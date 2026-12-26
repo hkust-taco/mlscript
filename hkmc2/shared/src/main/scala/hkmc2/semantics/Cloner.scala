@@ -593,7 +593,20 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
         // recursive reference specializes to the same pattern instance.
         case S(receiver) => return receiver
         case N => SelfRef(sym.subst)(term.tree)
-      case term @ MemberRef(sym) => copyNewResolution(term, MemberRef(sym.subst)(term.tree, term.resSym))
+      case term @ MemberRef(sym) =>
+        val member = sym.subst
+        // A lexical let or parameter stored in a field has an implicit
+        // receiver. Lowering supplies the owner's `this` for a bare reference,
+        // which can be out of scope or denote a different instance at the
+        // copy site. Make the selection explicit when specializing the owner.
+        val receiver = member match
+          case field: TermSymbol if field.isLetOrParamBinding => field.owner.flatMap(receiverFor)
+          case _ => N
+        receiver match
+          case S(prefix) =>
+            val id = term.tree.getOrElse(new Tree.Ident(member.nme))
+            copyNewResolution(term, NewSel(prefix, id, N)(term.resSym))
+          case N => copyNewResolution(term, MemberRef(member)(term.tree, term.resSym))
       case term @ Super(receiver, owner, id) =>
         return copyMetadata(term, copyNewResolution(term,
           Super(receiver.cloned, owner.subst, id)(term.resSym)))

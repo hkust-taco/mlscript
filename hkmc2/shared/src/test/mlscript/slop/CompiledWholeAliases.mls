@@ -1,0 +1,81 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+
+// A guard reads an alias of the whole input of a Boolean match. The alias
+// holds the input itself when the pattern changes none of its parts, and
+// the rebuilt value when a part has a transformation.
+data class Box(value)
+class Wide(value, val extra) extends Box(value)
+pattern Increment = (Int as n) => n + 1
+
+fun boxes(x) = [
+  x is @compile (Box(Increment) as b where b.value == 3)
+  x is @compile (Box(Increment) as b where b is Wide)
+  x is @compile (Box(_) as b where b is Wide)
+  x is @compile (Box(Int) as b where b is Wide)
+  x is @compile ((Box(2) | Box(4)) as b where b is Wide)
+  x is @compile (Box as b where b.value == 2)
+]
+// The same matches without `@compile`.
+fun plainBoxes(x) = [
+  x is (Box(Increment) as b where b.value == 3)
+  x is (Box(Increment) as b where b is Wide)
+  x is (Box(_) as b where b is Wide)
+  x is (Box(Int) as b where b is Wide)
+  x is ((Box(2) | Box(4)) as b where b is Wide)
+  x is (Box as b where b.value == 2)
+]
+
+:expect [true, false, false, false, false, true]
+boxes(Box(2))
+//│ = [true, false, false, false, false, true]
+
+:expect [true, false, false, false, false, true]
+plainBoxes(Box(2))
+//│ = [true, false, false, false, false, true]
+
+// A match of an instance of a subclass keeps the instance, unless it rebuilds the object.
+:expect [true, false, true, true, true, true]
+boxes(new Wide(2, 0))
+//│ = [true, false, true, true, true, true]
+
+:expect [true, false, true, true, true, true]
+plainBoxes(new Wide(2, 0))
+//│ = [true, false, true, true, true, true]
+
+:expect [false, false, false, false, false, false]
+boxes(Box("no"))
+//│ = [false, false, false, false, false, false]
+
+:expect [false, false, false, false, false, false]
+plainBoxes(2)
+//│ = [false, false, false, false, false, false]
+
+// Tuples and records, next to the same matches without `@compile`.
+private fun shapes(x) = [
+  x is @compile ([Increment, _] as t where t.0 == 3)
+  x is @compile ([Int, _] as t where t.0 == 2 and t.length == 2)
+  x is @compile ([Int, ...rest] as t where t.length == 3)
+  x is @compile ({a: Increment} as r where r.a == 3)
+  x is @compile ({a: Int} as r where r.a == 2 and r.b == 1)
+]
+private fun plain(x) = [
+  x is ([Increment, _] as t where t.0 == 3)
+  x is ([Int, _] as t where t.0 == 2 and t.length == 2)
+  x is ([Int, ...rest] as t where t.length == 3)
+  x is ({a: Increment} as r where r.a == 3)
+  x is ({a: Int} as r where r.a == 2 and r.b == 1)
+]
+[shapes([2, 0]), plain([2, 0]), shapes([2, 0, 0]), plain([2, 0, 0]), shapes({a: 2, b: 1}), plain({a: 2, b: 1})]
+//│ = [
+//│   [true, true, false, false, false],
+//│   [true, true, false, false, false],
+//│   [false, false, true, false, false],
+//│   [false, false, true, false, false],
+//│   [false, false, false, true, true],
+//│   [false, false, false, true, true]
+//│ ]

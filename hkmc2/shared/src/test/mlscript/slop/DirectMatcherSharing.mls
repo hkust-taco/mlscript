@@ -1,0 +1,35 @@
+:.
+:js
+:checkIR
+
+data class State(token)
+data class Token(kind, value)
+
+// The alternatives inspect the same field of the same token. Count reads
+// in the generated matcher without depending on how the backend names it.
+// A later guarded rule must not prevent the earlier rules from sharing.
+pattern Step =
+  | State(Token(0, x)) => x + 1
+  | State(Token(1, x)) => x + 2
+  | State(Token(2, x)) => x + 3
+  | (State(Token(3, x)) where x > 4) => x + 4
+  | State(Token(3, x)) => x - 1
+pattern Run = Step >> Run | _
+
+fun measure(kind) = {
+  let reads = 0
+  let token = new! globalThis.Proxy(Token(kind, 10), {get: (obj, key) =>
+    if key == 'kind do set reads += 1
+    globalThis.Reflect.get(obj, key)})
+  let result = Run.apply(State(token))
+  [result, reads]
+}
+
+:expect [[11, 1], [12, 1], [13, 1]]
+[measure(0), measure(1), measure(2)]
+//│ = [[11, 1], [12, 1], [13, 1]]
+
+// A rejected guard resumes at the following rule.
+:expect [14, 2]
+[Run.apply(State(Token(3, 10))), Run.apply(State(Token(3, 3)))]
+//│ = [14, 2]

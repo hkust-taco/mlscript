@@ -1,0 +1,57 @@
+:.
+:js
+:checkIR
+:lift
+
+open annotations.{ compile, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// The guards of these rules hold a function. Several matchers of one unit
+// lower the same rules: the method of their definition, and each loop or
+// match that takes a copy of them. Every matcher must bind its own aliases
+// and hold its own copy of the function, whose parameter the lifter turns
+// into a parameter of a definition of the unit.
+
+// A scan and a loop over it.
+pattern Scan =
+  | ((Int as x) :: (Int as y) :: rest where [x, y].some(v => v > 4)) => (x + y) :: rest
+  | 0 :: Scan
+@refocus pattern Settle = Scan >> Settle | _
+
+:expect [[0, 0, 7, 9], [16]]
+let input = 0 :: 0 :: 2 :: 5 :: 9 :: Nil
+[Stack.toReverseArray(Scan.apply(input)), Stack.toReverseArray(Settle.apply(input))]
+//│ = [[0, 0, 7, 9], [16]]
+//│ input = Cons(0, Cons(0, Cons(2, Cons(5, Cons(9, Nil)))))
+
+// Two loops over the scan of an earlier unit.
+@refocus pattern Again = Scan >> Again | _
+@refocus pattern Thrice = Scan >> Thrice | _
+
+:expect [[16], [16]]
+[Stack.toReverseArray(Again.apply(input)), Stack.toReverseArray(Thrice.apply(input))]
+//│ = [[16], [16]]
+
+// A definition without a scan, and a match that requests a matcher for it.
+pattern Merge = ((Int as x) :: (Int as y) :: rest where [x, y].some(v => v > 4)) => (x + y) :: rest
+fun merge(xs) = if xs is @compile Merge as ys then Stack.toReverseArray(ys) else false
+
+:expect [[7, 9], false]
+[merge(2 :: 5 :: 9 :: Nil), merge(2 :: 3 :: Nil)]
+//│ = [[7, 9], false]
+
+// Two guarded rules, and a loop that needs no annotation.
+pattern Rules =
+  | ((Int as x) :: (Int as y) :: rest where [x, y].some(v => v > 4)) => (x + y) :: rest
+  | ((Str as s) :: rest where [s].some(v => v == "a")) => rest
+pattern Loop = Rules >> Loop | _
+
+:expect [[2, 5, 9], [16], ["b", 2]]
+[
+  Stack.toReverseArray(Rules.apply("a" :: 2 :: 5 :: 9 :: Nil))
+  Stack.toReverseArray(Loop.apply("a" :: 2 :: 5 :: 9 :: Nil))
+  Stack.toReverseArray(Loop.apply("b" :: 2 :: Nil))
+]
+//│ = [[2, 5, 9], [16], ["b", 2]]

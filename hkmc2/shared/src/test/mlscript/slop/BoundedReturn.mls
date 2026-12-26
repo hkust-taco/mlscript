@@ -123,3 +123,104 @@ pattern Guarded =
 //│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `xs`, whose value a step at any depth can change.
 //│ ║  l.XX: 	  | (7 :: xs where xs is 1 :: _) => 9 :: xs
 //│ ╙──      	                   ^^^^^^^^^^^^
+
+
+// The prefix and both arguments share the name op with the predicate's
+// private binding. Only the two numeric arguments should reach the guard.
+let probes = 0
+fun positive(n) = {
+  set probes = probes * 10 + n
+  n > 0
+}
+pattern Positive = Int as op where positive(op)
+pattern Sign = "-" | "!"
+data class Signed(sign, value)
+pattern Combine =
+  | ((Sign as op) :: (Positive as x) :: (Positive as y) :: rest where x < y) =>
+      Signed(op, y - x) :: rest
+  | ("(" | "[") :: Combine
+//│ probes = 0
+
+@refocus pattern Combined = Combine >> Combined | _
+
+fun run(xs) = {
+  set probes = 1
+  if xs is @compile Combined(ys) then [Stack.toReverseArray(ys), probes]
+}
+
+:expect [["(", Signed("-", 3)], 125]
+run("(" :: "-" :: 2 :: 5 :: Nil)
+//│ = [["(", Signed("-", 3)], 125]
+
+:expect [["!", 4, 1], 141]
+run("!" :: 4 :: 1 :: Nil)
+//│ = [["!", 4, 1], 141]
+
+:expect [["-", 0, 3], 10]
+run("-" :: 0 :: 3 :: Nil)
+//│ = [["-", 0, 3], 10]
+
+
+// The public one-step method takes the same disjoint paths as the loop.
+// A failed second predicate stops the rule before the transformation.
+fun single(xs) = {
+  set probes = 1
+  let result = if xs is Combine as ys then Stack.toReverseArray(ys) else false
+  [result, probes]
+}
+
+:expect [["[", "(", Signed("!", 2), 7], 124]
+single("[" :: "(" :: "!" :: 2 :: 4 :: 7 :: Nil)
+//│ = [["[", "(", Signed("!", 2), 7], 124]
+
+:expect [false, 120]
+single("[" :: "-" :: 2 :: 0 :: Nil)
+//│ = [false, 120]
+
+
+// A choice inside a single descent can also overlap. Retrying the same
+// suffix through both arms doubles the number of probes at each level.
+let visits = 0
+fun reject(s) = {
+  set visits += 1
+  false
+}
+pattern Rejected = Str as s where reject(s)
+pattern Visit =
+  | ((Rejected as s) :: tail) => s :: tail
+  | ("x" | Str) :: Visit
+//│ visits = 0
+
+:expect false
+("x" :: "x" :: "x" :: "x" :: Nil) is Visit
+//│ = false
+
+:expect 4
+visits
+//│ = 4
+
+
+// A copy of a module pattern refers to its owner through the module path.
+// The guard and the transformation need that same owner outside the module.
+// Keep the public scan within a budget that rules out specializing every suffix.
+#config(patternMatcherWorkLimit: 500)
+module Limit {
+  val threshold = 2
+  pattern Large = Int as n where n > threshold
+  pattern Scan =
+    | ((Large as x) :: (Large as y) :: rest where x < y) => (x + y + threshold) :: rest
+    | 0 :: Scan
+    | (Large :: rest) => threshold :: rest
+}
+
+@refocus pattern Reduce = Limit.Scan >> Reduce | _
+
+:expect [[0, 9], [0, 2], [0, 2]]
+let input = 0 :: 3 :: 4 :: Nil
+[
+  Stack.toReverseArray(Limit.Scan.apply(input))
+  Stack.toReverseArray(Reduce.apply(input))
+  if input is @compile Reduce(xs) then Stack.toReverseArray(xs)
+]
+//│ = [[0, 9], [0, 2], [0, 2]]
+//│ input = Cons(0, Cons(3, Cons(4, Nil)))
