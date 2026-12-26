@@ -1,0 +1,260 @@
+:.
+
+// A mutable array literal has an array type. Its length and the value at each position can change,
+// so its type keeps neither: all the values that the array holds share one element type.
+:js
+let numbers = mut [1, 2]
+numbers.push(3)
+numbers
+//│ = [1, 2, 3]
+//│ numbers = [1, 2, 3]
+//│ Type: Array['element]
+//│ Where:
+//│   3 <: 'element
+//│   2 <: 'element
+//│   1 <: 'element
+
+:js
+[numbers.length, numbers.pop(), numbers.map(n => n + 1)]
+//│ = [2, 3, [2, 3]]
+//│ Type: [Int, 1 | 2 | 3 | (), Array['U]]
+//│ Where:
+//│   Int <: 'U
+
+// The element type includes every value written to the array.
+:js
+:e
+let words = mut ['one]
+words.push(2)
+words.pop() as (Str | ())
+//│ = 2
+//│ words = ["one"]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str | ()
+//│ ║  l.+3: 	words.pop() as (Str | ())
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'T | ()  <:  Str | ()
+//│ ╟── because: cannot constrain  'T  <:  Str | ()
+//│ ╙── because: cannot constrain  2  <:  Str | ()
+//│ Type: Str | ()
+
+// A function with an array parameter accepts a mutable array whose values fit the element type.
+:js
+fun count(values: Array[Int | Str]) = values.length
+count(mut [1, 'one])
+//│ = 2
+//│ Signature of count: (Array[Int | Str]) -> Int
+//│ Type: Int
+
+:js
+:e
+fun countInts(values: Array[Int]) = values.length
+countInts(mut ['one])
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+2: 	countInts(mut ['one])
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Array['element]  <:  Array[Int]
+//│ ╟── because: cannot constrain  'element  <:  Int
+//│ ╙── because: cannot constrain  "one"  <:  Int
+//│ Signature of countInts: (Array[Int]) -> Int
+//│ Type: Int
+
+// `pop` changes the length and `reverse` moves the elements.
+// A tuple type would describe neither array after the call.
+:js
+:e
+fun secondPlusOne(pair: [Int, Int], between: () -> Any) = {
+  between()
+  pair.1 + 1
+}
+let shrinking = mut [1, 2]
+secondPlusOne(shrinking, () => shrinking.pop())
+//│ = NaN
+//│ shrinking = [1]
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+6: 	secondPlusOne(shrinking, () => shrinking.pop())
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [Array['element], () -> 'T | ()]  <:  [[Int, Int], () -> ⊤]
+//│ ╙── because: cannot constrain  Array['element]  <:  [Int, Int]
+//│ Signature of secondPlusOne: ([Int, Int], () -> ⊤) -> Int
+//│ Type: Int
+
+:js
+:e
+let mixed = mut [1, 'a]
+mixed.reverse()
+mixed.0 as 1
+//│ = "a"
+//│ mixed = ["a", 1]
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+3: 	mixed.0 as 1
+//│ ║        	^^^^^^^
+//│ ╙── because: cannot constrain  Array['element]  <:  Object & {0: 'tmp ! 'eff}
+//│ Type: 1
+
+:js
+:e
+let short = mut [1, 2]
+short.pop()
+short.length as 2
+//│ = 1
+//│ short = [1]
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 2
+//│ ║  l.+3: 	short.length as 2
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'T | ()  <:  ⊥
+//│ ╟── because: cannot constrain  'T  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╙── because: cannot constrain  Int  <:  2
+//│ Type: 2
+
+// A spread copies the elements of another array into the new one.
+:js
+let more = mut [...short, 3, ...[4, 5]]
+more
+//│ = [1, 3, 4, 5]
+//│ more = [1, 3, 4, 5]
+//│ Type: Array['element]
+//│ Where:
+//│   5 <: 'element
+//│   4 <: 'element
+//│   3 <: 'element
+//│   1 <: 'element
+//│   2 <: 'element
+
+// The positions of a tuple type give the types of the elements that a spread copies.
+:js
+let pair = [4, 5]
+let extended = mut [0, ...pair]
+extended.pop() as (Int | ())
+//│ = 5
+//│ extended = [0, 4]
+//│ pair = [4, 5]
+//│ Type: Int | ()
+
+// A spread requires its operand of unknown type to be an array.
+:js
+private fun refill(source) = mut [...source]
+refill(extended).pop() as (Int | ())
+//│ = 4
+//│ Signature of refill: ['element] -> (Array[out 'element]) -> Array['element]
+//│ Type: Int | ()
+
+// Each call of a function that creates an array gives its result a new element type.
+:js
+fun empty() = mut []
+let ints = empty()
+let strs = empty()
+ints.push(1)
+strs.push('one)
+[ints.pop() as (Int | ()), strs.pop() as (Str | ())]
+//│ = [1, "one"]
+//│ ints = []
+//│ strs = []
+//│ Signature of empty: ['element] -> () -> Array['element]
+//│ Type: [Int | (), Str | ()]
+
+// The uses of a local binding share the element type of the array that it holds.
+:js
+:e
+fun localArray() = {
+  let local = mut []
+  local.push('text)
+  local.pop() as (Int | ())
+}
+localArray()
+//│ = "text"
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
+//│ ║  l.+4: 	  local.pop() as (Int | ())
+//│ ║        	  ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'T | ()  <:  Int | ()
+//│ ╟── because: cannot constrain  'T  <:  Int | ()
+//│ ╙── because: cannot constrain  "text"  <:  Int | ()
+//│ Signature of localArray: () -> Int | ()
+//│ Type: Int | ()
+
+// The methods of an instance share the array that the class creates for it.
+:js
+:e
+class Stack() {
+  let items = mut [1]
+  fun push(item) = items.push(item)
+  fun pop() = items.pop()
+}
+let stack = Stack()
+stack.push('top)
+stack.pop() as (Int | ())
+//│ = "top"
+//│ stack = Stack()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | ()
+//│ ║  l.+8: 	stack.pop() as (Int | ())
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'element | ()  <:  Int | ()
+//│ ╟── because: cannot constrain  'element  <:  Int | ()
+//│ ╙── because: cannot constrain  "top"  <:  Int | ()
+//│ class Stack: ['element] -> () -> Stack {pop: () -> 'element | (), push: ('element) -> Int} with {
+//│   fun push: ('element) -> Int
+//│   fun pop: () -> 'element | ()
+//│ }
+//│ Where:
+//│   1 <: 'element
+//│ fun Stack: ['element] -> () -> Stack {pop: () -> 'element | (), push: ('element) -> Int}
+//│ Where:
+//│   1 <: 'element
+//│ Type: Int | ()
+
+// Another instance has an array of its own.
+:js
+let other = Stack()
+other.pop() as (Int | ())
+//│ = 1
+//│ other = Stack()
+//│ Type: Int | ()
+
+
+// A type error at a mutable array or at a mutable instance describes that expression.
+:js
+:e
+mut [1] as [Int]
+//│ = [1]
+//│ ╔══[COMPILATION ERROR] Type error in mutable array literal with expected type [Int]
+//│ ║  l.+1: 	mut [1] as [Int]
+//│ ║        	^^^^^^^
+//│ ╙── because: cannot constrain  Array['element]  <:  [Int]
+//│ Type: [Int]
+
+:js
+:e
+class Point(val x: Int)
+new mut Point(1) as Str
+//│ = Point(1)
+//│ ╔══[COMPILATION ERROR] Type error in mutable object instantiation with expected type Str
+//│ ║  l.+2: 	new mut Point(1) as Str
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Point  <:  Str
+//│ class Point: (Int) -> Point with {
+//│   val x: Int
+//│ }
+//│ fun Point: (Int) -> Point
+//│ Type: Str
+
+// The same callback as on a mutable array should be able to read each
+// integer in an immutable literal.
+:js
+:expect [2, 3, 4]
+:fixme
+[1, 2, 3].map(x => x + 1)
+//│ = [2, 3, 4]
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	[1, 2, 3].map(x => x + 1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ('x) ->{'eff} 'app  <:  ('T, drop Int, drop Array[in 'T1 out 'T]) -> 'U
+//│ ╟── because: cannot constrain  ['T, Int, Array[in 'T1 out 'T]]  <:  ['x, ⊤, ⊤]
+//│ ╟── because: cannot constrain  'T  <:  'x
+//│ ╟── because: cannot constrain  ⊤  <:  'x
+//│ ╟── because: cannot constrain  ⊤  <:  Int | Num
+//│ ╙── because: cannot constrain  1 & ¬Num | 1  <:  ⊥
+//│ Type: Array['U]
+//│ Where:
+//│   Int <: 'U
+//│   Num <: 'U

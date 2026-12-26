@@ -1,0 +1,89 @@
+:.
+
+let r = { mut x: 1, label: 'here }
+set r.x = 2
+r.x as (1 | 2)
+//│ Type: 2 | 1
+
+:e
+r.x as 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 1
+//│ ║  l.+1: 	r.x as 1
+//│ ║        	^^^
+//│ ╟── because: cannot constrain  'tmp  <:  1
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: 1
+
+fun get(r: { mut x: in Int out (Int | Str) }) = r.x
+fun put(r: { mut x: in Int out (Int | Str) }) = set r.x = 42
+//│ Signature of get: (Object & {mut x: in Int out Int | Str}) -> Str | Int
+//│ Signature of put: (Object & {mut x: in Int out Int | Str}) -> ()
+
+:e
+fun wrong(r: { mut x: in Int out (Int | Str) }) = set r.x = 'no
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun wrong(r: { mut x: in Int out (Int | Str) }) = set r.x = 'no
+//│ ║        	                                                      ^^^^^^^^^
+//│ ╟── because: cannot constrain  Object & {mut x: in Int out Int | Str}  <:  Object & {mut x: in "no" out ⊤}
+//│ ╟── because: cannot constrain  Int | Str  <:  ⊥
+//│ ╙── because: cannot constrain  "no"  <:  Int
+//│ Signature of wrong: (Object & {mut x: in Int out Int | Str}) -> ()
+
+:e
+fun incoherent(r: { mut x: in Str out Int }) = r.x
+//│ ╔══[COMPILATION ERROR] Type error in wildcard type
+//│ ║  l.+1: 	fun incoherent(r: { mut x: in Str out Int }) = r.x
+//│ ║        	                           ^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of incoherent: (Object & {mut x: in Str out Int}) -> Int
+
+let plain = { x: 123 }
+
+:e
+put(plain)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	put(plain)
+//│ ║        	^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {val x: 123}  <:  Object & {mut x: in Int out Int | Str}
+
+let other = { mut x: 0 }
+put(other)
+get(other)
+//│ Type: Int | Str
+
+fun newCell(x) = { mut x: x }
+let c = newCell(1)
+set c.x = 'a
+c.x as (Int | Str)
+//│ Signature of newCell: ['xx] -> ('xx) -> Object & {mut x: 'xx}
+//│ Type: Str | Int
+
+:e
+c.x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	c.x as Int
+//│ ║        	^^^
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "a"  <:  Int
+//│ Type: Int
+
+let original = { x: 123 }
+let copy = mut { ...original }
+set copy.x = 'copied
+[original.x, copy.x] as [123, Int | Str]
+//│ Type: [123, Int | Str]
+
+fun covariant(r: { mut x: Int }) = r as { x: Int | Str }
+//│ Signature of covariant: (Object & {mut x: Int}) -> Object & {x: Int | Str}
+
+:e
+fun contravariant(r: { mut x: Int }) = r as { mut x: Int | Str }
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Object & {mut x: Int | Str}
+//│ ║  l.+1: 	fun contravariant(r: { mut x: Int }) = r as { mut x: Int | Str }
+//│ ║        	                                       ^
+//│ ╟── because: cannot constrain  Object & {mut x: Int}  <:  Object & {mut x: Int | Str}
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of contravariant: (Object & {mut x: Int}) -> Object & {mut x: Int | Str}
+
+fun project(r: { mut x: Int | Str }) = r as { mut x: in Int out (Int | Str) }
+//│ Signature of project: (Object & {mut x: Int | Str}) -> Object & {mut x: in Int out Int | Str}

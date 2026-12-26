@@ -2,6 +2,15 @@
 
 class Cell[T](val get: () -> T, val put: T -> ())
 class Holder[T](val cell: Cell[T])
+//│ class Cell: [T] -> (() -> T, (T) -> ()) -> Cell[T] with {
+//│   val get: () -> T
+//│   val put: (T) -> ()
+//│ }
+//│ fun Cell: [T] -> (() -> T, (T) -> ()) -> Cell[T]
+//│ class Holder: [T] -> (Cell[T]) -> Holder[T] with {
+//│   val cell: Cell[T]
+//│ }
+//│ fun Holder: [T] -> (Cell[T]) -> Holder[T]
 
 // A holder may contain a Cell[Int]. Its writable input must survive projection.
 :e
@@ -41,6 +50,10 @@ fun narrowRead(holder) = holder.Holder#cell.Cell#get()
 
 // A consumer of Cell[T] may write either alternative into the supplied cell.
 class Receiver[T](val accept: Cell[T] -> ())
+//│ class Receiver: [T] -> ((Cell[T]) -> ()) -> Receiver[T] with {
+//│   val accept: (Cell[T]) -> ()
+//│ }
+//│ fun Receiver: [T] -> ((Cell[T]) -> ()) -> Receiver[T]
 
 :e
 fun corruptInput: (Receiver[in Int out (Int | Str)], Cell[Int]) -> ()
@@ -55,6 +68,14 @@ fun corruptInput(receiver, cell) = receiver.Receiver#accept(cell)
 // The declared contravariance of Sink also reverses the endpoint.
 class Sink[in T](val put: T -> ())
 class SinkHolder[T](val sink: Sink[T])
+//│ class Sink: [T] -> ((T) -> ()) -> Sink[in out T] with {
+//│   val put: (T) -> ()
+//│ }
+//│ fun Sink: [T] -> ((T) -> ()) -> Sink[in out T]
+//│ class SinkHolder: [T] -> (Sink[in T]) -> SinkHolder[T] with {
+//│   val sink: Sink[in T]
+//│ }
+//│ fun SinkHolder: [T] -> (Sink[in T]) -> SinkHolder[T]
 
 :e
 fun corruptSink: SinkHolder[in Int out (Int | Str)] -> ()
@@ -72,6 +93,14 @@ fun writeSink(holder) = holder.SinkHolder#sink.Sink#put(2)
 // Union and intersection preserve the ambient polarity on both operands.
 class UnionHolder[T](val cell: Cell[T | Str])
 class IntersectionHolder[T](val cell: Cell[T & (Int | Str)])
+//│ class UnionHolder: [T] -> (Cell[T | Str]) -> UnionHolder[T] with {
+//│   val cell: Cell[T | Str]
+//│ }
+//│ fun UnionHolder: [T] -> (Cell[T | Str]) -> UnionHolder[T]
+//│ class IntersectionHolder: [T] -> (Cell[T & (Int | Str)]) -> IntersectionHolder[T] with {
+//│   val cell: Cell[T & (Int | Str)]
+//│ }
+//│ fun IntersectionHolder: [T] -> (Cell[T & (Int | Str)]) -> IntersectionHolder[T]
 
 fun writeUnion: UnionHolder[in Int out (Int | Bool)] -> ()
 fun writeUnion(holder) = holder.UnionHolder#cell.Cell#put('allowed)

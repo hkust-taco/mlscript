@@ -9,7 +9,7 @@ fun constant[A](x: A): A = 1
 //│ ║  l.+1: 	fun constant[A](x: A): A = 1
 //│ ║        	                           ^
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of constant: [A1] -> (A1) -> A1
+//│ Signature of constant: [A] -> (A) -> A
 
 fun forward[A](x: A) = x
 //│ Signature of forward: [A] -> (A) -> A
@@ -18,8 +18,12 @@ class Reader[A](val value: A) {
   fun keep(x: A): A = x
   fun get(): A = value
 }
-//│ Signature of keep: (A) -> A
-//│ Signature of get: () -> A
+//│ class Reader: [A] -> (A) -> Reader[A] with {
+//│   val value: A
+//│   fun keep: (A) -> A
+//│   fun get: () -> A
+//│ }
+//│ fun Reader: [A] -> (A) -> Reader[A]
 
 :e
 class BadReader[A](val value: A) {
@@ -29,7 +33,11 @@ class BadReader[A](val value: A) {
 //│ ║  l.+2: 	  fun wrong(x: A): A = 1
 //│ ║        	                       ^
 //│ ╙── because: cannot constrain  1  <:  A
-//│ Signature of wrong: (A) -> A
+//│ class BadReader: [A] -> (A) -> BadReader[A] with {
+//│   val value: A
+//│   fun wrong: (A) -> A
+//│ }
+//│ fun BadReader: [A] -> (A) -> BadReader[A]
 
 identity(42)
 //│ Type: 42
@@ -38,6 +46,8 @@ forward('ok)
 //│ Type: "ok"
 
 class Token[T]()
+//│ class Token: [T] -> () -> Token[T]
+//│ fun Token: [T] -> () -> Token[T]
 
 // A method's result constrains its capture for every class argument.
 fun enclosing(x) = {
@@ -46,7 +56,6 @@ fun enclosing(x) = {
   }
   0
 }
-//│ Signature of read: () -> Token[out A]
 //│ Signature of enclosing: (Token[⊥]) -> 0
 
 // A declaration's own binder is rigid even without a separate forall.
@@ -54,7 +63,6 @@ fun enclosingFun(x) = {
   fun read[A](): Token[out A] = x
   0
 }
-//│ Signature of read: [A] -> () -> Token[out A]
 //│ Signature of enclosingFun: (Token[⊥]) -> 0
 
 // Repeated signatures name the declaration's binder.
@@ -78,12 +86,6 @@ fun inside(x) = {
   }
   0
 }
-//│ Signature of dormant: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true =>
-//│       Int <: 'res
-//│       'x <: Int
 //│ Signature of inside: (⊤) -> 0
 
 inside('valid)
@@ -103,3 +105,55 @@ class BadField[A]() {
 //│ ║  l.+2: 	  val wrong: A = 1
 //│ ║        	                 ^
 //│ ╙── because: cannot constrain  1  <:  A
+//│ class BadField: [A] -> () -> BadField[A] with {
+//│   val wrong: A
+//│ }
+//│ fun BadField: [A] -> () -> BadField[A]
+
+identity[Int](1)
+forward[Str]('ok)
+let integerIdentity = identity[Int]
+integerIdentity(2)
+//│ Type: Int
+
+:e
+integerIdentity('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	integerIdentity('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+fun same[T extends Num](x: T): T = x
+same[Num](1)
+//│ Signature of same: [T] -> (T) -> T
+//│ Where:
+//│   T <: Num
+//│ Type: Num
+
+:e
+same[Str]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in type application
+//│ ║  l.+1: 	same[Str]('bad)
+//│ ║        	^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Type: Str
+
+class Methods(val tag: Int) {
+  fun select[A](x: A) = x
+}
+new Methods(0).select[Str]('ok)
+//│ class Methods: (Int) -> Methods with {
+//│   val tag: Int
+//│   fun select: [A] -> (A) -> A
+//│ }
+//│ fun Methods: (Int) -> Methods
+//│ Type: Str
+
+:e
+new Methods(0).select[Int]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Methods(0).select[Int]('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int

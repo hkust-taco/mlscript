@@ -2,9 +2,8 @@ package hkmc2
 package semantics
 
 import hkmc2.utils.*, shorthands.*
-import hkmc2.Message.MessageContext
 import TupleShape.{Fixed, Segment}
-import TupleLayout.Arity
+import hkmc2.semantics.{TupleArity as Arity}
 
 
 /** The positions and possible lengths of a tuple. A projection, pattern or
@@ -28,25 +27,12 @@ private[semantics] sealed trait TupleLayout:
   def variable: Bool
   /** Whether some possible length fits the parameters or pattern. */
   def accepts(arity: Arity): Bool =
-    (variable || known >= arity.required) && (arity.hasRest || known <= arity.leading)
+    if variable then arity.hasRest || known <= arity.leading else arity.accepts(known)
   /** Visit possible leading and trailing fields and residual layouts of matching
     * sequences. The rest occupies slot `arity.leading`, before the trailing slots. */
   def assign(source: Term, arity: Arity)(fieldAt: (Int, Fixed) => Unit, restAt: TupleLayout => Unit): Unit
 
 private[semantics] object TupleLayout:
-  /** The number of arguments a parameter list accepts, with `leading` parameters, of which
-    * `leadingRequired` are required, and, if `hasRest`, a variadic parameter followed by `trailing` ones. */
-  final case class Arity(leadingRequired: Int, leading: Int, hasRest: Bool, trailing: Int):
-    require(hasRest || trailing == 0)
-    def required: Int = leadingRequired + trailing
-    def describe: Message =
-      if hasRest then msg"at least ${required.toString} ${"argument".pluralized(required)}"
-      else if required == leading then msg"${required.toString} ${"argument".pluralized(required)}"
-      else msg"${required.toString} to ${leading.toString} arguments"
-  object Arity:
-    def apply(ps: ParamList): Arity = Arity(ps.leadingRequiredCount, ps.params.length, ps.variadic.nonEmpty, ps.trailingParams.length)
-    def apply(ps: DeclaredParams): Arity = Arity(ps.leadingRequired, ps.params.length, ps.hasRest, ps.trailing.length)
-
   /** Share a fixed tuple's storage across slices and prefix reconstructions.
     * Other tuples retain one segment per field or variable-length spread.
     */
@@ -126,7 +112,7 @@ private[semantics] object TupleLayout:
       // Optional leading parameters must leave enough fields for the
       // required tail. An invalid call can also have too few arguments.
       val right = known - arity.trailing
-      val left = arity.leading.min(right).max(0)
+      val left = arity.leadingCount(known)
       def assignRange(start: Int, end: Int, offset: Int): Unit =
         var tail = if start < leading then prefix.drop(start) else Nil
         var i = start

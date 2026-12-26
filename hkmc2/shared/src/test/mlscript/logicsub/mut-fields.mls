@@ -1,0 +1,19 @@
+:.
+:js
+
+
+object O {
+  mut val x = 1
+}
+//│ class O: ['x] -> () -> O {mut x: 'x} with {
+//│   mut val x: 'x
+//│ }
+//│ Where:
+//│   1 <: 'x
+//│ object O: O {mut x: 'x}
+//│ Where:
+//│   1 <: 'x
+
+set O.x += 1
+
+

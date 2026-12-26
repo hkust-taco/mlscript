@@ -1,0 +1,230 @@
+:.
+:effectHandlers
+:lift
+
+abstract class Ask {
+  fun read(key: Str): Int
+}
+//│ class Ask: () -> Ask with {
+//│   fun read: (Str) -> Int
+//│ }
+
+fun ask() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  h.read('name)
+}
+ask()
+//│ Signature of ask: () -> Int
+//│ Type: Int
+
+fun invoke(f: () ->{Str} Int) = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(f())
+  h.read('name)
+}
+//│ Signature of invoke: (() ->{Str} Int) ->{Str} Int
+
+:e
+fun wrong() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume('bad)
+  h.read('name)
+}
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+3: 	    fun read(key)(resume) = resume('bad)
+//│ ║        	                            ^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of wrong: () -> Int
+
+:e
+fun argument() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  h.read(2)
+}
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Str'
+//│ ║  l.+4: 	  h.read(2)
+//│ ╙──      	         ^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+4: 	  h.read(2)
+//│ ║        	  ^^^^^^^^^
+//│ ╙── because: cannot constrain  2  <:  Str
+//│ Signature of argument: () -> Int
+
+:e
+fun escape() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  () => h.read('later)
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+2: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+3: 	    fun read(key)(resume) = resume(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  () => h.read('later)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of escape: () -> ‹error›
+
+:e
+fun leak() = {
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  h
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+2: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+3: 	    fun read(key)(resume) = resume(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  h
+//│ ╙──      	^^^
+//│ Signature of leak: () -> ‹error›
+
+fun jump(x) = (() => return x)()
+jump(1)
+//│ Signature of jump: ['x] -> ('x) -> 'x
+//│ Type: 1
+
+:e
+fun indirectLeak() = {
+  let saved
+  handle h = Ask with
+    fun read(key)(resume) = resume(1)
+  in { set saved = () => h.read('later) }
+  saved
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+3: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+4: 	    fun read(key)(resume) = resume(1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  in { set saved = () => h.read('later) }
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of indirectLeak: () -> () ->{⊤} Int
+
+fun twice() = {
+  handle first = Ask with
+    fun read(key)(resume) = resume(1)
+  handle inner = Ask with
+    fun read(key)(resume) = resume(first.read(key))
+  inner.read('first)
+}
+twice()
+//│ Signature of twice: () -> Int
+//│ Type: Int
+
+:e
+fun escapeJump() = () => return 1
+//│ ╔══[COMPILATION ERROR] A nonlocal control transfer escapes its enclosing scope.
+//│ ║  l.+1: 	fun escapeJump() = () => return 1
+//│ ╙──      	                   ^^^^^^^^^^^^^^
+//│ Signature of escapeJump: () -> ‹error›
+
+fun nonlocalBreak() = do done:
+  (() => done.break(10))()
+nonlocalBreak()
+//│ Signature of nonlocalBreak: () -> 10
+//│ Type: 10
+
+abstract class Supply[A] {
+  fun get(): A
+}
+//│ class Supply: [A] -> () -> Supply[A] with {
+//│   fun get: () -> A
+//│ }
+
+fun typedHandler() = {
+  handle h = Supply[Str] with
+    fun get()(resume) = resume('good)
+  h.get()
+}
+typedHandler()
+//│ Signature of typedHandler: () -> Str
+//│ Type: Str
+
+abstract class Derived extends Ask
+fun inheritedHandler() = {
+  handle h = Derived with
+    fun read(key)(resume) = resume(3)
+  h.read('key)
+}
+inheritedHandler()
+//│ class Derived: () -> Derived
+//│ Signature of inheritedHandler: () -> Int
+//│ Type: Int
+
+fun askThroughHelper() = {
+  fun fetch(cap) = cap.read('key)
+  handle h = Ask with
+    fun read(key)(resume) = resume(2)
+  fetch(h)
+}
+askThroughHelper()
+//│ Signature of askThroughHelper: () -> Int
+//│ Type: Int
+
+:e
+fun deferredHelper() = {
+  fun fetch(cap) = cap.read('key)
+  handle h = Ask with
+    fun read(key)(resume) = resume(2)
+  () => fetch(h)
+}
+//│ ╔══[COMPILATION ERROR] The effect of 'h' escapes its handler.
+//│ ║  l.+3: 	  handle h = Ask with
+//│ ║        	             ^^^^^^^^
+//│ ║  l.+4: 	    fun read(key)(resume) = resume(2)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	  () => fetch(h)
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of deferredHelper: () -> ‹error›
+
+
+// A `return` in a clause ends the handled computation with the value that it gives.
+:js
+abstract class Stop {
+  fun stop(): Int
+}
+fun stopped(text) = {
+  let handled = {
+    handle h = Stop with
+      fun stop()(resume) = return text
+    h.stop() + 1
+  }
+  [handled]
+}
+stopped('text)
+//│ = ["text"]
+//│ class Stop: () -> Stop with {
+//│   fun stop: () -> Int
+//│ }
+//│ Signature of stopped: ['text] -> ('text) -> ['text | Int]
+//│ Type: ["text" | Int]
+
+:js
+:e
+stopped('text).0 as Int
+//│ = "text"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	stopped('text).0 as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'text | Int  <:  ⊥
+//│ ╟── because: cannot constrain  'text  <:  ⊥
+//│ ╟── because: cannot constrain  "text"  <:  ⊥
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╙── because: cannot constrain  "text"  <:  Int
+//│ Type: Int
+
+// Elaboration reports a clause that has only the parameter list of its continuation.
+:e
+fun malformed() = {
+  handle h = Ask with
+    fun read(resume) = resume(1)
+  h.read('name)
+}
+//│ ╔══[COMPILATION ERROR] Handler function must have a parameter list before its continuation parameter list
+//│ ║  l.+3: 	    fun read(resume) = resume(1)
+//│ ╙──      	    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of malformed: () -> ‹error›

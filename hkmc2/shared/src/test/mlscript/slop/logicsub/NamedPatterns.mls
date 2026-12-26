@@ -1,0 +1,71 @@
+:.
+
+pattern One = 1
+fun pick(x) = if x is One then 'one else 'other
+pick(1)
+//│ Signature of pick: ['x, 'matched, 'app, 'res, 'A, 'B] -> ('x) -> 'res
+//│ Where:
+//│   'matched <: ⊥ ∨ 'x <: ⊥ ∨ 'matched <: 'app
+//│   'app <: MatchSuccess ∨ 'matched <: ⊥ ∨ "other" <: 'res
+//│   'app >:< MatchSuccess => 'matched <: ⊥ ∨
+//│       "one" <: 'res
+//│       'app & MatchSuccess <: Object & {val output: ⊤, val bindings: ⊤}
+//│   'x <: 1 ∨ MatchFailure <: 'matched
+//│   'x >:< 1 =>
+//│       MatchSuccess[in out 'A, in out 'B] <: 'matched
+//│       null <: 'B
+//│       'x & 1 <: 'A
+//│ Type: "one"
+
+pattern Entry(v) = {value: v}
+fun get(r: {value: Int}) = if r is Entry(x) then x else 0
+get({value: 1})
+//│ Signature of get: (Object & {value: Int}) -> Int
+//│ Type: Int
+
+:e
+fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+1: 	fun incorrect(r: {value: Str}) = if r is Entry(x) then x as Int else 0
+//│ ║        	                                                       ^
+//│ ╟── because: cannot constrain  'matched  <:  ¬MatchSuccess
+//│ ╟── because: cannot constrain  MatchSuccess[in out 'A, in out 'B]  <:  ¬MatchSuccess
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of incorrect: (Object & {value: Str}) -> Int
+
+One.apply(1)
+//│ Type: 1
+
+Entry.apply({value: 42})
+//│ Type: 42
+
+One.unapply(0)
+//│ Type: MatchFailure
+//│ Where:
+//│   MatchFailure <: ¬MatchSuccess | Object & {val output: ⊤}
+
+:e
+One.apply(1) as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	One.apply(1) as Str
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'output  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+pattern Name = 1 => 'one
+Name.apply(1)
+//│ Type: "one"
+
+pattern Maybe(pattern P) = null | P
+Maybe.apply(One, 1)
+//│ Type: 1
+
+if 2 is Maybe(One) then 'yes else 'no
+//│ Type: "no"
+
+Maybe.apply(Name, 1)
+//│ Type: "one"

@@ -1,0 +1,72 @@
+:.
+
+// The checker types the members of a class declared in a function within that function.
+:js
+:expect [1, "one"]
+fun inside(x) = {
+  class Wrapper() {
+    fun get() = x
+  }
+  new Wrapper().get()
+}
+[inside(1), inside('one)]
+//│ = [1, "one"]
+//│ Signature of inside: ['x] -> ('x) -> 'x
+//│ Type: [1, "one"]
+
+// An instance that leaves the function keeps its class, whose members have no type outside.
+:js
+:expect [1, "one"]
+:e // TODO: allow?
+fun wrap(x) = {
+  class Wrapper() {
+    fun get() = x
+  }
+  new Wrapper()
+}
+[wrap(1).get(), wrap('one).get()]
+//│ = [1, "one"]
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a method.
+//│ ║  l.+7: 	[wrap(1).get(), wrap('one).get()]
+//│ ║        	 ^^^^^^^^^^^
+//│ ╟── Method 'get' is declared here.
+//│ ║  l.+3: 	    fun get() = x
+//│ ╙──      	        ^^^
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a method.
+//│ ║  l.+7: 	[wrap(1).get(), wrap('one).get()]
+//│ ║        	                ^^^^^^^^^^^^^^
+//│ ╟── Method 'get' is declared here.
+//│ ║  l.+3: 	    fun get() = x
+//│ ╙──      	        ^^^
+//│ Signature of wrap: (⊤) -> Wrapper
+//│ Type: [‹error›, ‹error›]
+
+:js
+:expect 1
+:e // TODO: allow?
+fun box(x) = {
+  class Box(val item)
+  new Box(x)
+}
+box(1).item
+//│ = 1
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a field without a type annotation.
+//│ ║  l.+5: 	box(1).item
+//│ ║        	^^^^^^^^^^^
+//│ ╟── Field 'item' is declared here.
+//│ ║  l.+2: 	  class Box(val item)
+//│ ╙──      	                ^^^^
+//│ Signature of box: ['x] -> ('x) -> Box {item: 'x}
+//│ Type: ‹error›
+
+// A written field type is available outside the function.
+:js
+:expect 1
+fun typed(x: Int) = {
+  class Box(val item: Int)
+  new Box(x)
+}
+typed(1).item
+//│ = 1
+//│ Signature of typed: (Int) -> Box
+//│ Type: Int

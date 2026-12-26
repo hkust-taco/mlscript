@@ -379,7 +379,7 @@ enum Tree extends AutoLocated:
         case N => this
       case N => this
     case Sel(pre, nme) if nme.name.startsWith("'") =>
-      DynAccess(pre.desugared, StrLit(nme.name.drop(1)).withLocOf(nme), true).withLocOf(this)
+      DynAccess(pre.desugared, StrLit(nme.name.drop(1)).withLocOf(nme), false).withLocOf(this)
     
     case Pun(false, id) =>
       InfixApp(id, Keywrd(Keyword.`:`), id)
@@ -440,6 +440,8 @@ enum Tree extends AutoLocated:
     case LexicalNew(bodo, rfto) =>
       ProperNew(bodo, rfto).withLocOf(this)
     case InfixApp(Desugared(ProperNew(bodo, N)), Keywrd(Keyword.`with`), rhs: Block) =>
+      ProperNew(bodo, S(rhs)).withLocOf(this)
+    case Reft(Desugared(ProperNew(bodo, N)), rhs) =>
       ProperNew(bodo, S(rhs)).withLocOf(this)
     
     case _ => this

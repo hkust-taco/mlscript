@@ -1,0 +1,281 @@
+:.
+
+:js
+open class Buffer(mut val v: Int)
+//│ class Buffer: (Int) -> Buffer with {
+//│   mut val v: Int
+//│ }
+//│ fun Buffer: (Int) -> Buffer
+
+fun read(buf: Buffer { mut v: in 1 out Int, fun extra: Str }) = [buf.v, buf.extra]
+//│ Signature of read: (Buffer {fun extra: Str}) -> [Int, Str]
+
+:e
+fun bad(buf: Buffer { mut v: in 1 out 1 }) = buf.v
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun bad(buf: Buffer { mut v: in 1 out 1 }) = buf.v
+//│ ║        	             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of bad: (Buffer {mut v: in Int out 1}) -> 1
+
+fun write(buf: Buffer { mut extra: Str }) = set buf.extra = 'ok
+//│ Signature of write: (Buffer {mut extra: Str}) -> ()
+
+fun asRow(buf: Buffer) = buf as { mut v: in 1 out Int }
+fun asBase(buf: Buffer) = buf as Buffer { mut v: in 1 out Int }
+fun update(buf: Buffer) = set buf.v = 42
+//│ Signature of asRow: (Buffer) -> Object & {mut v: in 1 out Int}
+//│ Signature of asBase: (Buffer) -> Buffer
+//│ Signature of update: (Buffer) -> ()
+
+:e
+fun wrong(buf: Buffer) = set buf.v = 'wrong
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	fun wrong(buf: Buffer) = set buf.v = 'wrong
+//│ ╙──      	                             ^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun wrong(buf: Buffer) = set buf.v = 'wrong
+//│ ║        	                             ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Buffer  <:  Object & {mut v: in "wrong" out ⊤}
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Signature of wrong: (Buffer) -> ()
+
+:e
+fun missing(buf: Buffer) = read(buf)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun missing(buf: Buffer) = read(buf)
+//│ ║        	                           ^^^^^^^^^
+//│ ╙── because: cannot constrain  Buffer  <:  Buffer {fun extra: Str}
+//│ Signature of missing: (Buffer) -> [Int, Str]
+
+:e
+fun incompatible(buf: Buffer { mut v: in Str out (Int | Str) }) = buf
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun incompatible(buf: Buffer { mut v: in Str out (Int | Str) }) = buf
+//│ ║        	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of incompatible: (Buffer {mut v: in Int | Str out Int}) -> Buffer {mut v: in Int | Str out Int}
+
+open class Base[T](mut val value: T, val stable: Int)
+class Derived(x: Int) extends Base[Int](x, 1)
+fun inherited(d: Derived) = d as { mut value: Int, stable: Int }
+//│ class Base: [T] -> (T, Int) -> Base[T] with {
+//│   mut val value: T
+//│   val stable: Int
+//│ }
+//│ fun Base: [T] -> (T, Int) -> Base[T]
+//│ class Derived: (Int) -> Derived with {
+//│   val Derived#x: Int
+//│ }
+//│ fun Derived: (Int) -> Derived
+//│ Signature of inherited: (Derived) -> Object & {mut value: Int, stable: Int}
+
+:e
+fun unsafe(d: Derived { mut value: 1 }) = d
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun unsafe(d: Derived { mut value: 1 }) = d
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of unsafe: (Derived {mut value: in Int out 1}) -> Derived {mut value: in Int out 1}
+
+:e
+fun immutable(d: Derived { mut stable: Int }) = d
+//│ ╔══[COMPILATION ERROR] Field 'stable' is not mutable.
+//│ ║  l.+1: 	fun immutable(d: Derived { mut stable: Int }) = d
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The member is declared here.
+//│ ║  l.XX: 	open class Base[T](mut val value: T, val stable: Int)
+//│ ╙──      	                                         ^^^^^^
+//│ Signature of immutable: (Derived {mut stable: Int}) -> Derived {mut stable: Int}
+
+class WithBody {
+  mut val item: Int = 1
+}
+fun bodyField(c: WithBody) = c as { mut item: Int }
+//│ class WithBody: () -> WithBody with {
+//│   mut val item: Int
+//│ }
+//│ Signature of bodyField: (WithBody) -> Object & {mut item: Int}
+
+:e
+fun writesThroughBase(c: WithBody { item: 1 }) = c
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun writesThroughBase(c: WithBody { item: 1 }) = c
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of writesThroughBase: (WithBody {mut item: in Int out 1}) -> WithBody {mut item: in Int out 1}
+
+fun narrow(base: Base[Int] { stable: 1 }) = base.stable as 1
+//│ Signature of narrow: (Base[Int] {stable: 1}) -> 1
+
+class Slot(mut val content)
+let slot = new Slot(1)
+set slot.content = 2
+slot.content as (1 | 2)
+//│ class Slot: ['content] -> ('content) -> Slot {mut content: 'content} with {
+//│   mut val content: 'content
+//│ }
+//│ fun Slot: ['content] -> ('content) -> Slot {mut content: 'content}
+//│ Type: 2 | 1
+
+:e
+slot.content as 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 1
+//│ ║  l.+1: 	slot.content as 1
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'content  <:  1
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: 1
+
+class LocalSlot {
+  mut val content = 1
+}
+let localSlot = new LocalSlot
+set localSlot.content = 2
+localSlot.content as (1 | 2)
+//│ class LocalSlot: ['content] -> () -> LocalSlot {mut content: 'content} with {
+//│   mut val content: 'content
+//│ }
+//│ Where:
+//│   1 <: 'content
+//│ Type: 2 | 1
+
+:e
+localSlot.content as 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type 1
+//│ ║  l.+1: 	localSlot.content as 1
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'content  <:  1
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: 1
+
+:js
+class MutableBox(mut val item) {
+  fun get() = item
+  fun put(x) = set this.item = x
+}
+let left = new MutableBox(1)
+let right = new MutableBox(2)
+left.put(3)
+//│ left = MutableBox(3)
+//│ right = MutableBox(2)
+//│ class MutableBox: ['item] -> ('item) -> MutableBox {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun get: () -> 'item
+//│   fun put: ['x] -> ('x) -> () where {
+//│     'item <: ⊥ ∨ 'x <: 'item
+//│   }
+//│ }
+//│ fun MutableBox: ['item] -> ('item) -> MutableBox {mut item: 'item}
+
+:js
+:expect [3, 3, 2]
+[left.get(), left.item, right.get()] as [1 | 3, 1 | 3, 2]
+//│ = [3, 3, 2]
+//│ Type: [1 | 3, 1 | 3, 2]
+
+:e
+left.get() as 1
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type 1
+//│ ║  l.+1: 	left.get() as 1
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  1
+//│ ╙── because: cannot constrain  3  <:  1
+//│ Type: 1
+
+:js
+:expect 2
+let extended = new Buffer(0) { mut val extra = 1 }
+set extended.extra = 2
+extended.extra
+//│ = 2
+//│ extended = $anon
+//│ Type: 2 | 1
+
+class Named(mut val item: Int) {
+  fun reset() = set item = 0
+}
+//│ class Named: (Int) -> Named with {
+//│   mut val item: Int
+//│   fun reset: () -> ()
+//│ }
+//│ fun Named: (Int) -> Named
+
+:e
+class Invalid(mut val item: Int) {
+  fun reset() = set item = 'invalid
+}
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+2: 	  fun reset() = set item = 'invalid
+//│ ╙──      	                    ^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+2: 	  fun reset() = set item = 'invalid
+//│ ║        	                    ^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Invalid  <:  Object & {mut item: in "invalid" out ⊤}
+//│ ╙── because: cannot constrain  "invalid"  <:  Int
+//│ class Invalid: (Int) -> Invalid with {
+//│   mut val item: Int
+//│   fun reset: () -> ()
+//│ }
+//│ fun Invalid: (Int) -> Invalid
+
+// An unrelated method remains available through the nominal interface.
+:js
+:expect [42, 1]
+class Unannotated() {
+  mut val current = 1
+  fun answer() = 42
+  fun read() = current
+}
+fun byName(c: Unannotated) = [c.answer(), c.read()]
+byName(new Unannotated())
+//│ = [42, 1]
+//│ class Unannotated: ['current] -> () -> Unannotated {mut current: 'current} with {
+//│   mut val current: 'current
+//│   fun answer: () -> 42
+//│   fun read: () -> 'current
+//│ }
+//│ Where:
+//│   1 <: 'current
+//│ fun Unannotated: ['current] -> () -> Unannotated {mut current: 'current}
+//│ Where:
+//│   1 <: 'current
+//│ Signature of byName: (Unannotated) -> [42, ⊤]
+//│ Type: [42, ⊤]
+
+:js
+:expect "later"
+:e
+fun stale(c: Unannotated) = c.read() as Int
+let updated = new Unannotated()
+set updated.current = 'later
+stale(updated)
+//│ = "later"
+//│ updated = Unannotated()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	fun stale(c: Unannotated) = c.read() as Int
+//│ ║        	                            ^^^^^^^^
+//│ ╟── because: cannot constrain  'current  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Signature of stale: (Unannotated) -> Int
+//│ Type: Int
+
+:js
+:expect 1
+fun reset(c: Unannotated) = set c.current = 1
+let another = new Unannotated()
+reset(another)
+another.current as Int
+//│ = 1
+//│ another = Unannotated()
+//│ Signature of reset: (Unannotated) -> ()
+//│ Type: Int
+
+:e
+fun invalid(c: Unannotated) = set c.current = 'later
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun invalid(c: Unannotated) = set c.current = 'later
+//│ ║        	                                  ^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Unannotated  <:  Object & {mut current: in "later" out ⊤}
+//│ ╙── because: cannot constrain  "later"  <:  1
+//│ Signature of invalid: (Unannotated) -> ()

@@ -1,0 +1,107 @@
+:.
+
+// The header of a definition can bound its type parameters:
+// `extends` gives an upper bound and `restricts` a lower one.
+class Item(val value: Int)
+
+// A bound of a method can name a type parameter of its class.
+// A selection through `Provider[Item]` reads the bound with `Item` for `T`.
+class Provider[T](val item: T) {
+  fun make[A restricts T](): A = item
+}
+private fun made(provider: Provider[Item]) = provider.make().value
+made(new Provider(new Item(2)))
+//│ = 2
+
+// The same method with its bound in a separate signature.
+class Supplier[T](val item: T) {
+  fun make: [A restricts T] -> () -> A
+  fun make() = item
+}
+private fun supplied(supplier: Supplier[Item]) = supplier.make().value
+supplied(new Supplier(new Item(3)))
+//│ = 3
+
+// FIXME: An upper bound should give the members of a value whose type is the parameter.
+// A separate signature has the same problem (see newres/QuantifiedBounds.mls).
+:fixme
+private fun valueOf[A extends Item](item: A) = item.value
+valueOf(new Item(1))
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun valueOf[A extends Item](item: A) = item.value
+//│ ║        	                                               ^^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ║  l.+1: 	private fun valueOf[A extends Item](item: A) = item.value
+//│ ║        	                                          ^
+//│ ╟── Type parameter 'A' does not specify a member interface.
+//│ ║  l.+1: 	private fun valueOf[A extends Item](item: A) = item.value
+//│ ╙──      	                    ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:fixme
+class Holder[A extends Item](val held: A) {
+  fun heldValue() = held.value
+}
+new Holder(new Item(4)).heldValue()
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	  fun heldValue() = held.value
+//│ ║        	                    ^^^^^^^^^^
+//│ ╟── Cannot resolve member 'value' of a value with unknown shape.
+//│ ║  l.+1: 	class Holder[A extends Item](val held: A) {
+//│ ║        	                                       ^
+//│ ╟── Type parameter 'A' does not specify a member interface.
+//│ ║  l.+1: 	class Holder[A extends Item](val held: A) {
+//│ ╙──      	             ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+
+// A bound applies a type to the number of arguments that the type accepts.
+class Box[T](val item: T)
+
+:e
+class Crate[A extends Box[Int, Int]](val content: A)
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	class Crate[A extends Box[Int, Int]](val content: A)
+//│ ║        	                      ^^^^^^^^^^^^^
+//│ ╟── Type 'Box' accepts at most 1 type argument, but got 2.
+//│ ║  l.+1: 	class Crate[A extends Box[Int, Int]](val content: A)
+//│ ║        	                      ^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Box[T](val item: T)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun unpack[A extends Box[Int, Int]](box: A): A = box
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun unpack[A extends Box[Int, Int]](box: A): A = box
+//│ ║        	                     ^^^^^^^^^^^^^
+//│ ╟── Type 'Box' accepts at most 1 type argument, but got 2.
+//│ ║  l.+1: 	fun unpack[A extends Box[Int, Int]](box: A): A = box
+//│ ║        	                     ^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Box[T](val item: T)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+type Boxes[A restricts Box[Int, Int]] = [A, A]
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	type Boxes[A restricts Box[Int, Int]] = [A, A]
+//│ ║        	                       ^^^^^^^^^^^^^
+//│ ╟── Type 'Box' accepts at most 1 type argument, but got 2.
+//│ ║  l.+1: 	type Boxes[A restricts Box[Int, Int]] = [A, A]
+//│ ║        	                       ^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Box[T](val item: T)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun repack: [A extends Box[Int, Int]] -> A -> A
+//│ ╔══[COMPILATION ERROR] Resolution error in type application
+//│ ║  l.+1: 	fun repack: [A extends Box[Int, Int]] -> A -> A
+//│ ║        	                       ^^^^^^^^^^^^^
+//│ ╟── Type 'Box' accepts at most 1 type argument, but got 2.
+//│ ║  l.+1: 	fun repack: [A extends Box[Int, Int]] -> A -> A
+//│ ║        	                       ^^^^^^^^^^^^^
+//│ ╟── The type parameters are declared here.
+//│ ║  l.XX: 	class Box[T](val item: T)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^

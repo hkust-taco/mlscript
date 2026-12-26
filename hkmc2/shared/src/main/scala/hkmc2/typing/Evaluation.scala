@@ -16,6 +16,44 @@ private[logicsub] final class Evaluation:
   private var prefix = CallDomain.always
   private var warned = false
 
+  private val writes = scala.collection.mutable.HashSet.empty[Symbol]
+
+  /** Record assignments before checking closures and guards. A write in a
+    * nested closure affects the same location as a read in its parent.
+    * A single initializing definition does not make a binding mutable. */
+  def indexWrites(root: Term): Unit =
+    val seen = scala.collection.mutable.HashSet.empty[Identity[Statement]]
+    @scala.annotation.tailrec
+    def statements(stats: Ls[Statement]): Unit = stats match
+      case DefinitionGroups.Initializer(binding, rest) =>
+        visit(binding.rhs)
+        statements(rest)
+      case first :: rest =>
+        visit(first)
+        statements(rest)
+      case Nil => ()
+    def visit(s: Statement): Unit = if seen.add(Identity(s)) then
+      s match
+        case Term.Assgn(lhs, _) => lhs.withoutCaptures match
+          case r: (Term.SimpleRef | Term.MemberRef) => writes += r.sym
+          case _ => ()
+        case DefineVar(sym, _) => writes += sym
+        case _ => ()
+      s match
+        case td: TermDefinition => td.body.foreach(visit)
+        case cls: ClassLikeDef =>
+          cls.ext.foreach(visit)
+          visit(cls.body.blk)
+        case Term.Blk(stats, result) =>
+          statements(stats)
+          visit(result)
+        case Term.Rcd(_, stats) => statements(stats)
+        case _ => s.subStatements.foreach(visit)
+    visit(root)
+
+  def reassigned(sym: Symbol): Bool = writes(sym)
+
+  def inputs: CallDomain = live
   def reach: CallDomain = prefix
   def dead: Bool = prefix.contains(Bot)
 
@@ -41,12 +79,29 @@ private[logicsub] final class Evaluation:
 
   /** A sequence of dead expressions merits a single warning on its first
     * source expression. The implicit end of a block has no source to warn on. */
-  def unreachable(t: Term)(using Raise): Bool =
+  def unreachable(t: Term)(using Raise): Bool = checkDead(t)(warn)
+
+  private def checkDead(t: Term)(report: Loc => Unit): Bool =
     if dead && !warned && !t.isInstanceOf[Term.OmittedResult] then
       t.toLoc.foreach: loc =>
         warned = true
-        warn(loc)
+        report(loc)
     dead
+
+  /** A pattern split can repeat the same continuation on several paths.
+    * A source expression merits a warning only if every path to it fails.
+    * For example, a successful class test can leave a later field test
+    * that takes the same fallback as a failed class test. */
+  final class Branches:
+    private val skipped = scala.collection.mutable.LinkedHashMap.empty[Loc, Bool]
+
+    def reached(term: Term): Unit = term.toLoc.foreach(loc => skipped(loc) = false)
+
+    def unreachable(term: Term): Bool =
+      if !dead then reached(term)
+      checkDead(term)(loc => skipped.getOrElseUpdate(loc, true))
+
+    def report()(using Raise): Unit = skipped.foreach((loc, dead) => if dead then warn(loc))
 
   def emit(effect: WhenInhabited[Type]): Unit =
     if !dead && effect.value != Bot then

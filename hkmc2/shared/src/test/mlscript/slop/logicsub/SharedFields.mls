@@ -12,11 +12,23 @@ class Wide(val shared: Str)
 fun readShared(v: Left | Wide) = v.shared
 [readShared(new Wide("a")), readShared(new Left(1))]
 //│ = ["a", 1]
+//│ class Left: (Int) -> Left with {
+//│   val shared: Int
+//│ }
+//│ fun Left: (Int) -> Left
+//│ class Wide: (Str) -> Wide with {
+//│   val shared: Str
+//│ }
+//│ fun Wide: (Str) -> Wide
 //│ Signature of readShared: (Left | Wide) -> Str | Int
-//│ Type: Object & {0: Str | Int, 1: Str | Int}
+//│ Type: [Str | Int, Str | Int]
 
 // The receiver must be an instance of one of the declaring classes.
 class Other(val shared: Bool)
+//│ class Other: (Bool) -> Other with {
+//│   val shared: Bool
+//│ }
+//│ fun Other: (Bool) -> Other
 
 :e
 readShared(new Other(true))
@@ -31,12 +43,23 @@ class Box[A](val content: A)
 class Pair[A, B](val content: A, val other: B)
 fun contentOf(v: Box[Int] | Pair[Str, Bool]) = v.content
 fun sameContent[A](v: Box[A] | Pair[A, Int]) = v.content
+//│ class Box: [A] -> (A) -> Box[A] with {
+//│   val content: A
+//│ }
+//│ fun Box: [A] -> (A) -> Box[A]
+//│ class Pair: [A, B] -> (A, B) -> Pair[A, B] with {
+//│   val content: A
+//│   val other: B
+//│ }
+//│ fun Pair: [A, B] -> (A, B) -> Pair[A, B]
 //│ Signature of contentOf: (Box[Int] | Pair[Str, Bool]) -> Str | Int
 //│ Signature of sameContent: [A] -> (Box[A] | Pair[A, Int]) -> A
 
 // An inherited field belongs to the class that declares it.
 class Child() extends Left(1)
 fun inheritedShared(v: Child | Wide) = v.shared
+//│ class Child: () -> Child
+//│ fun Child: () -> Child
 //│ Signature of inheritedShared: (Child | Wide) -> Str | Int
 
 // A branch that tests the class of the receiver excludes the fields of the
@@ -49,7 +72,7 @@ fun remaining(v: Left | Wide) = if v is Left then "no" else v.shared
 //│ = [1, 0, "no", "a"]
 //│ Signature of narrowed: (Left | Wide) -> Int
 //│ Signature of remaining: (Left | Wide) -> Str
-//│ Type: Object & {0: Int, 1: Int, 2: Str, 3: Str}
+//│ Type: [Int, Int, Str, Str]
 
 fun narrowedChild(v: Child | Wide) = if v is Child then v.shared else 0
 fun narrowedContent(v: Box[Int] | Pair[Str, Bool]) = if v is Box then v.content else 0
@@ -66,8 +89,12 @@ fun guarded(v: Left | Wide | Third, b: Bool) = if
   else v.shared
 [guarded(new Left(1), false), guarded(new Left(1), true), guarded(new Wide("a"), true), guarded(new Third(true), true)]
 //│ = [1, 0, 1, true]
+//│ class Third: (Bool) -> Third with {
+//│   val shared: Bool
+//│ }
+//│ fun Third: (Bool) -> Third
 //│ Signature of guarded: (Left | Wide | Third, Bool) -> Bool | Int | 1 | 0
-//│ Type: Object & {0: Bool | Int | 1 | 0, 1: Bool | Int | 1 | 0, 2: Bool | Int | 1 | 0, 3: Bool | Int | 1 | 0}
+//│ Type: [Bool | Int | 1 | 0, Bool | Int | 1 | 0, Bool | Int | 1 | 0, Bool | Int | 1 | 0]
 
 // A function with an inferred parameter type reads the field of the class of
 // each argument.
@@ -79,23 +106,14 @@ fun perArgument() = {
 }
 perArgument()
 //│ = [1, "a"]
-//│ Signature of read: ['v, 'tmp] -> ('v) -> 'tmp
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'v >:< Wide => Str <: 'tmp
-//│   'v <: Wide | Left
-//│ Signature of perArgument: () -> Object & {0: Int, 1: Str}
-//│ Type: Object & {0: Int, 1: Str}
+//│ Signature of perArgument: () -> [Int, Str]
+//│ Type: [Int, Str]
 
 fun narrowedArgument() = {
   fun read(v) = if v is Left then v.shared else 0
   [read(new Left(1)), read(new Wide("a"))]
 }
-//│ Signature of read: ['v, 'res] -> ('v) -> 'res
-//│ Where:
-//│   'v <: Left ∨ 0 <: 'res
-//│   'v >:< Left => Int <: 'res
-//│ Signature of narrowedArgument: () -> Object & {0: Int, 1: 0}
+//│ Signature of narrowedArgument: () -> [Int, 0]
 
 // A nested function can read the field of a value that an enclosing function
 // receives.
@@ -110,18 +128,8 @@ fun perEnclosingArgument() = {
 }
 perEnclosingArgument()
 //│ = [1, "a"]
-//│ Signature of read: ['tmp] -> () -> 'tmp
-//│ Where:
-//│   'v >:< Wide => Str <: 'tmp
-//│   'v <: Wide | Left
-//│   'v >:< Left => Int <: 'tmp
-//│ Signature of enclosing: ['v, 'tmp] -> ('v) -> 'tmp
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'v >:< Wide => Str <: 'tmp
-//│   'v <: Wide | Left
-//│ Signature of perEnclosingArgument: () -> Object & {0: Int, 1: Str}
-//│ Type: Object & {0: Int, 1: Str}
+//│ Signature of perEnclosingArgument: () -> [Int, Str]
+//│ Type: [Int, Str]
 
 // A function that uses the field at the type of one class accepts the instances
 // of that class alone. The call that passes an instance of another class is the
@@ -132,13 +140,6 @@ fun usedAtOneType() = {
   fun read(v) = use(v.shared)
   [read(new Left(1)), read(new Wide("a"))]
 }
-//│ Signature of use: (Int) -> Int
-//│ Signature of read: ['v, 'tmp, 'app] -> ('v) -> 'app
-//│ Where:
-//│   'v >:< Left => Int <: 'tmp
-//│   'tmp <: ⊥ ∨ Int <: 'app
-//│   'tmp <: Int
-//│   'v <: Left
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+4: 	  [read(new Left(1)), read(new Wide("a"))]
 //│ ║        	                      ^^^^^^^^^^^^^^^^^^^
@@ -154,12 +155,7 @@ fun usedInBranch() = {
   fun read(v) = if v is Left then use(v.shared) else 0
   [read(new Left(1)), read(new Wide("a"))]
 }
-//│ Signature of use: (Int) -> Int
-//│ Signature of read: ['v, 'res] -> ('v) -> 'res
-//│ Where:
-//│   'v <: Left ∨ 0 <: 'res
-//│   'v >:< Left => Int <: 'res
-//│ Signature of usedInBranch: () -> Object & {0: Int, 1: 0}
+//│ Signature of usedInBranch: () -> [Int, 0]
 
 // A class test can leave one declaration even when the selection resolves to
 // several. Keep the callback's polymorphic parameter and open a selected
@@ -175,23 +171,38 @@ fun reuseIdentity(v: Apply | Identity) = if v is Apply then [0, 'skip] else {
 }
 [applyIdentity(new Apply(f => f(3))), reuseIdentity(new Identity(x => x))]
 //│ = [3, [1, "ok"]]
+//│ class Apply: (([outer, 'T] -> ('T) -> 'T) -> Int) -> Apply with {
+//│   val run: ([outer, 'T] -> ('T) -> 'T) -> Int
+//│ }
+//│ fun Apply: (([outer, 'T] -> ('T) -> 'T) -> Int) -> Apply
+//│ class Identity: ([outer, 'T] -> ('T) -> 'T) -> Identity with {
+//│   val run: ['T] -> ('T) -> 'T
+//│ }
+//│ fun Identity: ([outer, 'T] -> ('T) -> 'T) -> Identity
 //│ Signature of applyIdentity: (Apply | Identity) -> Int
-//│ Signature of reuseIdentity: (Apply | Identity) -> Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}
-//│ Type: Object & {0: Int, 1: Object & {0: Int, 1: Str} | Object & {0: 0, 1: "skip"}}
+//│ Signature of reuseIdentity: (Apply | Identity) -> [Int, Str] | [0, "skip"]
+//│ Type: [Int, [Int, Str] | [0, "skip"]]
 
 // All owners give the field the same type. A true flag short-circuits
 // the call for both annotated and inferred receivers.
 class Ready(val ok: true)
 class Done(val ok: true)
 fun keepTrue(v: Ready | Done, run: () ->{Str} Bool): true = v.ok || run()
+//│ class Ready: (true) -> Ready with {
+//│   val ok: true
+//│ }
+//│ fun Ready: (true) -> Ready
+//│ class Done: (true) -> Done with {
+//│   val ok: true
+//│ }
+//│ fun Done: (true) -> Done
 //│ Signature of keepTrue: (Ready | Done, () ->{Str} Bool) -> true
 
 fun inferredFlag() = {
   fun read(v): true = v.ok || false
   [read(new Ready(true)), read(new Done(true))]
 }
-//│ Signature of read: (Done | Ready) -> true
-//│ Signature of inferredFlag: () -> Object & {0: true, 1: true}
+//│ Signature of inferredFlag: () -> [true, true]
 
 :w
 fun branch(v: Ready | Done) = if v.ok then 1 else 0
@@ -203,6 +214,14 @@ fun branch(v: Ready | Done) = if v.ok then 1 else 0
 // Neither read can produce a value for the tuple.
 class First(val value: Nothing)
 class Second(val value: Nothing)
+//│ class First: (⊥) -> First with {
+//│   val value: ⊥
+//│ }
+//│ fun First: (⊥) -> First
+//│ class Second: (⊥) -> Second with {
+//│   val value: ⊥
+//│ }
+//│ fun Second: (⊥) -> Second
 
 :w
 fun stop(v: First | Second) = [v.value, 2 as 1]
@@ -216,6 +235,16 @@ fun stop(v: First | Second) = [v.value, 2 as 1]
 class Even(val n: 2)
 class Odd(val n: 1)
 class One() extends Odd(1)
+//│ class Even: (2) -> Even with {
+//│   val n: 2
+//│ }
+//│ fun Even: (2) -> Even
+//│ class Odd: (1) -> Odd with {
+//│   val n: 1
+//│ }
+//│ fun Odd: (1) -> Odd
+//│ class One: () -> One
+//│ fun One: () -> One
 
 :w
 fun number(v: Even | One) = if v.n is Int then 1 else 0
@@ -230,6 +259,14 @@ class Count(val call: () ->{Bool} Int)
 class Text(val call: () ->{Str} Str)
 fun callEither(v: Count | Text) = v.call()
 fun callCount(v: Count | Text) = if v is Count then v.call() else 0
+//│ class Count: (() ->{Bool} Int) -> Count with {
+//│   val call: () ->{Bool} Int
+//│ }
+//│ fun Count: (() ->{Bool} Int) -> Count
+//│ class Text: (() ->{Str} Str) -> Text with {
+//│   val call: () ->{Str} Str
+//│ }
+//│ fun Text: (() ->{Str} Str) -> Text
 //│ Signature of callEither: (Count | Text) ->{Bool | Str} Int | Str
 //│ Signature of callCount: (Count | Text) ->{Bool} Int
 

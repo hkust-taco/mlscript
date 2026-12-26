@@ -362,14 +362,21 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     method.keyAccess = S(key)
     method
 
+  /** Type checking needs the source tests, guards and transformations in
+    * the direct split. Matcher specialization introduces private runtime
+    * helpers and can remove branches whose bodies also need checking. */
+  protected def forTyping: Bool = false
+
   /** Call the matcher supplied for a pattern parameter. Custom pattern
     * objects and matchers that preserve their input only have the public
     * methods. Wrap their concrete output in the same calling convention.
     */
   private[ups] def parameterMatch(receiver: Term, input: Scrut, prefix: Bool): Term =
     val method = if prefix then State.patternUnapplyStringPrefixSymbol else State.patternUnapplySymbol
-    val call = app(sel(receiver, method), tup(fld(input())), "pattern argument match")
-    val direct = adaptResult(call, prefix)(thunk, identity)
+    def call(fn: Term): Term = app(fn, tup(fld(input())), "pattern argument match")
+    if forTyping then
+      return Term.SynthIf(adaptResult(call(sel(receiver, method.nme)), prefix)(thunk, identity))
+    val direct = adaptResult(call(sel(receiver, method)), prefix)(thunk, identity)
     val key = workerKey(prefix)
     Term.SynthIf(tempLet("worker", Term.DynSel(receiver, key, arrayIdx = false, checked = false)): target =>
       Branch(target.safeRef, FlatPattern.Lit(Tree.UnitLit(false)), direct) ~:
@@ -1364,7 +1371,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
           (success, failure) => make((result, _) => success(result, SeqMap.empty), failure)
       case annotated: Annotated =>
         checkPatternAnnotations(annotated)
-        if requestsCompilation(annotated)
+        if !forTyping && requestsCompilation(annotated)
         then compilePattern(scrutinee, annotated.pattern, outputNeeded, Request.Explicit)
         else makeMatchSplit(scrutinee, annotated.pattern, outputNeeded)
       case Guarded(pattern, guard) =>
@@ -2217,7 +2224,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         val strict = adaptResult(call, prefix)(force, _ => makeMatchFailure())
         emit(prefix, S(State.patternHelpers.key(prefix)), params(scrut), split) ::
           emit(prefix, N, params(argument), strict) :: Nil
-    val stringRegion = parameters.isEmpty && sequence.contains(RegionSupport.Supported)
+    val stringRegion = !forTyping && parameters.isEmpty && sequence.contains(RegionSupport.Supported)
     def wholeMatcher(input: Scrut): MakeSplit =
       val needed = extractions.isEmpty
       def direct = makeMatchSplit(input, pattern, needed)
@@ -2231,6 +2238,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
           softAssert(failure.isFull, "definition matcher requires a complete failure continuation")
           Branch(input(), stringTest, region(success, failure)) ~: direct(success, failure)
       owner match
+        case _ if forTyping => direct
         case name: PatternSymbol =>
           val naive = name.defn.exists(_.naiveMatching)
           val waiver = name.defn.flatMap(_.unfocusedAnnotation)

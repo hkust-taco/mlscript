@@ -1,0 +1,6 @@
+:..
+:invalml
+
+class Box[out T](val item: T)
+(b: Box[in out Int]) => b
+//│ Type: (Box[in out Int]) ->{⊥} Box[in out Int]

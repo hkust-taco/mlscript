@@ -3,90 +3,83 @@
 // The checker reports the statements that it does not support and goes on with
 // the next ones. Uses of the values that they define raise no further diagnostics.
 
-:e
 val v = 1
 v
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'v'.
-//│ ║  l.+1: 	val v = 1
-//│ ╙──      	^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: 1
 
-:e
 fun curried(x)(y) = x
 curried(1)(2)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'curried'.
-//│ ║  l.+1: 	fun curried(x)(y) = x
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Signature of curried: ['x] -> ('x) -> (⊤) -> 'x
+//│ Type: 1
 
-:e
+// A bodyless declaration supplies its parameter list even without annotations.
 fun declared(x)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this term definition 'declared'.
-//│ ║  l.+1: 	fun declared(x)
-//│ ╙──      	^^^^^^^^^^^^^^^
+declared(1)
+//│ Type: ⊤
 
-:e
 let z
 set z = 1
 z
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this variable declaration 'z'.
-//│ ║  l.+1: 	let z
-//│ ╙──      	    ^
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this assignment.
-//│ ║  l.+2: 	set z = 1
-//│ ╙──      	    ^^^^^
-//│ Type: ‹error›
+//│ Type: 1
 
-// The checker does not expand an alias. Its uses are opaque.
-:e
+// A transparent alias and its definition accept the same values.
 type Alias = Int
 fun useAlias(a: Alias) = a
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this type definition 'Alias'.
-//│ ║  l.+1: 	type Alias = Int
-//│ ╙──      	^^^^^^^^^^^^^^^^
+useAlias(1) as Int
 //│ Signature of useAlias: (Alias) -> Alias
+//│ Type: Int
 
 type Abstract
 fun useAbstract(a: Abstract) = a
 //│ Signature of useAbstract: (Abstract) -> Abstract
 
-:e
 pattern Zero = 0
 fun isZero(z) = if z is Zero then 1 else 2
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this pattern definition 'Zero'.
-//│ ║  l.+1: 	pattern Zero = 0
-//│ ╙──      	^^^^^^^^^^^^^^^^
-//│ Signature of isZero: (⊤) -> 2 | 1
+//│ Signature of isZero: ['z, 'matched, 'app, 'res, 'A, 'B] -> ('z) -> 'res
+//│ Where:
+//│   'matched <: ⊥ ∨ 'z <: ⊥ ∨ 'matched <: 'app
+//│   'app <: MatchSuccess ∨ 'matched <: ⊥ ∨ 2 <: 'res
+//│   'app >:< MatchSuccess => 'matched <: ⊥ ∨
+//│       1 <: 'res
+//│       'app & MatchSuccess <: Object & {val output: ⊤, val bindings: ⊤}
+//│   'z <: 0 ∨ MatchFailure <: 'matched
+//│   'z >:< 0 =>
+//│       MatchSuccess[in out 'A, in out 'B] <: 'matched
+//│       null <: 'B
+//│       'z & 0 <: 'A
 
-// A spread supplies a number of elements that the checker does not track.
-// The checker still evaluates the operands of the call or tuple.
+// A literal spread has fixed positions and retains the effects of its operands.
 fun takesTwo(a: Int, b: Int) = a
 //│ Signature of takesTwo: (Int, Int) -> Int
 
-:e
 fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
-//│ ║  l.+1: 	fun spreadArgument(f: () ->{Str} Int) = takesTwo(...[f(), 2])
-//│ ╙──      	                                                    ^^^^^^^^
-//│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} ‹error›
+//│ Signature of spreadArgument: (() ->{Str} Int) ->{Str} Int
 
-:e
 fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spreads in tuple literals.
-//│ ║  l.+1: 	fun spreadElement(f: () ->{Str} Int) = [f(), ...[1]]
-//│ ╙──      	                                                ^^^
-//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} ‹error›
+//│ Signature of spreadElement: (() ->{Str} Int) ->{Str} [Int, 1]
+
+// An unknown length cannot satisfy a fixed arity for every possible array.
+:e
+fun spreadUnknown(f: () ->{Str} Array[Int]) = takesTwo(...f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker cannot determine the length of this spread.
+//│ ║  l.+1: 	fun spreadUnknown(f: () ->{Str} Array[Int]) = takesTwo(...f())
+//│ ╙──      	                                                          ^^^
+//│ Signature of spreadUnknown: (() ->{Str} Array[Int]) ->{Str} ‹error›
 
 :e
 fun spreadParameter(f: (...Int) -> Int) = f
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread parameters in function types.
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker expects an Array type for a rest parameter.
 //│ ║  l.+1: 	fun spreadParameter(f: (...Int) -> Int) = f
 //│ ╙──      	                           ^^^
-//│ Signature of spreadParameter: (‹error›) -> ‹error›
+//│ Signature of spreadParameter: ((...Array[‹error›]) -> Int) -> (...Array[‹error›]) -> Int
 
 // A failed arity check leaves the operands' effects and evaluation order intact.
 fun two: (Int, Int) -> Int
 class One(val n: Int)
+//│ class One: (Int) -> One with {
+//│   val n: Int
+//│ }
+//│ fun One: (Int) -> One
 
 :e
 fun wrongArity(f: () ->{Str} Int) = two(f())
@@ -122,17 +115,9 @@ fun stopped(stop: () ->{Bool} Nothing, later: () ->{Str} Int) = new One(stop(), 
 //│ ╙──      	                                                                                ^^^^^^^
 //│ Signature of stopped: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
-// Omitting the argument list is partial application. Only LogicSub rejects
-// it, so the diagnostic needs both the use and the constructor declaration.
-:e
+// Omitting the argument list returns the constructor function.
 fun noArguments() = new One
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support partial application of a constructor.
-//│ ║  l.+1: 	fun noArguments() = new One
-//│ ║        	                    ^^^^^^^
-//│ ╟── The constructor of 'One' expects 1 argument.
-//│ ║  l.XX: 	class One(val n: Int)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^
-//│ Signature of noArguments: () -> ‹error›
+//│ Signature of noArguments: () -> (Int) -> One
 
 // A returned function can reach the arrow solver through its tuple type.
 :e
@@ -170,6 +155,8 @@ fun unknownClass() = new MissingClass(1)
 //│ Signature of unknownClass: () -> ‹error›
 
 class Pair[A, B]()
+//│ class Pair: [A, B] -> () -> Pair[A, B]
+//│ fun Pair: [A, B] -> () -> Pair[A, B]
 
 :e
 fun shortType(x: Pair[Int]) = x

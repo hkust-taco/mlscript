@@ -86,28 +86,23 @@ fun sum2 = case
 sum2(arr)
 //│ = 30
 
+// A lazy tuple passed as a single argument keeps its concatenation semantics.
+:expect 30
+sum2([..arr])
+//│ = 30
+
 :e
 fun f(..xs) = xs
 //│ ╔══[COMPILATION ERROR] Lazy spread parameters not allowed.
 //│ ║  l.+1: 	fun f(..xs) = xs
 //│ ╙──      	      ^^^^
 
-:ge
+:e
 sum2(..arr)
-//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ╔══[COMPILATION ERROR] Lazy spreads are not supported in call arguments.
 //│ ║  l.+1: 	sum2(..arr)
-//│ ║        	^^^^^^^^^^^
-//│ ╟── Function literal expected 1 argument, but got 0
-//│ ║  l.XX: 	fun sum2 = case
-//│ ║        	           ^^^^
-//│ ║  l.XX: 	  [] then 0
-//│ ║        	^^^^^^^^^^^^
-//│ ║  l.XX: 	  [x, ..xs, y] then x + y + sum2(xs)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Lazy spreads are not supported in call arguments
-//│ ║  l.+1: 	sum2(..arr)
-//│ ╙──      	    ^^^^^^^
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ ╙──      	     ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
 private fun map2(f) = case

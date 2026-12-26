@@ -1,0 +1,81 @@
+:.
+
+// A variable declared without a value holds `undefined` until an assignment defines it,
+// and so does a field before the constructor reaches its definition.
+// The checker does not check initialization, which is out of its scope for now
+// (see "Initialization" in doc/logic-subtyping-constraint-graph.md).
+// It gives a read the type of the values that definitions supply,
+// which is `Nothing` when no definition precedes the read.
+// Each `:breakme` program below therefore type-checks and computes with `undefined`.
+
+// Only the method `put` defines the variable.
+:js
+:breakme // TODO: reject the read once the type system tracks initialization
+:e
+class Deferred() {
+  let value
+  fun put(x) = { value = x }
+  fun peek = value
+}
+new Deferred().peek + 1
+//│ = NaN
+//│ class Deferred: ['value] -> () -> Deferred {peek: 'value, put: ('value) -> ()} with {
+//│   fun put: ('value) -> ()
+//│   fun peek: 'value
+//│ }
+//│ fun Deferred: ['value] -> () -> Deferred {peek: 'value, put: ('value) -> ()}
+//│ Type: ⊥
+
+// The constructor copies the variable before any call of `put`.
+:js
+:breakme // TODO: reject the read once the type system tracks initialization
+:e
+class Copied() {
+  let value
+  val seen = value
+  fun put(x) = { value = x }
+}
+new Copied().seen + 1
+//│ = NaN
+//│ class Copied: ['value] -> () -> Copied {put: ('value) -> (), seen: 'value} with {
+//│   val seen: 'value
+//│   fun put: ('value) -> ()
+//│ }
+//│ fun Copied: ['value] -> () -> Copied {put: ('value) -> (), seen: 'value}
+//│ Type: ⊥
+
+// A field initializer reads a field that a later statement of the class body defines.
+:js
+:breakme // TODO: reject the read once the type system tracks initialization
+:e
+class Ordered() {
+  val first = second
+  val second = 1
+}
+new Ordered().first + 1
+//│ = NaN
+//│ class Ordered: ['second] -> () -> Ordered {first: 'second, second: 'second} with {
+//│   val first: 'second
+//│   val second: 'second
+//│ }
+//│ Where:
+//│   'second <: ⊥ ∨ 1 <: 'second
+//│ fun Ordered: ['second] -> () -> Ordered {first: 'second, second: 'second}
+//│ Where:
+//│   'second <: ⊥ ∨ 1 <: 'second
+//│ Type: ⊥
+
+// The read of a local variable precedes its definition.
+:js
+:breakme // TODO: reject the read once the type system tracks initialization
+:e
+private fun early() = {
+  let x
+  let seen = x
+  x = 1
+  seen
+}
+early() + 1
+//│ = NaN
+//│ Signature of early: () -> 1
+//│ Type: Int

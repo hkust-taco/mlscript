@@ -78,10 +78,11 @@ object TypeShape:
           right = right.tail
         left.isEmpty && right.isEmpty
       case _ => false
-  final case class Function(params: Term, result: TypeResolution) extends TypeShape:
-    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(params), System.identityHashCode(result))
+  final case class Function(params: Term, result: TypeResolution, effect: Opt[TypeResolution]) extends TypeShape:
+    protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), System.identityHashCode(params),
+      System.identityHashCode(result), effect.hashCode)
     protected def sameValue(other: ValueKey): Bool = other match
-      case that: Function => params == that.params && result == that.result
+      case that: Function => params == that.params && result == that.result && effect == that.effect
       case _ => false
   final case class Polymorphic(params: Ls[TypeQuantifier], outer: Opt[VarSymbol], body: TypeResolution) extends TypeShape:
     protected val valueHash: Int = ValueKey.hash(ValueKey.tag(this), params.hashCode, outer.hashCode, body.hashCode)
@@ -217,6 +218,17 @@ final class TypeResolution private (val source: Term, diagnostic: TypeResolution
 
   def hasErrors: Bool = validation == Validation.Reported
 
+  /** The type checker needs the free binders of regular alias bodies even
+    * after the declaring unit has released its resolution workspace. Only
+    * alias roots retain this projection. A later validation error replaces
+    * it with Reported, so consumers cannot unfold a rejected alias. */
+  private[hkmc2] def aliasDependencies: Opt[Set[VarSymbol]] = validation match
+    case Validation.RegularAlias(binders) => S(binders)
+    case _ => N
+
+  private[semantics] def recordAliasDependencies(binders: Set[VarSymbol])(using ResolutionContext): Unit =
+    if rctx.canResolve(this) && !hasErrors then validation = Validation.RegularAlias(binders)
+
   // Interpreting a value as a possible type (e.g. a parent selection)
   // does not oblige it to denote a type. Only written types require validation.
   private[semantics] def requireType()(using ResolutionContext): Unit =
@@ -248,7 +260,7 @@ final class TypeResolution private (val source: Term, diagnostic: TypeResolution
     * once per use and could cross into other compilation units.
     */
   private[semantics] def validate()(using ResolutionContext): Unit =
-    if originalData.completed || validation != Validation.Written then return
+    if originalData.completed || validation == Validation.Inferred || hasErrors then return
     import TypeShape.*
     import Message.MessageContext
     val resolved = target
@@ -297,6 +309,7 @@ final class TypeResolution private (val source: Term, diagnostic: TypeResolution
 object TypeResolution:
   private enum Validation:
     case Inferred, Written, Reported
+    case RegularAlias(binders: Set[VarSymbol])
 
   private enum Diagnostic:
     case Source, Synthesized

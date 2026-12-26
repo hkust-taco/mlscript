@@ -1,0 +1,326 @@
+:.
+
+// All lists contribute to the instance, including a list in the body.
+:js
+class Triple(val first)(val second: Bool) {
+  constructor(val third)
+  val copy = third
+  fun values() = [first, second, copy]
+}
+//│ class Triple: ['first] -> ('first) -> (Bool) -> ['third] -> ('third) -> Triple {first: 'first, third: 'third, copy: 'third} with {
+//│   val first: 'first
+//│   val second: Bool
+//│   val third: 'third
+//│   val copy: 'third
+//│   fun values: () -> ['first, Bool, 'third]
+//│ }
+//│ fun Triple: ['first] -> ('first) -> (Bool) -> ['third] -> ('third) -> Triple {first: 'first, third: 'third, copy: 'third}
+
+:js
+:expect [[1, true, "x"], ["y", false, 2]]
+[new Triple(1)(true)('x).values(), Triple('y)(false)(2).values()]
+//│ = [[1, true, "x"], ["y", false, 2]]
+//│ Type: [[1, Bool, "x"], ["y", Bool, 2]]
+
+:e
+new Triple(1)(true)('x).third as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Triple(1)(true)('x).third as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'third  <:  Int
+//│ ╙── because: cannot constrain  "x"  <:  Int
+//│ Type: Int
+
+:e
+new Triple(1)(false)(2).copy as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Triple(1)(false)(2).copy as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'third  <:  Str
+//│ ╙── because: cannot constrain  2  <:  Str
+//│ Type: Str
+
+// Supplying only the first list returns a reusable constructor.
+:js
+:expect [[1, true, "x"], [1, false, 2]]
+let finish = new Triple(1)
+[finish(true)('x).values(), finish(false)(2).values()]
+//│ = [[1, true, "x"], [1, false, 2]]
+//│ finish = fun finish
+//│ Type: [[1, Bool, "x"], [1, Bool, 2]]
+
+[finish(true)('s).copy as Str, finish(true)(1).copy as Int]
+//│ Type: [Str, Int]
+
+:js
+:expect [1, "ok"]
+let make = Triple
+let start = new Triple
+[make(true)(false)(1).third, start(false)(true)('ok).third]
+//│ = [1, "ok"]
+//│ make = fun Triple { class: class Triple }
+//│ start = fun start
+//│ Type: [1, "ok"]
+
+// Omission never shifts a later argument into the preceding list.
+:js
+:expect [[null, 2, true], [3, null, false]]
+class Optional(val x?: Int)(val y?: Int)(val flag: Bool) {
+  fun read() = [x, y, flag]
+}
+[new Optional()(2)(true).read(), Optional(3)()(false).read()]
+//│ = [[null, 2, true], [3, null, false]]
+//│ class Optional: (Int?) -> (Int?) -> (Bool) -> Optional with {
+//│   val x: Int | null
+//│   val y: Int | null
+//│   val flag: Bool
+//│   fun read: () -> [Int | null, Int | null, Bool]
+//│ }
+//│ fun Optional: (Int?) -> (Int?) -> (Bool) -> Optional
+//│ Type: [[Int | null, Int | null, Bool], [Int | null, Int | null, Bool]]
+
+class Parent[A](val left: A)(val right) {
+  fun pair() = [left, right]
+}
+class Child(val n)(s) extends Parent[Int](n)(s)
+new Child(1)('s).pair() as [Int, Str]
+//│ class Parent: [A] -> (A) -> ['right] -> ('right) -> Parent[A] {right: 'right} with {
+//│   val left: A
+//│   val right: 'right
+//│   fun pair: () -> [A, 'right]
+//│ }
+//│ fun Parent: [A] -> (A) -> ['right] -> ('right) -> Parent[A] {right: 'right}
+//│ class Child: ['n] -> ('n) -> ['s] -> ('s) -> Child {right: 's, n: 'n, val Child#s: 's} with {
+//│   val n: 'n
+//│   val Child#s: 's
+//│ }
+//│ Where:
+//│   'n <: Int
+//│ fun Child: ['n] -> ('n) -> ['s] -> ('s) -> Child {right: 's, n: 'n, val Child#s: 's}
+//│ Where:
+//│   'n <: Int
+//│ Type: [Int, Str]
+
+:e
+new Child('bad)(true)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'n
+//│ ║  l.+1: 	new Child('bad)(true)
+//│ ║        	          ^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'n
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Child {right: 'right, n: 'n, val Child#s: 's}
+//│ Where:
+//│   true <: 'right
+//│   "bad" <: 'n
+//│   'n <: Int
+//│   true <: 's
+//│   's <: 'right
+
+:e
+new Parent[Int](1)('s).pair() as [Int, Int]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type [Int, Int]
+//│ ║  l.+1: 	new Parent[Int](1)('s).pair() as [Int, Int]
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'right  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  ['A, 'right1]  <:  [Int, Int]
+//│ ╟── because: cannot constrain  'A  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╟── because: cannot constrain  'right1  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  'right1  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: [Int, Int]
+
+class Narrow(val first)(val last) {
+  val checked: 1 = last
+}
+new Narrow(0)(...[1]).last
+//│ class Narrow: ['first] -> ('first) -> ['last] -> ('last) -> Narrow {first: 'first, last: 'last} with {
+//│   val first: 'first
+//│   val last: 'last
+//│   val checked: 1
+//│ }
+//│ Where:
+//│   'last <: 1
+//│ fun Narrow: ['first] -> ('first) -> ['last] -> ('last) -> Narrow {first: 'first, last: 'last}
+//│ Where:
+//│   'last <: 1
+//│ Type: 1
+
+:e
+new Narrow(0)(2)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 'last
+//│ ║  l.+1: 	new Narrow(0)(2)
+//│ ║        	              ^
+//│ ╟── because: cannot constrain  2  <:  'last
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: Narrow {first: 'first, last: 'last}
+//│ Where:
+//│   0 <: 'first
+//│   2 <: 'last
+//│   'last <: 1
+
+// A recursive construction in a method has a fresh later input.
+class Node(val x)(val y) {
+  fun next(z) = new Node(y)(z)
+}
+new Node('s)(true).next(1).y as Int
+//│ class Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {x: 'x, y: 'y} with {
+//│   val x: 'x
+//│   val y: 'y
+//│   fun next: ['z] -> ('z) -> Node {x: 'y, y: 'z}
+//│ }
+//│ fun Node: ['x] -> ('x) -> ['y] -> ('y) -> Node {x: 'x, y: 'y}
+//│ Type: Int
+
+:e
+new Node('s)(true).next(1).y as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Node('s)(true).next(1).y as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'y  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+// The class body only runs once the final argument list returns.
+fun effect: () ->{Str} Int
+class Delayed(val x: Int)(val y: Bool) {
+  val result = effect()
+}
+fun partial(f: () ->{Int} Int) = new Delayed(f())
+fun full(f: () ->{Bool} Bool) = new Delayed(0)(f())
+fun complete(f: () ->{Bool} Bool) = Delayed(0)(f())
+//│ class Delayed: (Int) -> (Bool) ->{Str} Delayed {result: Int} with {
+//│   val x: Int
+//│   val y: Bool
+//│   val result: Int
+//│ }
+//│ fun Delayed: (Int) -> (Bool) ->{Str} Delayed {result: Int}
+//│ Signature of partial: (() ->{Int} Int) ->{Int} (Bool) ->{Str} Delayed {result: Int}
+//│ Signature of full: (() ->{Bool} Bool) ->{Bool | Str} Delayed {result: Int}
+//│ Signature of complete: (() ->{Bool} Bool) ->{Bool | Str} Delayed {result: Int}
+
+:e
+fun bad: () -> Delayed
+fun bad() = new Delayed(1)(true)
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type () -> Delayed
+//│ ║  l.+2: 	fun bad() = new Delayed(1)(true)
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+fun stop: () ->{Bool} Nothing
+fun stopped() = new Delayed(1)(stop())
+//│ Signature of stopped: () ->{Bool} ⊥
+
+:js
+:expect [[1, "two"], [1, false], [3, "four"]]
+class Pair(val a)(val b) {
+  fun pair() = [a, b]
+}
+let pairWithOne = Pair(1)
+[pairWithOne('two).pair(), pairWithOne(false).pair(), Pair(3)('four).pair()]
+//│ = [[1, "two"], [1, false], [3, "four"]]
+//│ pairWithOne = fun
+//│ class Pair: ['a] -> ('a) -> ['b] -> ('b) -> Pair {a: 'a, b: 'b} with {
+//│   val a: 'a
+//│   val b: 'b
+//│   fun pair: () -> ['a, 'b]
+//│ }
+//│ fun Pair: ['a] -> ('a) -> ['b] -> ('b) -> Pair {a: 'a, b: 'b}
+//│ Type: [[1, "two"], [1, false], [3, "four"]]
+
+:e
+Pair(1)('two).b as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	Pair(1)('two).b as Int
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'a  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'b  <:  Int
+//│ ╙── because: cannot constrain  "two"  <:  Int
+//│ Type: Int
+
+class Typed[A](val a: A)(val b: A)
+Typed[Int](1)(2).b as Int
+//│ class Typed: [A] -> (A) -> (A) -> Typed[A] with {
+//│   val a: A
+//│   val b: A
+//│ }
+//│ fun Typed: [A] -> (A) -> (A) -> Typed[A]
+//│ Type: Int
+
+:e
+Typed[Int](1)('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Typed[Int](1)('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Typed[Int]
+
+let withOne = new Typed[Int](1)
+withOne(2).a as Int
+//│ Type: Int
+
+:e
+withOne('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	withOne('bad)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Typed[Int]
+
+class OnlyBody {
+  constructor(val x)
+  constructor(val y)
+}
+[new OnlyBody(1)('s).y, new OnlyBody(true)(2).x]
+//│ class OnlyBody: ['x] -> ('x) -> ['y] -> ('y) -> OnlyBody {x: 'x, y: 'y} with {
+//│   val x: 'x
+//│   val y: 'y
+//│ }
+//│ Type: ["s", true]
+
+fun construct(a, b) = Later(a)(b)
+class Later(val a)(val b)
+[construct(1, 'two).b as Str, construct('s, false).a as Str]
+//│ Signature of construct: ['a, 'b, 'b1] -> ('a, 'b) -> Later {a: 'a, b: 'b1}
+//│ Where:
+//│   'a <: ⊥ ∨ 'b <: 'b1
+//│ class Later: ['a] -> ('a) -> ['b] -> ('b) -> Later {a: 'a, b: 'b} with {
+//│   val a: 'a
+//│   val b: 'b
+//│ }
+//│ fun Later: ['a] -> ('a) -> ['b] -> ('b) -> Later {a: 'a, b: 'b}
+//│ Type: [Str, Str]
+
+:e
+construct(1, 'two).b as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	construct(1, 'two).b as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'b  <:  Int
+//│ ╙── because: cannot constrain  "two"  <:  Int
+//│ Type: Int
+
+// An empty list is an application, including when the parameter list is empty.
+:js
+:expect 42
+class Thunk()(val x)
+let deferred = new Thunk
+deferred()(42).x
+//│ = 42
+//│ deferred = fun deferred
+//│ class Thunk: () -> ['x] -> ('x) -> Thunk {x: 'x} with {
+//│   val x: 'x
+//│ }
+//│ fun Thunk: () -> ['x] -> ('x) -> Thunk {x: 'x}
+//│ Type: 42

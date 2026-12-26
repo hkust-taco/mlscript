@@ -36,11 +36,15 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
     case _ => false
 
   private def summary(t: Type): Summary = t.toBasic match
+    // A back edge is a rigid local name while validating its own body.
+    case AliasName(name) if !name.opening => summary(name.body)
     case _: InfVar => Vector(Variable)
     // A type declaration without a definition has no runtime tag. It
     // admits the same companions as an abstract type parameter.
     case ClassLikeType(sym = tag: NominalTag) if tag.sym.isInstanceOf[TypeAliasSymbol] => Vector(Variable)
-    case c: ClassLikeType if c.hasUnrestrictedArguments => Vector.empty
+    case c: ClassLikeType if c.hasUnrestrictedArguments && c.refinement.forall((_, f) =>
+        f.presence || f.strict && f.write.isEmpty && f.read.closedPattern) =>
+      Vector.empty
     case c: ClassLikeType if c.sym === prim.fnSym && c.ov.isDefined &&
         c.args.head.negPart === emptyInput && c.args(1).posPart === Top && c.args(2).posPart === Bot =>
       Vector.empty
@@ -63,7 +67,17 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
           case S(reason) =>
             report(term, reason)
             prim.recovery -> Vector.empty
-          case N => combine(a, b, union) -> (left ++ right)
+          case N =>
+            val result = combine(a, b, union)
+            // A nominal refinement can turn a read into a strict field.
+            // Replace the summaries only for a newly combined row. When
+            // one operand wins by simplification, the other may hide a
+            // variable, as in (Any | A) & {val x: Int}.
+            val atoms = result.posPart match
+              case c: ClassLikeType if !union && c.refinement.nonEmpty &&
+                  (c ne a.posPart) && (c ne b.posPart) => summary(c)
+              case _ => left ++ right
+            result -> atoms
       case atom =>
         val t = leaf(term)
         // An inherited parameter is a variable in the declaration even if
@@ -90,9 +104,11 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
           // and Failure can carry separate payloads. Erased arguments alone
           // cannot distinguish two applications of Box.
           else if x.sym.isDisjointFrom(y.sym) then N
+          else if x.refinement.nonEmpty || y.refinement.nonEmpty then
+            S(msg"A negative union cannot contain two general record types with overlapping runtime tags.")
           else S(msg"Class types with constrained arguments in a negative union must have disjoint runtime tags.")
         else if xf then
-          def domain(f: ClassLikeType) = f.ov.fold[Type](Top)(i => f.args(i).negPart.discriminator)
+          def domain(f: ClassLikeType) = f.ov.fold[Type](Top)(ov => f.args(ov.index).negPart.discriminator)
           if disjoint(domain(x), domain(y)) then N
           else S(msg"Intersected function types must have disjoint parameter patterns.")
         else
@@ -124,10 +140,19 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
 
     def slots(a: ClassLikeType, b: ClassLikeType): Opt[Message] =
       // Missing slots impose no restriction on either endpoint.
-      a.args.iterator.zip(b.args.iterator).flatMap: (x, y) =>
+      val parameters = a.args.iterator.zip(b.args.iterator).flatMap: (x, y) =>
         conflict(summary(x.posPart), summary(y.posPart), false).orElse:
           conflict(summary(x.negPart), summary(y.negPart), true)
-      .nextOption()
+      val fields = a.refinement.iterator.flatMap: (l, x) =>
+        b.fieldsByLabel.get(l).flatMap: y =>
+          conflict(summary(x.read), summary(y.read), false)
+            .orElse(conflict(summary(x.readEffect), summary(y.readEffect), false)).orElse:
+              for
+                u <- x.write
+                v <- y.write
+                reason <- conflict(summary(u), summary(v), true)
+              yield reason
+      (parameters ++ fields).nextOption()
 
     if left.isEmpty || right.isEmpty then N
     else left.iterator.flatMap(a => right.iterator.flatMap(b => compare(a, b))).nextOption()
@@ -136,7 +161,7 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
     facts.apart(a, b) || facts.below(a, Bot) || facts.below(b, Bot) ||
       ((a.toBasic, b.toBasic) match
         case (x: ClassLikeType, y: ClassLikeType) =>
-          x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(separateTags(t, _)))
+          x.refinement.exists((l, t) => y.fieldsByLabel.get(l).exists(u => (t.strict || u.strict) && separateTags(t.read, u.read)))
         case _ => false)
 
   // Parameter discriminators are Boolean formulas over runtime tags. A

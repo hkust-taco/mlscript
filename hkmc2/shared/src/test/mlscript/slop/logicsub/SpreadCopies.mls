@@ -1,0 +1,55 @@
+:.
+
+// A record spread copies the properties that its operand stores. A getter and a method of a class
+// belong to the class at run time, so the copy of an instance has neither.
+// The checker gives the copy every property that the type of the operand declares:
+// each `:breakme` program below type-checks and misses a property at run time.
+
+:js
+class Acc(val base: Int) {
+  fun size() = base + 1
+  fun twice = base * 2
+}
+let acc = new Acc(1)
+//│ acc = Acc(1)
+//│ class Acc: (Int) -> Acc with {
+//│   val base: Int
+//│   fun size: () -> Int
+//│   fun twice: Int
+//│ }
+//│ fun Acc: (Int) -> Acc
+
+// The copy has the field that the instance stores.
+:js
+:expect 2
+fun copyStored(x: { val base: Int }): { val base: Int } = { ...x }
+copyStored(acc).base + 1
+//│ = 2
+//│ Signature of copyStored: (Object & {val base: Int}) -> Object & {val base: Int}
+//│ Type: Int
+
+:js
+:breakme // TODO: a spread copies stored properties only
+:e
+fun copyGetter(x: { twice: Int }): { val twice: Int } = { ...x }
+copyGetter(acc).twice + 1
+//│ = NaN
+//│ Signature of copyGetter: (Object & {twice: Int}) -> Object & {val twice: Int}
+//│ Type: Int
+
+:js
+:breakme // TODO: a spread copies stored properties only
+:e
+:re
+fun copyMethod(x: { size: () -> Int }): { size: (() -> Int) } = { ...x }
+copyMethod(acc).size()
+//│ ═══[RUNTIME ERROR] TypeError: inlinedVal2.size is not a function
+//│ Signature of copyMethod: (Object & {size: () -> Int}) -> Object & {size: (() -> Int)}
+//│ Type: Int
+
+// The copy of a record has the function that its field holds.
+:js
+:expect 3
+copyMethod({ size: () => 3 }).size()
+//│ = 3
+//│ Type: Int

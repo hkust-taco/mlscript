@@ -24,6 +24,14 @@ class Descendant() extends Middle()
 class Sibling() extends Ancestor()
 fun up(x: Descendant) = x as Ancestor
 fun sibling(x: Descendant) = x as ~Sibling
+//│ class Ancestor: () -> Ancestor
+//│ fun Ancestor: () -> Ancestor
+//│ class Middle: () -> Middle
+//│ fun Middle: () -> Middle
+//│ class Descendant: () -> Descendant
+//│ fun Descendant: () -> Descendant
+//│ class Sibling: () -> Sibling
+//│ fun Sibling: () -> Sibling
 //│ Signature of up: (Descendant) -> Ancestor
 //│ Signature of sibling: (Descendant) -> ¬Sibling
 
@@ -41,6 +49,12 @@ class Swapped[X, Y]() extends Pair[Y, X]()
 class Leaf[P, Q]() extends Swapped[P, Q]()
 fun swap(x: Leaf[Int, Str]) = x as Pair[Str, Int]
 fun keepInterval(x: Leaf[in Int out Num, Str]) = x as Pair[Str, in Int out Num]
+//│ class Pair: [A, B] -> () -> Pair[A, B]
+//│ fun Pair: [A, B] -> () -> Pair[A, B]
+//│ class Swapped: [X, Y] -> () -> Swapped[X, Y]
+//│ fun Swapped: [X, Y] -> () -> Swapped[X, Y]
+//│ class Leaf: [P, Q] -> () -> Leaf[P, Q]
+//│ fun Leaf: [P, Q] -> () -> Leaf[P, Q]
 //│ Signature of swap: (Leaf[Int, Str]) -> Pair[Str, Int]
 //│ Signature of keepInterval: (Leaf[in Int out Num, Str]) -> Pair[Str, in Int out Num]
 
@@ -51,11 +65,6 @@ fun wrongOrder(x: Leaf[Int, Str]) = x as Pair[Int, Str]
 //│ ║        	                                    ^
 //│ ╟── because: cannot constrain  Leaf[Int, Str]  <:  Pair[Int, Str]
 //│ ╙── because: cannot constrain  Str  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Pair[Int, Str]
-//│ ║  l.+1: 	fun wrongOrder(x: Leaf[Int, Str]) = x as Pair[Int, Str]
-//│ ║        	                                    ^
-//│ ╟── because: cannot constrain  Leaf[Int, Str]  <:  Pair[Int, Str]
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Signature of wrongOrder: (Leaf[Int, Str]) -> Pair[Int, Str]
 
 :e
@@ -69,6 +78,8 @@ fun narrow(x: Leaf[in Int out Num, Str]) = x as Pair[Str, Num]
 
 class Nested[T]() extends Pair[Pair[T, Int], Str]()
 fun nested(x: Nested[Num]) = x as Pair[Pair[Num, Int], Str]
+//│ class Nested: [T] -> () -> Nested[T]
+//│ fun Nested: [T] -> () -> Nested[T]
 //│ Signature of nested: (Nested[Num]) -> Pair[Pair[Num, Int], Str]
 
 // The ancestor and descendant views in an intersection use different slot orders.
@@ -82,11 +93,6 @@ fun throughBothWrong(x: Leaf[Int, Str] & Pair[Str, Int]) = x as Pair[Int, Str]
 //│ ║        	                                                           ^
 //│ ╟── because: cannot constrain  Pair[Str, Int] & Leaf[Int, Str]  <:  Pair[Int, Str]
 //│ ╙── because: cannot constrain  Str  <:  Int
-//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Pair[Int, Str]
-//│ ║  l.+1: 	fun throughBothWrong(x: Leaf[Int, Str] & Pair[Str, Int]) = x as Pair[Int, Str]
-//│ ║        	                                                           ^
-//│ ╟── because: cannot constrain  Pair[Str, Int] & Leaf[Int, Str]  <:  Pair[Int, Str]
-//│ ╙── because: cannot constrain  Int  <:  Str
 //│ Signature of throughBothWrong: (Leaf[Int, Str] & Pair[Str, Int]) -> Pair[Int, Str]
 
 // An alias with no known runtime tag cannot prove that its values exclude a class.
@@ -95,8 +101,8 @@ fun unknown(x: Iterator[Int]) = x as ~Ancestor
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type ¬Ancestor
 //│ ║  l.+1: 	fun unknown(x: Iterator[Int]) = x as ~Ancestor
 //│ ║        	                                ^
-//│ ╙── because: cannot constrain  Iterator[out Int]  <:  ¬Ancestor
-//│ Signature of unknown: (Iterator[out Int]) -> ¬Ancestor
+//│ ╙── because: cannot constrain  Object & {next: () -> Object & {value: Int, done: Bool}}  <:  ¬Ancestor
+//│ Signature of unknown: (Iterator[Int]) -> ¬Ancestor
 
 :w
 fun matchAncestor: Descendant -> true
@@ -117,21 +123,29 @@ fun possibleOverlap(x: Iterator[Int] & Ancestor) = x as Nothing
 //│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
 //│ ║  l.+1: 	fun possibleOverlap(x: Iterator[Int] & Ancestor) = x as Nothing
 //│ ║        	                                                   ^
-//│ ╙── because: cannot constrain  Ancestor & Iterator[out Int]  <:  ⊥
-//│ Signature of possibleOverlap: (Iterator[out Int] & Ancestor) -> ⊥
+//│ ╙── because: cannot constrain  Ancestor {fun next: () -> Object & {value: Int, done: Bool}}  <:  ⊥
+//│ Signature of possibleOverlap: (Ancestor {fun next: () -> Object & {value: Int, done: Bool}}) -> ⊥
 
 class WithCallback[T]() extends Pair[T -> Int, Str]()
 fun callback(x: WithCallback[Str]) = x as Pair[Str -> Int, Str]
+//│ class WithCallback: [T] -> () -> WithCallback[T]
+//│ fun WithCallback: [T] -> () -> WithCallback[T]
 //│ Signature of callback: (WithCallback[Str]) -> Pair[(Str) -> Int, Str]
 
 // Selecting the class through a module must preserve its actual arguments.
 module Types {
   class Box[out T]()
 }
+//│ class Box: [T] -> () -> Box[in out T]
+//│ fun Box: [T] -> () -> Box[in out T]
 
 class View[out T]()
 class HasBox[A]() extends View[Types.Box[A]]()
 fun readBox(x: HasBox[Str]) = x as View[Types.Box[Str]]
+//│ class View: [T] -> () -> View[in out T]
+//│ fun View: [T] -> () -> View[in out T]
+//│ class HasBox: [A] -> () -> HasBox[A]
+//│ fun HasBox: [A] -> () -> HasBox[A]
 //│ Signature of readBox: (HasBox[Str]) -> View[out Box[out Str]]
 
 :e

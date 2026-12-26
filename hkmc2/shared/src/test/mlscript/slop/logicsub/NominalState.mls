@@ -1,0 +1,199 @@
+:.
+
+// A nominal annotation forgets the types that one construction chose for the state of its instance.
+// The checker then accepts only the reads and writes that hold for every instance of the class.
+
+// The state of a counter starts at `0`, and `incr` stores the result of a call.
+// A precise receiver records that result in the type of its own state.
+:js
+:expect 1
+class Counter() {
+  let count = 0
+  fun incr() = { count = count + 1 }
+  fun get() = count
+}
+let counter = new Counter()
+counter.incr()
+counter.get()
+//│ = 1
+//│ counter = Counter()
+//│ class Counter: ['count] -> () -> Counter {
+//│   get: () -> 'count,
+//│   incr: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ () <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ } with {
+//│   fun incr: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ () <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│   fun get: () -> 'count
+//│ }
+//│ Where:
+//│   0 <: 'count
+//│   'count <: Num
+//│   'count <: Num | BigInt
+//│   'count <: Num | Str
+//│   'count <: Num | BigInt | Str
+//│ fun Counter: ['count] -> () -> Counter {
+//│   get: () -> 'count,
+//│   incr: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ () <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ }
+//│ Where:
+//│   0 <: 'count
+//│   'count <: Num
+//│   'count <: Num | BigInt
+//│   'count <: Num | Str
+//│   'count <: Num | BigInt | Str
+//│ Type: Int
+
+// Through the class name, a read of the state has no known type, and only the initial `0`
+// is known to fit the state of every instance. The update of `incr` satisfies neither side.
+:js
+:expect 2
+:e // TODO: allow?
+fun bump(c: Counter) = c.incr()
+bump(counter)
+counter.get()
+//│ = 2
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun bump(c: Counter) = c.incr()
+//│ ║        	                       ^^^^^^^^
+//│ ╟── because: cannot constrain  'count  <:  ¬Num | Int
+//│ ╟── because: cannot constrain  Num  <:  ¬Num | Int
+//│ ╟── because: cannot constrain  Num  <:  'app
+//│ ╟── because: cannot constrain  Num  <:  'count1
+//│ ╙── because: cannot constrain  Num  <:  0
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun bump(c: Counter) = c.incr()
+//│ ║        	                       ^^^^^^^^
+//│ ╟── because: cannot constrain  'count  <:  ¬Int
+//│ ╟── because: cannot constrain  Num  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  'app
+//│ ╟── because: cannot constrain  Int  <:  'count1
+//│ ╙── because: cannot constrain  Int  <:  0
+//│ Signature of bump: (Counter) -> ()
+//│ Type: Int
+
+// A declared field type holds for every instance.
+:js
+:expect 1
+class Tally() {
+  mut val total: Int = 0
+  fun add(n: Int) = set total = total + n
+}
+fun addOne(t: Tally) = t.add(1)
+let tally = new Tally()
+addOne(tally)
+tally.total
+//│ = 1
+//│ tally = Tally()
+//│ class Tally: () -> Tally with {
+//│   mut val total: Int
+//│   fun add: (Int) -> ()
+//│ }
+//│ fun Tally: () -> Tally
+//│ Signature of addOne: (Tally) -> ()
+//│ Type: Int
+
+// A `let` binding takes no type annotation. Ascribing its initial value bounds the writes,
+// and the declared result of a reader bounds the reads.
+:js
+:expect 1
+class Gauge() {
+  let count = 0 as Int
+  fun incr() = { count = count + 1 }
+  fun get(): Int = count
+}
+fun bumpGauge(g: Gauge) = g.incr()
+let gauge = new Gauge()
+bumpGauge(gauge)
+gauge.get()
+//│ = 1
+//│ gauge = Gauge()
+//│ class Gauge: ['count] -> () -> Gauge {
+//│   incr: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ () <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ } with {
+//│   fun incr: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ () <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│   fun get: () -> Int
+//│ }
+//│ Where:
+//│   Int <: 'count
+//│   'count <: Int
+//│   'count <: Num
+//│   'count <: Num | BigInt
+//│   'count <: Num | Str
+//│   'count <: Num | BigInt | Str
+//│ fun Gauge: ['count] -> () -> Gauge {
+//│   incr: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ () <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ }
+//│ Where:
+//│   Int <: 'count
+//│   'count <: Int
+//│   'count <: Num
+//│   'count <: Num | BigInt
+//│   'count <: Num | Str
+//│   'count <: Num | BigInt | Str
+//│ Signature of bumpGauge: (Gauge) -> ()
+//│ Type: Int
+
+// Declaring the result of the update leaves the effect of its call undetermined in the class.
+// A nominal receiver then gives the call every effect, which no caller can perform at the top level.
+:js
+:expect 1
+:fixme
+class Meter() {
+  let count = 0
+  fun incr(): () = { count = count + 1 }
+  fun get(): Int = count
+}
+fun bumpMeter(m: Meter) = m.incr()
+let meter = new Meter()
+bumpMeter(meter)
+meter.get()
+//│ = 1
+//│ meter = Meter()
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+2: 	  let count = 0
+//│ ║        	              ^
+//│ ║  l.+3: 	  fun incr(): () = { count = count + 1 }
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+4: 	  fun get(): Int = count
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+5: 	}
+//│ ║        	^
+//│ ║  l.+6: 	... (more lines omitted) ...
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  ⊥
+//│ class Meter: ['eff] -> () -> Meter {incr: () ->{'eff} ()} with {
+//│   fun incr: () ->{'eff} ()
+//│   fun get: () -> Int
+//│ }
+//│ fun Meter: ['eff] -> () -> Meter {incr: () ->{'eff} ()}
+//│ Signature of bumpMeter: (Meter) ->{⊤} ()
+//│ Type: Int

@@ -17,7 +17,27 @@ class TypeTraverser:
     apply(pol)(ty)
     apply(!pol)(ty)
 
+  protected def visitField(pol: Bool, label: FieldLabel, field: FieldType): Unit =
+    field.write.foreach(apply(!pol))
+    apply(pol)(field.read)
+    if !field.strict then apply(pol)(field.readEffect)
+
+  protected def visitInstance(pol: Bool, instance: ClassLikeType): Unit =
+    instance.args.foreach:
+      case Wildcard(in, out) if in eq out => invariant(!pol, in)
+      case Wildcard(in, out) =>
+        apply(!pol)(in)
+        apply(pol)(out)
+      case ty: Type => invariant(pol, ty)
+    instance.refinement.foreach((label, field) => visitField(pol, label, field))
+
   def apply(pol: Bool)(ty: Type): Unit = ty.toBasic match
+    case AliasName(name) =>
+      name.bindings.foreach: (_, arg) =>
+        if arg.negPart eq arg.posPart then invariant(pol, arg.posPart)
+        else
+          apply(!pol)(arg.negPart)
+          apply(pol)(arg.posPart)
     case Union(x, y) => 
       apply(pol)(x)
       apply(pol)(y)
@@ -25,14 +45,7 @@ class TypeTraverser:
       apply(pol)(x)
       apply(pol)(y)
     case Neg(ty) => apply(!pol)(ty)
-    case ClassLikeType(name, targs, refine, _, _) =>
-      targs.foreach:
-        case Wildcard(in, out) if in eq out => invariant(!pol, in)
-        case Wildcard(in, out) =>
-          apply(!pol)(in)
-          apply(pol)(out)
-        case ty: Type => invariant(pol, ty)
-      refine.values.foreach(apply(pol))
+    case instance: ClassLikeType => visitInstance(pol, instance)
     case _ =>
 
 /** Visits the inference variables reachable from a type, including variables
@@ -67,6 +80,8 @@ class BoundTraverser(using ctx: InfCtx) extends TypeTraverser:
       st.upperBounds.iterator.foreach(visitBound)
 
   final override def apply(pol: Bool)(t: Type): Unit = t.toBasic match
+    case AliasName(name) =>
+      if visited.add(name) then super.apply(pol)(t)
     case v: InfVar =>
       if visited.add(v.sym) then visitVariable(v)
     case _ => super.apply(pol)(t)
@@ -78,12 +93,17 @@ class TypeMap:
   def applyArg(pol: Bool)(t: TypeArg): TypeArg =
     Wildcard(apply(!pol)(t.negPart), apply(pol)(t.posPart))
   def apply(pol: Bool)(t: Type): Type = t.toBasic match
+    case AliasName(name) => name.mapped(this, pol)
     case Bot | Top | _: InfVar => t
     case Union(x, y) => Union(apply(pol)(x), apply(pol)(y))
     case Inter(x, y) => Inter(apply(pol)(x), apply(pol)(y))
     case Neg(x) => Neg(apply(!pol)(x))
     case ClassLikeType(n, args, refine, i,o) =>
-      ClassLikeType(n, args.map(applyArg(pol)), refine.mapValues(t => apply(pol)(t)), i,o)
+      val fields = refine.mapValues:
+        case Writable(in, out) => Writable(apply(!pol)(in), apply(pol)(out))
+        case Readable(result, eff, method) => Readable(apply(pol)(result), apply(pol)(eff), method)
+        case ty: Type => apply(pol)(ty)
+      ClassLikeType(n, args.map(applyArg(pol)), fields, i,o)
 
 /** Rewrites variables while preserving shared type nodes and guard clauses.
   * A polarity-sensitive rewrite needs at most two copies of an invariant
@@ -100,7 +120,9 @@ private[logicsub] abstract class VariableMap(polarized: Bool) extends TypeMap:
     val prior = memo.get(t)
     if prior != null then prior else
       val result = t.toBasic match
+        case AliasName(name) => name.mapped(this, pol)
         case v: InfVar => variable(v, pol)
+        case Top if t.isInstanceOf[MissingType] => t // A missing annotation carries its source on the original node.
         case other => super.apply(pol)(other)
       memo.put(t, result)
       result

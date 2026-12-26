@@ -244,7 +244,11 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
       LetDecl(copy, annotations.map(annotation))(source.toLoc)
     // A record property's identity is not a lexical binding. Its value may bind
     // locals, but selecting this property must still use the resolved field key.
-    case f @ RcdField(field, rhs, sym) => located(f, RcdField(term(field), term(rhs), sym)(f.mut, f.key))
+    case f @ RcdField(field, rhs, sym) =>
+      val access = f.access match
+        case RcdField.Access.Read(effect, refine) => RcdField.Access.Read(effect.map(term), refine)
+        case RcdField.Access.Stored => f.access
+      located(f, RcdField(term(field), term(rhs), sym)(f.mut, f.key, access))
     case s @ RcdSpread(rcd) => located(s, RcdSpread(term(rcd)))
     case DefineVar(sym, rhs) =>
       val copy: LocalSymbol | TermSymbol = sym match
@@ -290,7 +294,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
     lists.foreach(_.allParams.foreach(p => bindLocal(p.sym)))
 
   private def typeParameter(source: TyParam): TyParam =
-    val copy = source.copy(sym = source.sym.subst)(source.toLoc)
+    val copy = source.copy(sym = source.sym.subst)(source.toLoc, source.upper.map(term), source.lower.map(term))
     copy.sym.decl = S(copy)
     copy
 
@@ -657,6 +661,7 @@ private[semantics] final class Cloner(outer: SymbolSubst)(using State, Erasure) 
           outer.map(scope.mapVarSym), scope.term(body))
       case Constrained(constraints, body) => Constrained(constraints.map(c =>
         located(c, c.copy(lhs = c.lhs.cloned, rhs = c.rhs.cloned))), body.cloned)
+      case ExactBounds(t) => ExactBounds(t.cloned)
       case WildcardTy(in, out) => WildcardTy(in.map(_.cloned), out.map(_.cloned))
       case blk: Blk => return block(blk)
       case term @ Rcd(mut, stats) =>

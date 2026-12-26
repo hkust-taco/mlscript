@@ -881,12 +881,17 @@ external subclasses and direct construction with `new`. A subclass of the enclos
 cannot replace the object itself.
 The compiler rejects `open` on patterns.
 
-### Covariant/Contravariant Type Parameters
+### `in` and `out` on type parameters
 
 ```mlscript
-abstract class List[out T]       // covariant
-abstract class Consumer[in T]    // contravariant
+abstract class List[out T]       // List[A] means List[out A]
+abstract class Consumer[in T]    // Consumer[A] means Consumer[in A]
 ```
+
+A type parameter declared with `out` or `in` gives this meaning to a plain
+[type argument](#generic-type-parameters) wherever the class is used as a type.
+The declaration places no restriction on the class body, which may use the
+parameter both for the values that it accepts and for those that it returns.
 
 ### Instantiation
 
@@ -1527,6 +1532,24 @@ if r is
 if r is { "x": x } then x
 if r is { 'x: x } then x
 ```
+
+With new resolution, a record pattern after a class pattern tests both
+the class and its fields. `Item { count: Int }` has the same meaning as
+`Item >> { count: Int }`. The field name identifies what to read. Only
+the pattern to its right introduces a binding, and a pun supplies that
+pattern implicitly.
+
+```mlscript
+class Item(val count: Int | Str)
+fun test(x) = x is Item { count: Int }
+fun number(x) = if x is Item { count: Int as count } then count + 1 else 0
+fun field(x) = if x is Item { count: count } then count else 0
+fun pun(x) = if x is Item { :count } then count else 0
+```
+
+The first test introduces no `count` binding. The second binds an integer.
+The last two bind the field's value without testing its type. A binding
+keeps the value observed at match time, even if the field later changes.
 
 ### Pattern Binding (`as`) and Chaining (`>>`)
 
@@ -3109,11 +3132,12 @@ Annotating the overridden member fixes its representations, which its overrides 
 
 ### Generic Type Parameters
 
-Covariant, contravariant, invariant:
+A class parameter can give a default for a plain argument in a type expression.
+
 ```mlscript
-class Container[out A]     // covariant
-class Consumer[in A]       // contravariant
-class Ref[A]               // invariant
+class Container[out A]     // Container[T] means Container[out T]
+class Consumer[in A]       // Consumer[T] means Consumer[in T]
+class Ref[A]               // Ref[T] means Ref[in T out T]
 ```
 
 Bounded type parameters:
@@ -3127,7 +3151,9 @@ checked against `Int`, and upper bounds must accept `Int`. Passing an ordinary
 integer value to `x: A` instead contributes only a lower bound; it does not fix
 all uses of `A` to `Int`.
 
-Use-site type arguments have input and output parts:
+A type argument has two parts. Its input is the type of the values that the
+program can pass in through the type, such as the values written to a mutable
+field. Its output is the type of the values that the program gets out of it:
 
 | Argument | Input | Output |
 | --- | --- | --- |
@@ -3135,16 +3161,57 @@ Use-site type arguments have input and output parts:
 | `in T` | `T` | `Any` |
 | `out U` | `Nothing` | `U` |
 | `in T out U` | `T` | `U` |
+| `in out T` | `T` | `T` |
 
-For an unqualified argument, the declaration's `in` or `out` annotation selects
-the corresponding form. An explicitly written use-site variance supplies its own
-parts. Substitution selects the output part in positive positions and the input
-part in negative positions. Function inputs and type-argument input parts reverse
-polarity; results and type-argument output parts preserve it. An invariant argument
-must be interpreted in both polarities before substitution selects its bounds.
-For example, a method input `Box[T]` on `Receiver[in Child out Base]` becomes
-`Box[in Base out Child]` when `Box` is invariant. Declaration-site `in` reverses
-polarity just like a written input part; declaration-site `out` preserves it.
+The first row applies to a type parameter declared without `in` or `out`.
+For a parameter declared with `out`, a plain argument `S` means `out S`, and
+for a parameter declared with `in` it means `in S`. An argument written with
+`in` or `out` means what it says whatever the declaration: `in S out T` always
+has the input `S` and the output `T`, and `in out T` is short for `in T out T`.
+Printed types use `in out T` where a plain `T` would mean `in T` or `out T`.
+The bounds of the type parameter apply to both parts of its argument.
+The compiler does not check how the class uses a parameter declared with `in`
+or `out`. In particular, the following class is valid.
+
+```mlscript
+class Box[out A](mut val value: A)
+fun read(b: Box[Int]) = b.value
+fun put(b: Box[in Int out Num]) = set b.value = 2
+let box = new Box[Int](1)
+put(box)
+read(box)
+```
+
+Inside `read`, the annotation means `Box[out Int]`. Its input is `Nothing`,
+so even writing `2` through `b` would be an error. Inside `put`, the input is
+`Int` and the output is `Num`. The constructor expression `new Box[Int](1)`
+specializes the constructor with `Int`, giving the result the exact type
+`Box[in out Int]`. Both functions accept that instance.
+
+A construction that leaves the type argument out, such as `Box(1)` or
+`new Box(1)`, lets the logic-subtyping checker infer it. The checker infers one
+type for the contents of that box, which is both the input and the output of the
+argument. This type includes every value that the program stores in the box:
+the `1` of the construction, and each value written later through any reference
+to the same box. Writing a string to the box is therefore accepted, unless some
+part of the program reads the contents as an `Int`. Each construction has its own
+inferred type, and so does each call of a function whose result type is written
+with a plain argument, such as `Box[A]`. A function whose result type is written
+with `out` alone promises only what the program can read from the result.
+
+A member of a class mentions the type parameters of the class. A use of the
+member replaces each parameter with one of the two parts of its argument, which
+the polarity of the position selects. A position is positive where the member
+gives values to the program, as in its result, and negative where the member
+takes values from the program, as in its parameters. The output replaces a type
+parameter in a positive position, and the input replaces it in a negative one.
+The parameter types of a function and the input of a type argument have the
+opposite polarity of the type that contains them. Its result type and the output
+of a type argument have the same polarity. A plain argument of a parameter declared
+without `in` or `out` is both an input and an output, so each of its two parts
+is replaced separately. For example, on a receiver of type
+`Receiver[in Child out Base]`, a method parameter of type `Ref[T]` has the type
+`Ref[in Base out Child]`.
 
 Each explicit generic parameter is instantiated once at the expression that
 specializes or invokes its definition: `f[T]`, a by-name reference/selection, or
@@ -3207,6 +3274,23 @@ input types. Assigning a callback constrains it against the input type independe
 
 New resolution propagates these constraints for type-argument inference and callback checking.
 It does not perform complete structural subtyping checks; InvalML does not yet support record types.
+
+With new resolution, a record following a base type refines that type's fields.
+A plain field such as `position: Int` must name a public member of the base type.
+A field written with `val`, `mut` or `fun` can also add a member that the base type does not declare.
+
+```mlscript
+open class Buffer(mut val position: Int)
+type Labeled = Buffer { mut position: in 1 out Int, val label: Str }
+```
+
+The logic-subtyping checker combines the field bounds with those of the base,
+including inherited fields after projecting the base's type arguments. A write
+through either view must satisfy both read bounds. For example, the base
+permits any `Int` in `position`, so changing the refinement's read bound to
+`1` would be unsound. A refinement cannot make a declared immutable field
+writable. An unannotated mutable field has one inferred storage type per
+construction, shared by the instance's methods and its field accesses.
 
 Under new resolution, recursive type aliases must be guarded: every recursive
 cycle must pass through a record, tuple, function arrow, or nominal type.

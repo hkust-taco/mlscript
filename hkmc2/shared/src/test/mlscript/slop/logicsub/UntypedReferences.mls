@@ -1,23 +1,37 @@
 :.
 
-// A reference can resolve to a definition that the checker gives no type.
-// The diagnostic states the kind of the definition.
+// Passing a module as a value preserves the signatures of its members.
 
 module Space with
   fun twice(x: Int): Int = x + x
+//│ Signature of twice: (Int) -> Int
+
+let space = Space
+space.twice(1)
+//│ Type: Int
 
 :e
-let space = Space
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for module 'Space'.
-//│ ║  l.+1: 	let space = Space
-//│ ╙──      	            ^^^^^
+space.twice('bad)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	space.twice('bad)
+//│ ╙──      	            ^^^^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	space.twice('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+fun getSpace() = Space
+getSpace().twice(3)
+//│ Signature of getSpace: () -> Space
+//│ Type: Int
 
 object Single with
   val one = 1
+//│ class Single: () -> Single {one: 1} with {
+//│   val one: 1
+//│ }
+//│ object Single: Single {one: 1}
 
-:e
 Single.one
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for object 'Single'.
-//│ ║  l.+1: 	Single.one
-//│ ╙──      	^^^^^^
-//│ Type: ‹error›
+//│ Type: 1

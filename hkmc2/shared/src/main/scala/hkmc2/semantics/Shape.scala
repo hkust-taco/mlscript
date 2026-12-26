@@ -1092,7 +1092,7 @@ final class TupleShape private (val source: Term, val elements: Ls[TupleShape.El
   private[semantics] lazy val layout: TupleLayout = TupleLayout(this)
   /** Deliver possible positions and slices, retaining the original dependency
     * graph when slicing a slice. Only a whole eager tuple can reuse its input. */
-  private[semantics] def assign(arity: TupleLayout.Arity)(fieldAt: (Int, TupleShape.Fixed) => Unit,
+  private[semantics] def assign(arity: TupleArity)(fieldAt: (Int, TupleShape.Fixed) => Unit,
       restAt: TupleShape => Unit)(using ResolutionContext): Unit =
     layout.assign(source, arity)(fieldAt, remaining =>
       if collection.isEmpty && remaining == layout then restAt(this)

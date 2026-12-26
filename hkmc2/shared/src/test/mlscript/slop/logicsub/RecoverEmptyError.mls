@@ -2,6 +2,14 @@
 
 class Success[A](val value: A)
 class Failure[E](val error: E)
+//│ class Success: [A] -> (A) -> Success[A] with {
+//│   val value: A
+//│ }
+//│ fun Success: [A] -> (A) -> Success[A]
+//│ class Failure: [E] -> (E) -> Failure[E] with {
+//│   val error: E
+//│ }
+//│ fun Failure: [E] -> (E) -> Failure[E]
 
 private fun recover(result, onError) = if result is
   Success then result.Success#value

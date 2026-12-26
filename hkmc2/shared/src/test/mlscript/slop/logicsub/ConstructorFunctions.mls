@@ -1,0 +1,62 @@
+:.
+
+// Constructor references and explicit instantiations share the same scheme.
+:js
+:expect [1, "two", 3]
+fun forward(n) = Entry(n).x
+class Entry(val x)
+let make = Entry
+[forward(1), Entry('two).x, make(3).x]
+//│ = [1, "two", 3]
+//│ make = fun Entry { class: class Entry }
+//│ Signature of forward: ['n] -> ('n) -> 'n
+//│ class Entry: ['x] -> ('x) -> Entry {x: 'x} with {
+//│   val x: 'x
+//│ }
+//│ fun Entry: ['x] -> ('x) -> Entry {x: 'x}
+//│ Type: [1, "two", 3]
+
+:e
+Entry('bad).x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	Entry('bad).x as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+module Factory {
+  class Mixed(val x, val flag: Bool)
+  fun wrap(x) = Mixed(x, true)
+}
+[Factory.wrap(1).x, Factory.Mixed('s, true).x]
+//│ class Mixed: ['x] -> ('x, Bool) -> Mixed {x: 'x} with {
+//│   val x: 'x
+//│   val flag: Bool
+//│ }
+//│ fun Mixed: ['x] -> ('x, Bool) -> Mixed {x: 'x}
+//│ Signature of wrap: ['x] -> ('x) -> Mixed {x: 'x}
+//│ Type: [1, "s"]
+
+:e
+Factory.Mixed(1, 2)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int' at an unrelated type 'Bool'
+//│ ║  l.+1: 	Factory.Mixed(1, 2)
+//│ ╙──      	                 ^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Factory.Mixed(1, 2)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [1, 2]  <:  ['x, Bool]
+//│ ╙── because: cannot constrain  2  <:  Bool
+//│ Type: Mixed {x: 1}
+
+class Strict(val action: () ->{Str} Int) {
+  val value = action()
+}
+fun create(f: () ->{Str} Int) = Strict(f).value
+//│ class Strict: (() ->{Str} Int) ->{Str} Strict {value: Int} with {
+//│   val action: () ->{Str} Int
+//│   val value: Int
+//│ }
+//│ fun Strict: (() ->{Str} Int) ->{Str} Strict {value: Int}
+//│ Signature of create: (() ->{Str} Int) ->{Str} Int

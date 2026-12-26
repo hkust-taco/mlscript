@@ -1,0 +1,268 @@
+:.
+
+fun read(x: {a: Int}) = if x is {a: value} then value
+read({a: 1})
+//│ Signature of read: (Object & {a: Int}) -> Int
+//│ Type: Int
+
+// Both outcomes require a. The fallback tests the field's value.
+:js
+:expect [true, false]
+fun fallback(x) = if x is {a: 1} then true else false
+[fallback({a: 1}), fallback({a: 2})]
+//│ = [true, false]
+//│ Signature of fallback: ['field_a$, 'res, 'eff] -> (Object & {a: 'field_a$ ! 'eff}) ->{'eff} 'res
+//│ Where:
+//│   'field_a$ <: 1 ∨ false <: 'res
+//│   'field_a$ >:< 1 => true <: 'res
+//│ Type: [true, false]
+
+:e
+fallback({b: 2})
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fallback({b: 2})
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {val b: 2}  <:  Object & {a: 'field_a$ ! 'eff}
+//│ Type: ⊥
+
+:e
+fun missing(x: {b: Int}) = if x is {a: 1} then true else false
+//│ ╔══[COMPILATION ERROR] Type error in `if` expression
+//│ ║  l.+1: 	fun missing(x: {b: Int}) = if x is {a: 1} then true else false
+//│ ║        	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {b: Int}  <:  Object & {a: 'field_a$ ! 'eff}
+//│ Signature of missing: (Object & {b: Int}) -> ⊥
+
+:e
+fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+1: 	fun wrong(x: {a: Str}) = if x is {a: value} then value as Int
+//│ ║        	                                                 ^^^^^
+//│ ╟── because: cannot constrain  'field_a$  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of wrong: (Object & {a: Str}) -> Int
+
+class Box[A](val item: A)
+fun unbox(x: Box[Int]) = if x is Box(v) then v
+unbox(Box(1))
+//│ class Box: [A] -> (A) -> Box[A] with {
+//│   val item: A
+//│ }
+//│ fun Box: [A] -> (A) -> Box[A]
+//│ Signature of unbox: (Box[Int]) -> Int
+//│ Type: Int
+
+// A class pattern chained with a record pattern matches the instances of the class whose fields match.
+:js
+open class Shape(val name: Str)
+class Sized(val size: Int | Str) extends Shape('sized)
+fun measured(x: Shape) = if x is Sized as { size: Int as n } then n + 1 else 0
+[measured(new Sized(1)), measured(new Sized('large)), measured(new Shape('plain))]
+//│ = [2, 0, 0]
+//│ class Shape: (Str) -> Shape with {
+//│   val name: Str
+//│ }
+//│ fun Shape: (Str) -> Shape
+//│ class Sized: (Int | Str) -> Sized with {
+//│   val size: Int | Str
+//│ }
+//│ fun Sized: (Int | Str) -> Sized
+//│ Signature of measured: (Shape) -> Int
+//│ Type: [Int, Int, Int]
+
+// The alias of the whole chain keeps the class established by the first test.
+:js
+open class Shape(val name: Str)
+class Sized(val size: Int | Str) extends Shape('sized)
+fun whole(x: Shape) = if x is (Sized as { size: Int }) as sized then sized.size as Int else 0
+[whole(new Sized(1)), whole(new Sized('large)), whole(new Shape('plain))]
+//│ = [1, 0, 0]
+//│ class Shape: (Str) -> Shape with {
+//│   val name: Str
+//│ }
+//│ fun Shape: (Str) -> Shape
+//│ class Sized: (Int | Str) -> Sized with {
+//│   val size: Int | Str
+//│ }
+//│ fun Sized: (Int | Str) -> Sized
+//│ Signature of whole: (Shape) -> Int
+//│ Type: [Int, Int, Int]
+
+// Evidence from a stable field test travels with the whole receiver.
+:js
+class Sized(val size: Int | Str)
+fun needs(sized: Sized { size: Int }) = sized.size + 1
+fun passes(sized: Sized) = if sized.size is Int then needs(sized) else 0
+passes(new Sized(1))
+//│ = 2
+//│ class Sized: (Int | Str) -> Sized with {
+//│   val size: Int | Str
+//│ }
+//│ fun Sized: (Int | Str) -> Sized
+//│ Signature of needs: (Sized {size: Int}) -> Int
+//│ Signature of passes: (Sized) -> Int
+//│ Type: Int
+
+// A type test does not introduce a binding. The outer count stays in
+// scope. An alias, a variable pattern and a pun each bind the field.
+:js
+:expect [9, 2, 2, 2, 0, 0, "two"]
+class Item(val count: Int | Str)
+fun check(x, count) = if x is Item { count: Int } then count else 0
+fun alias(x) = if x is Item { count: Int as count } then count + 1 else 0
+fun variable(x) = if x is Item { count: count } then count else 0
+fun pun(x) = if x is Item { :count } then count else 0
+let item = new Item(2)
+[check(item, 9), alias(new Item(1)), variable(item), pun(item),
+  check(new Item('two), 9), check({count: 2}, 9), pun(new Item('two))]
+//│ = [9, 2, 2, 2, 0, 0, "two"]
+//│ item = Item(2)
+//│ class Item: (Int | Str) -> Item with {
+//│   val count: Int | Str
+//│ }
+//│ fun Item: (Int | Str) -> Item
+//│ Signature of check: ['x, 'res, 'field_count$, 'count, 'eff] -> ('x, 'count) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ 0 <: 'res
+//│       'field_count$ >:< Int => 'count <: 'res
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff}
+//│ Signature of alias: ['x, 'eff, 'res, 'field_count$, 'eff1, 'app, 'eff2] -> ('x) ->{'eff2 | 'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ 0 <: 'res
+//│       'field_count$ >:< Int =>
+//│           'eff1 <: 'eff
+//│           'app <: 'res
+//│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff1} 'app
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff2}
+//│ Signature of variable: ['x, 'res, 'eff] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res ! 'eff}
+//│ Signature of pun: ['x, 'res, 'eff] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res ! 'eff}
+//│ Type: [9 | 0, Int, Str | Int, Str | Int, 9 | 0, 9 | 0, Str | Int]
+
+:js
+:expect [1, 0]
+class Small(val size: Int | Str) extends Shape('small)
+fun refined(x: Shape) = if x is Small { size: n } then n as (Int | Str) else 0
+[refined(new Small(1)), refined(new Shape('plain))]
+//│ = [1, 0]
+//│ class Small: (Int | Str) -> Small with {
+//│   val size: Int | Str
+//│ }
+//│ fun Small: (Int | Str) -> Small
+//│ Signature of refined: (Shape) -> 0 | Str | Int
+//│ Type: [0 | Str | Int, 0 | Str | Int]
+
+:e
+fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+1: 	fun badField(x: Shape) = if x is Small { size: n } then n as Int else 0
+//│ ║        	                                                        ^
+//│ ╟── because: cannot constrain  Shape  <:  ¬Small
+//│ ╟── because: cannot constrain  'field_size$  <:  Int
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of badField: (Shape) -> Int
+
+:js
+:expect [2, 0]
+fun classified(x: Item) = if x is Item { count: Int } then 2 else 0
+[classified(new Item(1)), classified(new Item('one))]
+//│ = [2, 0]
+//│ Signature of classified: (Item) -> 0 | 2
+//│ Type: [0 | 2, 0 | 2]
+
+:js
+:expect 1
+class Moving(mut val count: Int | Str)
+fun saved(x: Moving) = if x is Moving { count: Int as old } then {
+  set x.count = 'later
+  old as Int
+} else 0
+saved(new Moving(1))
+//│ = 1
+//│ class Moving: (Int | Str) -> Moving with {
+//│   mut val count: Int | Str
+//│ }
+//│ fun Moving: (Int | Str) -> Moving
+//│ Signature of saved: (Moving) -> Int
+//│ Type: Int
+
+:js
+:expect "later"
+:e
+fun changed(x: Moving) = if x is Moving { count: Int } then {
+  set x.count = 'later
+  x.count as Int
+} else 0
+changed(new Moving(1))
+//│ = "later"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+3: 	  x.count as Int
+//│ ║        	  ^^^^^^^
+//│ ╟── because: cannot constrain  Moving  <:  ¬Moving
+//│ ╟── because: cannot constrain  'field_count$  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╙── because: cannot constrain  Int | Str  <:  Int
+//│ Signature of changed: (Moving) -> Int
+//│ Type: Int
+
+:js
+:expect [2, 0]
+fun readCount(x: Item) = if x is Item { count: Int } then x.count + 1 else 0
+[readCount(new Item(1)), readCount(new Item('one))]
+//│ = [2, 0]
+//│ Signature of readCount: (Item) -> Int
+//│ Type: [Int, Int]
+
+:js
+:expect [2, 0]
+fun needsCount(x: Item { count: Int }) = x.count + 1
+fun passCount(x: Item) = if x is Item { count: Int } then needsCount(x) else 0
+[passCount(new Item(1)), passCount(new Item('one))]
+//│ = [2, 0]
+//│ Signature of needsCount: (Item {count: Int}) -> Int
+//│ Signature of passCount: (Item) -> Int
+//│ Type: [Int, Int]
+
+// A class test guards the requirement on a nested record pattern.
+class Other
+class Wrapped(val obj)
+fun nested(x) = if x is Wrapped {obj: {a: 1}} then true else false
+[nested(new Other), nested(new Wrapped({a: 2}))]
+//│ class Other: () -> Other
+//│ class Wrapped: ['obj] -> ('obj) -> Wrapped {obj: 'obj} with {
+//│   val obj: 'obj
+//│ }
+//│ fun Wrapped: ['obj] -> ('obj) -> Wrapped {obj: 'obj}
+//│ Signature of nested: ['x, 'res, 'field_a$, 'eff, 'eff1] -> ('x) ->{'eff1 | 'eff} 'res
+//│ Where:
+//│   'x <: Wrapped ∨ false <: 'res
+//│   'x >:< Wrapped =>
+//│       'field_a$ <: 1 ∨ false <: 'res
+//│       'field_a$ >:< 1 => true <: 'res
+//│       'x & Wrapped <: Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ Type: [false, false]
+
+:e
+nested(new Wrapped({b: 2}))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	nested(new Wrapped({b: 2}))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  'x
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped
+//│ ╟── because: cannot constrain  'obj  <:  ⊥
+//│ ╟── because: cannot constrain  Object & {val b: 2}  <:  ⊥
+//│ ╟── because: cannot constrain  Wrapped & 'x  <:  Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ ╟── because: cannot constrain  'x  <:  ¬Wrapped | Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ ╟── because: cannot constrain  Wrapped {obj: 'obj}  <:  ¬Wrapped | Object & {obj: (Object & {a: 'field_a$ ! 'eff}) ! 'eff1}
+//│ ╟── because: cannot constrain  'obj  <:  Object & {a: 'field_a$ ! 'eff}
+//│ ╙── because: cannot constrain  Object & {val b: 2}  <:  Object & {a: 'field_a$ ! 'eff}
+//│ Type: ⊥

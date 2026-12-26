@@ -61,14 +61,12 @@ fun deferred(action: () ->{Bool} Int) = {
   fun value = action()
   1
 }
-//│ Signature of value: Int
 //│ Signature of deferred: (() ->{Bool} Int) -> 1
 
 fun demand(action: () ->{Bool} Int) = {
   fun value = action()
   value
 }
-//│ Signature of value: Int
 //│ Signature of demand: (() ->{Bool} Int) ->{Bool} Int
 
 fun signedDemand(action: () ->{Bool} Int) = {

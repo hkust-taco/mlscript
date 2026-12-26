@@ -1,0 +1,198 @@
+:.
+
+class Effectful(val action: () ->{Str} Int) {
+  fun get = action()
+}
+//│ class Effectful: (() ->{Str} Int) -> Effectful with {
+//│   val action: () ->{Str} Int
+//│   fun get: Int ! Str
+//│ }
+//│ fun Effectful: (() ->{Str} Int) -> Effectful
+
+fun read(x: { get: Int ! Str }) = x.get
+fun also(x: Object { fun get: Int ! Str }) = x.get
+fun strict(x: { val a: Int }) = x.a
+fun comp(x: Effectful { get: Int ! Str }) = x.get
+//│ Signature of read: (Object & {get: Int ! Str}) ->{Str} Int
+//│ Signature of also: (Object & {get: Int ! Str}) ->{Str} Int
+//│ Signature of strict: (Object & {val a: Int}) -> Int
+//│ Signature of comp: (Effectful {get: Int ! Str}) ->{Str} Int
+
+fun from(f: () ->{Str} Int) = read(new Effectful(f))
+//│ Signature of from: (() ->{Str} Int) ->{Str} Int
+
+:e
+fun missing(x: Object { a: Int }) = x.a
+//│ ╔══[COMPILATION ERROR] Resolution error in composition
+//│ ║  l.+1: 	fun missing(x: Object { a: Int }) = x.a
+//│ ║        	               ^^^^^^^^^^^^^^^
+//│ ╟── Cannot refine 'a' because the base type has no such public member.
+//│ ║  l.+1: 	fun missing(x: Object { a: Int }) = x.a
+//│ ║        	                        ^
+//│ ╟── The base type is here.
+//│ ║  l.+1: 	fun missing(x: Object { a: Int }) = x.a
+//│ ╙──      	               ^^^^^^
+//│ Signature of missing: (Object & {a: Int}) -> Int
+
+:e
+fun bad: ({ get: Int ! Str }) -> Int
+fun bad(x) = x.get
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Object & {get: Int ! Str}) -> Int
+//│ ║  l.+2: 	fun bad(x) = x.get
+//│ ║        	       ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'eff  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+:e
+fun pure(f: () ->{Str} Int) = new Effectful(f) as {get: Int}
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation with expected type Object & {get: Int}
+//│ ║  l.+1: 	fun pure(f: () ->{Str} Int) = new Effectful(f) as {get: Int}
+//│ ║        	                              ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Effectful  <:  Object & {get: Int}
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+//│ Signature of pure: (() ->{Str} Int) -> Object & {get: Int}
+
+class Empty(val x) {
+  fun y = throw 'missing
+}
+//│ class Empty: ['x] -> ('x) -> Empty {x: 'x} with {
+//│   val x: 'x
+//│   fun y: ⊥
+//│ }
+//│ fun Empty: ['x] -> ('x) -> Empty {x: 'x}
+
+fun empty(x: Empty { x: Nothing }) = x as Nothing
+//│ Signature of empty: (Empty {x: ⊥}) -> ⊥
+
+:e
+fun live(x: Empty { y: Nothing }) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun live(x: Empty { y: Nothing }) = x as Nothing
+//│ ║        	                                    ^
+//│ ╙── because: cannot constrain  Empty {y: ⊥}  <:  ⊥
+//│ Signature of live: (Empty {y: ⊥}) -> ⊥
+
+fun dead(x: Empty { y: Nothing }) = x.y as Nothing
+//│ Signature of dead: (Empty {y: ⊥}) -> ⊥
+
+fun base(x: Empty) = x as Empty { y: Nothing }
+//│ Signature of base: (Empty) -> Empty {y: ⊥}
+
+// Transport needs no read. The effect variable belongs to the getter.
+type HasGet[E] = { get: Int ! E }
+fun keep[E](x: HasGet[E]) = x
+fun select[E](x: HasGet[E]) = x.get
+fun deferred(x: HasGet[Str]) = () => x.get
+//│ Signature of keep: [E] -> (HasGet[E]) -> HasGet[E]
+//│ Signature of select: [E] -> (HasGet[E]) ->{E} Int
+//│ Signature of deferred: (HasGet[Str]) -> () ->{Str} Int
+
+fun snapshot(x: { get: Int ! Str }) = { ...x }
+fun extract(x: { get: Int ! Str }) = if x is {get: n} then n
+//│ Signature of snapshot: (Object & {get: Int ! Str}) ->{Str} Object & {val get: Int}
+//│ Signature of extract: (Object & {get: Int ! Str}) ->{Str} Int
+
+// Even a pure getter that never returns cannot supply a stored value.
+:e
+fun notStored(x: Empty) = x as { val y: Nothing }
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Object & {val y: ⊥}
+//│ ║  l.+1: 	fun notStored(x: Empty) = x as { val y: Nothing }
+//│ ║        	                          ^
+//│ ╙── because: cannot constrain  Empty  <:  Object & {val y: ⊥}
+//│ Signature of notStored: (Empty) -> Object & {val y: ⊥}
+
+fun stored(x: {val a: Nothing}) = x as Nothing
+//│ Signature of stored: (Object & {val a: ⊥}) -> ⊥
+
+:e
+fun stillLive(x: {a: Nothing}) = x as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type ⊥
+//│ ║  l.+1: 	fun stillLive(x: {a: Nothing}) = x as Nothing
+//│ ║        	                                 ^
+//│ ╙── because: cannot constrain  Object & {a: ⊥}  <:  ⊥
+//│ Signature of stillLive: (Object & {a: ⊥}) -> ⊥
+
+:e
+fun storedEffect(x: {val a: Int ! Str}) = x
+//│ ╔══[COMPILATION ERROR] A stored field cannot have a read effect.
+//│ ║  l.+1: 	fun storedEffect(x: {val a: Int ! Str}) = x
+//│ ╙──      	                                  ^^^
+//│ Signature of storedEffect: (Object & {val a: Int}) -> Object & {val a: Int}
+
+// A non-returning getter satisfies both requirements.
+:e
+fun overlapping: (({a: Int}) -> Int) & (({a: Str}) -> Str)
+//│ ╔══[COMPILATION ERROR] Intersected function types must have disjoint parameter patterns.
+//│ ║  l.+1: 	fun overlapping: (({a: Int}) -> Int) & (({a: Str}) -> Str)
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:e
+fun invalid(x: ~{a: Int}) = x
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun invalid(x: ~{a: Int}) = x
+//│ ╙──      	                 ^^^^^^
+//│ Signature of invalid: (‹error›) -> ‹error›
+
+// Reading a field that holds a function has no effect. Calling a method performs its effect.
+fun readField(x: {f: (() ->{Str} Int)}) = x.f
+fun callMethod(x: {f: () ->{Str} Int}) = x.f()
+//│ Signature of readField: (Object & {f: (() ->{Str} Int)}) -> () ->{Str} Int
+//│ Signature of callMethod: (Object & {f: () ->{Str} Int}) ->{Str} Int
+
+// A method can only be called (see MethodValues.mls).
+:e
+fun readMethod(x: {f: () ->{Str} Int}) = x.f
+//│ ╔══[COMPILATION ERROR] Method 'f' cannot be accessed without being called.
+//│ ║  l.+1: 	fun readMethod(x: {f: () ->{Str} Int}) = x.f
+//│ ║        	                                         ^^^
+//│ ╟── Method 'f' is declared here.
+//│ ║  l.+1: 	fun readMethod(x: {f: () ->{Str} Int}) = x.f
+//│ ╙──      	                   ^
+//│ Signature of readMethod: (Object & {f: () ->{Str} Int}) -> () ->{Str} Int
+
+class Wrapped[A](val action: () ->{A} Int) {
+  fun current = action()
+}
+fun fromGeneric[A](x: Wrapped[A]) = x as { current: Int ! A }
+//│ class Wrapped: [A] -> (() ->{A} Int) -> Wrapped[A] with {
+//│   val action: () ->{A} Int
+//│   fun current: Int ! A
+//│ }
+//│ fun Wrapped: [A] -> (() ->{A} Int) -> Wrapped[A]
+//│ Signature of fromGeneric: [A] -> (Wrapped[A]) -> Object & {current: Int ! A}
+
+// The read can return a function whose call has a different effect.
+fun effectful(x: {get: (() ->{Int} Str) ! Str}) = x.get()
+fun either(x: {get: (Int | Str) ! (Int | Str)}) = x.get
+//│ Signature of effectful: (Object & {get: (() ->{Int} Str) ! Str}) ->{Str | Int} Str
+//│ Signature of either: (Object & {get: (Int | Str) ! (Int | Str)}) ->{Str | Int} Str | Int
+
+:e
+fun forbid: ({get: Int ! Str}) -> Int
+fun forbid(x) = if x is {get: n} then n
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Object & {get: Int ! Str}) -> Int
+//│ ║  l.+2: 	fun forbid(x) = if x is {get: n} then n
+//│ ║        	          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'eff | 'eff1  <:  ⊥
+//│ ╟── because: cannot constrain  'eff  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+:e
+fun copied: ({get: Int ! Str}) -> ({val get: Int})
+fun copied(x) = { ...x }
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (Object & {get: Int ! Str}) -> Object & {val get: Int}
+//│ ║  l.+2: 	fun copied(x) = { ...x }
+//│ ║        	          ^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+fun keepStored(x: {val f: (() -> Int)}) = x
+//│ Signature of keepStored: (Object & {val f: (() -> Int)}) -> Object & {val f: (() -> Int)}
+
+:e
+fun wrongEffect(f: () ->{Str} Int) = new Effectful(f) as Effectful {get: Int ! Int}
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation with expected type Effectful {get: Int ! Int}
+//│ ║  l.+1: 	fun wrongEffect(f: () ->{Str} Int) = new Effectful(f) as Effectful {get: Int ! Int}
+//│ ║        	                                     ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Effectful  <:  Effectful {get: Int ! Int}
+//│ ╙── because: cannot constrain  Str  <:  Int
+//│ Signature of wrongEffect: (() ->{Str} Int) -> Effectful {get: Int ! Int}

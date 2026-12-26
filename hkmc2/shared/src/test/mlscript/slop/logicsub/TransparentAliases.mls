@@ -1,0 +1,158 @@
+:.
+
+type Number = Int
+fun plusOne(n: Number) = n as Int
+plusOne(1)
+//│ Signature of plusOne: (Number) -> Int
+//│ Type: Int
+
+:e
+plusOne('no)
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+1: 	plusOne('no)
+//│ ╙──      	        ^^^
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	plusOne('no)
+//│ ║        	^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  "no"  <:  Int
+//│ Type: Int
+
+type Pair[X, Y] = { left: X, right: Y }
+type Dup[A] = Pair[A, A]
+fun first[A](p: Dup[A]) = p.left
+first({ left: 1, right: 2 }) as (1 | 2)
+//│ Signature of first: [A] -> (Dup[A]) -> A
+//│ Type: 1 | 2
+
+:e
+first({ left: 1, right: 'no }) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	first({ left: 1, right: 'no }) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'tmp  <:  Int
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╙── because: cannot constrain  "no"  <:  Int
+//│ Type: Int
+
+type Id[A] = A
+type Fn[A] = A -> A
+fun apply[A](f: Fn[A], a: Id[A]) = f(a)
+apply(x => x, 1) as 1
+//│ Signature of apply: [A] -> (Fn[A], Id[A]) -> A
+//│ Type: 1
+
+type Cell[T] = { mut item: T }
+fun assign[T](c: Cell[T], x: T) = set c.item = x
+//│ Signature of assign: [T] -> (Cell[T], T) -> ()
+
+:e
+fun unsafe(c: Cell[Int]) = set c.item = 'bad
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun unsafe(c: Cell[Int]) = set c.item = 'bad
+//│ ║        	                               ^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Object & {mut item: Int}  <:  Object & {mut item: in "bad" out ⊤}
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of unsafe: (Cell[Int]) -> ()
+
+fun capture[A](x: A) = {
+  type Local = { value: A }
+  let local = ({ value: x } as Local)
+  local.value
+}
+capture(1) as 1
+capture('ok) as Str
+//│ Signature of capture: [A] -> (A) -> A
+//│ Type: Str
+
+:e
+type Bad[A, B] = A | B
+//│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	type Bad[A, B] = A | B
+//│ ╙──      	                 ^^^^^
+
+type Boxed[A] = { value: A }
+fun read(box: Boxed[out Int]) = box.value
+read({ value: 1 }) as Int
+//│ Signature of read: (Boxed[out Int]) -> Int
+//│ Type: Int
+
+type Both[A, B] = { fst: A, snd: B }
+fun partial(x: Both[Int]) = x.fst
+//│ Signature of partial: (Both[Int, ?]) -> Int
+
+// An alias accepts fewer arguments than it declares. Each missing one stands for an unknown type:
+// a read gives a value of any type, and no value can be supplied where the alias expects one.
+fun missing(x: Both[Int]) = x.snd
+//│ Signature of missing: (Both[Int, ?]) -> ⊤
+
+fun unapplied(x: Both) = [x.fst, x.snd]
+//│ Signature of unapplied: (Both[?, ?]) -> [⊤, ⊤]
+
+type Sink[A, B] = (A, B) -> ()
+
+:e
+fun feed(sink: Sink[Int]) = sink(1, 2)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun feed(sink: Sink[Int]) = sink(1, 2)
+//│ ║        	                            ^^^^^^^^^^
+//│ ╟── because: cannot constrain  (Int, ⊥) -> ()  <:  (1, 2) ->{'eff} 'app
+//│ ╙── because: cannot constrain  [1, 2]  <:  ⊥
+//│ Signature of feed: (Sink[Int, ?]) -> ⊥
+
+type First[X, Y] = { a: X, b: Y }
+type Swapped[X, Y] = First[Y, X]
+fun swap(x: Swapped[Int, Str]) = [x.a, x.b]
+//│ Signature of swap: (Swapped[Int, Str]) -> [Str, Int]
+
+fun overloaded: (Number -> Int) & (Str -> Str)
+[overloaded(1), overloaded('x)]
+//│ Type: [Int, Str]
+
+type Count = Int
+open class Parent[T](val item: T)
+class Child(x: Int) extends Parent[Count](x)
+fun toAncestor(c: Child) = c as Parent[Int]
+//│ class Parent: [T] -> (T) -> Parent[T] with {
+//│   val item: T
+//│ }
+//│ fun Parent: [T] -> (T) -> Parent[T]
+//│ class Child: (Int) -> Child with {
+//│   val Child#x: Int
+//│ }
+//│ fun Child: (Int) -> Child
+//│ Signature of toAncestor: (Child) -> Parent[Int]
+
+class Storage(mut val number: Count)
+fun readThroughAlias(s: Storage) = s as { mut number: Int }
+//│ class Storage: (Count) -> Storage with {
+//│   mut val number: Count
+//│ }
+//│ fun Storage: (Count) -> Storage
+//│ Signature of readThroughAlias: (Storage) -> Object & {mut number: Int}
+
+:e
+fun invalidRefinement(s: Storage { mut number: 1 }) = s.number
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun invalidRefinement(s: Storage { mut number: 1 }) = s.number
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of invalidRefinement: (Storage {mut number: in Count | 1 out Count & 1}) -> 1
+
+type IntCell = { mut n: Int }
+
+:e
+fun badRow(c: IntCell & { n: 1 }) = c.n
+//│ ╔══[COMPILATION ERROR] Type error in composition
+//│ ║  l.+1: 	fun badRow(c: IntCell & { n: 1 }) = c.n
+//│ ║        	              ^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  1
+//│ Signature of badRow: (Object & {mut n: in Int out 1}) -> 1
+
+type Word = Str
+fun exclude(x: Int) = x as ~Word
+//│ Signature of exclude: (Int) -> ¬Word
+
+type Reading = { val n: Number }
+fun disjoint: (Reading -> Int) & (({ val n: Str }) -> Str)
+[disjoint({ n: 1 }), disjoint({ n: 'yes })]
+//│ Type: [Int, Str]

@@ -35,6 +35,13 @@ private[logicsub] enum MatchCtx:
     case Either(l, r) => l.tests ++ r.tests
     case Always | Never => Vector.empty
 
+  // An observation on one side of a disjunction may have no value on
+  // the other. Only unconditional tests can identify a stored field.
+  private def conjuncts: Iterator[Test] = this match
+    case t: Test => Iterator.single(t)
+    case Both(l, r) => l.conjuncts ++ r.conjuncts
+    case _ => Iterator.empty
+
   private lazy val subjects = tests.iterator.map(_.subject).toSet
 
   private def decide(s: MatchCtx.Subject, accepts: ClassLikeType => Bool): MatchCtx = this match
@@ -53,12 +60,22 @@ private[logicsub] enum MatchCtx:
     // consistent with the other scrutinees must remain possible.
     if patterns.indices.exists(i => patterns.iterator.take(i).exists(q =>
         !sub(patterns(i), q) && !sub(q, patterns(i)) && !patterns(i).sym.isDisjointFrom(q.sym))) then
-      def forget(path: MatchCtx): MatchCtx = path match
-        case Test(`s`, _, _) => Always
-        case Both(l, r) => forget(l).and(forget(r))
-        case Either(l, r) => forget(l).or(forget(r))
-        case other => other
-      return (Top -> forget(this)) :: Nil
+      // Keep the facts about this scrutinee and the facts about the
+      // others separately. Dropping their correlation avoids enumerating
+      // every subset of overlapping tests.
+      def project(path: MatchCtx): (Type, MatchCtx) = path match
+        case Test(`s`, p, pos) => (if pos then p else ~p) -> Always
+        case Both(l, r) =>
+          val (a, x) = project(l)
+          val (b, y) = project(r)
+          (a & b) -> x.and(y)
+        case Either(l, r) =>
+          val (a, x) = project(l)
+          val (b, y) = project(r)
+          (a | b) -> x.or(y)
+        case Never => Bot -> Never
+        case other => Top -> other
+      return project(this) :: Nil
     val parts = mutable.LinkedHashMap.empty[MatchCtx, Type]
     def add(r: Type, rest: MatchCtx): Unit = if rest != Never then
       parts.update(rest, parts.getOrElse(rest, Bot) | r)
@@ -78,12 +95,103 @@ private[logicsub] object MatchCtx:
     * without distributing its fallback over every incoming path. */
   final class SplitTyping(using Elaborator.State, TL, Raise):
     private val subjects = mutable.HashMap.empty[Symbol, Subject]
+    private case class FieldRead(root: Symbol, field: TermSymbol, qualifier: Opt[Symbol])
+    private type Read = Symbol | FieldRead
+    private val reads = mutable.HashMap.empty[Symbol, Read]
+    // An alias of a successful pattern denotes the original scrutinee.
+    // Keep its stable field tests available under either name.
+    private val aliases = mutable.HashMap.empty[Symbol, Symbol]
+    private def original(sym: Symbol): Symbol = aliases.getOrElse(sym, sym)
+
+    /** Whether each object keeps the value of `field` for as long as it exists. A `val` member
+      * does, including one that a foreign declaration gives its class: such a declaration uses
+      * `fun` for a property that other code changes. A field of a record type gives no such
+      * guarantee: a record type without `mut` also describes the records and the class instances
+      * that other references can assign. */
+    private def immutableStorage(field: TermSymbol): Bool = field match
+      case record: RecordFieldSymbol => record.isImmutableStorage
+      case _ => field.k == syntax.ImmutVal
+
+    /** Repeated selections can share a test only when neither the receiver
+      * nor its field can change. A getter may compute a different result on
+      * every read, even if the receiver itself is immutable. */
+    private def stable(term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Opt[Read] =
+      term.withoutCaptures match
+        case ref: Term.MemberRef if !ctx.evaluation.reassigned(ref.sym) &&
+            ref.resolvedSym.flatMap(_.asTrm).exists(t => t.k == syntax.ImmutVal || t.k == syntax.Fun) =>
+          ctx.completed(ref.sym).collect { case (_, _: WhenInhabited[?]) => ref.sym }
+        case sel: Term.NewSel if !sel.hasDynamicTarget && sel.keyAccess.isEmpty && !sel.isErroneous =>
+          (sel.prefix.withoutCaptures, sel.resolvedTargets) match
+            case (SimpleRef(root), (field: TermSymbol) :: Nil) if !ctx.evaluation.reassigned(root) &&
+                immutableStorage(field) => S(FieldRead(original(root), field, sel.cls.flatMap(_.resolvedSym)))
+            case _ => N
+        case _ => N
+
+    def remember(name: Symbol, term: Term)(using ctx: InfCtx, erasure: codegen.Erasure): Unit =
+      term.withoutCaptures match
+        case SimpleRef(root) if !ctx.evaluation.reassigned(root) && !ctx.evaluation.reassigned(name) =>
+          aliases(name) = original(root)
+        case _ => stable(term).foreach(key => reads(name) = key)
+
+    /** An extraction reads the field once. Only an immutable declaration
+      * on the subject or a class it matched establishes that a later
+      * selection must give the same value. A structural view alone may
+      * describe a writable field. */
+    def rememberField(name: Symbol, subject: Subject, label: FieldLabel, path: MatchCtx)(using ctx: InfCtx): Unit =
+      val root = subject.ref.sym
+      if !ctx.evaluation.reassigned(root) then
+        val known = subject.tpe match
+          case c: ClassLikeType => Iterator.single(c)
+          case _ => Iterator.empty
+        val tested = path.conjuncts.collect { case Test(`subject`, p, true) => p }
+        (known ++ tested).flatMap(_.member(label)).find(immutableStorage).foreach: field =>
+          reads(name) = FieldRead(original(root), field, N)
+
+    /** A split can have several unrelated tests of the same field. Only
+      * observations on the path reaching this read justify a refinement. */
+    private def observation(term: Term, arm: Arm)(using InfCtx, codegen.Erasure): Opt[Subject] =
+      stable(term).flatMap: key =>
+        arm.path.tests.reverseIterator.map(_.subject).find(s => reads.get(s.ref.sym).contains(key))
+
+    def previous(term: Term, arm: Arm)(using InfCtx, codegen.Erasure): Opt[InfType] =
+      observation(term, arm).flatMap(s => arm.binding(s.ref.sym))
+
+    /** Return the result of a stable selection under the tests that reached
+      * this arm. A short-circuited test may have skipped the original read,
+      * whose bounds then cover only some of the incoming paths. Check the
+      * selection on this arm too, before using its conditional refinements. */
+    def select(term: Term.NewSel, arm: Arm)(read: => InfType)
+        (using ctx: InfCtx, cc: CCtx, erasure: codegen.Erasure): InfType =
+      observation(term, arm) match
+        case N => read
+        case S(s) if arm.path.conjuncts.exists(_.subject is s) => arm.binding(s.ref.sym).get
+        case S(s) => read match
+          case t: Type =>
+            ctx.demand(SubOr(t, s.tpe, N))
+            arm.binding(s.ref.sym).get
+          case other => other
+
+    // A caller can pass the whole receiver on the strength of a test of
+    // one of its stable fields. Preserve that evidence on the receiver
+    // even when the test used a temporary for the extracted value.
+    private def fieldViews(path: MatchCtx)(using InfCtx): Map[Symbol, Type] =
+      val fields = mutable.HashMap.empty[Symbol, Type]
+      path.conjuncts.foreach: test =>
+        reads.get(test.subject.ref.sym) match
+          case S(FieldRead(root, field, _)) =>
+            val ty = if test.positive then test.pattern else ~test.pattern
+            val row = InfCtx.refinedObj((FieldLabel.of(field) -> ty) :: Nil)
+            fields(root) = fields.get(root).fold[Type](row)(_ & row)
+          case _ => ()
+      fields.toMap
+
     // A join introduced inside a polymorphic definition belongs to that
     // definition's constraint store and must be instantiated with its scheme.
     private val guards = mutable.HashMap.empty[(InfCtx, MatchCtx), Opt[Ls[SubOr]]]
 
-    def subject(ref: SimpleRef, tpe: => Type): Subject =
-      subjects.getOrElseUpdate(ref.sym, Subject(ref, tpe))
+    def subject(ref: SimpleRef, tpe: => Type)(using ctx: InfCtx): Subject =
+      if ctx.evaluation.reassigned(ref.sym) then Subject(ref, tpe)
+      else subjects.getOrElseUpdate(ref.sym, Subject(ref, tpe))
 
     /** Returns emptiness checks whose disjunction proves that the arm is
       * unreachable, or None when the pattern tests already rule out the arm. */
@@ -125,8 +233,14 @@ private[logicsub] object MatchCtx:
       if path === Always then lexical else
         val active = Arm(this, path, lexical.arm)(using lexical.unguarded)
         new ThenCtx(lexical.unguarded, lexical, active):
+          private lazy val views = fieldViews(path)(using lexical)
           override def get(sym: Symbol): Opt[Binding] =
-            active.binding(sym).map(WhenInhabited.always).orElse(super.get(sym))
+            if evaluation.reassigned(sym) then super.get(sym)
+            else
+              val binding = active.binding(sym).map(WhenInhabited.always).orElse(super.get(sym))
+              (binding, views.get(original(sym))) match
+                case (S(WhenInhabited(domain, t: Type)), S(view)) => S(WhenInhabited(domain, t & view))
+                case _ => binding
 
   /** The lexical refinements and guarded constraints of one arm. Nested splits
     * extend its path before computing reachability, so they can reuse facts

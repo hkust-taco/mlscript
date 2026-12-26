@@ -10,6 +10,10 @@
 class
   Tru()
   Fls()
+//│ class Tru: () -> Tru
+//│ fun Tru: () -> Tru
+//│ class Fls: () -> Fls
+//│ fun Fls: () -> Fls
 
 let
   tru = new Tru()
@@ -107,7 +111,7 @@ test(true, false)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	test(true, false)
 //│ ║        	^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: false}  <:  Array & {0: 'x, 1: 'y}
+//│ ╟── because: cannot constrain  [true, false]  <:  ['x, 'y]
 //│ ╟── because: cannot constrain  false  <:  'y
 //│ ╙── because: cannot constrain  false  <:  Fls
 //│ Type: ⊥

@@ -1,0 +1,74 @@
+:.
+
+fun project[A](record: { item: A }) = record.item
+project({ item: 1, extra: true }) as 1
+//│ Signature of project: [A] -> (Object & {item: A}) -> A
+//│ Type: 1
+
+:e
+project({ other: 1 })
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	project({ other: 1 })
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {val other: 1}  <:  Object & {item: 'A}
+//│ Type: ⊥
+
+:e
+fun overlap[A, B](r: { x: A } | { x: B }) = r.x
+//│ ╔══[COMPILATION ERROR] A negative union cannot contain two general record types with overlapping runtime tags.
+//│ ║  l.+1: 	fun overlap[A, B](r: { x: A } | { x: B }) = r.x
+//│ ╙──      	                       ^^^^^^^^^^^^^^^
+//│ Signature of overlap: (‹error›) -> ‹error›
+
+:e
+fun conflict[A, B](r: { x: A } & { x: B }) = r.x
+//│ ╔══[COMPILATION ERROR] In a positive intersection, a type variable can only be combined with a runtime pattern.
+//│ ║  l.+1: 	fun conflict[A, B](r: { x: A } & { x: B }) = r.x
+//│ ╙──      	                        ^^^^^^^^^^^^^^^
+//│ Signature of conflict: (‹error›) -> ‹error›
+
+:e
+fun invalid[A](x: ~{ value: A }) = x
+//│ ╔══[COMPILATION ERROR] Only runtime patterns can be negated in a type.
+//│ ║  l.+1: 	fun invalid[A](x: ~{ value: A }) = x
+//│ ╙──      	                     ^^^^^^^^
+//│ Signature of invalid: (‹error›) -> ‹error›
+
+let source = { a: 1, b: 'text }
+let copy = { ...source, b: true, c: b }
+[copy.a, copy.b, copy.c] as [1, true, true]
+//│ Type: [1, true, true]
+
+let spread = { a: 0, ...{ b: 'x }, c: 2 }
+[spread.a, spread.b, spread.c]
+//│ Type: [0, "x", 2]
+
+open class Container[A](val value: A)
+class Child[B](x: B) extends Container[{ field: B }]({ field: x })
+new Child(1) as Container[{ field: Int }]
+//│ class Container: [A] -> (A) -> Container[A] with {
+//│   val value: A
+//│ }
+//│ fun Container: [A] -> (A) -> Container[A]
+//│ class Child: [B] -> (B) -> Child[B] with {
+//│   val Child#x: B
+//│ }
+//│ fun Child: [B] -> (B) -> Child[B]
+//│ Type: Container[Object & {field: Int}]
+
+:js
+:expect 42
+let numbered = { 42: 42 }
+(numbered as { "42": Int })."42"
+//│ = 42
+//│ numbered = {"42": 42}
+//│ Type: Int
+
+:e
+{ "42": true } as { 42: Int }
+//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {42: Int}
+//│ ║  l.+1: 	{ "42": true } as { 42: Int }
+//│ ║        	  ^^^^^^^^^^
+//│ ╟── because: cannot constrain  Object & {val 42: true}  <:  Object & {42: Int}
+//│ ╙── because: cannot constrain  true  <:  Int
+//│ Type: Object & {42: Int}

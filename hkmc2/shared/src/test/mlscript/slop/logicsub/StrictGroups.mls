@@ -1,0 +1,50 @@
+:.
+
+// A call in a strict initializer runs at the field's level.
+class Strict(val base) {
+  val value = choose(base, true)
+  fun choose(x?, done?: Bool) = if done is true then x else value
+}
+new Strict(1).choose()
+//│ class Strict: ['base, 'retret, 'value, 'res] -> ('base) -> 'res with {
+//│   val base: 'base
+//│   val value: 'value
+//│   fun choose: ['x] -> ('x?, Bool?) -> 'x | 'value where {
+//│     null <: 'x
+//│   }
+//│ }
+//│ Where:
+//│   'base <: ⊥ ∨ 'retret <: 'value
+//│   null <: 'retret
+//│   'value <: 'retret
+//│   'base <: 'retret
+//│   'retret <: ⊥ ∨ (Strict {base: 'base, value: 'value}) <: 'res
+//│ fun Strict: ['base, 'retret, 'value, 'res] -> ('base) -> 'res
+//│ Where:
+//│   'base <: ⊥ ∨ 'retret <: 'value
+//│   null <: 'retret
+//│   'value <: 'retret
+//│   'base <: 'retret
+//│   'retret <: ⊥ ∨ (Strict {base: 'base, value: 'value}) <: 'res
+//│ Type: 1 | null
+
+:e
+new Strict('bad).choose() as (Int | null)
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int | null
+//│ ║  l.+1: 	new Strict('bad).choose() as (Int | null)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int | null
+//│ ╟── because: cannot constrain  'value  <:  Int | null
+//│ ╙── because: cannot constrain  "bad"  <:  Int | null
+//│ Type: Int | null
+
+val value = choose(1, true)
+fun choose(x?, done?: Bool) = if done is true then x else value
+choose()
+//│ Signature of choose: ['res] -> ('res?, Bool?) -> 'res
+//│ Where:
+//│   1 <: 'res
+//│   null <: 'res
+//│ Type: null | 1

@@ -1635,14 +1635,18 @@ extends Importer:
     rctx.state.recordMemberScope(field.tsym, ctx.typeBinders)
     if newResolution then
       field.tsym.defn.foreach(_.sign.foreach(registerSignature))
+      field.readEffect.foreach(registerSignature)
       field.rhs match
+        case Term.ExactBounds(_) => () // The field signature already registered this occurrence.
         case Term.WildcardTy(input, _) => input.foreach(registerSignature)
         case _ => ()
     val key = field.key.orElse(symbolKey(field.field, required = false))
-    field.copy()(field.mut, key)
+    field.copy()(field.mut, key, field.access)
 
   /** Elaborate explicit input and output bounds on a type argument or mutable record field. */
   private def wildcardType(tree: Tree)(using Ctx, UnderCtx): Opt[Term.WildcardTy] = tree.deparenthesized match
+    case bounds @ Modified(Keywrd(Keyword.`in`), Modified(Keywrd(Keyword.`out`), bound)) =>
+      S(Term.ExactBounds(subterm(bound, Tpe)).withLocOf(bounds))
     case Modified(kw @ Keywrd(Keyword.`in`), input) =>
       S(new Term.WildcardTy(S(subterm(input, Tpe)), N).mkLocWith(kw))
     case Modified(kw @ Keywrd(Keyword.`out`), output) =>
@@ -1763,6 +1767,26 @@ extends Importer:
     res
   
   
+  private def tupleElements(tree: Tree.Tup)(element: Tree => Elem): Term.Tup | Term.CtxTup =
+    tree.fields match
+      case TermDef(Ins, f, N) :: fs => Term.CtxTup((f :: fs).map(element))(tree)
+      case fields => Term.Tup(fields.map(element))(tree)
+
+  /** Elaborate the immediate fields of a call before tuple literals acquire
+    * their lazy concatenation semantics. A tuple passed as one argument can
+    * itself contain lazy spreads. */
+  private def callArguments(tree: Tree)(using Ctx, UnderCtx): Term = tree match
+    case tup: Tree.Tup => withTypeBinders(tupleElements(tup)(callArgument))
+    case other => subterm(other)
+
+  private def callArgument(tree: Tree)(using Ctx, UnderCtx): Elem = fld(tree, Trm) match
+    case Spd(SpreadKind.Lazy, _, _) =>
+      raise(ErrorReport(msg"Lazy spreads are not supported in call arguments." -> tree.toLoc :: Nil))
+      // Retain an unknown argument count for arity checking. The invalid
+      // operand prevents lowering from executing the call during recovery.
+      Spd(SpreadKind.Eager, Term.Error().withLocOf(tree), false)
+    case field => field
+
   /** Elaborate a tuple literal and give a lazy concatenation the result interface of its runtime constructor. */
   private def tupleLiteral[T <: Term.Tup | Term.CtxTup](tuple: T, interp: Interpretation)(using Ctx, UnderCtx): T =
     withTypeBinders(tuple)
@@ -1840,8 +1864,8 @@ extends Importer:
           case (order, (field, Fld(flags, _, _))) =>
             order.checkFixed(flags.opt, field.toLoc)
             order.next(flags.opt, false)
-          case (order, (field, _: Spd)) =>
-            order.checkVariadic(field.toLoc)
+          case (order, (field, spread: Spd)) =>
+            order.checkVariadic(spread.k, field.toLoc)
             order.next(false, true)
         withTypeBinders(Term.Tup(elems)(tree))
       case _ => subterm(lhs, Tpe)
@@ -1887,7 +1911,7 @@ extends Importer:
     def mkNonLabelSelectionApp(tree: App, sel: Sel, args: Ls[Tree]): Term =
       val sym = FlowSymbol.app()
       val lt = subterm(sel)
-      val rt = subterm(Tup(args))
+      val rt = callArguments(Tup(args))
       app(lt, rt)(tree, N, sym)
     
     def elaborateSelection(tree: Sel): Term =
@@ -2004,7 +2028,7 @@ extends Importer:
       // first parameter list with no arguments, including optional defaults.
       val args = argss match
         case Nil => withTypeBinders(Term.Tup(Nil)(Tree.DummyTup)) :: Nil
-        case args => args.map(subterm(_))
+        case args => args.map(callArguments)
       // The handler exposes its parent interface. Its implementations return
       // handled-block results, which are not the results of effect invocations.
       // Keep them out of the instance interface, and resolve the parent before
@@ -2091,7 +2115,7 @@ extends Importer:
       val boundVars = mutable.HashMap.empty[Str, VarSymbol]
       def genSym(id: Tree.Ident) =
         val sym = VarSymbol(id, erasedType = N, mut = false)
-        sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc)) // TODO vce
+        sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc, N, N)) // TODO vce
         boundVars += id.name -> sym
         sym
       val syms = (tvs.collect:
@@ -2241,7 +2265,7 @@ extends Importer:
       case N =>
         val sym = FlowSymbol.app()
         val lt = subterm(lhs, interp.applicationHead)
-        val rt = subterm(rhs)
+        val rt = callArguments(rhs)
         app(lt, rt)(tree, N, sym)
     case tree: OpApp => subterm(operatorApp(tree), interp)
     // Under new resolution, a leading-dot selection only consults the implicit namespace
@@ -2333,18 +2357,16 @@ extends Importer:
           App(nme, Tup(Nil)) // FIXME
           , N, rs)
       )(N))
-    case tree @ Tup(TermDef(Ins, f, N) :: fs) =>
-      tupleLiteral(new Term.CtxTup((f :: fs).map(fld(_, interp.elements)))(tree), interp)
     case Modified(kw @ Keywrd(Keyword.`mut`), tree @ Tup(fields)) =>
       Term.Mut(tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)).mkLocWith(kw)
-    case tree @ Tup(fields) =>
-      tupleLiteral(new Term.Tup(fields.map(fld(_, interp.elements)))(tree), interp)
+    case tree: Tree.Tup =>
+      tupleLiteral(tupleElements(tree)(fld(_, interp.elements)), interp)
       
     case DynamicNew(Apps(c, args)) =>
       val (mut, c2) = c match
         case Modified(Keywrd(Keyword.`mut`), c) => (true, c)
         case c => (false, c)
-      val base = new Term.DynNew(subterm(c2), args.map(subterm(_))).withLocOf(tree)
+      val base = new Term.DynNew(subterm(c2), args.map(callArguments)).withLocOf(tree)
       if mut then Term.Mut(base) else base
     // case New(c, rfto) =>
     //   assert(rfto.isEmpty)
@@ -2366,7 +2388,7 @@ extends Importer:
         val inner = mkNew(
           // * Note: we'll catch bad `new` targets during type checking
           subterm(c2, Clss(allowImplicitNamespaces = interp != Interpretation.Parent && !interp.isInstanceOf[Clss])),
-          args.map(subterm(_)),
+          args.map(callArguments),
           bodo
         )(N)
         if mut then Term.Mut(inner) else inner
@@ -2480,7 +2502,7 @@ extends Importer:
       error
     case Modified(Keywrd(Keyword.`mut`), body: Block) =>
       ctx.nestLocal("‹block›", isTopLevel = false).givenIn:
-        blockOrRcd(body, hasResult = true, resultInterp = interp, mutableRecord = true) match
+        blockOrRcd(body, hasResult = true, resultInterp = interp, mutableRecord = true, refinement = false) match
         case (Blk(Nil, Term.UnitVal()), ctx) =>
           withTypeBinders(Rcd(mut = true, Nil)).withLocOf(body)
         case (blk: Blk, ctx) =>
@@ -2512,12 +2534,12 @@ extends Importer:
           val sym = FlowSymbol.app()
           val fl = Fld(FldFlags.empty, res, N)
           val ap_ = app(subterm(f), withTypeBinders(Term.Tup(
-            fl :: args.map(fld(_, Trm)))(tup)))(ap, N, sym)
+            fl :: args.map(callArgument))(tup)))(ap, N, sym)
           go(ap_, trees)
         case (ap @ App(f, tup @ Tup(args))) :: trees =>
           val sym = FlowSymbol.app()
           go(app(subterm(f),
-              withTypeBinders(Term.Tup(Fld(FldFlags.empty, acc, N) :: args.map(fld(_, Trm)))(tup))
+              withTypeBinders(Term.Tup(Fld(FldFlags.empty, acc, N) :: args.map(callArgument))(tup))
             )(ap, N, sym), trees)
         case Block(sts) :: trees =>
           go(acc, sts ::: trees)
@@ -2538,7 +2560,7 @@ extends Importer:
     case DynAccess(obj, rhs, dynamic) =>
       rhs match
       case Bra(bk @ (Round | Square), fld) => Term.DynSel(subterm(obj), subterm(fld), bk is Square, !dynamic)
-      case fld: Literal => Term.DynSel(subterm(obj), subterm(fld), false, false)
+      case fld: Literal => Term.DynSel(subterm(obj), subterm(fld), false, !dynamic)
       case id: Ident =>
         Term.DynSel(subterm(obj), Term.Lit(StrLit(id.name)).withLocOf(id), false, false)
       case _ =>
@@ -2578,6 +2600,17 @@ extends Importer:
     case Constructor(delc) =>
       raise(ErrorReport(msg"Unsupported constructor in this position." -> tree.toLoc :: Nil))
       error
+    case Reft(base, body) if newResolution && interp == Tpe =>
+      // A type refinement contributes the base interface and the fields
+      // together. Resolution needs both before checking any selection.
+      val row = ctx.nestLocal("‹block›", isTopLevel = false).givenIn:
+        if body.stmts.isEmpty then withTypeBinders(Term.Rcd(mut = false, Nil)).withLocOf(body)
+        else blockOrRcd(body, hasResult = true, resultInterp = Tpe, mutableRecord = false, refinement = true)._1
+      row match
+        case record: Term.Rcd => Term.CompType(subterm(base, Tpe), record, false)
+        case _ =>
+          raise(ErrorReport(msg"A type refinement requires record fields." -> body.toLoc :: Nil))
+          error
     case Reft(base, body) =>
       raise(ErrorReport(msg"Unsupported refinement in this position." -> tree.toLoc :: Nil))
       error
@@ -2775,7 +2808,7 @@ extends Importer:
     block(new Block(sts), hasResult, Trm)
   
   def block(blk: Block, hasResult: Bool, resultInterp: Interpretation)(using UnderCtx): Ctxl[(Blk, Ctx)] =
-    blockOrRcd(blk, hasResult, resultInterp, mutableRecord = false) match
+    blockOrRcd(blk, hasResult, resultInterp, mutableRecord = false, refinement = false) match
     case (blk: Blk, ctx) => (blk, ctx)
     case (rcd: Rcd, ctx) => (Blk(Nil, rcd), ctx)
   
@@ -2954,12 +2987,19 @@ extends Importer:
   // * e.g., constructor blocks or top-level blocks (in MLscript files and diff-tests);
   // * For these, an omitted result lets lowering skip materializing the unit
   // * value. An explicit result, including unsafe.undefined, remains a term.
-  def blockOrRcd(blk: Block, hasResult: Bool, resultInterp: Interpretation, mutableRecord: Bool)(using UnderCtx)
+  def blockOrRcd(source: Block, hasResult: Bool, resultInterp: Interpretation, mutableRecord: Bool, refinement: Bool)(using UnderCtx)
     : Ctxl[(Blk | Rcd, Ctx)]
     = trace[(Blk | Rcd, Ctx)](
-        pre = dbg"Elab block ${blk.desugStmts.showAsPlain.truncate(100, "[...]")} ${ctx.outer}", r => s"~> ${r._1.showDbg}"
+        pre = dbg"Elab block ${source.desugStmts.showAsPlain.truncate(100, "[...]")} ${ctx.outer}", r => s"~> ${r._1.showDbg}"
       ):
     
+    // A record signature declares a property, not a local name. Move the
+    // declaration keyword onto its key before collecting block bindings.
+    val blk = if !newResolution || resultInterp != Tpe then source else
+      source.withStmts(source.stmts.mapConserve:
+        case PossiblyAnnotated(anns, td @ TermDef(k @ (Fun | ImmutVal | MutVal), InfixApp(key, op @ Keywrd(Keyword.`:`), rhs), N)) =>
+          PossiblyAnnotated(anns, InfixApp(TermDef(k, key, N).withLocOf(key), op, rhs).withLocOf(td))
+        case stmt => stmt)
     val members = blk.definedSymbols.toMap
     // A qualified annotation can need a preceding val's receiver before the
     // enclosing block finishes. Publish a member once all its overloads have
@@ -3105,10 +3145,21 @@ extends Importer:
       case (spread @ Spread(Keywrd(Keyword.`...`), S(body))) :: sts =>
         reportUnusedAnnotations
         go(sts, Nil, RcdSpread(term(body, fieldInterpretation)).withLocOf(spread) :: acc)(N)
-      case InfixApp(key, Keywrd(Keyword.`:`), rhs) :: sts =>
-        val (lhs, fieldMut) = key match
-          case Modified(Keywrd(Keyword.`mut`), name) => (name, true)
-          case name => (name, false)
+      case InfixApp(key, Keywrd(Keyword.`:`), value) :: sts =>
+        val signature = newResolution && fieldInterpretation == Tpe
+        val (lhs, kind) = key match
+          case Modified(Keywrd(Keyword.`mut`), name) => (name, S(MutVal))
+          case TermDef(k, name, N) if signature => (name, S(k))
+          case name => (name, N)
+        val fieldMut = kind.contains(MutVal)
+        val stored = mutableRecord || kind.exists(_.isInstanceOf[Val])
+        val (rhs, effect) = value match
+          case OpApp(result, Ident("!"), eff :: Nil) if signature =>
+            if stored then raise(ErrorReport(msg"A stored field cannot have a read effect." -> eff.toLoc :: Nil))
+            result -> S(term(eff, Tpe))
+          case _ => value -> N
+        val access = if stored then RcdField.Access.Stored
+          else RcdField.Access.Read(effect, refine = refinement && kind.isEmpty)
         var newCtx = ctx
         // A record type field whose type spells out parameter lists is a method (see TermDefinition).
         val (rlhs, rhs_t, fieldParams) = rhs match
@@ -3120,9 +3171,11 @@ extends Importer:
                 InfixApp(_, Keywrd(Keyword.`=>`), _)
               val bounds = if (mutableRecord || fieldMut) && fieldInterpretation == Tpe then wildcardType(rrhs) else N
               val rhs_t = bounds.getOrElse(term(rrhs, fieldInterpretation))
-              val fieldParams = if newResolution && fieldInterpretation == Tpe && bounds.isEmpty
-                then recordFieldParamLists(rrhs, rhs_t, mutableRecord || fieldMut)
-                else Nil
+              val fieldParams = if !signature || bounds.isDefined then Nil
+                else if kind.contains(ImmutVal) then
+                  rejectParamLists(rrhs, "val field")
+                  Nil
+                else recordFieldParamLists(rrhs, rhs_t, mutableRecord || fieldMut)
               (base, rhs_t, fieldParams)
         val newAcc = rlhs match
           case id: Ident if fieldInterpretation == Tpe =>
@@ -3131,7 +3184,7 @@ extends Importer:
             reportUnused(annotations.filterNot(_.isInstanceOf[Annot.JsSymbol]))
             val field = Term.Lit(StrLit(id.name)).withLocOf(id)
             recordFieldScope(RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord,
-              MemberKey.symbol(annotations))) :: acc
+              MemberKey.symbol(annotations), access)) :: acc
           case id: Ident =>
             val sym = new VarSymbol(id, mut = true)
             newCtx += id.name -> sym
@@ -3144,13 +3197,13 @@ extends Importer:
             reportUnusedAnnotations
             val field = Term.Lit(lit).withLocOf(lit)
             recordFieldScope(if fieldInterpretation == Tpe
-              then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N)
+              then RcdField.signature(field, rhs_t, fieldParams, fieldMut, mutableRecord, N, access)
               else RcdField.source(field, rhs_t, fieldMut, mutableRecord)
             ) :: acc
           case Bra(Round, inner) =>
             reportUnusedAnnotations
             val key = term(inner, Trm)
-            recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N)
+            recordFieldScope(if fieldInterpretation == Tpe then RcdField.signature(key, rhs_t, fieldParams, fieldMut, mutableRecord, N, access)
               else RcdField.source(key, rhs_t, fieldMut, mutableRecord)) :: acc
           case _ =>
             raise(ErrorReport(msg"Unexpected record key shape." -> rlhs.toLoc :: Nil))
@@ -3199,7 +3252,15 @@ extends Importer:
             case S(sym: TermSymbol) if sym.k is ParamBind =>
               whoops
               go(sts, Nil, Term.Error().withLocOf(id) :: acc)(N)
-            case S(sym: (LocalSymbol | TermSymbol)) => go(sts, Nil, defineVar(sym, r)(statementLoc) :: acc)(N)
+            case S(sym: (LocalSymbol | TermSymbol)) =>
+              // A later definition can cross function and class boundaries.
+              // Resolve its value along the same capture path as a write,
+              // before reducing the target to the symbol stored in DefineVar.
+              val binding = if newResolution then
+                assignVariable(elem.ref(S(id)), r)
+                DefineVar(sym, r)(statementLoc)
+              else defineVar(sym, r)(statementLoc)
+              go(sts, Nil, binding :: acc)(N)
             case S(sym) =>
               whoops
               go(sts, Nil, Term.Error().withLocOf(id) :: acc)(N)
@@ -3269,7 +3330,7 @@ extends Importer:
               given Ctx = headerCtx
               
               log(dbg"Processing term definition $nme")
-              val tps = td.typeParams.map(typeParams)
+              val tps = td.typeParams.map(ts => typeParams(ts, variance = false).map(p => Param.simple(p.sym)))
               val own = tps.iterator.flatten.map(_.sym).toList
               if newResolution then registerTypeParameters(tsym, own)
               var newCtx = headerCtx ++ own.iterator.map(p => p.name -> p)
@@ -3432,25 +3493,7 @@ extends Importer:
             case s: InnerSymbol => s
           .fold(ctx.nest(OuterCtx.NonReturnContext(S(td.symbol))))(ctx.nestInner(_))
         
-        val tps = td.typeParams match
-          case S(ts) =>
-            ts.tys.flatMap: targ =>
-              def mk(id: Ident, vce: Opt[Bool]): Ls[TyParam] =
-                val vs = VarSymbol(id, erasedType = N, mut = false)
-                val res = TyParam(FldFlags.empty, vce, vs)(targ.toLoc)
-                vs.decl = S(res)
-                res :: Nil
-              targ match
-                case id: Ident =>
-                  mk(id, N)
-                case Modified(Keywrd(Keyword.`in`), id: Ident) =>
-                  mk(id, S(false))
-                case Modified(Keywrd(Keyword.`out`), id: Ident) =>
-                  mk(id, S(true))
-                case _ =>
-                  raise(ErrorReport(msg"Unsupported type parameter shape: ${targ.describe}" -> targ.toLoc :: Nil))
-                  Nil
-          case N => Nil
+        val tps = td.typeParams.toList.flatMap(ts => typeParams(ts, variance = true)(using newCtx))
         
         newCtx ++= tps.map(tp => tp.sym.name -> tp.sym) // TODO: correct ++?
         if newResolution && (k isnt Als) then registerTypeParameters(td.symbol, tps.map(_.sym))
@@ -3597,6 +3640,7 @@ extends Importer:
               given Ctx = newCtx
               semantics.TypeDef(owner, alsSym, sym, tps, rhs.map(term(_, Tpe)), N, annotations)(statementLoc, headerLoc)
             alsSym.defn = S(d)
+            if newResolution then d.rhs.foreach(registerAlias)
             d
         case Pat =>
           val patSym = td.symbol.asInstanceOf[PatternSymbol] // TODO improve `asInstanceOf`
@@ -4145,15 +4189,13 @@ extends Importer:
                 raise(ErrorReport(msg"Variadic parameters cannot be optional." -> hd.toLoc :: Nil))
               else order.checkFixed(true, hd.toLoc)
             else if spd.isEmpty then order.checkFixed(false, hd.toLoc)
-            spd.foreach(_ => order.checkVariadic(hd.toLoc))
+            spd.foreach(kind => order.checkVariadic(kind, hd.toLoc))
             val nextOrder = order.next(p.flags.opt, spd.nonEmpty)
             val bindings = (p.sym.name -> p.sym) :: aliases.map(_ -> p.sym)
             val newCtx = if !inPattern || p.flags.pat then ctx ++ bindings else ctx
             val newFlags = flags.copy(ctx = inUsing)
             (spd, variadic) match
-            case (S(spd), N) =>
-              if spd is SpreadKind.Lazy then
-                raise(ErrorReport(msg"Lazy spread parameters not allowed." -> hd.toLoc :: Nil))
+            case (S(_), N) =>
               go(tl, acc, S(p -> Nil), newCtx, newFlags, nextOrder)
             case (S(_), S((vp, trailing))) =>
               // * Keep the parameter as a trailing one so that its references remain bound.
@@ -4398,6 +4440,11 @@ extends Importer:
         case p @ InfixApp(_: Ident, Keywrd(Keyword.`:`), _) :: Nil => record(p)
         case lhs :: Nil => arrow(lhs, rhs)
         case _ :: _ | Nil => ??? // TODO: this case reached by, eg, `pattern p = () => Unit`
+      // A refinement in pattern position tests the fields of the matched
+      // value. Chaining keeps the record pattern's usual binding rules and
+      // evaluates the input once, including when the head fails.
+      case Reft(base, Block(fields)) if newResolution =>
+        Chain(go(base), record(fields)).withLocOf(t)
       case p as q => q match
         // New resolution distinguishes bindings from constructors by capitalization.
         case id: Ident if newResolution =>
@@ -4486,14 +4533,35 @@ extends Importer:
       else warnIfUnused(local.binding)
     result
   
-  private def typeParams(t: TyTup): Ls[Param] = t.tys.flatMap:
-    case id: Ident =>
-      val sym = VarSymbol(id, erasedType = N, mut = false)
-      sym.decl = S(TyParam(FldFlags.empty, N, sym)(id.toLoc))
-      Param.simple(sym) :: Nil
-    case t =>
-      raise(ErrorReport(msg"Unsupported type parameter shape: ${t.describe}" -> t.toLoc :: Nil))
-      Nil
+  /** All parameters of a header are in scope in each other's bounds,
+    * including a forward reference to a parameter on the same list. */
+  private def typeParams(t: TyTup, variance: Bool)(using Ctx): Ls[TyParam] =
+    val entries = t.tys.flatMap: arg =>
+      val (base, upper, lower) = arg match
+        case InfixApp(InfixApp(p, Keywrd(Keyword.`extends`), u), Keywrd(Keyword.`restricts`), l) if newResolution =>
+          (p, S(u), S(l))
+        case InfixApp(p, Keywrd(Keyword.`extends`), u) if newResolution => (p, S(u), N)
+        case InfixApp(p, Keywrd(Keyword.`restricts`), l) if newResolution => (p, N, S(l))
+        case _ => (arg, N, N)
+      def bind(id: Ident, vce: Opt[Bool]) =
+        val sym = VarSymbol(id, erasedType = N, mut = false)
+        val param = TyParam(FldFlags.empty, vce, sym)(arg.toLoc, N, N)
+        sym.decl = S(param)
+        (param, upper, lower) :: Nil
+      base match
+        case id: Ident => bind(id, N)
+        case Modified(Keywrd(Keyword.`in`), id: Ident) if variance => bind(id, S(false))
+        case Modified(Keywrd(Keyword.`out`), id: Ident) if variance => bind(id, S(true))
+        case _ =>
+          raise(ErrorReport(msg"Unsupported type parameter shape: ${arg.describe}" -> arg.toLoc :: Nil))
+          Nil
+    lazy val scope = ctx ++ entries.iterator.map((p, _, _) => p.sym.name -> p.sym)
+    entries.map:
+      case (p, N, N) => p
+      case (p, upper, lower) =>
+        val bounded = p.copy()(p.toLoc, upper.map(term(_, Tpe)(using scope)), lower.map(term(_, Tpe)(using scope)))
+        p.sym.decl = S(bounded)
+        bounded
   
   def importFrom(sts: Block, exports: Ls[BlockMemberSymbol]): Ctxl[(Blk, Ctx)] = rctx.resolving(raise, tl):
     given UnderCtx = UnderCtx.none

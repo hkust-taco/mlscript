@@ -5,12 +5,6 @@ fun unused(x) = {
   fun use(flag) = if flag is true then x as Int else 0
   0
 }
-//│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true =>
-//│       Int <: 'res
-//│       'x <: Int
 //│ Signature of unused: (⊤) -> 0
 
 unused('ok)
@@ -20,12 +14,6 @@ fun used(x) = {
   fun use(flag) = if flag is true then x as Int else 0
   use(true)
 }
-//│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
-//│ Where:
-//│   'flag <: true ∨ 0 <: 'res
-//│   'flag >:< true =>
-//│       Int <: 'res
-//│       'x <: Int
 //│ Signature of used: (Int) -> Int
 
 used(42)
@@ -38,3 +26,56 @@ used('bad)
 //│ ║        	^^^^^^^^^^
 //│ ╙── because: cannot constrain  "bad"  <:  Int
 //│ Type: Int
+
+// The write follows the getter's definition in a separate component.
+// All three views of its signature see the final bounds of this block.
+:ns
+let state = 1
+fun current = state
+set state = 'later
+current
+//│ Signature of current: "later" | 1
+//│ Raw signature of current: [outer] -> () -> 'state
+//│ Where:
+//│   "later" <: 'state
+//│   1 <: 'state
+//│ Simplified signature of current: () -> "later" | 1
+//│ Type: "later" | 1
+//│ Raw type: 'state
+//│ Where:
+//│   "later" <: 'state
+//│   1 <: 'state
+//│ Simplified type: "later" | 1
+
+// The call introduces a result variable connected to the captured
+// location. Only the declaration's own result belongs in its signature.
+:ns
+let cell = 1
+fun choose(y) = if y is Int then cell else y
+set cell = 'later
+choose(1)
+//│ Signature of choose: ['y, 'res] -> ('y) -> 'res
+//│ Where:
+//│   'y <: Int ∨ 'y <: 'res | Int
+//│   'y >:< Int => "later" | 1 <: 'res
+//│ Raw signature of choose: [outer, 'y, 'eff, 'res] -> ('y) ->{'eff} 'res
+//│ Where:
+//│   'y <: Int ∨ ⊥ <: 'eff
+//│   'y <: Int ∨ 'y & ¬Int <: 'res
+//│   'y <: ¬Int ∨ ⊥ <: 'eff
+//│   'y <: ¬Int ∨ 'cell <: 'res
+//│   "later" <: 'cell
+//│   1 <: 'cell
+//│   'cell <: 'res1
+//│   1 <: 'res1
+//│   "later" <: 'res1
+//│ Simplified signature of choose: ['y, 'res] -> ('y) -> 'res
+//│ Where:
+//│   'y <: Int ∨ 'y & ¬Int <: 'res
+//│   'y <: ¬Int ∨ "later" | 1 <: 'res
+//│ Type: 1 | "later"
+//│ Raw type: 'res
+//│ Where:
+//│   1 <: 'res
+//│   "later" <: 'res
+//│ Simplified type: 1 | "later"

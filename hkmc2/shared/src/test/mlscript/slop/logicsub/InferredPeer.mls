@@ -1,0 +1,47 @@
+:.
+
+// Inferring p puts Part's input in the receiver bound of ask. It belongs
+// to the instance inside run, and each call to ask gets its own choice.
+:js
+:expect ["s", 1]
+class Part(val value) {
+  fun run(b: Bool) = if b then value else new Peer().ask(this)
+}
+class Peer() {
+  fun ask(p) = p.Part#run(true)
+}
+let peer = new Peer()
+[peer.ask(new Part('s)) as Str, peer.ask(new Part(1)) as Int]
+//│ = ["s", 1]
+//│ peer = Peer()
+//│ class Part: ['value] -> ('value) -> Part {value: 'value} with {
+//│   val value: 'value
+//│   fun run: ['app, 'eff, 'app1, 'eff1] -> (Bool) ->{'eff} 'value | 'app where {
+//│     (Part {value: 'value}) ->{'eff1} 'app1 <: ((Part {value: 'value}) ->{'eff1} 'app1) & ((Part {value: 'value}) ->{'eff} 'app)
+//│   }
+//│ }
+//│ fun Part: ['value] -> ('value) -> Part {value: 'value}
+//│ class Peer: () -> Peer with {
+//│   fun ask: ['app, 'eff, 'value, 'app1, 'app2, 'eff1, 'eff2] -> (Part {value: 'value}) ->{'eff} 'app where {
+//│     'value <: ⊥ ∨
+//│         'app2 <: 'app1
+//│         'eff2 <: 'eff1
+//│     'app1 <: 'app2
+//│     'eff1 <: 'eff2
+//│     'value <: 'app2
+//│     (Bool) ->{'eff1} 'value | 'app1 <: ((true) ->{'eff2} 'app2) & ((true) ->{'eff} 'app)
+//│   }
+//│ }
+//│ fun Peer: () -> Peer
+//│ Type: [Str, Int]
+
+:e
+peer.ask(new Part('s)) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	peer.ask(new Part('s)) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'value  <:  ⊥
+//│ ╟── because: cannot constrain  "s"  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int

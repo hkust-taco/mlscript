@@ -3,6 +3,10 @@
 
 class C()
 class D() extends C()
+//│ class C: () -> C
+//│ fun C: () -> C
+//│ class D: () -> D
+//│ fun D: () -> D
 
 
 fun idc: (C -> C)
@@ -19,12 +23,8 @@ fun idcs: (C -> C) & (Str -> Str)
 idcs(new C())
 //│ Type: C
 
-:fixme
 idcs(D())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for class 'D'.
-//│ ║  l.+1: 	idcs(D())
-//│ ╙──      	     ^
-//│ Type: ‹error›
+//│ Type: C
 
 idcs(new D())
 //│ Type: C
