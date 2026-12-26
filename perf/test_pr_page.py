@@ -135,6 +135,15 @@ class CommentTests(unittest.TestCase):
         self.assertIn("No metric changed by more than 5%.", text)
         self.assertIn("— times +1.0%. Lower is better.", text)
 
+    def test_missing_timings_are_not_reported_as_unchanged(self):
+        name = "parsing / JS output size"
+        results = {"time": [bench("t", 120)], "memory": [bench("peak RSS", 130, "MB")],
+                   "size": [bench(name, 110, "B")]}
+        text = self.comment(results, {"t": None, "peak RSS": 100, name: 100})
+        self.assertIn("No eligible timing or memory metric had a matching baseline.", text)
+        self.assertNotIn("changed by more than 5%", text)
+        self.assertIn("JS output size +10.0%", text)
+
     def test_states_the_noise_rule_only_when_a_range_filtered_some_metric(self):
         rss = "nofib / run / peak RSS"
         results = {"time": [bench(f"t{i}", 110) for i in range(3)],

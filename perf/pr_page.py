@@ -367,7 +367,9 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         big = sorted((c for c in changes if c[3] and not compare.js_size(c[0]["name"])), key=lambda c: -abs(c[2]))
         sizes = [c for c in changes if c[3] and compare.js_size(c[0]["name"])]
         criterion = compare.criterion(results, base, ranges)
-        if not big:
+        if not compare.noise_coverage(results, base, ranges)[1]:
+            lines += ["", "No eligible timing or memory metric had a matching baseline."]
+        elif not big:
             # A size table below says nothing about time and memory. State their outcome in every report.
             subject = "timing or memory metric" if results.get("size") else "metric"
             lines += ["", f"No {subject} changed {criterion}."]
