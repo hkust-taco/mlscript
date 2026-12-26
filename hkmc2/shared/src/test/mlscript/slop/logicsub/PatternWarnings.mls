@@ -23,3 +23,21 @@ pattern Marked = @note 0
 //│ class note: () -> note
 //│ object note: note
 //│ Type: true
+
+// An error of the pattern compiler about a definition repeats in the same way.
+:e // TODO: report the error once
+pattern Loop = Loop ~ "a"
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Loop` is not in tail position.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ║        	               ^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ╙──      	               ^^^^
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Loop` is not in tail position.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ║        	               ^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ╙──      	               ^^^^

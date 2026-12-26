@@ -988,7 +988,19 @@ pattern's matcher. A successful match supplies the transformed output in
 A pattern parameter requires the public `unapply` operation. The private
 worker that can delay computing the output is a runtime optimization.
 
-[Stable reads](../hkmc2/shared/src/test/mlscript/slop/logicsub/StableSelections.mls) · [Named patterns](../hkmc2/shared/src/test/mlscript/slop/logicsub/NamedPatterns.mls)
+The checker types a definition from a split that the pattern compiler makes
+for the checker alone. This split keeps the tests, the guards and the
+transformations of the source pattern and has no compiled matcher. Lowering
+compiles the same definition with its optimizations, so a diagnostic of the
+pattern compiler about a definition can appear twice. The checker types a
+match from the split that lowering also translates. A match annotated with
+`@compile` can have the code of a compiled matcher in that split. This code
+calls functions that the pattern compiler generates and compares their results
+with `false` to tell a failure. The checker has no types for these functions
+and learns nothing from the comparison. It rejects a match whose split has
+this code.
+
+[Stable reads](../hkmc2/shared/src/test/mlscript/slop/logicsub/StableSelections.mls) · [Named patterns](../hkmc2/shared/src/test/mlscript/slop/logicsub/NamedPatterns.mls) · [Repeated diagnostics](../hkmc2/shared/src/test/mlscript/slop/logicsub/PatternWarnings.mls) · [Compiled matchers](../hkmc2/shared/src/test/mlscript/slop/logicsub/CompiledMatchers.mls)
 
 ### Scoped effects and transfers of control
 
