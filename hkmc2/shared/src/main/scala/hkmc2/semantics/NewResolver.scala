@@ -996,10 +996,7 @@ final class NewResolver(prelude: Ctx, config: Config):
   private def listenInstanceFlowDirect(value: TermShape, view: TypeView)(listener: Direct[TermShape])
       (using ResolutionContext): Unit = value match
     case Marked(intersection: IntersectionView, marks) if view != TypeView.Members =>
-      intersection.values.foreach: value =>
-        transportShape(value, marks :: Nil) match
-          case value: TermShape => listenInstanceFlowDirect(value, view)(listener)
-          case NoShape => ()
+      intersectionComponents(intersection, marks :: Nil).foreach(listenInstanceFlowDirect(_, view)(listener))
     case instance: InstanceShape => listenTypeViewsDirect(instance.tpe, view)(listener)
     case Marked(tuple: TupleShape, marks) => tuple.receiver match
       case S(slice: InstanceShape) =>
@@ -1404,9 +1401,7 @@ final class NewResolver(prelude: Ctx, config: Config):
     */
   private def intersectViews(values: Ls[TermShape], source: Term)(publish: Listener)(using ResolutionContext): Unit =
     val flattened = values.flatMap:
-      case Marked(view: IntersectionView, marks) => view.values.flatMap(value => transportShape(value, marks :: Nil) match
-        case value: TermShape => S(value)
-        case NoShape => N)
+      case Marked(view: IntersectionView, marks) => intersectionComponents(view, marks :: Nil)
       case value => value :: Nil
     val records = flattened.collect:
       case Marked(record: RecordTypeShape, marks) =>
@@ -1929,6 +1924,22 @@ final class NewResolver(prelude: Ctx, config: Config):
     case Marked(instance: InstanceShape, inner) =>
       instanceShape(transportType(instance.tpe, inner :: marks))
     case _ => value.exit(marks)
+
+  /** The components of an intersection, transported along the scope path `marks`
+    * of the intersection itself. A component that the path rejects is dropped.
+    */
+  private def intersectionComponents(intersection: IntersectionView, marks: Ls[Marks])
+      (using ResolutionContext): Iterator[TermShape] =
+    intersection.values.iterator.map(transportShape(_, marks)).collect { case value: TermShape => value }
+
+  /** Subscribe to every component that supplies candidates and report whether any did.
+    * As in member lookup, each supporting component supplies its own candidates.
+    */
+  private def observeIntersection(intersection: IntersectionView, marks: Ls[Marks])(observe: TermShape => Bool)
+      (using ResolutionContext): Bool =
+    // Short-circuiting after the first success would lose subscriptions to later components.
+    intersectionComponents(intersection, marks).foldLeft(false): (supplied, component) =>
+      supplied | observe(component)
 
   private def isStoredValue(sym: AnyDefinitionSymbol): Bool = sym match
     case sym: TermSymbol => sym.k.isInstanceOf[ValLike]
@@ -3121,16 +3132,19 @@ final class NewResolver(prelude: Ctx, config: Config):
       // Dynamic writes also reach the elements that checked indexing reads.
       case DynSel(prefix, _, true, _) => S(prefix)
       case _ => N
+    def write(array: TermShape): Unit =
+      val (head, context) = array.applicationHead
+      head match
+        case nominal: NominalInstanceView => arrayElementType(nominal).foreach: element =>
+          listenTerm(rhs): value =>
+            value.enter(context) match
+              case value: TermShape => inferTypeArguments(element.input, value, context, S(rhs))
+              case NoShape => ()
+        // The written value is an element of every array component.
+        case intersection: IntersectionView => intersectionComponents(intersection, context).foreach(write)
+        case _ => ()
     receiver.foreach: prefix =>
-      listenTermViews(prefix): array =>
-        val (head, context) = array.applicationHead
-        head match
-          case nominal: NominalInstanceView => arrayElementType(nominal).foreach: element =>
-            listenTerm(rhs): value =>
-              value.enter(context) match
-                case value: TermShape => inferTypeArguments(element.input, value, context, S(rhs))
-                case NoShape => ()
-          case _ => ()
+      listenTermViews(prefix)(write)
 
   private[semantics] def listenTupleField(field: TupleShape.Fixed)(listener: Listener)(using ResolutionContext): Unit =
     listenTupleFieldContents(field)(listener, argument => listener(instanceShape(argument.output)))
@@ -3179,6 +3193,8 @@ final class NewResolver(prelude: Ctx, config: Config):
           transportShape(element, shape.applicationHead._2) match
             case value: TermShape => listener(value)
             case NoShape => ())
+      case intersection: IntersectionView =>
+        observeIntersection(intersection, shape.applicationHead._2)(listenArrayElements(_)(listener))
       case _ => listenClassArgument(shape, prelude.builtins.Array.defn.get)(listener)
 
   /** Does spreading this tuple feed a pattern's result back into its own construction?
@@ -3266,7 +3282,10 @@ final class NewResolver(prelude: Ctx, config: Config):
           method => applyShape(method, flow.iterator.rhs, flow.iterator, checked = false)
 
   private[semantics] def listenPromisePayload(shape: TermShape)(listener: Listener)(using ResolutionContext): Bool =
-    listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
+    shape.applicationHead._1 match
+      case intersection: IntersectionView =>
+        observeIntersection(intersection, shape.applicationHead._2)(listenPromisePayload(_)(listener))
+      case _ => listenClassArgument(shape, prelude.builtins.Promise.defn.get)(listener)
 
   /** Read the sole type argument of a nominal instance or an inferred construction.
     * Marks leave the allocation and enclosing scopes before the payload is observed.
@@ -4306,6 +4325,12 @@ final class NewResolver(prelude: Ctx, config: Config):
                 subclass(nominal.defn)
               case Marked(base: BaseShape, _) if !base.isInstanceOfClass(cls) =>
                 subclass(base.defn)
+              // An intersection with an instance component keeps all its members
+              // (see `check`). Otherwise, each component narrows on its own, and,
+              // as for a single supertype or record input, the result exposes the
+              // tested class's interface without the other components' members.
+              case Marked(intersection: IntersectionView, marks) if !intersection.isInstanceOfClass(cls) =>
+                intersectionComponents(intersection, marks :: Nil).foreach(narrow)
               case _ => check(sh, N)
             // Only a nominal test needs the member view. A named pattern can simply
             // pass a deferred type through to a caller that specializes it later.
@@ -4595,11 +4620,9 @@ final class NewResolver(prelude: Ctx, config: Config):
   private def applyIntersection(view: IntersectionView, marks: Marks, args: Term, res: App, checked: Bool)
       (using ResolutionContext): Unit =
     val overloads = List.newBuilder[Overload]
-    view.values.foreach: value =>
-      transportShape(value, marks :: Nil) match
-        case Marked(fn: CallableTypeShape, context) if checked => overloads += new Overload(fn, context)
-        case value: TermShape => applyShape(value, args, res, checked)
-        case NoShape => ()
+    intersectionComponents(view, marks :: Nil).foreach:
+      case Marked(fn: CallableTypeShape, context) if checked => overloads += new Overload(fn, context)
+      case value => applyShape(value, args, res, checked)
     overloads.result() match
       case Nil => ()
       case only :: Nil => applyShape(only.target, args, res, checked)
@@ -5480,13 +5503,20 @@ final class NewResolver(prelude: Ctx, config: Config):
       val opaque = TypeResolution.projection(sel)
       MemberLookup.Declared(bms, cd.tparams.map(_.sym -> TypeArgument.invariant(opaque)).toMap,
         declarationMarks ::: cls.marks, annotation)
-    receiver match
+    def located(receiver: TermShape): Opt[MemberLookup] = receiver match
       case Marked(nominal: NominalInstanceView, context) =>
-        nominal.ancestor(cd).fold(signature(nominal.annotation)): view =>
+        nominal.ancestor(cd).map: view =>
           visible(view.getMember(sel.id.name)).withAnnotation(nominal.annotation).withMarks(context :: Nil)
-      case _ =>
-        // A constructed receiver locates the implementation in its own class ancestry.
-        projectedMember(receiver, cd, sel.id.name).map(visible).getOrElse(signature(N))
+      // As in ordinary member lookup on an intersection, each component whose
+      // ancestry contains the class supplies a candidate (see `IntersectionView`).
+      case Marked(intersection: IntersectionView, context) =>
+        val members = intersectionComponents(intersection, context :: Nil).flatMap(located).toList
+        Option.when(members.nonEmpty)(MemberLookup.all(members))
+      // A constructed receiver locates the implementation in its own class ancestry.
+      case _ => projectedMember(receiver, cd, sel.id.name).map(visible)
+    located(receiver).getOrElse(signature(receiver match
+      case Marked(nominal: NominalInstanceView, _) => nominal.annotation
+      case _ => N))
   
   /** Both constructor references and explicit `new` use the same definition and
     * parameter lists, including auxiliary constructor(...) lists. A partial `new`
@@ -6444,20 +6474,19 @@ final class NewResolver(prelude: Ctx, config: Config):
         if count != args.length && !application.isErroneous then
           resolError(trm, callee.diagnostic(msg"${callee.describe.capitalize} expected ${count} type ${
             "argument".pluralized(count)}, but got ${args.length}"))
-      // Like an application (see applyShape), a type application passes on probes.
-      def instantiate(value: TermShape)(receive: Listener)(using ResolutionContext): Unit = listenInstanceViewsOrProbe(value)(viewed =>
+      // Preserve the original type reference when there is no scheme to specialize.
+      // Intersection components already carry the member view of each conjunct.
+      def specialize(viewed: ShapeObserver.Value, original: TermShape)(using ResolutionContext): TermShape | NoShape =
         val ShapeParts(actual, captured, supplied) = shapeParts(viewed)
         if supplied.nonEmpty then
           checkArity(actual, 0)
-          receive(value)
+          original
         else actual.applicationHead match
           case (callable: CallableTypeShape, marks) =>
             checkArity(callable, callable.tparams.length)
             val supplied = args.map(suppliedArgument)
             instantiateCallable(callable.copy(supplied = S(supplied)),
-              rctx.typeApplicationSite(application), lexicalBinders(application), marks).exit(marks) match
-              case value: TermShape => receive(value)
-              case NoShape => ()
+              rctx.typeApplicationSite(application), lexicalBinders(application), marks).exit(marks)
           case (callee: DefnShape, marks) =>
             val (_, parameters) = definitionParameters(callee)
             // The first consumed parameter list has already bound this scheme.
@@ -6468,16 +6497,27 @@ final class NewResolver(prelude: Ctx, config: Config):
               case Marked(construction: NewShape, _) => construction.argss.isEmpty && !construction.isSaturated
               case _ => false
             checkArity(callee, if unapplied then parameters.length else 0)
-            if !unapplied then receive(value)
+            if !unapplied then original
             else
               val supplied = args.map(suppliedArgument)
               val instances = instantiateDefinition(callee, rctx.typeApplicationSite(application),
                 lexicalBinders(application), marks, rctx.instances.withOverrides(captured), S(supplied))
-              SpecializedShape(callee, supplied, instances).exit(marks) match
-                case specialized: TermShape => receive(specialized)
-                case NoShape => ()
-          case _ => receive(value)
-      , receive)
+              SpecializedShape(callee, supplied, instances).exit(marks)
+          case (intersection: IntersectionView, marks) =>
+            // Each component receives the type arguments, but the next call must
+            // see the specialized arrows together to select overloads by arity.
+            val components = List.newBuilder[TermShape]
+            intersectionComponents(intersection, marks).foreach: component =>
+              ShapeObserver.dispatch(component)(part =>
+                specialize(part, part) match
+                  case result: TermShape => components += result
+                  case NoShape => ()
+              , listener)
+            components.result() match
+              case Nil => NoShape
+              case only :: Nil => only
+              case values => IntersectionView(values)
+          case _ => original
       // A value specialization binds its arguments in the type application's
       // scope, after the reference has crossed all intervening captures. By-name
       // definitions execute at the reference itself: supply their arguments there,
@@ -6503,7 +6543,13 @@ final class NewResolver(prelude: Ctx, config: Config):
               case _ => fromSymbol(sym, value => receive(value, false), base, recordValueTarget(base, _), false)
           case value: TermShape => receive(value, false)
       observe(underlying, Nil): (value, invoked) =>
-        if invoked then listener(value) else instantiate(value)(listener)
+        if invoked then listener(value)
+        // Like an application (see applyShape), a type application passes on probes.
+        else listenInstanceViewsOrProbe(value)(viewed =>
+          specialize(viewed, value) match
+            case result: TermShape => listener(result)
+            case NoShape => ()
+        , listener)
     case tuple: (Tup | CtxTup) if tuple.hasLazySpread => tuple.replayShapes(deliver)
     case mut @ Mut(underlying: Tup) if !underlying.hasLazySpread => listener(mutableArray(mut, underlying))
     case Mut(underlying) => listenTerm(underlying)(listener)
