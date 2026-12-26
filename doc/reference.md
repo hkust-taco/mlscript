@@ -672,6 +672,11 @@ and  or  not        // boolean keywords
 
 Note: `==` is a deep structural equality (compares arrays and class fields recursively), while `===` is JavaScript strict equality.
 
+`a and b` is `true` when both operands are `true`, and `a or b` is `true` when at least one of them is.
+Any other value counts as not `true`: `1 or 2` is `false`. Both evaluate their left operand first and
+skip the right one when the left one settles the result: `false and f()` and `true or f()` do not call `f`.
+`and` binds tighter than `or`, so `a or b and c` means `a or (b and c)`.
+
 The builtin operators are not yet declared as overloaded functions: their results are approximated
 from their operands. For example, the sum of two `Int`s is an `Int` (an overflow to `Infinity` is
 not detected), and `+` with a `Str` operand is a `Str`. On the Wasm backend, which implements the
@@ -1267,6 +1272,22 @@ if x is
   None then "absent"
 ```
 
+The branches can also stand in braces: `Some(v) and { v > 0 then "positive", v < 0 then "negative" }`.
+
+A condition can continue on the following lines. A line that starts with `and` or `or` continues the
+expression before it, and line breaks do not change how `and` and `or` group:
+
+```mlscript
+if x is
+  Some(v)
+    and v > 0
+    and v < 10 then "digit"
+  else "other"
+```
+
+After a `then`, such a line continues the result of that `then`, so it does not start another branch.
+Write branches that share a condition after an `and` that ends a line, as in the example before this one.
+
 ### Cross-Scrutinee Matching
 
 ```mlscript
@@ -1328,6 +1349,16 @@ if (1 + 2)
   * 4 === 12 then 1
 ```
 
+A branch can add conditions after its operand, and a last branch `_ then ...` applies when none of the
+branches before it does. The expression before the split is evaluated once:
+
+```mlscript
+if x
+  > 0 and enabled then "positive"
+  < 0 and enabled then "negative"
+  _ then "other"
+```
+
 ### `while` Loop with UCS
 
 ```mlscript
@@ -1382,6 +1413,27 @@ if x is Some(v) then v else 0
 if x is Cons(h, t) then h else ...
 if x is Pair(fst, snd) then fst + snd
 ```
+
+Several branches can match the argument of a constructor. They stand in its parentheses, or after `\`:
+
+```mlscript
+if x is
+  Some(
+    0 then "zero"
+    n and n > 0 then "positive"
+    _ then "negative"
+  )
+  None then "absent"
+
+if x is
+  Some \
+    0 then "zero"
+    n and n > 0 then "positive"
+    _ then "negative"
+  None then "absent"
+```
+
+In a pattern, `Some \ p` means `Some(p)`, as it does in a call.
 
 ### Literal Patterns
 

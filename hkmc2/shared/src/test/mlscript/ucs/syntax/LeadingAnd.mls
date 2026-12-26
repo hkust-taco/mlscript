@@ -5,98 +5,37 @@ import "../../../mlscript-compile/Option.mls"
 open Option.{ Some, None }
 
 
-
-
-
-
-
-fun f(a, b) = if a is
+// A line that starts with `and` continues the condition before it.
+fun guardLine(a, b) = if a is
   Some(av)
     and b is Some(bv) then av + bv
 
-fun f(a, b) = if a is Some(av)
+// The consequent can start a line too.
+fun thenLine(a, b) = if a is Some(av)
     and b is Some(bv)
     then av + bv
 
-fun f(a, b) = if a is
+fun guardAndThenLines(a, b) = if a is
   Some(av)
     and b is Some(bv)
     then av + bv
 
+:expect [5, 5, 5]
+[guardLine(Some(2), Some(3)), thenLine(Some(2), Some(3)), guardAndThenLines(Some(2), Some(3))]
+//│ = [5, 5, 5]
 
-
-// Each branch sees the shared pattern bindings.
-fun choose(a, b, c) = if a is
-  Some(av)
-    and b is Some(bv) then av + bv
-    and c is Some(cv) then av * cv
-  else -1
-
-:expect [5, 8, -1, -1]
-[choose(Some(2), Some(3), Some(4)), choose(Some(2), None, Some(4)), choose(Some(2), None, None), choose(None, Some(3), Some(4))]
-//│ = [5, 8, -1, -1]
-
-// Conditions without a consequent continue the next clause, including its bindings.
-fun chained(a, b, c) = if a is
+// Each line adds a condition to the ones before it and sees their bindings.
+fun chained(a, b) = if a is
   Some(av)
     and b is Some(bv)
     and bv > 0 then av + bv
-    and c is Some(bv) then av * bv
   else -1
 
-:expect [5, 8, 8, -1]
-[chained(Some(2), Some(3), Some(4)), chained(Some(2), Some(-3), Some(4)), chained(Some(2), None, Some(4)), chained(None, Some(3), Some(4))]
-//│ = [5, 8, 8, -1]
+:expect [5, -1, -1, -1]
+[chained(Some(2), Some(3)), chained(Some(2), Some(-3)), chained(Some(2), None), chained(None, Some(3))]
+//│ = [5, -1, -1, -1]
 
-// A nested split completes a branch even without a consequent at this indentation.
-fun nested(a, b, c) = if a is
-  Some(av)
-    and b is
-      Some(bv) then av + bv
-    and c is
-      Some(cv) then av * cv
-  else -1
-
-:expect [5, 8, -1]
-[nested(Some(2), Some(3), Some(4)), nested(Some(2), None, Some(4)), nested(None, Some(3), Some(4))]
-//│ = [5, 8, -1]
-
-fun braces(a, b, c) = if a is Some(av) {
-  and b is Some(bv) then av + bv,
-  // Commas, newlines, and comments all separate clauses.
-  and c is Some(cv) then av * cv
-} else -1
-
-:expect [5, 8, -1]
-[braces(Some(2), Some(3), Some(4)), braces(Some(2), None, Some(4)), braces(None, Some(3), Some(4))]
-//│ = [5, 8, -1]
-
-// The shared condition runs once, and successful branches skip later guards.
-let trace = ""
-fun check(label, value) =
-  set trace = trace + label
-  value
-fun ordered(a, b, c) = if check("a", a)
-  and check("b", b) then 1
-  and check("c", c) then 2
-  else 3
-//│ trace = ""
-
-:expect [1, 2, 3, 3, "ababcabca"]
-[ordered(true, true, true), ordered(true, false, true), ordered(true, false, false), ordered(false, true, true), trace]
-//│ = [1, 2, 3, 3, "ababcabca"]
-
-// A conditional inside a guard is not the enclosing branch's consequent.
-fun conditional(a, b) = if true
-  and if a then b else false
-  and true then 1
-  and true then 2
-
-:expect [1, 2, 2]
-[conditional(true, true), conditional(true, false), conditional(false, true)]
-//│ = [1, 2, 2]
-
-// Ordinary conjunctions still work, both as values and inside application arguments.
+// A conjunction over several lines can also be a value or the argument of an application.
 fun both(a, b, c) = a
   and b
   and c
@@ -110,11 +49,70 @@ else 2
 [both(true, true, true), both(true, false, true), both(false, true, true), applied(false, false, false), applied(true, true, true)]
 //│ = [true, false, false, 1, 2]
 
+// A conditional inside a condition extends over the lines that follow it, as it does on one line.
+// Parentheses end it where the next line should continue the enclosing condition.
+fun conditional(a, b) = if true
+  and (if a then b else false)
+  and true then 1
+  else 2
+
+:expect [1, 2, 2]
+[conditional(true, true), conditional(true, false), conditional(false, true)]
+//│ = [1, 2, 2]
+
+:e
+fun unparenthesized(a, b) = if true
+  and if a then b else false
+  and true then 1
+  else 2
+//│ ╔══[COMPILATION ERROR] Unrecognized term split (if expression)
+//│ ║  l.+2: 	  and if a then b else false
+//│ ║        	         ^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	  and true then 1
+//│ ╙──      	^^^^^^^^^^^^^^^^^
+
+
+
+// Branches that share a condition
+
+
+// Branches that share a condition follow an `and` that ends a line.
+// Each branch sees the bindings of the shared condition.
+fun choose(a, b, c) = if a is
+  Some(av) and
+    b is Some(bv) then av + bv
+    c is Some(cv) then av * cv
+  else -1
+
+:expect [5, 8, -1, -1]
+[choose(Some(2), Some(3), Some(4)), choose(Some(2), None, Some(4)), choose(Some(2), None, None), choose(None, Some(3), Some(4))]
+//│ = [5, 8, -1, -1]
+
+// The branches can also stand in curly braces, separated by commas.
+fun braces(a, b, c) = if a is Some(av) and { b is Some(bv) then av + bv, c is Some(cv) then av * cv } else -1
+
+:expect [5, 8, -1, -1]
+[braces(Some(2), Some(3), Some(4)), braces(Some(2), None, Some(4)), braces(Some(2), None, None), braces(None, Some(3), Some(4))]
+//│ = [5, 8, -1, -1]
+
+// A branch can share a further condition with branches of its own.
+fun nested(a, b, c) = if a is
+  Some(av) and
+    b is Some(bv) and
+      bv > 0 then av + bv
+      c is Some(cv) then av * cv
+    else 0
+  else -1
+
+:expect [5, 8, 0, 0, -1]
+[nested(Some(2), Some(3), Some(4)), nested(Some(2), Some(-3), Some(4)), nested(Some(2), Some(-3), None), nested(Some(2), None, Some(4)), nested(None, Some(3), Some(4))]
+//│ = [5, 8, 0, 0, -1]
+
 let remaining = 3
-while remaining > 0
-  and remaining > 1 do
+while remaining > 0 and
+  remaining > 1 do
     set remaining -= 2
-  and remaining == 1 do
+  remaining == 1 do
     set remaining -= 1
 //│ remaining = 0
 
@@ -122,13 +120,36 @@ while remaining > 0
 remaining
 //│ = 0
 
-// Bindings introduced by a sibling guard do not escape into later branches.
+// Lines that each start with `and` do not make such branches:
+// the second line continues the consequent of the first one, which leaves a `then` inside that consequent.
 :e
-fun invalid(a, b) = if a is Some(av)
-  and b is Some(bv) then av + bv
-  and true then bv
-    
-//│ ╔══[COMPILATION ERROR] Name not found: bv
-//│ ║  l.+3: 	  and true then bv
-//│ ╙──      	                ^^
+fun choose(a, b, c) = if a is
+  Some(av)
+    and b is Some(bv) then av + bv
+    and c is Some(cv) then av * cv
+  else -1
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	    and b is Some(bv) then av + bv
+//│ ║        	                           ^^^^^^^
+//│ ║  l.+4: 	    and c is Some(cv) then av * cv
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+// Without a `then` of its own, the second line is part of the consequent, here `x and y`.
+fun consequent(p, q, x, y) = if p
+  and q then x
+  and y
+  else 0
+
+:expect [true, false, 0]
+[consequent(true, true, true, true), consequent(true, true, true, false), consequent(true, false, true, true)]
+//│ = [true, false, 0]
+
+// In curly braces, a comma ends the condition, so the item after it cannot start with `and`.
+:pe
+fun commas(p, a, b) = if p { and a, and b } then 1 else 0
+//│ ╔══[PARSE ERROR] Unexpected comma in this position
+//│ ║  l.+1: 	fun commas(p, a, b) = if p { and a, and b } then 1 else 0
+//│ ╙──      	                                  ^
+//│ ╔══[PARSE ERROR] Unexpected 'and' keyword here
+//│ ║  l.+1: 	fun commas(p, a, b) = if p { and a, and b } then 1 else 0
+//│ ╙──      	                                    ^^^

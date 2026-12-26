@@ -112,11 +112,11 @@ fun firstIsZero(x) = x is (Pair(0) \ _)
 [firstIsZero(Pair(0, 1)), firstIsZero(Pair(1, 0)), firstIsZero(None)]
 //│ = [true, false, false]
 
-// Constructor splits complete their leading-and branch before the next alternative.
-fun chooseSome(a, b) = if true
-  and a is Some \
+// A constructor split completes its branch before the next alternative.
+fun chooseSome(a, b) = if
+  a is Some \
     0 then 1
-  and b is Some(
+  b is Some(
     1 then 2
   )
   else 0

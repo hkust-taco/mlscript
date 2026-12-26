@@ -10,7 +10,11 @@ fun f(x) =
       A then 0
       B then 1
 
-// Precedence problem: should we restruct terms when push them to the stack?
+:expect [0, 1]
+[f(A()), f(B())]
+//│ = [0, 1]
+
+// Precedence problem: should we restructure terms when pushing them to the stack?
 :e
 fun f(x) =
   if x ==
@@ -24,9 +28,9 @@ fun f(x) =
 
 fun f(x, s, t) =
   if x
-    is A()
-      and t then 0
-      and s then 2
+    is A() and
+      t then 0
+      s then 2
     is _ then 1
 
 :expect [0, 2, 1, 1]
