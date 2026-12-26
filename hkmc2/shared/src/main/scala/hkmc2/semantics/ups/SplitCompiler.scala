@@ -1860,6 +1860,9 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         arms.iterator.mapOption(rule).map(_.reverse.reduceLeft(Composition(true, _, _)))
       case single => rule(single)
 
+  private def guardedPredicate(name: PatternSymbol): Bool =
+    name.defn.exists(_.pattern.isInstanceOf[SP.Guarded])
+
   /** Choose a direct matcher for scans with disjoint recursive paths.
     * Share failure paths when a guard can reject a long prefix, and merge
     * common constructor tests for unguarded scans. Use the general matcher
@@ -1884,7 +1887,7 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case Synonym(key) =>
         // A guard in an inlined predicate can reject the input after its
         // head test succeeds, even when the enclosing rule has no guard.
-        if key.symbol.defn.exists(_.pattern.isInstanceOf[SP.Guarded]) then guarded = true
+        if guardedPredicate(key.symbol) then guarded = true
         directPredicate(key).nonEmpty
       // An inline choice can duplicate its continuation. Allow one pair
       // of disjoint tests, so a failing call cannot enter the other arm.
@@ -1977,27 +1980,52 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     val compiler = new SplitCompiler(inlinePredicates, S(name -> matcher))
     // This matcher is the whole matcher of `name`: the one place that lowers
     // the guards of `pattern` without cloning them.
-    val definition = matcher.define(compiler.directMatcherBody(matcher, pattern, ResultMode.Once))
+    val make = compiler.makeMatchSplit(matcher.input.toScrut, pattern, true)
+    val definition = matcher.define(compiler.directMatcherBody(make, ResultMode.Once))
     callFold(input, matcher, definition :: Nil)
 
-  /** The body of a matcher that matches its input against `pattern` and
-    * exports no aliases. An eager matcher returns the winning transformation's
+  /** Complete a direct match that exports no aliases.
+    * An eager matcher returns the winning transformation's
     * result and the other modes return it suspended, so that callers that only
     * test the input can discard it. A failed match returns the absence of a
     * step in an eager matcher and false in the other modes.
     *
-    * The body binds the alias symbols of `pattern` that a guard reads, and it
-    * contains the guard terms of `pattern` themselves. A program can therefore
-    * lower one such body per pattern: every other matcher of `pattern` needs
-    * a clone of the body.
+    * A guard brings its own alias bindings and term into the body. Only
+    * the definition's whole matcher may lower those bindings directly.
     */
-  private def directMatcherBody(matcher: Compiler.Matcher, pattern: SP, mode: ResultMode): Term =
+  private def directMatcherBody(make: MakeSplit, mode: ResultMode): Term =
     val eager = mode is ResultMode.Eager
     val failure = if eager then State.patternHelpers.noStep.safeRef else Term.Lit(Tree.BoolLit(false))
-    val split = makeMatchSplit(matcher.input.toScrut, pattern, true)(
+    val split = make(
       (output, _) => Split.Else(if eager then read(output) else suspend(output, mode is ResultMode.Full)),
       Split.Else(failure))
     Term.SynthIf(split)
+
+  /** Does this rule need its own bindings or a separate failure path?
+    * A guard can bind aliases and local names even inside a field.
+    * A transformation gets a fresh lambda in `transformed`.
+    */
+  private def needsRuleClone(pattern: SP): Bool =
+    // A computed receiver can itself contain a binding scope.
+    def path(t: Term): Bool = t.withoutCaptures match
+      case _: (Term.SimpleRef | Term.SelfRef) => true
+      case ref: Term.MemberRef => ref.keyAccess.isEmpty
+      case sel @ Term.NewSel(prefix, _, N) => sel.keyAccess.isEmpty && path(prefix)
+      case _ => false
+    pattern match
+      case Transform(inner, _, _) => needsRuleClone(inner)
+      case Alias(inner, _) => needsRuleClone(inner)
+      case ctor @ Constructor(_, args) =>
+        // An inlined predicate already has fresh bindings. Its guard can
+        // nevertheless reject a long prefix. Separate field symbols let
+        // normalization share the fallback across those failures.
+        val guarded = ctor.resolvedTargets.exists:
+          case name: PatternSymbol => guardedPredicate(name)
+          case _ => false
+        guarded || !path(ctor.classOperand) || args.exists(_.exists(needsRuleClone))
+      case Tuple(fields, N) => fields.exists(needsRuleClone)
+      case _: (Literal | Range | Wildcard) => false
+      case _ => true
 
   /** Use a single local function for a bounded match without exported aliases. */
   private def directMatcher(pattern: Pat, mode: ResultMode): Opt[Compiler.MatcherGroup] =
@@ -2010,15 +2038,22 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case _ => N
     body.map: rules =>
       val matcher = Compiler.Matcher("matcher", N)
-      // `rules` shares its alias symbols and guard terms with the definitions
-      // that it comes from, each of which lowers them in its own whole matcher,
-      // and with every other match site that requests the same rules. Lowering
-      // them here as well would bind an alias, or a parameter of a function
-      // literal in a guard, once per matcher, while each symbol of a program
-      // can have one binding only. Clone the finished body rather than `rules`:
-      // `directReference` recognizes an inlined predicate by the identity of
-      // its owner's path, which a clone of the pattern would lose.
-      matcher -> (matcher.define(directMatcherBody(matcher, rules, mode).mkClone) :: Nil)
+      val input = matcher.input.toScrut
+      // Each arm ends in a return and exports no bindings, so there is
+      // no join to build. Keep the same field symbols in unguarded rules
+      // so normalization can merge nested tests and field reads.
+      def make(p: SP): MakeSplit = p match
+        case Composition(true, l, r) => make(l) | make(r)
+        case _ =>
+          val rule = makeMatchSplit(input, p, true)
+          // The definition and each use of these rules need distinct
+          // bindings for guard aliases and parameters of function literals
+          // in guards. Clone the split because `directReference` needs the
+          // original owner path to recognize inlined predicates. Attach the
+          // fallback after cloning so no rule copies its successors.
+          if needsRuleClone(p) then (success, failure) => rule(success, Split.End).mkClone ~~: failure
+          else rule
+      matcher -> (matcher.define(directMatcherBody(make(rules), mode)) :: Nil)
 
   /** Build an entry point for the requested use of its output. Return the
     * actual calling convention with the matcher and its local definitions.

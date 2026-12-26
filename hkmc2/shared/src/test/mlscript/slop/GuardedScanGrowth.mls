@@ -37,6 +37,18 @@ Stack.toReverseArray(Find.apply(0 :: 0 :: 0 :: 0 :: 0 :: 9 :: Nil))
 boundedTests(Find, 6)
 //│ = true
 
+// The refocused loop builds another matcher from the non-recursive rules.
+// Its only guards are inside the named predicate.
+@refocus pattern FindRun = Find >> FindRun | _
+
+:expect [5]
+Stack.toReverseArray(FindRun.apply(0 :: 0 :: 0 :: 0 :: 0 :: 9 :: Nil))
+//│ = [5]
+
+:expect true
+boundedTests(FindRun, 6)
+//│ = true
+
 
 // The outer guards give the one-step matcher shared failure paths.
 // The loop compiles the same rules again after separating the descent.
