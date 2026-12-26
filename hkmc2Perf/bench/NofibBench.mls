@@ -8,10 +8,11 @@ import "../../hkmc2/shared/src/test/mlscript-compile/nofib/cse.mls"
 
 module NofibBench with ...
 
-/** Runs a few nofib programs once each. */
-fun run() =
+/** Runs a few nofib programs once each and returns every answer for validation. */
+fun run() = [
   boyer.main()
   clausify.main()
   lambda.main()
   life.main()
   cse.main()
+]

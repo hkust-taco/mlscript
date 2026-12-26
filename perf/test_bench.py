@@ -13,6 +13,23 @@ import pr_page
 
 
 class CheckoutTests(unittest.TestCase):
+    def test_application_execution_rejects_a_short_parse_or_dropped_nofib_result(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp, bench.RUNTIME).parent
+            tree = library / "apps/parsing/Tree.mjs"
+            tree.parent.mkdir(parents=True)
+            tree.write_text("export default {}")
+            (library / "Stack.mjs").write_text("export default {Cons: {class: class {}}}")
+            module = Path(tmp, "app.mjs")
+            for app, answer in (("parsing", "[]"), ("nofib", "['last result only']")):
+                module.write_text("export default { run: () => " + answer + " }")
+                with self.subTest(app=app):
+                    proc = subprocess.run(["node", bench.RUN_JS, "run", module, app, "0", "1"],
+                                          cwd=tmp, capture_output=True, text=True)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn("AssertionError", proc.stderr)
+                    self.assertNotIn("times_ms", proc.stdout)
+
     def test_scala_js_compilations_cannot_replace_modules_used_by_execution_steps(self):
         with tempfile.TemporaryDirectory() as tmp:
             checkout = bench.Checkout(tmp)

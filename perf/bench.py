@@ -412,7 +412,7 @@ def run(c, r, app, files, n):
     module = os.path.splitext(APPS[app])[0] + ".mjs"
     times, rss = [], []
     for _ in range(n["run_procs"]):
-        _, peak, res = c.measure(NODE + [RUN_JS, "run", module, str(n["run_warmup"]), str(n["run"])])
+        _, peak, res = c.measure(NODE + [RUN_JS, "run", module, app, str(n["run_warmup"]), str(n["run"])])
         times += res["times_ms"]
         rss.append(peak)
     r.ms(f"{app} / run / JS", times, f"after {n['run_warmup']} warm-up runs")

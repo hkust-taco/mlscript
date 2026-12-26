@@ -80,6 +80,10 @@ Two sample applications, each compiled with all the modules it imports (standard
 - `nofib`: a few nofib programs (`boyer`, `clausify`, `lambda`, `life`, `cse`),
   driven by `hkmc2Perf/bench/NofibBench.mls`.
 
+After each invocation the Node driver checks the sequence of 1,600 top-level parse
+trees or all five nofib results against their individual test outputs. These checks
+run outside the timer. A wrong result fails the measurement.
+
 For each application:
 
 | Measurement | Meaning |
