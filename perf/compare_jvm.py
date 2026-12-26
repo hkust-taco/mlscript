@@ -13,6 +13,15 @@ import bench
 import confirm
 
 
+def stage_applications(base):
+    """Give both compilers the same application sources and verify their resolved imports."""
+    for app, source in bench.APPS.items():
+        bench.copy_inputs(bench.ROOT, base, [source])
+        # A .mjs import can resolve to an additional .mls source in an older checkout.
+        if bench.source_digest(base, [source]).digest() != bench.source_digest(bench.ROOT, [source]).digest():
+            sys.exit(f"Cannot compare {app} with different benchmark inputs")
+
+
 def measure(checkouts):
     """Keep each JVM's complete time series, including warm-up, in pair order."""
     curves = {}
@@ -59,6 +68,7 @@ def main():
     head = confirm.git("rev-parse", "HEAD").strip()
     confirm.checkout_base(args.base, args.base_dir)
     confirm.install_base_dependencies(args.base_dir)
+    stage_applications(args.base_dir)
     checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
     for checkout in checkouts.values():
         bench.build(checkout.root, scala_js=False)

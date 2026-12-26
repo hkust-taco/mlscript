@@ -597,8 +597,8 @@ For each application the runner starts four pairs of JVMs, one per revision in e
 the order on alternate pairs. The table shows each pair's relative change in median compilation
 time and the median of those four changes, separately for each window. A positive value means the
 head was slower. Check consistency across pairs and both orders. A change confined to the early
-window may reflect warm-up. The comparison uses each revision's own benchmark sources, so check
-that the workload is comparable.
+window may reflect warm-up. Both revisions compile the head's application sources and imports.
+The runner stops if those imports resolve to different inputs on the baseline.
 
 To run locally after `npm ci`, use `python3 perf/compare_jvm.py <full-ancestor-sha>`. As with
 automatic confirmation, the script builds the baseline in a dedicated `../perf-base` worktree.
