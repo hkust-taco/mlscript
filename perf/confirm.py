@@ -38,8 +38,7 @@ import compare
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
-# An even number of pairs balances which revision runs first.
-PAIRS = 4
+PAIRS = compare.PAIRS
 RUN_STEPS = (bench.run, bench.run_patterns, bench.run_large_patterns, bench.run_strings)
 
 

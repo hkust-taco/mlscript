@@ -187,11 +187,11 @@ class CommentTests(unittest.TestCase):
 
     def test_reports_the_alternating_measurements(self):
         results = {"time": [bench("t", 120), bench("u", 130)], "memory": []}
-        confirmation = {"base": self.base_commit["id"], "rounds": 3, "metrics": [
-            {"name": "t", "unit": "ms", "base": [100, 101, 99], "head": [100, 102, 98]},
-            {"name": "u", "unit": "ms", "base": [100, 101, 99], "head": [130, 129, 131]}]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 101, 99, 100], "head": [100, 102, 98, 100]},
+            {"name": "u", "unit": "ms", "base": [100, 101, 99, 100], "head": [130, 129, 131, 130]}]}
         text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
-        self.assertIn("All were measured again 3 times, alternating with `hkmc2` in the same job. "
+        self.assertIn("All were measured again 4 times, alternating with `hkmc2` in the same job. "
                       "1 of 2 reproduced the change.", text)
         self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% | +0.0% (not reproduced) |", text)
         self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
@@ -242,9 +242,9 @@ class CommentTests(unittest.TestCase):
 
     def test_reversed_changes_are_not_reproduced(self):
         results = {"time": [bench("t", 120), bench("u", 80)], "memory": []}
-        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
-            {"name": "t", "unit": "ms", "base": [100, 100], "head": [80, 80]},
-            {"name": "u", "unit": "ms", "base": [100, 100], "head": [120, 120]}]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100] * 4, "head": [80] * 4},
+            {"name": "u", "unit": "ms", "base": [100] * 4, "head": [120] * 4}]}
         text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
         self.assertIn("0 of 2 reproduced", text)
         self.assertIn("+20.0% | -20.0% (not reproduced)", text)
@@ -271,18 +271,20 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("measured again", text)
 
     def test_single_change_measured_again(self):
-        confirmation = {"base": self.base_commit["id"], "rounds": 5, "metrics": [
-            {"name": "t", "unit": "ms", "base": [1500] * 5, "head": [1495] * 5}]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [1500] * 4, "head": [1495] * 4}]}
         text = self.comment({"time": [bench("t", 1498)], "memory": []}, {"t": 1417}, confirmation=confirmation)
-        self.assertIn("It was measured again 5 times", text)
+        self.assertIn("It was measured again 4 times", text)
         self.assertIn("| t | 1417.0 ms | 1498.0 ms | +5.7% | -0.3% (not reproduced) |", text)
 
-    def test_ignores_measurements_against_another_baseline(self):
-        confirmation = {"base": "0" * 40, "rounds": 3,
-                        "metrics": [{"name": "t", "unit": "ms", "base": [100], "head": [100]}]}
-        text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=confirmation)
-        self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% ⚠️ |", text)
-        self.assertNotIn("measured again", text)
+    def test_ignores_rechecks_with_a_different_baseline_unit_or_pair_count(self):
+        for base, unit, pairs in (("0" * 40, "ms", 4), (self.base_commit["id"], "us", 4),
+                                  (self.base_commit["id"], "ms", 2)):
+            metric = {"name": "t", "unit": unit, "base": [100] * pairs, "head": [120] * pairs}
+            report = pr_page.validate_confirmation({"base": base, "rounds": pairs, "metrics": [metric]})
+            text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=report)
+            self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% ⚠️ |", text)
+            self.assertNotIn("measured again", text)
 
     def test_without_baseline(self):
         text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r", "")

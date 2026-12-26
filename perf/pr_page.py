@@ -374,16 +374,19 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         else:
             lines.append("")
             shown = big[:compare.MAX_FLAGS]
-            # Rechecks only apply to the same base commit as the initial comparison.
+            # Only the CI sampling plan can certify a change. Shorter local runs
+            # can have completely separated samples by chance.
             samples = {}
-            if confirmation and confirmation["base"] == base_commit["id"]:
+            if (confirmation and confirmation["base"] == base_commit["id"]
+                    and confirmation["rounds"] == compare.PAIRS):
                 samples = {m["name"]: m for m in confirmation["metrics"]}
             again = {}
             for b, _, change, _ in shown:
                 metric = samples.get(b["name"])
                 # A short run is conclusive only when its samples already rule
                 # out separation in the direction flagged by this report.
-                if metric and not (metric.get("stopped_early") and compare.separated(metric, change)):
+                if (metric and metric["unit"] == b["unit"]
+                        and not (metric.get("stopped_early") and compare.separated(metric, change))):
                     again[b["name"]] = compare.remeasured(metric, change)
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
