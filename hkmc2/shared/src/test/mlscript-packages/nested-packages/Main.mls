@@ -1,0 +1,7 @@
+#lang(0.3.x)
+
+// This package declares no `dependency/` prefix. The library's imports that use
+// it must be resolved with the library's own manifest.
+import "library/Library.mls"
+
+fun Main() = Library.total()

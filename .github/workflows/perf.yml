@@ -75,7 +75,11 @@ jobs:
         if: ${{ !inputs.jvm_baseline }}
         # caffeinate keeps the machine awake while it measures.
         run: |
+          measured=$(git rev-parse HEAD)
+          test "$measured" = "$GITHUB_SHA"
           caffeinate -dimsu python3 perf/bench.py --build --out perf/results
+          test "$(git rev-parse HEAD)" = "$measured"
+          echo "$measured" > perf/results/checkout.sha
           cat perf/results/patterns.md perf/results/strings.md perf/results/size.md >> "$GITHUB_STEP_SUMMARY"
 
       # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.
@@ -104,12 +108,12 @@ jobs:
         timeout-minutes: 65
         env:
           PR_CONFIRMATIONS: ${{ steps.previous.outputs.confirmed }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             args=(--regressions-only)
           else
-            args=(--pr-base "$PR_BASE_SHA")
+            args=(--pr-head "$PR_HEAD_SHA")
           fi
           caffeinate -dimsu python3 perf/confirm.py --results perf/results "${args[@]}"
 
@@ -120,6 +124,7 @@ jobs:
       - name: Test the benchmark harness
         if: ${{ !inputs.jvm_baseline }}
         run: |
+          python3 perf/verify.py perf/results
           python3 -m unittest discover -s perf
           node --test perf/test_dashboard.mjs
 

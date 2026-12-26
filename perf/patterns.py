@@ -29,13 +29,12 @@ def directory(mode):
     return GENERATED / mode
 
 
-def prepare(root, mode):
-    """Stage equivalent workloads, including on revisions before compiled unapply."""
+def prepare(root, mode, prelude):
+    """Generate one variant in root using the annotations supported by the supplied prelude."""
     target = directory(mode)
     (Path(root) / target).mkdir(parents=True, exist_ok=True)
-    prelude = Path(root) / PRELUDE
-    # Both revisions run the PR's sources. Their compilers may predate
-    # either annotation, and only the compiled variant requires refocusing.
+    # The benchmark sources can predate either annotation. Only the compiled
+    # variant requires refocusing.
     annotations = prelude.read_text() if prelude.exists() else ""
     files = []
     for module, matches in MODULES.items():

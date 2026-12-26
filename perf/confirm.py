@@ -2,9 +2,10 @@
 """Measures flagged metrics again, alternating with the comparison baseline.
 
     python3 perf/confirm.py --results perf/results [--base-dir <dir>] [--rounds 4]
-        [--pr-base <sha> | --regressions-only]
+        [--pr-head <sha> | --pr-base <sha> | --regressions-only]
 
-With --pr-base, use the exact base of the tested merge and refresh missing or changed
+With --pr-head, verify the checked-out merge and compare against its first parent.
+Use --pr-base to supply a known base directly. Both modes refresh missing or changed
 measurements with this run's inputs. Otherwise use the latest complete hkmc2 results.
 The worker builds the baseline in a Git worktree at <base-dir> if needed. It repeats
 the measurements flagged by compare.py on both checkouts in alternating order
@@ -27,7 +28,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import statistics
 import subprocess
 import sys
@@ -38,8 +38,7 @@ import compare
 
 # Locks the baseline worktree, and identifies it as the one this script may reset and clean.
 REASON = "MLscript performance baseline"
-# An even number of pairs balances which revision runs first.
-PAIRS = 4
+PAIRS = compare.PAIRS
 RUN_STEPS = (bench.run, bench.run_patterns, bench.run_large_patterns, bench.run_strings)
 
 
@@ -50,6 +49,17 @@ def git(*args):
         bench.log(proc.stderr.rstrip())
         proc.check_returncode()
     return proc.stdout
+
+
+def tested_base(pr_head):
+    """Return the target commit of the checked-out PR merge, or stop if the merge doesn't match."""
+    # The PR event's base SHA can be the branch point, many commits behind the tested merge.
+    # A depth-one checkout hides HEAD^1 from revision traversal but retains the parent headers.
+    header = git("cat-file", "commit", "HEAD").partition("\n\n")[0]
+    parents = [line.removeprefix("parent ") for line in header.splitlines() if line.startswith("parent ")]
+    if len(parents) != 2 or parents[1] != pr_head:
+        raise SystemExit(f"Expected a two-parent merge of PR head {pr_head}, found parents {parents}")
+    return parents[0]
 
 
 def is_legacy_baseline(directory, records):
@@ -109,18 +119,10 @@ def build_base(sha, directory, *, scala_js):
     """Prepare the baseline checkout for measurements with the current harness."""
     checkout_base(sha, directory)
     install_base_dependencies(directory)
+    # Even if only the JVM is needed initially, a flag can trigger linking later.
+    bench.copy_inputs(bench.ROOT, directory, [bench.PERF_CORE, bench.PERF_JVM, bench.PERF_JS])
     bench.build(directory, scala_js=scala_js)
     return bench.Checkout(directory)
-
-
-def copy_inputs(source, root, files):
-    """Stage `files` of the checkout at `source`, including imports, under the benchmark root `root`."""
-    for path in bench.source_files(files, source):
-        dest = Path(root, path)
-        if Path(path).is_absolute() or not dest.resolve().is_relative_to(Path(root).resolve()):
-            raise ValueError(f"Benchmark source outside checkout: {path}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path(source, path), dest)
 
 
 def needs_js(plan):
@@ -128,11 +130,16 @@ def needs_js(plan):
     return any(step in (bench.js_compile, bench.js_retain, bench.js_worksheet) for step, _, _ in plan)
 
 
+def stage_plan(checkout, plan):
+    """Prepare all source dependencies needed by this selection of measurements."""
+    files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
+    bench.stage_inputs(checkout.root, files)
+
+
 def refresh(checkout, plan):
     """Measure missing baseline steps with the initial run's sampling plan. The dedicated
     worktree keeps these inputs for alternating rechecks until checkout_base resets it."""
-    files = [f for step, app, _ in plan for f in bench.workload_files(step, app)]
-    copy_inputs(bench.ROOT, checkout.root, files)
+    stage_plan(checkout, plan)
     measured = bench.Results()
     emitted = set()
     failed = set()
@@ -253,8 +260,8 @@ def compile_sizes(baseline, changed):
         # The baseline compiler gets its own: it can reject the declarations of a later
         # revision, which would cost every size comparison of this run. The current sources
         # come second, so a workload that imports the runtime compiles the current one.
-        copy_inputs(baseline.root, root, [bench.PRELUDE, bench.RUNTIME])
-        copy_inputs(bench.ROOT, root, files)
+        bench.copy_inputs(baseline.root, root, [bench.PRELUDE, bench.RUNTIME])
+        bench.copy_inputs(bench.ROOT, root, files)
         try:
             bench.Checkout(root).measure(baseline.java + ["compile", "1"] + files)
         except SystemExit:
@@ -338,6 +345,9 @@ def measure_again(flags, candidates, checkouts, rounds):
     def entry(name):
         return {"name": name, "unit": candidates[name][1], "base": [], "head": []}
 
+    # Rechecks can reuse a published value without a refresh. They can also share
+    # just some workloads with a refresh. Stage every selected input in either case.
+    stage_plan(checkouts["base"], selected_steps(flags, initial=False))
     pending = {name: entry(name) for name in flags}
     incidental = {}
     stopped = []
@@ -380,10 +390,13 @@ def main():
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--regressions-only", action="store_true",
                       help="On hkmc2 pushes, spend the recheck budget only on regressions.")
-    mode.add_argument("--pr-base", help="Full base SHA from the pull request event.")
+    mode.add_argument("--pr-head", help="Full PR head SHA expected as the second parent of the tested merge.")
+    mode.add_argument("--pr-base", help="Explicit base commit SHA for a local comparison.")
     args = ap.parse_args()
     if not 1 <= args.rounds <= 100:
         ap.error("--rounds must be between 1 and 100")
+    if args.pr_head is not None:
+        args.pr_base = tested_base(args.pr_head)
     if args.pr_base is not None and not re.fullmatch("[0-9a-f]{40}", args.pr_base):
         ap.error("--pr-base must be a full commit SHA")
 

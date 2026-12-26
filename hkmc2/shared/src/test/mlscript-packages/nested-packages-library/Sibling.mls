@@ -1,0 +1,4 @@
+#lang(0.3.x)
+
+module Sibling with
+  fun count() = 1
