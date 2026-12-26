@@ -1,0 +1,301 @@
+:.
+:js
+
+import "../../mlscript-compile/Option.mls"
+open Option.{ Some, None }
+
+data class Box(value)
+
+
+
+// Operator splits whose branches continue after the operand
+
+
+// A branch of an operator split nested under `and` continues with `do`.
+:expect 1
+let count = 0
+fun step(x) = if x is Box(value) and value
+  > 0 do set count += 1
+  < 0 do set count -= 1
+step(Box(5))
+step(Box(5))
+step(Box(-1))
+count
+//│ = 1
+//│ count = 1
+
+// Commas separate the branches of a brace operator split at the top of a condition.
+:expect ["pos", "neg", "other"]
+fun topSign(x) = if x { > 0 then 'pos, < 0 then 'neg } else 'other
+[topSign(1), topSign(-1), topSign(0)]
+//│ = ["pos", "neg", "other"]
+
+// The same split under `and` should parse in the same way. The parser reports the comma,
+// although it still builds both branches.
+:fixme
+:expect ["pos", "neg", "other", "other"]
+fun nestedSign(x) = if x is Box(value) and value { > 0 then 'pos, < 0 then 'neg } else 'other
+[nestedSign(Box(1)), nestedSign(Box(-1)), nestedSign(Box(0)), nestedSign(0)]
+//│ ╔══[PARSE ERROR] Unexpected comma in this position
+//│ ║  l.+1: 	fun nestedSign(x) = if x is Box(value) and value { > 0 then 'pos, < 0 then 'neg } else 'other
+//│ ╙──      	                                                                ^
+//│ = ["pos", "neg", "other", "other"]
+
+// A branch can continue with `or` at the top of a condition.
+:expect ["yes", "yes", "no"]
+fun topEither(x) = if x
+  > 0 or x === -5 then 'yes
+  _ then 'no
+[topEither(1), topEither(-5), topEither(-1)]
+//│ = ["yes", "yes", "no"]
+
+// Under `and`, the same branch should continue with `or` as well.
+:fixme
+:expect ["yes", "yes", "no"]
+fun nestedEither(x) = if x is Box(value) and value
+  > 0 or value === -5 then 'yes
+  _ then 'no
+[nestedEither(Box(1)), nestedEither(Box(-5)), nestedEither(Box(-1))]
+//│ ╔══[PARSE ERROR] Unexpected 'or' keyword in this operator split inner position
+//│ ║  l.+2: 	  > 0 or value === -5 then 'yes
+//│ ║        	      ^^
+//│ ╟── Note: the operator split starts here
+//│ ║  l.+2: 	  > 0 or value === -5 then 'yes
+//│ ╙──      	  ^
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	  _ then 'no
+//│ ╙──      	  ^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Name not found: value
+//│ ║  l.+2: 	  > 0 or value === -5 then 'yes
+//│ ╙──      	         ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ═══[RUNTIME ERROR] Expected: '["yes", "yes", "no"]', got: 'undefined'
+
+
+
+// Operand splits
+
+
+// Keyword operands and an `else` separated by commas.
+:expect ["t", "f", "o"]
+fun truth(x) = if x === { true then 't, false then 'f, else 'o }
+[truth(true), truth(false), truth(0)]
+//│ = ["t", "f", "o"]
+
+// The operand of a prefix keyword such as `not` should end before `then`.
+:fixme
+:expect ["false", "other"]
+fun negated(x) = if x ===
+  not true then "false"
+  else "other"
+[negated(false), negated(true)]
+//│ ╔══[COMPILATION ERROR] Unrecognized term split (prefix operator 'not')
+//│ ║  l.+2: 	  not true then "false"
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Expected: '["false", "other"]', got: '["other", "other"]'
+//│ = ["other", "other"]
+
+
+
+// Leading `and` clauses
+
+
+// Another branch of the enclosing split follows the clauses.
+:expect [1, 2, 3]
+fun following(a, b, c) = if a is
+  Some(av)
+    and b then 1
+    and c then 2
+  None then 3
+[following(Some(1), true, false), following(Some(1), false, true), following(None, false, false)]
+//│ = [1, 2, 3]
+
+// A clause can hold its own indented clauses.
+:expect [1, 2, 3, 3, 0]
+fun nestedClauses(p, q, r, s, t) = if p
+  and q
+    and r then 1
+    and s then 2
+  and t then 3
+  else 0
+[
+  nestedClauses(true, true, true, false, false)
+  nestedClauses(true, true, false, true, false)
+  nestedClauses(true, false, true, true, true)
+  nestedClauses(true, true, false, false, true)
+  nestedClauses(false, true, true, true, true)
+]
+//│ = [1, 2, 3, 3, 0]
+
+// Consequents can be indented blocks.
+:expect [1, 2, 3]
+fun blocks(p, q, r) = if p
+  and q then
+    print('first)
+    1
+  and r then
+    2
+  else 3
+[blocks(true, true, false), blocks(true, false, true), blocks(true, false, false)]
+//│ > first
+//│ = [1, 2, 3]
+
+// A consequent can start on the line after its clause.
+:expect [1, 2, 3]
+fun nextLine(p, q, r) = if p
+  and q
+  then 1
+  and r
+  then 2
+  else 3
+[nextLine(true, true, false), nextLine(true, false, true), nextLine(true, false, false)]
+//│ = [1, 2, 3]
+
+// Clauses inside parentheses end at an `else` on its own line.
+:expect [11, 12, 13, 13]
+fun parenthesized(p, q, r) = (if p
+  and q then 1
+  and r then 2
+  else 3) + 10
+[parenthesized(true, true, false), parenthesized(true, false, true), parenthesized(true, false, false), parenthesized(false, true, true)]
+//│ = [11, 12, 13, 13]
+
+// A wildcard clause accepts the remaining cases of its branch.
+:expect [1, 2, 3]
+fun wildcardClause(a, b) = if a is
+  Some(av)
+    and b then 1
+    and _ then 2
+  None then 3
+[wildcardClause(Some(1), true), wildcardClause(Some(1), false), wildcardClause(None, true)]
+//│ = [1, 2, 3]
+
+// A clause without a consequent continues on the next `and` line, which applies to the whole
+// condition written so far: the lines of `spread` mean `((p and a) or b) and c`.
+// On one line, the same words mean `(p and a) or (b and c)`.
+fun flat(p, a, b, c) = if p and a or b and c then 1 else 0
+fun spread(p, a, b, c) = if p
+  and a or b
+  and c then 1
+  else 0
+[
+  flat(true, true, false, false)
+  spread(true, true, false, false)
+  flat(false, false, true, true)
+  spread(false, false, true, true)
+]
+//│ = [1, 0, 1, 1]
+
+// With one clause, `or` ends the conjunction that the clause continues: `(p and q) or r`.
+// With a second clause, `p` is shared by both and `or` stays inside the first: `p and (q or r)`.
+fun oneClause(p, q, r) = if p
+  and q or r then 1
+  else 0
+fun twoClauses(p, q, r) = if p
+  and q or r then 1
+  and false then 2
+  else 0
+[oneClause(false, false, true), twoClauses(false, false, true)]
+//│ = [1, 0]
+
+// A line starting with `or` continues the consequent of the clause before it,
+// which leaves a `then` inside that consequent.
+:e
+fun orLine(x, y, z) = if x
+  and y then 1
+  or z then 2
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+2: 	  and y then 1
+//│ ║        	             ^
+//│ ║  l.+3: 	  or z then 2
+//│ ╙──      	^^^^^^^^^^^^^^
+
+// The last clause needs a consequent when an earlier clause has one.
+:e
+fun trailing(p, a, b) = if p
+  and a then 1
+  and b
+  else 0
+//│ ╔══[COMPILATION ERROR] Unrecognized term split (identifier)
+//│ ║  l.+3: 	  and b
+//│ ╙──      	      ^
+
+// `and` binds tighter than `or`, so the clauses continue `y` alone and their consequents are rejected.
+:e
+fun afterOr(x, y, b, c) = if x or y
+  and b then 1
+  and c then 2
+  else 0
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+2: 	  and b then 1
+//│ ║        	             ^
+//│ ║  l.+3: 	  and c then 2
+//│ ╙──      	^^^^^^^^^^^^^^
+
+// An `else` ends the clauses, so a clause after it is rejected.
+:e
+fun afterElse(p, q, r) = if p
+  and q then 1
+  else 2
+  and r then 3
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	  else 2
+//│ ║        	       ^
+//│ ║  l.+4: 	  and r then 3
+//│ ╙──      	^^^^^^^^^^^^^^
+
+
+
+// `else` after indented clauses and blocks
+
+
+// An `else` aligned with the clauses of a branch should not end the enclosing split:
+// the branch after it should remain part of the split (and be reported as unreachable).
+:fixme
+fun aligned(a, b, c) = if a is
+  Some(av)
+    and b then 1
+    and c then 2
+    else 0
+  None then 3
+[aligned(Some(1), true, true), aligned(Some(1), false, true), aligned(Some(1), false, false), aligned(None, true, true)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+6: 	  None then 3
+//│ ╙──      	  ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The same holds after an indented `then`.
+:fixme
+fun alignedThen(a) = if a is
+  Some(av)
+    then 1
+    else 0
+  None then 2
+[alignedThen(Some(1)), alignedThen(None)]
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+5: 	  None then 2
+//│ ╙──      	  ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// An `else` that ends the last line of an indented continuation belongs to the enclosing conditional.
+:expect [true, false, 2]
+fun sameLine(a, x, y) =
+  if a then
+    x
+      and y else 2
+[sameLine(true, true, true), sameLine(true, true, false), sameLine(false, true, true)]
+//│ = [true, false, 2]
+
+// The statement after an `else` that ends a line of an indented block should not leave the block.
+:breakme
+:pe
+fun escaping(a) =
+  if a then
+    print('consequent) else print('alternative)
+    print('after)
+escaping(true)
+escaping(false)
+//│ > consequent
+//│ > after
+//│ > alternative
+//│ > after
