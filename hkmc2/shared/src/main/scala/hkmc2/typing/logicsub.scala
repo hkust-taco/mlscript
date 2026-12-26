@@ -1168,14 +1168,14 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           // An import contributes only its header, with arguments from
           // the declaring class. No implementation scheme is available.
           val args = view.args.padTo(owner.defn.get.tparams.length, Wildcard.empty)
-          mono(open(importedType(td, classBindings(owner, args)))).map(Readable(_, Bot))
+          mono(open(importedType(td, classBindings(owner, args)))).map(Readable(_, Bot, instanceMethod(symbol)))
         case _ =>
           for
             receiver <- ctx.receiver(owner)
             member <- receiver.members.get(symbol)
             names <- receiver.memberBindings(view, member)
             value = projectMember(member, names)
-            field <- member.readType(open(value))
+            field <- member.readType(open(value), instanceMethod(symbol))
           yield field
 
   /** Substitute the receiver once throughout a member, including the
@@ -1539,7 +1539,8 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           val v = freshVar(sym, "")
           nested += sym -> v
           matching.rememberField(sym, s, key, path)
-          key -> (if structural then readRequirement(s.ref, v) else v)
+          // The pattern binds the value of the property, which the consequent can keep.
+          key -> (if structural then readRequirement(s.ref, v, method = false) else v)
         val source = summon[InfCtx].arm.flatMap(_.binding(s.ref.sym)).flatMap(mono).getOrElse(s.tpe)
         constrain(source, InfCtx.refinedObj(fields))
       nested
@@ -1816,11 +1817,60 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     given CCtx = CCtx.init(t, N)
     inferBody(t, CallDomain.always)
 
-  private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Value =
+  /** Whether the members of `owner` belong to instances: `owner` is a class or an object. */
+  private def hasInstances(owner: Opt[InnerSymbol]): Bool = owner.exists:
+    case _: ClassSymbol => true
+    case obj: ModuleOrObjectSymbol => obj.tree.k === Obj
+    case _ => false
+
+  /** Whether `member` is a method of a class or of an object. The function that a selection reads
+    * from such a member does not hold the instance, so a later call of that function runs the body
+    * of the method without `this`. A function of a module reads the module itself in place of
+    * `this`, and a member whose definition has no parameter list is a getter, which a selection calls. */
+  private def instanceMethod(member: TermSymbol): Bool =
+    (member.k is Fun) && member.defn.exists(_.publicParams.nonEmpty) && hasInstances(member.owner)
+
+  /** The method that `t` selects, when the resolver found one: `x.m`, `super.m` or the name of a
+    * member inside its class selects a method of an instance (see `instanceMethod`), and a
+    * selection from a value of record type can select a method that the record type declares,
+    * which a class implements with a method of its instances. A program can only call such a
+    * selection (see `synthesize`). A selection whose member the resolver did not find has
+    * no known method: the type of its receiver tells whether it reads one (see `Readable`). */
+  private def selectedMethod(t: Term): Opt[TermSymbol] =
+    def method(target: DefinitionSymbol[?]): Opt[TermSymbol] = target match
+      case field: RecordFieldSymbol if field.defn.exists(_.signatureParams.nonEmpty) => S(field)
+      // A record that copies or combines fields has the methods of the fields that it derives from.
+      // The type of a combined field is a method when each of them is (see `FieldType.meet`).
+      case field: RecordFieldSymbol => field.origins match
+        case Nil => N
+        case origins => if origins.forall(method(_).isDefined) then S(field) else N
+      case alternatives: RecordFieldAlternativesSymbol => alternatives.fields.iterator.flatMap(method).nextOption()
+      case member: TermSymbol if instanceMethod(member) => S(member)
+      case _ => N
+    t.withoutCaptures match
+      case Term.TyApp(prefix, _) => selectedMethod(prefix)
+      case site: (MemberRef | NewSel | UnresolvedRef | Term.Super) if !site.isErroneous =>
+        site.resolvedTargets.iterator.flatMap(method).nextOption()
+      case _ => N
+
+  /** Synthesize the type of a term whose value the program keeps: it does not apply `t` at once.
+    * Such a term cannot select a method, whose value does not hold the instance that the
+    * selection read it from (see `selectedMethod`). */
+  private def synthesize(t: Term)(using ctx: InfCtx, scope: Scope): Value = selectedMethod(t) match
+    case S(method) =>
+      error(msg"Method '${method.nme}' cannot be accessed without being called." -> t.toLoc ::
+        msg"Method '${method.nme}' is declared here." -> method.toLoc :: Nil, N)
+      // The selection has the type of the method, which describes the calls of the reported value.
+      synthesizeUse(t, applied = true)
+    case N => synthesizeUse(t, applied = false)
+
+  /** Synthesize the type of `t`. The program applies the value of `t` to arguments at once if
+    * `applied`, and keeps it otherwise. Only an applied term can select a method. */
+  private def synthesizeUse(t: Term, applied: Bool)(using ctx: InfCtx, scope: Scope): Value =
     val flow = ctx.evaluation
     if flow.unreachable(t) then WhenInhabited.always(Bot) else flow.scoped:
       val incoming = flow.reach
-      val result = flatten(synthesizeValue(t))
+      val result = flatten(synthesizeValue(t, applied))
       if flow.dead then WhenInhabited.always(Bot)
       else if flow.reach eq incoming then result
       else WhenInhabited.result(flow.reach ++ result.domain, result.value)
@@ -2135,7 +2185,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           (new Ident("unapply") -> monoOrErr(arrow, site)) :: Nil)
       case _ => die
 
-  private def synthesizeValue(t: Term)(using ctx: InfCtx, scope: Scope): Value =
+  private def synthesizeValue(t: Term, applied: Bool)(using ctx: InfCtx, scope: Scope): Value =
     given CCtx = CCtx.init(t, N)
     def reference(sym: Symbol): Value = ctx.get(sym) match
       case S(g: Getter) => app(WhenInhabited.always(g.arrow), Nil, t)
@@ -2166,7 +2216,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
         WhenInhabited.always(ctx.prim.recovery)
       case ConstructorFunction(scheme) => WhenInhabited.always(scheme)
       case Term.TyApp(prefix, written) =>
-        val function = synthesize(prefix)
+        val function = synthesizeUse(prefix, applied)
         val result = function.value match
           case scheme: PolyType if scheme.tvs.lengthCompare(written) >= 0 =>
             val residual = specialize(scheme, written)
@@ -2191,19 +2241,19 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           case _ => N
         binding match
           case S(sym) => reference(sym)
-          case N => WhenInhabited.always(typeTerm(sel))
+          case N => WhenInhabited.always(typeTerm(sel, applied))
       case Term.App(lhs, Term.Tup((arg: Fld) :: Nil)) if !failedResolution(t) &&
           lhs.resolvedSym.contains(ctx.prim.builtins.handlers.await) =>
         val value = evaluateChecked(arg.term, promise(Top))
         WhenInhabited.always(awaited(tryMkMono(value.value, arg.term, Top)))
-      case Term.Annotated(Annot.InternalCall(), call) => synthesizeValue(call)
-      case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesize(lhs), rhs, t)
+      case Term.Annotated(Annot.InternalCall(), call) => synthesizeValue(call, applied)
+      case t @ Term.App(lhs, Term.Tup(rhs)) => app(synthesizeUse(lhs, applied = true), rhs, t)
       case Blk(stats, res) =>
         checkBlock(stats, N)
         synthesize(res)
       case Term.IfLike(_, form, split) => typeSplit(split.getExpandedSplit, form, N)
       case Term.SynthIf(split) => typeSplit(split, IfLikeForm.ReturningIf, N)
-      case other => WhenInhabited.always(typeTerm(other))
+      case other => WhenInhabited.always(typeTerm(other, applied))
 
   /** The async or generator annotation of the function that a statement
     * defines, or whose separate signature it declares. A call of such a
@@ -2889,13 +2939,16 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
     ctx.prim.unitTy
 
   /** Both selection and record pattern extraction evaluate the property.
-    * Keep the read effect in the same guarded obligation as its result. */
-  private def readRequirement(site: Term, result: Type)(using ctx: InfCtx): Readable =
+    * Keep the read effect in the same guarded obligation as its result.
+    * The requirement is a `method`, which a method can supply, when the program
+    * only calls the property (see `Readable`). */
+  private def readRequirement(site: Term, result: Type, method: Bool)(using ctx: InfCtx): Readable =
     val effect = freshVar(TempSymbol(S(site), N, "eff"), "")
     ctx.evaluation.emit(WhenInhabited.always(effect))
-    Readable(result, effect)
+    Readable(result, effect, method)
 
-  private def typeTerm(t: Term)(using ctx: InfCtx, scope: Scope): InfType =
+  /** Type `t`, whose value the program applies to arguments at once if `applied` (see `synthesizeUse`). */
+  private def typeTerm(t: Term, applied: Bool)(using ctx: InfCtx, scope: Scope): InfType =
   trace[InfType](s"${ctx.lvl}. Typing ${t.showDbg}", _.showDbg):
     given CCtx = CCtx.init(t, N)
     def unsupported() = error(msg"The logic-subtyping checker does not support this ${t.describe}." -> t.toLoc :: Nil, N)
@@ -2911,7 +2964,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       val instance = tryMkMono(receiver.value, prefix, Top)
       val required = AliasName.head(instance).toBasic match
         case row: ClassLikeType if row.fieldsByLabel.get(label).exists(_.strict) => result
-        case _ => readRequirement(t, result)
+        case _ => readRequirement(t, result, method = applied)
       constrain(instance, InfCtx.refinedObj((label -> required) :: Nil))
       result
     t match
@@ -2967,7 +3020,7 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
             case elements => constrain(elements, arrayOf(Wildcard.out(slot)))
           case field => constrain(tryMkMono(evaluate(field.term).value, field.term, Top), slot)
         arrayOf(Wildcard(slot, slot))
-      case Term.Mut(underlying) => typeTerm(underlying)
+      case Term.Mut(underlying) => typeTerm(underlying, applied)
       case Assgn(lhs, rhs) => lhs.withoutCaptures match
         case r: (SimpleRef | MemberRef) => assign(r.sym, rhs)
         case DynSel(prefix, key, _, checked) =>

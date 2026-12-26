@@ -167,11 +167,12 @@ private[logicsub] def memberValue(binding: Binding): InfType = binding match
 private[logicsub] final case class MemberType(value: InfType, getter: Bool, dependencies: Ls[InfVar]):
   /** Interpret a first-order member without running its getter. The implicit
     * arrow of a getter delays both its result and its effect. Explicit
-    * parameter lists leave their effects on the returned function. */
-  def readType(body: InfType)(using KCtx): Opt[Readable] =
+    * parameter lists leave their effects on the returned function.
+    * `method` tells whether the member is a method of an instance (see `Readable`). */
+  def readType(body: InfType, method: Bool)(using KCtx): Opt[Readable] =
     InfCtx.mono(body).flatMap:
-      case ArrowType(Nil, result, eff, _) if getter => S(Readable(result, eff))
-      case t if !getter => S(Readable(t, Bot))
+      case ArrowType(Nil, result, eff, _) if getter => S(Readable(result, eff, method = false))
+      case t if !getter => S(Readable(t, Bot, method))
       case _ => N
 
 /** Monomorphic variables shared by the bodies of a recursive component.
@@ -468,7 +469,7 @@ private[logicsub] final class Receiver(
       guarantees.get(label).map: bound =>
         if bound.level === 0 then bound else bound match
           case Writable(in, out) => Writable(Read.apply(false)(in), Read.apply(true)(out))
-          case Readable(result, eff) => Readable(Read.apply(true)(result), Read.apply(true)(eff))
+          case Readable(result, eff, method) => Readable(Read.apply(true)(result), Read.apply(true)(eff), method)
           case t: Type => Read.apply(true)(t)
 
 /** The provisional type available while inferring a recursive component.

@@ -771,7 +771,22 @@ A standalone `{a: T}` requires a pure read. It means the same as
 `Object {fun a: T}`. Writing `{a: T ! E}` permits a read with effect `E`.
 Passing the receiver around performs no read. Selection, extraction by a
 record pattern and copying a field in a spread account for the effect.
-For `{run: () ->{E} T}`, selecting `run` is pure and calling it performs `E`.
+
+A field type that spells out parameter lists declares a method, as in
+`{run: () ->{E} T}`: calling `run` performs `E`. A class implements this
+member with a method. The function that a selection reads from a method
+does not hold the instance, so calling it later runs the body of the
+method without `this`. The checker therefore accepts a selection of a
+method only where the program calls it, whether the receiver has the type
+of a class or of a record that declares the method. The parenthesized
+`{run: (() ->{E} T)}` declares a property that holds a function. Selecting
+it is pure, and the program can keep its value. A stored function and a
+getter that returns one supply both members. A method supplies the first
+one only, so a record pattern cannot bind it either.
+
+The checker types a spread as a read of every property that the type of its
+operand declares. At run time the spread copies the properties that the
+operand stores, which leaves out the getters and the methods of a class.
 
 A bare key in a refinement refers to an existing public member.
 For `class C(val x) { fun y = throw 'missing }`, the type
@@ -925,7 +940,7 @@ box can retain the same variable for reads and writes.
 
 [Recursive constructions](../hkmc2/shared/src/test/mlscript/slop/logicsub/RecursiveStorage.mls) · [Recursive receivers](../hkmc2/shared/src/test/mlscript/slop/logicsub/NestedStorage.mls)
 
-[Member refinements](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodRefinements.mls) · [Read effects](../hkmc2/shared/src/test/mlscript/slop/logicsub/EffectfulFields.mls) · [Shared variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls)
+[Member refinements](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodRefinements.mls) · [Read effects](../hkmc2/shared/src/test/mlscript/slop/logicsub/EffectfulFields.mls) · [Methods read as values](../hkmc2/shared/src/test/mlscript/slop/logicsub/MethodValues.mls) · [Copies of instances](../hkmc2/shared/src/test/mlscript/slop/logicsub/SpreadCopies.mls) · [Shared variables](../hkmc2/shared/src/test/mlscript/slop/logicsub/CaptureRefinements.mls)
 
 ### Matching and stored values
 

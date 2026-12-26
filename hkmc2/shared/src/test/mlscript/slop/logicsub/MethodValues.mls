@@ -1,13 +1,14 @@
 :.
 
-// A method read as a value loses its receiver when other code calls it.
-// codegen/ObjectMethodDebinding.mls shows this behavior and plans to make such a read a type error.
-// The checker gives the read the type of a function,
-// so each `:breakme` program below type-checks and fails at run time.
+// A method read as a value loses its receiver: a later call of that value runs the body of the method
+// without `this` (codegen/ObjectMethodDebinding.mls shows the failure at run time).
+// The checker rejects a selection that resolves to a method of a class or of an object, unless the
+// program calls the selection.
 
 :js
 class Acc(val base: Int) {
   fun size() = base + 1
+  fun later = () => base + 1
 }
 fun call(f: () -> Int) = f()
 let acc = new Acc(1)
@@ -15,6 +16,7 @@ let acc = new Acc(1)
 //│ class Acc: (Int) -> Acc with {
 //│   val base: Int
 //│   fun size: () -> Int
+//│   fun later: () -> Int
 //│ }
 //│ fun Acc: (Int) -> Acc
 //│ Signature of call: (() -> Int) -> Int
@@ -27,58 +29,298 @@ acc.size()
 //│ Type: Int
 
 :js
-:breakme // TODO: reject a method read as a value, or keep its receiver
 :e
 :re
 call(acc.size)
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+1: 	call(acc.size)
+//│ ║        	     ^^^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.XX: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
 //│ Type: Int
 
-// A nominal annotation gives the same function type.
+// A nominal annotation finds the same method.
 :js
-:breakme // TODO: reject a method read as a value, or keep its receiver
 :e
 :re
 fun taken(x: Acc): () -> Int = x.size
 call(taken(acc))
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+1: 	fun taken(x: Acc): () -> Int = x.size
+//│ ║        	                               ^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.XX: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
 //│ Signature of taken: (Acc) -> () -> Int
 //│ Type: Int
 
-// A structural type accepts the method both as a method and as a field holding a function.
+// Type arguments alone do not call the method.
 :js
-:expect [3, 3]
-fun viaMethod(x: { size: () -> Int }) = call(x.size)
-fun viaField(x: { size: (() -> Int) }) = call(x.size)
-[viaMethod({ size: () => 3 }), viaField({ size: () => 3 })]
-//│ = [3, 3]
-//│ Signature of viaMethod: (Object & {size: () -> Int}) -> Int
-//│ Signature of viaField: (Object & {size: () -> Int}) -> Int
-//│ Type: [Int, Int]
+:e
+class Tagger(val tag: Str) {
+  fun mark[A](x: A) = [tag, x]
+}
+new Tagger('t).mark[Int]
+//│ = fun mark
+//│ ╔══[COMPILATION ERROR] Method 'mark' cannot be accessed without being called.
+//│ ║  l.+4: 	new Tagger('t).mark[Int]
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Method 'mark' is declared here.
+//│ ║  l.+2: 	  fun mark[A](x: A) = [tag, x]
+//│ ╙──      	      ^^^^
+//│ class Tagger: (Str) -> Tagger with {
+//│   val tag: Str
+//│   fun mark: [A] -> (A) -> [Str, A]
+//│ }
+//│ fun Tagger: (Str) -> Tagger
+//│ Type: (Int) -> [Str, Int]
 
 :js
-:breakme // TODO: reject a method read as a value, or keep its receiver
-:e
-:re
-viaMethod(acc)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+:expect ["t", 1]
+new Tagger('t).mark[Int](1)
+//│ = ["t", 1]
+//│ Type: [Str, Int]
+
+// A getter that returns a function evaluates the function on its instance, which the function keeps.
+:js
+:expect 2
+call(acc.later)
+//│ = 2
 //│ Type: Int
 
+// Inside the class, the name of the method and a selection from `this` are also selections.
+:e
+class Inside(val base: Int) {
+  fun size() = base + 1
+  fun bare() = size
+  fun self() = this.size
+}
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+3: 	  fun bare() = size
+//│ ║        	               ^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.+2: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+4: 	  fun self() = this.size
+//│ ║        	               ^^^^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.+2: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
+//│ class Inside: (Int) -> Inside with {
+//│   val base: Int
+//│   fun size: () -> Int
+//│   fun bare: () -> [] -> () -> Int
+//│   fun self: () -> [] -> () -> Int
+//│ }
+//│ fun Inside: (Int) -> Inside
+
+:e
+class Above(base: Int) extends Acc(base) {
+  fun inherited() = super.size
+}
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+2: 	  fun inherited() = super.size
+//│ ║        	                    ^^^^^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.XX: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
+//│ class Above: (Int) -> Above with {
+//│   val Above#base: Int
+//│   fun inherited: () -> [] -> () -> Int
+//│ }
+//│ fun Above: (Int) -> Above
+
+// An object is the one instance of its class.
 :js
-:breakme // TODO: a method is not a field holding a function
+:e
+:re
+object Single with
+  val base = 1
+  fun size() = base + 1
+fun pass(f: () -> Int) = call(f)
+pass(Single.size)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+5: 	pass(Single.size)
+//│ ║        	     ^^^^^^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.+3: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
+//│ class Single: () -> Single {base: 1} with {
+//│   val base: 1
+//│   fun size: () -> Int
+//│ }
+//│ object Single: Single {base: 1}
+//│ Signature of pass: (() -> Int) -> Int
+//│ Type: Int
+
+// The methods of a foreign class behave in the same way.
+:js
+:e
+:re
+fun upper(s: Str) =
+  let convert = s.toUpperCase
+  convert()
+upper('abc')
+//│ ═══[RUNTIME ERROR] TypeError: String.prototype.toUpperCase called on null or undefined
+//│ ╔══[COMPILATION ERROR] Method 'toUpperCase' cannot be accessed without being called.
+//│ ║  l.+2: 	  let convert = s.toUpperCase
+//│ ║        	                ^^^^^^^^^^^^^
+//│ ╟── Method 'toUpperCase' is declared here.
+//│ ║  in ../../decls/Prelude.mls
+//│ ║  l.XX: 	  fun toUpperCase(): Str
+//│ ╙──      	      ^^^^^^^^^^^
+//│ Signature of upper: (Str) -> Str
+//│ Type: Str
+
+// A function of a module reads the module itself, so its value keeps working.
+:js
+:expect 2
+module Tools with
+  val base = 1
+  fun size() = base + 1
+call(Tools.size)
+//│ = 2
+//│ Signature of size: () -> Int
+//│ Type: Int
+
+
+// A record type declares a method with a field type that spells out parameter lists.
+// A method of a class implements it, and so does a field holding a function.
+:js
+:expect [2, 3]
+fun viaCall(x: { size: () -> Int }) = x.size()
+[viaCall(acc), viaCall({ size: () => 3 })]
+//│ = [2, 3]
+//│ Signature of viaCall: (Object & {size: () -> Int}) -> Int
+//│ Type: [Int, Int]
+
+// A selection of the declared method can only be called, as the value may come from a class.
+:js
+:e
+:re
+fun viaMethod(x: { size: () -> Int }) = call(x.size)
+viaMethod(acc)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+1: 	fun viaMethod(x: { size: () -> Int }) = call(x.size)
+//│ ║        	                                             ^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.+1: 	fun viaMethod(x: { size: () -> Int }) = call(x.size)
+//│ ╙──      	                   ^^^^
+//│ Signature of viaMethod: (Object & {size: () -> Int}) -> Int
+//│ Type: Int
+
+// A parenthesized function type declares a field that holds a function, whose value the program can keep.
+:js
+:expect 3
+fun viaField(x: { size: (() -> Int) }) = call(x.size)
+viaField({ size: () => 3 })
+//│ = 3
+//│ Signature of viaField: (Object & {size: (() -> Int)}) -> Int
+//│ Type: Int
+
+// A method of a class is no such field.
+:js
 :e
 :re
 viaField(acc)
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	viaField(acc)
+//│ ║        	^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Acc  <:  Object & {size: (() -> Int)}
 //│ Type: Int
 
-// A record pattern reads the method in the same way.
+// A getter that returns a function is one.
 :js
-:breakme // TODO: reject a method read as a value, or keep its receiver
+:expect 2
+class Lazy(val base: Int) {
+  fun size = () => base + 1
+}
+viaField(new Lazy(1))
+//│ = 2
+//│ class Lazy: (Int) -> Lazy with {
+//│   val base: Int
+//│   fun size: () -> Int
+//│ }
+//│ fun Lazy: (Int) -> Lazy
+//│ Type: Int
+
+// A value that declares the method does not supply the field either.
+:e
+fun forward(x: { size: () -> Int }) = viaField(x)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun forward(x: { size: () -> Int }) = viaField(x)
+//│ ║        	                                      ^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {size: () -> Int}  <:  Object & {size: (() -> Int)}
+//│ Signature of forward: (Object & {size: () -> Int}) -> Int
+
+// A record pattern binds the value of the member.
+:js
+:expect 3
+fun extracted(x: { size: (() -> Int) }) = if x is { size: s } then s()
+extracted({ size: () => 3 })
+//│ = 3
+//│ Signature of extracted: (Object & {size: (() -> Int)}) -> Int
+//│ Type: Int
+
+:js
 :e
 :re
-fun extracted(x: { size: () -> Int }) = if x is { size: s } then s()
 extracted(acc)
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
-//│ Signature of extracted: (Object & {size: () -> Int}) -> Int
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	extracted(acc)
+//│ ║        	^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Acc  <:  Object & {size: (() -> Int)}
+//│ Type: Int
+
+:js
+:e
+:re
+fun unpacked(x: Acc) = if x is { size: s } then s()
+unpacked(acc)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Type error in `if` expression
+//│ ║  l.+1: 	fun unpacked(x: Acc) = if x is { size: s } then s()
+//│ ║        	                          ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Acc  <:  Object & {size: 'field_size$ ! 'eff}
+//│ Signature of unpacked: (Acc) -> ⊥
+//│ Type: ⊥
+
+:e
+fun declared(x: { size: () -> Int }) = if x is { size: s } then s()
+//│ ╔══[COMPILATION ERROR] Type error in `if` expression
+//│ ║  l.+1: 	fun declared(x: { size: () -> Int }) = if x is { size: s } then s()
+//│ ║        	                                          ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Object & {size: () -> Int}  <:  Object & {size: 'field_size$ ! 'eff}
+//│ Signature of declared: (Object & {size: () -> Int}) -> ⊥
+
+// The resolver finds the method of the argument through a parameter without a type.
+:js
+:e
+:re
+private fun read(x) = x.size
+call(read(acc))
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'base')
+//│ ╔══[COMPILATION ERROR] Method 'size' cannot be accessed without being called.
+//│ ║  l.+1: 	private fun read(x) = x.size
+//│ ║        	                      ^^^^^^
+//│ ╟── Method 'size' is declared here.
+//│ ║  l.XX: 	  fun size() = base + 1
+//│ ╙──      	      ^^^^
+//│ Signature of read: (Acc) -> [] -> () -> Int
+//│ Type: Int
+
+:js
+:expect 2
+private fun run(x) = x.size()
+run(acc)
+//│ = 2
+//│ Signature of run: (Acc) -> Int
 //│ Type: Int

@@ -497,21 +497,28 @@ object FieldLabel:
   * can exist even when the result is empty. A writable field also
   * requires a storage location that accepts every value of its input type.
   * Even a location with an empty input bound is distinct from a read-only
-  * property, since a subsequent refinement may expose a larger input. */
+  * property, since a subsequent refinement may expose a larger input.
+  *
+  * A `method` is a readable property that a class can implement with a method, as the record
+  * type field `f: A -> B` declares. The function that a selection reads from a method does not
+  * hold the instance that the selection read it from, so a program can only call the selection.
+  * Every other property promises a value that the program can also keep. A method therefore
+  * supplies a method only, which every property holding a function supplies (see `provides`). */
 type FieldType = Type | Writable | Readable
-final case class Readable(result: Type, effect: Type)
+final case class Readable(result: Type, effect: Type, method: Bool)
 final case class Writable(input: Type, output: Type)
 
 object FieldType:
   /** A property test observes the presence of a key before reading its value. */
-  val present = Readable(Top, Top)
+  val present = Readable(Top, Top, method = false)
   /** Interpret the types accepted and returned by the same location.
     * A projection through a wildcard can give even a plain field annotation
     * two distinct endpoints. */
   def declared(field: RcdField, positive: Bool)(interpret: (Term, Bool) => Type): FieldType =
     field.access match
       case RcdField.Access.Read(effect, _) =>
-        Readable(interpret(field.rhs, positive), effect.fold[Type](Bot)(interpret(_, positive)))
+        Readable(interpret(field.rhs, positive), effect.fold[Type](Bot)(interpret(_, positive)),
+          method = field.tsym.defn.exists(_.signatureParams.nonEmpty))
       case RcdField.Access.Stored if !field.tsym.mutable => interpret(field.rhs, positive)
       case RcdField.Access.Stored => field.rhs match
         case WildcardTy(in, out) =>
@@ -522,17 +529,21 @@ extension (field: FieldType)
   def strict: Bool = !field.isInstanceOf[Readable]
   def presence: Bool = field === FieldType.present
   def readEffect: Type = field match
-    case Readable(_, eff) => eff
+    case Readable(effect = eff) => eff
     case _ => Bot
+  /** Whether the program can only call this property (see `Readable`). */
+  def callOnly: Bool = field match
+    case r: Readable => r.method
+    case _ => false
   def read: Type = field match
-    case Readable(result, _) => result
+    case Readable(result = result) => result
     case Writable(_, output) => output
     case t: Type => t
   def write: Opt[Type] = field match
     case Writable(input, _) => S(input)
     case _ => N
   def level: Int = field match
-    case Readable(result, eff) => result.lvl.max(eff.lvl)
+    case Readable(result = result, effect = eff) => result.lvl.max(eff.lvl)
     case Writable(in, out) => in.lvl.max(out.lvl)
     case t: Type => t.lvl
   def showField(label: FieldLabel, declaration: Bool)(using DisplayScope, InfCtx, Raise): Str =
@@ -544,10 +555,13 @@ extension (field: FieldType)
       case Writable(in, out) =>
         val bounds = if in === out then show(in, TypePrecedence.Union) else s"in ${show(in, Arrow)} out ${show(out, Arrow)}"
         s"mut $name: $bounds"
-      case Readable(result, eff) =>
+      case Readable(result, eff, method) =>
         val prefix = if declaration then "fun " else ""
+        // The arrows that a reparsed field type writes without parentheses declare a method.
         // The infix ! binds tighter than arrows and Boolean connectives.
-        val ty = if eff === Bot then show(result, Arrow) else s"${show(result, Atom)} ! ${show(eff, Atom)}"
+        val ty =
+          if eff === Bot then show(result, if method then Arrow else TypePrecedence.Union)
+          else s"${show(result, Atom)} ! ${show(eff, Atom)}"
         s"$prefix$name: $ty"
       case t: Type =>
         // A stored function must not acquire a method parameter list on reparse.
@@ -556,13 +570,15 @@ extension (field: FieldType)
   def meet(other: FieldType): FieldType =
     val out = field.read & other.read
     (field, other) match
-      case (Readable(_, e), Readable(_, f)) => Readable(out, e & f)
+      // A value that one of the two views lets the program keep is no method.
+      case (Readable(_, e, m), Readable(_, f, n)) => Readable(out, e & f, m && n)
       case (Writable(x, _), Writable(y, _)) => Writable(x | y, out)
       case (Writable(in, _), _) => Writable(in, out)
       case (_, Writable(in, _)) => Writable(in, out)
       case _ => out
   def provides(target: FieldType): Bool =
-    (!target.strict || field.strict) && (target.write.isEmpty || field.write.isDefined)
+    (!target.strict || field.strict) && (target.write.isEmpty || field.write.isDefined) &&
+      (target.callOnly || !field.callOnly)
   def belowField(target: FieldType)(below: (Type, Type) => Bool): Bool =
     field.provides(target) && below(field.read, target.read) && below(field.readEffect, target.readEffect) &&
       target.write.forall(in => field.write.exists(below(in, _)))

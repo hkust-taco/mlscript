@@ -133,10 +133,22 @@ fun invalid(x: ~{a: Int}) = x
 //│ ╙──      	                 ^^^^^^
 //│ Signature of invalid: (‹error›) -> ‹error›
 
-fun readMethod(x: {f: () ->{Str} Int}) = x.f
+// Reading a field that holds a function has no effect. Calling a method performs its effect.
+fun readField(x: {f: (() ->{Str} Int)}) = x.f
 fun callMethod(x: {f: () ->{Str} Int}) = x.f()
-//│ Signature of readMethod: (Object & {f: () ->{Str} Int}) -> () ->{Str} Int
+//│ Signature of readField: (Object & {f: (() ->{Str} Int)}) -> () ->{Str} Int
 //│ Signature of callMethod: (Object & {f: () ->{Str} Int}) ->{Str} Int
+
+// A method can only be called (see MethodValues.mls).
+:e
+fun readMethod(x: {f: () ->{Str} Int}) = x.f
+//│ ╔══[COMPILATION ERROR] Method 'f' cannot be accessed without being called.
+//│ ║  l.+1: 	fun readMethod(x: {f: () ->{Str} Int}) = x.f
+//│ ║        	                                         ^^^
+//│ ╟── Method 'f' is declared here.
+//│ ║  l.+1: 	fun readMethod(x: {f: () ->{Str} Int}) = x.f
+//│ ╙──      	                   ^
+//│ Signature of readMethod: (Object & {f: () ->{Str} Int}) -> () ->{Str} Int
 
 class Wrapped[A](val action: () ->{A} Int) {
   fun current = action()

@@ -477,7 +477,7 @@ class Shadow(val x) {
 //│ Simplified type: ()
 
 // Print the named members in source order. The alias shares the scheme
-// of keep, and the local helper belongs to the body of read.
+// of identity, and the local helper belongs to the body of read.
 module Library {
   class Outer(val seed) {
     object Nested {
@@ -487,7 +487,7 @@ module Library {
       }
     }
     fun keep(x) = x
-    val alias = keep
+    val alias = Tools.identity
     module Tools {
       fun identity(x) = x
     }

@@ -101,7 +101,7 @@ class TypeMap:
     case ClassLikeType(n, args, refine, i,o) =>
       val fields = refine.mapValues:
         case Writable(in, out) => Writable(apply(!pol)(in), apply(pol)(out))
-        case Readable(result, eff) => Readable(apply(pol)(result), apply(pol)(eff))
+        case Readable(result, eff, method) => Readable(apply(pol)(result), apply(pol)(eff), method)
         case ty: Type => apply(pol)(ty)
       ClassLikeType(n, args.map(applyArg(pol)), fields, i,o)
 
