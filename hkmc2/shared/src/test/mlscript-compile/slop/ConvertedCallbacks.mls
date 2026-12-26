@@ -1,0 +1,10 @@
+#lang(0.3.x)
+#config(funcToCls: true)
+
+module ConvertedCallbacks {
+  @annotations.noInline
+  fun invoke(f: (Int, Int) -> Int): Int = f(2, 3)
+
+  @annotations.noInline
+  fun make(): (Int, Int) -> Int = (x, y) => x
+}

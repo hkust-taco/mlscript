@@ -1,0 +1,12 @@
+#lang(0.3.x)
+
+import "./ConvertedCallbacks.mls"
+
+module PlainCallbacks {
+  fun send() = ConvertedCallbacks.invoke((x, y) => x)
+
+  fun receive() = {
+    let f = ConvertedCallbacks.make()
+    f(2, 3)
+  }
+}
