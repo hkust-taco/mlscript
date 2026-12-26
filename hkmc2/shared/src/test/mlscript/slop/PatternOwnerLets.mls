@@ -1,0 +1,77 @@
+:.
+:js
+
+open annotations.{ compile, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// A matcher puts a copy of the body of a module's pattern at each use.
+// A transformation and a guard of this module read a variable that the
+// module declares with `let`.
+module Shift {
+  let offset = 2
+  pattern Move = (Int as x) => x + offset
+  pattern Small = Int as x where x < offset
+  pattern Step =
+    | ((Int as x) :: rest where x > offset) => (x - offset) :: rest
+    | 0 :: Step
+  fun inside(x) = [if x is @compile Move as y then y else false, x is @compile Small]
+}
+
+// The methods of the patterns and a use inside the module read the variable.
+:expect [7, false, true, [7, false]]
+[Shift.Move.apply(5), 5 is Shift.Small, 1 is Shift.Small, Shift.inside(5)]
+//│ = [7, false, true, [7, false]]
+
+// FIXME: a copy outside the module names the module by a name that only
+// the body of the module can use.
+:fixme
+:expect 7
+if 5 is @compile Shift.Move as y then y else false
+//│ ═══[RUNTIME ERROR] ReferenceError: Shift is not defined
+//│ ═══[RUNTIME ERROR] Expected: '7', got: 'undefined'
+
+:fixme
+:expect [true, false]
+[1 is @compile Shift.Small, 5 is @compile Shift.Small]
+//│ ═══[RUNTIME ERROR] ReferenceError: Shift is not defined
+//│ ═══[RUNTIME ERROR] Expected: '[true, false]', got: 'undefined'
+
+// The same holds for a copy that the compiler makes without a request.
+:fixme
+:expect [true, false]
+pattern Pair = [Shift.Small, Shift.Small]
+[[1, 1] is Pair, [1, 5] is Pair]
+//│ ═══[RUNTIME ERROR] ReferenceError: Shift is not defined
+//│ ═══[RUNTIME ERROR] Expected: '[true, false]', got: 'undefined'
+
+:fixme
+:expect [0, 1]
+@refocus pattern Loop = Shift.Step >> Loop | _
+Stack.toReverseArray(Loop.apply(0 :: 7 :: Nil))
+//│ ═══[RUNTIME ERROR] ReferenceError: Shift is not defined
+//│ ═══[RUNTIME ERROR] Expected: '[0, 1]', got: 'undefined'
+
+// FIXME: with an object in the place of the module, the compiler reports an internal error.
+object Config {
+  let limit = 3
+  pattern Small = Int as n where n < limit
+}
+
+:expect [false, true]
+[5 is Config.Small, 1 is Config.Small]
+//│ = [false, true]
+
+:fixme
+:expect [true, false]
+[1 is @compile Config.Small, 5 is @compile Config.Small]
+//│ ╔══[INTERNAL ERROR] Receiver for 'Config' is not in scope
+//│ ║  l.XX: 	object Config {
+//│ ╙──      	       ^^^^^^
+//│ ╔══[INTERNAL ERROR] Receiver for 'Config' is not in scope
+//│ ║  l.XX: 	object Config {
+//│ ╙──      	       ^^^^^^
+//│ > let tmp10, condition2, condition3;try { const limit$accessorSymbol = globalThis.Symbol("limit"); if (globalThis.Number.isInteger(1)) {   condition3 = 1 < ‹MISSING_THIS›[limit$accessorSymbol];   if (condition3 === true) {     tmp10 = true;   } else {     tmp10 = false;   } } else {   tmp10 = false; } if (globalThis.Number.isInteger(5)) {   condition2 = 5 < ‹MISSING_THIS›[limit$accessorSymbol];   if (condition2 === true) {     block$res11 = globalThis.Object.freeze([       tmp10,       true     ]);   } else {     block$res11 = globalThis.Object.freeze([       tmp10,       false     ]);   } } else { block$res11 = globalThis.Object.freeze([ tmp10, false ]); }; undefined } catch (e) { console.log('\u200B' + e + '\u200B'); }
+//│ ═══[COMPILATION ERROR] [Uncaught SyntaxError] Invalid or unexpected token
+//│ ═══[RUNTIME ERROR] Expected: '[true, false]', got: 'undefined'

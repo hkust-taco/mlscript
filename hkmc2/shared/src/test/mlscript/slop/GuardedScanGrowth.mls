@@ -61,8 +61,6 @@ Stack.toReverseArray(Run.apply(0 :: 1 :: 1 :: 1 :: 1 :: 1 :: 1 :: 9 :: Nil))
 boundedTests(Step, 6)
 //│ = true
 
-:fixme
 :expect true
 boundedTests(Run, 6)
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
+//│ = true
