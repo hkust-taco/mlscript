@@ -737,6 +737,11 @@ can specify an effect. An inline header with all parameters and the
 result annotated promises a pure implementation. The overriding method
 can infer its own type unless it too is open.
 
+An open field needs a type annotation for the same reason. The methods
+of its class read the field of the instance, which a subclass can define
+with any value that the annotation accepts. The type inferred from the
+initializer written in the class describes that initializer alone.
+
 The resolver supplies each override edge. The checker interprets the
 ancestor's signature with the type arguments of the constructed parent
 and checks the implementation against that type. This works even when
@@ -745,7 +750,7 @@ must accept every inherited call, return a subtype of the promised
 result, and stay within the declared effect. Immutable fields admit
 narrower read types. Mutable fields must also accept all inherited writes.
 
-[Curried constructors](../hkmc2/shared/src/test/mlscript/slop/logicsub/CurriedConstructors.mls) · [Anonymous instances](../hkmc2/shared/src/test/mlscript/slop/logicsub/RefinedInstances.mls) · [Override checks](../hkmc2/shared/src/test/mlscript/slop/logicsub/Overrides.mls)
+[Curried constructors](../hkmc2/shared/src/test/mlscript/slop/logicsub/CurriedConstructors.mls) · [Anonymous instances](../hkmc2/shared/src/test/mlscript/slop/logicsub/RefinedInstances.mls) · [Override checks](../hkmc2/shared/src/test/mlscript/slop/logicsub/Overrides.mls) · [Open fields](../hkmc2/shared/src/test/mlscript/slop/logicsub/OpenFieldOverrides.mls)
 
 ## Checking a compilation unit
 

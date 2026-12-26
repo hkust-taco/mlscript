@@ -625,25 +625,37 @@ new Fixed('bad)
 //│   "bad" <: 'n
 //│   'n <: Int
 
+// An open field requires a written type, which bounds its overrides (see OpenFieldOverrides.mls).
+:e
 class InferredField {
   open val x = 1
 }
-new InferredField { override val x = 1 }.x
+//│ ╔══[COMPILATION ERROR] Open field 'x' requires a type annotation.
+//│ ║  l.+2: 	  open val x = 1
+//│ ╙──      	  ^^^^^^^^^^
 //│ class InferredField: () -> InferredField {x: 1} with {
+//│   val x: 1
+//│ }
+
+class DeclaredField {
+  open val x: 1 = 1
+}
+new DeclaredField { override val x = 1 }.x
+//│ class DeclaredField: () -> DeclaredField with {
 //│   val x: 1
 //│ }
 //│ Type: 1
 
 :e
-new InferredField { override val x = 2 }
+new DeclaredField { override val x = 2 }
 //│ ╔══[COMPILATION ERROR] Member 'x' does not satisfy the inherited type.
-//│ ║  l.+1: 	new InferredField { override val x = 2 }
+//│ ║  l.+1: 	new DeclaredField { override val x = 2 }
 //│ ║        	                    ^^^^^^^^^^^^^^
 //│ ╟── The inherited member is declared here.
-//│ ║  l.XX: 	  open val x = 1
-//│ ║        	  ^^^^^^^^^^
+//│ ║  l.XX: 	  open val x: 1 = 1
+//│ ║        	  ^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  2  <:  1
-//│ Type: new InferredField {x: 2}
+//│ Type: new DeclaredField {x: 2}
 
 // An inline signature promises a pure implementation.
 :e
@@ -658,15 +670,15 @@ class UnexpectedEffect {
 //│   fun compute: (Int) -> Int
 //│ }
 
-// The overriding field replaces its parent's public slot in the result.
-class ChildField extends InferredField {
+// The type inferred for an overriding field is part of the type of its instance.
+class ChildField extends DeclaredField {
   override val x = 1
 }
-[new ChildField, new InferredField { override val x = 1 }]
+[new ChildField, new DeclaredField { override val x = 1 }]
 //│ class ChildField: () -> ChildField {x: 1} with {
 //│   val x: 1
 //│ }
-//│ Type: [ChildField {x: 1}, new InferredField {x: 1}]
+//│ Type: [ChildField {x: 1}, new DeclaredField {x: 1}]
 
 // A method type variable shared by input and output remains independent
 // of an enclosing factory's inferred parameter.
@@ -693,11 +705,12 @@ tagWith(2).tag(true)
 //│ Type: [2, true]
 
 
-// An open field without a type annotation requires its overrides to have the type of its initializer.
+// The written type of an open field bounds its overrides.
+// The methods of the class read the field of the instance through that type.
 :js
-:e // TODO: allow?
+:expect "OTHER"
 class Titled {
-  open val title = 'base
+  open val title: Str = 'base
   fun shout() = title.toUpperCase()
 }
 class Renamed extends Titled {
@@ -705,15 +718,8 @@ class Renamed extends Titled {
 }
 new Renamed().shout()
 //│ = "OTHER"
-//│ ╔══[COMPILATION ERROR] Member 'title' does not satisfy the inherited type.
-//│ ║  l.+6: 	  override val title = 'other
-//│ ║        	  ^^^^^^^^^^^^^^^^^^
-//│ ╟── The inherited member is declared here.
-//│ ║  l.+2: 	  open val title = 'base
-//│ ║        	  ^^^^^^^^^^^^^^
-//│ ╙── because: cannot constrain  "other"  <:  "base"
-//│ class Titled: () -> Titled {title: "base"} with {
-//│   val title: "base"
+//│ class Titled: () -> Titled with {
+//│   val title: Str
 //│   fun shout: () -> Str
 //│ }
 //│ class Renamed: () -> Renamed {title: "other"} with {

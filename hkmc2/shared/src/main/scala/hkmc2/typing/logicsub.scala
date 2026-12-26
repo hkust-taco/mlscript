@@ -1941,15 +1941,18 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
 
   private def generated(td: TermDefinition): Bool = td.tsym.decl.exists(_.isInstanceOf[Param])
 
+  /** Whether a subclass can override `td`, a member that this compilation unit defines in a class
+    * or in an object. A call of such a method and a read of such a field run the implementation of
+    * the instance's own class, which only a written type describes. Each of these members therefore
+    * requires a written type (see `checkBlock`). Module functions and local definitions have no
+    * overriding implementations, and a foreign declaration has no implementation to check. */
+  private def overridable(td: TermDefinition): Bool =
+    Inheritance.isOpen(td) && td.tsym.defn.exists(_ is td) &&
+      !Inheritance.isExternal(td) && hasInstances(td.owner)
+
   /** A virtual call must have a contract before any implementation in
-    * the recursive group is inferred. Ordinary module functions and local
-    * definitions have no overriding implementations. */
-  private def openMethod(td: TermDefinition): Bool =
-    td.k === Fun && Inheritance.isOpen(td) && td.tsym.defn.exists(_ is td) &&
-      !Inheritance.isExternal(td) && td.owner.exists:
-        case _: ClassSymbol => true
-        case obj: ModuleOrObjectSymbol => obj.tree.k === Obj
-        case _ => false
+    * the recursive group is inferred. */
+  private def openMethod(td: TermDefinition): Bool = td.k === Fun && overridable(td)
 
   /** A named pattern's matcher is a delayed computation. Use the same
     * splits as lowering, including any guards, transformations and extracted
@@ -1995,6 +1998,12 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
               error(msg"Open method '${td.tsym.nme}' requires a full type signature." -> td.headerLoc ::
                 msg"Annotate every parameter and the result, or provide a separate signature." -> N :: Nil, N)
               if td.body.isEmpty then ctx += td.sym -> ctx.prim.recovery
+        // The type inferred from the initializer of an open field describes one implementation.
+        // The methods of the class read the field of the instance, which an override can define
+        // with any type that the written type of the field accepts (see `checkOverrides`).
+        case td: TermDefinition if td.k.isInstanceOf[syntax.Val] && overridable(td) && memberSignature(td).isEmpty =>
+          error(msg"Open field '${td.tsym.nme}' requires a type annotation." -> td.headerLoc :: Nil, N)
+          if td.body.isEmpty then ctx += td.sym -> ctx.prim.recovery
         case td: TermDefinition if td.body.isEmpty || td.k.isInstanceOf[syntax.Val] =>
           memberSignature(td).foreach(sig => ctx += td.sym -> sig.toType)
         case td @ TermDefinition(k = Fun, body = S(body)) =>
@@ -2345,9 +2354,9 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
       case _ => ()
 
   /** Check an implementation against the inherited declaration viewed
-    * through the constructed parent. Methods use their written contract,
-    * so the check needs no access to a pending ancestor's inference scope.
-    * An immutable field can also carry its type in the instance refinement. */
+    * through the constructed parent. Methods and fields use their written
+    * contract, so the check needs no access to a pending ancestor's
+    * inference scope. */
   private def checkOverrides(body: Blk, parent: ClassLikeType)(using ctx: InfCtx, scope: Scope): Unit =
     body.stats.foreach:
       case td: TermDefinition if td.tsym.defn.exists(_ is td) && !td.isErroneous =>
@@ -2364,8 +2373,6 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
           def arguments = classBindings(owner, view.args)
           val contract = target.decl match
             case S(Param(sign = S(sign))) => S(typeAndSubstType(sign, true)(using arguments))
-            case _ if base.k.isInstanceOf[syntax.Val] && base.sign.isEmpty =>
-              view.fieldsByLabel.get(FieldLabel.of(target)).map(_.read)
             case _ => memberSignature(base).filter(_.complete).map(_.projected(arguments))
           contract match
             case S(expected) =>
@@ -2378,10 +2385,12 @@ class Typer(retainSignatures: Bool)(using tl: TL)(using Elaborator.State, Raise,
                 case WhenInhabited(_, supplied) =>
                   subsume(supplied, expected, CallDomain.always)
                   if td.k === MutVal then subsume(expected, supplied, CallDomain.always)
-            case N if !openMethod(base) =>
+            // This checker reports the missing type of an open member at its declaration (see
+            // `checkBlock`), which it does not visit when another compilation unit declares the member.
+            case N if foreign(base) || !overridable(base) =>
               error(msg"Cannot determine the inherited type of '${target.nme}' for this override." -> td.headerLoc ::
                 msg"Provide a signature for the inherited member." -> base.headerLoc :: Nil, N)
-            case N => () // The open method itself lacks a complete signature.
+            case N => ()
       case _ => ()
 
   /** An overriding field occupies the inherited public slot. Keeping
