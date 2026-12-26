@@ -15,6 +15,14 @@ def bench(name, value, unit="ms", **extra):
 
 
 class ValidateTests(unittest.TestCase):
+    def test_rejects_ambiguous_names_and_units_across_series(self):
+        for results in ({"time": [bench("t", 1), bench("t", 2)], "memory": []},
+                        {"time": [bench("t", 1)], "memory": [bench("t", 2, "MB")]},
+                        {"time": [bench("t", 1, "MB")], "memory": []},
+                        {"time": [bench("app / JS output size", 1)], "memory": []}):
+            with self.subTest(results=results), self.assertRaises(ValueError):
+                pr_page.validate(results)
+
     def test_size_requires_a_named_byte_count(self):
         name = "parsing / JS output size"
         for entry in (bench(name, 4, "ms"), bench(name, 1.5, "B"), bench("latency", 2, "B")):
@@ -313,6 +321,8 @@ class ConfirmationTests(unittest.TestCase):
         metric = self.valid["metrics"][0]
         short = {**metric, "base": [1, 2], "head": [2, 3]}
         for bad in ({**self.valid, "base": "<b>"}, {**self.valid, "rounds": True},
+                    {**self.valid, "metrics": [metric, metric]},
+                    {**self.valid, "metrics": [{**metric, "unit": "B"}]},
                     {**self.valid, "metrics": [{**metric, "name": "a | b"}]},
                     {**self.valid, "metrics": [{**metric, "head": []}]},
                     {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]},

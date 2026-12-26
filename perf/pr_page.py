@@ -48,7 +48,7 @@ HISTORY = 50
 DASHBOARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard", "index.html")
 
 NAME = re.compile(r"[A-Za-z0-9 ./()_-]{1,120}")
-UNIT = re.compile(r"[A-Za-z%]{1,8}")
+UNITS = {"time": ("ms", "us"), "memory": ("MB",), "size": ("B",)}
 RANGE = re.compile(r"[0-9.]{1,20} \.\. [0-9.]{1,20}")
 
 
@@ -58,6 +58,9 @@ def validate(results):
     if not isinstance(results, dict):
         raise ValueError("Expected an object with time and memory measurements")
     clean = {}
+    # Comparisons key all three series by name. A duplicate could silently
+    # substitute another metric's baseline, even across measurement kinds.
+    names = set()
     for kind in compare.KINDS:
         if kind == "size" and kind not in results:
             continue
@@ -70,13 +73,14 @@ def validate(results):
                 raise ValueError(f"{kind}: expected objects")
             value = b.get("value")
             if not (isinstance(b.get("name"), str) and NAME.fullmatch(b["name"])
-                    and isinstance(b.get("unit"), str) and UNIT.fullmatch(b["unit"])
+                    and b["name"] not in names and b.get("unit") in UNITS[kind]
+                    and compare.js_size(b["name"]) == (kind == "size")
                     and isinstance(value, (int, float)) and not isinstance(value, bool)
                     and math.isfinite(value) and value >= 0):
                 raise ValueError(f"{kind}: invalid bench {str(b)[:200]!r}")
+            names.add(b["name"])
             entry = {"name": b["name"], "unit": b["unit"], "value": value}
-            if kind == "size" and (b["unit"] != "B" or not isinstance(value, int)
-                                   or not compare.js_size(b["name"])):
+            if kind == "size" and not isinstance(value, int):
                 raise ValueError("size: expected a JS output size in whole bytes")
             if isinstance(b.get("range"), str) and RANGE.fullmatch(b["range"]):
                 entry["range"] = b["range"]
@@ -152,15 +156,18 @@ def validate_confirmation(confirmation):
                         for x in xs))
 
     metrics = []
+    names = set()
     for m in confirmation["metrics"]:
         if not (isinstance(m, dict) and isinstance(m.get("name"), str) and NAME.fullmatch(m["name"])
-                and isinstance(m.get("unit"), str) and UNIT.fullmatch(m["unit"])
+                and m["name"] not in names
+                and m.get("unit") in (UNITS["size"] if compare.js_size(m["name"]) else UNITS["time"] + UNITS["memory"])
                 and samples(m.get("base")) and samples(m.get("head"))
                 and len(m["base"]) == len(m["head"])):
             raise ValueError(f"confirm.json: invalid metric {str(m)[:200]!r}")
+        names.add(m["name"])
         metric = {k: m[k] for k in ("name", "unit", "base", "head")}
         if compare.js_size(m["name"]):
-            if (m["unit"] != "B" or "stopped_early" in m or len(m["base"]) != 1
+            if ("stopped_early" in m or len(m["base"]) != 1
                     or not all(isinstance(x, int) for x in m["base"] + m["head"])):
                 raise ValueError("confirm.json: expected one byte count per revision")
         elif m.get("stopped_early") is True and rounds > 2 and len(m["base"]) == 2:
