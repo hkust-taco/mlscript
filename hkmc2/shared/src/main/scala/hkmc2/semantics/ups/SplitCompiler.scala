@@ -15,6 +15,9 @@ import ups.Compiler.ResultMode
 import ups.FixedPointCompiler.{Request, Search}
 
 object SplitCompiler:
+  private enum ScanStrategy:
+    case General, MergeTests, ShareFallbacks
+
   /** A class that can generate `SimpleRef` to the scrutinee. It also comes with a few
    *  mutable maps to reuse sub-scrutinees. Memoization of sub-scrutinees help
    *  the normalization to merge let bindings from different branches.
@@ -1857,22 +1860,32 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
         arms.iterator.mapOption(rule).map(_.reverse.reduceLeft(Composition(true, _, _)))
       case single => rule(single)
 
-  /** Recognize a scan with at most one recursive call per step.
+  /** Choose a direct matcher for scans with disjoint recursive paths.
+    * Share failure paths when a guard can reject a long prefix, and merge
+    * common constructor tests for unguarded scans. Use the general matcher
+    * if we cannot prove that at most one recursive call can run per step.
+    *
     * A multi-matcher would specialize that call for each combination of tests
     * on the remaining input, even when the first rule already succeeded.
     */
-  private def directScan(defn: PatternDef, body: Pat, budget: PatternCompilationWorkBudget)(using Context): Bool =
+  private def scanStrategy(defn: PatternDef, body: Pat, budget: PatternCompilationWorkBudget)(using Context): ScanStrategy =
     import Pattern.*
+    import ScanStrategy.*
     // Only the rules can invoke a parameter. Repeated calls on the same
     // input need the multi-matcher to share their result.
     var seenCall = false
     var seenChoice = false
+    var guarded = false
     def test(p: Pat, inRule: Bool): Bool = p match
       case And(Nil) | _: Pattern.Literal | _: Pattern.Range => true
       case ClassLike(_, fields, _) => fields.forall(_.valuesIterator.forall(test(_, inRule)))
       case Rename(inner: Structured[?], _) if inner.rebuild => false
       case Rename(inner, _) => test(inner, inRule)
-      case Synonym(key) => directPredicate(key).nonEmpty
+      case Synonym(key) =>
+        // A guard in an inlined predicate can reject the input after its
+        // head test succeeds, even when the enclosing rule has no guard.
+        if key.symbol.defn.exists(_.pattern.isInstanceOf[SP.Guarded]) then guarded = true
+        directPredicate(key).nonEmpty
       // An inline choice can duplicate its continuation. Allow one pair
       // of disjoint tests, so a failing call cannot enter the other arm.
       case Or(l :: r :: Nil) if !inRule && !seenChoice =>
@@ -1897,20 +1910,25 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
       case Or(arms) if defn.extractionParams.isEmpty &&
           PatternAnalysis.localPattern(defn.sym) =>
         val (rules, paths) = arms.partitionMap:
-          case Extract(pattern = Guarded(pattern = p)) => L(p)
+          case Extract(pattern = Guarded(pattern = p)) =>
+            guarded = true
+            L(p)
           case Extract(pattern = p) => L(p)
           case path => R(path)
         // Bound the pairwise check. Disjointness must follow from tests
         // before recursion, or failure could retry a suffix exponentially.
-        if rules.isEmpty || paths.isEmpty || paths.sizeCompare(4) > 0 then return false
+        if rules.isEmpty || paths.isEmpty || paths.sizeCompare(4) > 0 then return General
         val prefixes = paths.collect:
           case path @ ClassLike(h, S(fields), _) if fields.nonEmpty && descent(path) =>
             ClassLike(h, S(fields.updated(fields.last._1, Pattern.Wildcard)), rebuild = false)
-        paths.size == prefixes.size && rules.forall(test(_, inRule = true)) &&
-          prefixes.tails.forall:
-            case first :: rest => !rest.exists(first.mayOverlap(_, budget))
-            case Nil => true
-      case _ => false
+        if paths.size != prefixes.size || !rules.forall(test(_, inRule = true)) then return General
+        val disjoint = prefixes.tails.forall:
+          case first :: rest => !rest.exists(first.mayOverlap(_, budget))
+          case Nil => true
+        if !disjoint then General
+        else if guarded then ShareFallbacks
+        else MergeTests
+      case _ => General
 
   /** Recognize a fold with one transforming constructor arm that binds the
     * results of recursive calls on individual fields. All other fields and
@@ -2158,23 +2176,23 @@ class SplitCompiler(inlinePredicates: Bool, fold: Opt[(PatternSymbol, Compiler.M
     val (synonym, context) = owner match
       case S(name) if name.defn.exists(_.parameters.isEmpty) => instantiator.named(name)
       case _ => instantiator(pattern, pattern.variables.varMap.valuesIterator.filter(binding => used(binding.symbol)))
-    if variables.isEmpty && owner.flatMap(_.defn).exists(d => directScan(d, synonym, budget)(using context)) then
+    val strategy = owner.flatMap(_.defn) match
+      case S(d) if variables.isEmpty => scanStrategy(d, synonym, budget)(using context)
+      case _ => ScanStrategy.General
+    if strategy is ScanStrategy.MergeTests then
+      return makeMatchSplit(scrutinee, pattern, outputNeeded)(makeConsequent, alternative)
+    if strategy is ScanStrategy.ShareFallbacks then
       // A guard can fail after testing a long prefix. Separate scrutinees
       // let normalization share the remaining alternatives across failures
       // without specializing them for every earlier field test. Unguarded
       // scans benefit from merging common constructor tests.
-      def guardedRule(p: SP): Bool = p match
-        case Composition(true, l, r) => guardedRule(l) || guardedRule(r)
-        case Transform(_: Guarded, _, _) => true
-        case _ => false
       // Combine the rules with `|`, so that an alternative that can fall
       // through counts among `openFallbacks`, as in every other choice.
       def rules(p: SP): MakeSplit = p match
         case Composition(true, l, r) => rules(l) | rules(r)
         case _ => (success, failure) => tempLet("scan", scrutinee()): local =>
           makeMatchSplit(local.toScrut, p, outputNeeded)(success, failure)
-      if guardedRule(pattern) then return rules(pattern)(makeConsequent, alternative)
-      return makeMatchSplit(scrutinee, pattern, outputNeeded)(makeConsequent, alternative)
+      return rules(pattern)(makeConsequent, alternative)
     // Decide whether the compiled matcher needs to produce outputs or can
     // represent success and failure using Boolean values.
     //

@@ -33,11 +33,9 @@ Stack.toReverseArray(Find.apply(0 :: 0 :: 0 :: 0 :: 0 :: 9 :: Nil))
 //│ = [5]
 
 // A guard inside a named predicate also needs a shared failure path.
-:fixme
 :expect true
 boundedTests(Find, 6)
-//│ ═══[RUNTIME ERROR] Expected: 'true', got: 'false'
-//│ = false
+//│ = true
 
 
 // The outer guards give the one-step matcher shared failure paths.
