@@ -15,6 +15,14 @@ def bench(name, value, unit="ms", **extra):
 
 
 class ValidateTests(unittest.TestCase):
+    def test_rejects_ambiguous_names_and_units_across_series(self):
+        for results in ({"time": [bench("t", 1), bench("t", 2)], "memory": []},
+                        {"time": [bench("t", 1)], "memory": [bench("t", 2, "MB")]},
+                        {"time": [bench("t", 1, "MB")], "memory": []},
+                        {"time": [bench("app / JS output size", 1)], "memory": []}):
+            with self.subTest(results=results), self.assertRaises(ValueError):
+                pr_page.validate(results)
+
     def test_size_requires_a_named_byte_count(self):
         name = "parsing / JS output size"
         for entry in (bench(name, 4, "ms"), bench(name, 1.5, "B"), bench("latency", 2, "B")):
@@ -135,6 +143,15 @@ class CommentTests(unittest.TestCase):
         self.assertIn("No metric changed by more than 5%.", text)
         self.assertIn("— times +1.0%. Lower is better.", text)
 
+    def test_missing_timings_are_not_reported_as_unchanged(self):
+        name = "parsing / JS output size"
+        results = {"time": [bench("t", 120)], "memory": [bench("peak RSS", 130, "MB")],
+                   "size": [bench(name, 110, "B")]}
+        text = self.comment(results, {"t": None, "peak RSS": 100, name: 100})
+        self.assertIn("No eligible timing or memory metric had a matching baseline.", text)
+        self.assertNotIn("changed by more than 5%", text)
+        self.assertIn("JS output size +10.0%", text)
+
     def test_states_the_noise_rule_only_when_a_range_filtered_some_metric(self):
         rss = "nofib / run / peak RSS"
         results = {"time": [bench(f"t{i}", 110) for i in range(3)],
@@ -187,11 +204,11 @@ class CommentTests(unittest.TestCase):
 
     def test_reports_the_alternating_measurements(self):
         results = {"time": [bench("t", 120), bench("u", 130)], "memory": []}
-        confirmation = {"base": self.base_commit["id"], "rounds": 3, "metrics": [
-            {"name": "t", "unit": "ms", "base": [100, 101, 99], "head": [100, 102, 98]},
-            {"name": "u", "unit": "ms", "base": [100, 101, 99], "head": [130, 129, 131]}]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100, 101, 99, 100], "head": [100, 102, 98, 100]},
+            {"name": "u", "unit": "ms", "base": [100, 101, 99, 100], "head": [130, 129, 131, 130]}]}
         text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
-        self.assertIn("All were measured again 3 times, alternating with `hkmc2` in the same job. "
+        self.assertIn("All were measured again 4 times, alternating with `hkmc2` in the same job. "
                       "1 of 2 reproduced the change.", text)
         self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% | +0.0% (not reproduced) |", text)
         self.assertIn("| u | 100.0 ms | 130.0 ms | +30.0% ⚠️ | +30.0% (reproduced) |", text)
@@ -242,9 +259,9 @@ class CommentTests(unittest.TestCase):
 
     def test_reversed_changes_are_not_reproduced(self):
         results = {"time": [bench("t", 120), bench("u", 80)], "memory": []}
-        confirmation = {"base": self.base_commit["id"], "rounds": 2, "metrics": [
-            {"name": "t", "unit": "ms", "base": [100, 100], "head": [80, 80]},
-            {"name": "u", "unit": "ms", "base": [100, 100], "head": [120, 120]}]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [100] * 4, "head": [80] * 4},
+            {"name": "u", "unit": "ms", "base": [100] * 4, "head": [120] * 4}]}
         text = self.comment(results, {"t": 100, "u": 100}, confirmation=confirmation)
         self.assertIn("0 of 2 reproduced", text)
         self.assertIn("+20.0% | -20.0% (not reproduced)", text)
@@ -271,18 +288,20 @@ class CommentTests(unittest.TestCase):
         self.assertNotIn("measured again", text)
 
     def test_single_change_measured_again(self):
-        confirmation = {"base": self.base_commit["id"], "rounds": 5, "metrics": [
-            {"name": "t", "unit": "ms", "base": [1500] * 5, "head": [1495] * 5}]}
+        confirmation = {"base": self.base_commit["id"], "rounds": 4, "metrics": [
+            {"name": "t", "unit": "ms", "base": [1500] * 4, "head": [1495] * 4}]}
         text = self.comment({"time": [bench("t", 1498)], "memory": []}, {"t": 1417}, confirmation=confirmation)
-        self.assertIn("It was measured again 5 times", text)
+        self.assertIn("It was measured again 4 times", text)
         self.assertIn("| t | 1417.0 ms | 1498.0 ms | +5.7% | -0.3% (not reproduced) |", text)
 
-    def test_ignores_measurements_against_another_baseline(self):
-        confirmation = {"base": "0" * 40, "rounds": 3,
-                        "metrics": [{"name": "t", "unit": "ms", "base": [100], "head": [100]}]}
-        text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=confirmation)
-        self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% ⚠️ |", text)
-        self.assertNotIn("measured again", text)
+    def test_ignores_rechecks_with_a_different_baseline_unit_or_pair_count(self):
+        for base, unit, pairs in (("0" * 40, "ms", 4), (self.base_commit["id"], "us", 4),
+                                  (self.base_commit["id"], "ms", 2)):
+            metric = {"name": "t", "unit": unit, "base": [100] * pairs, "head": [120] * pairs}
+            report = pr_page.validate_confirmation({"base": base, "rounds": pairs, "metrics": [metric]})
+            text = self.comment({"time": [bench("t", 120)], "memory": []}, {"t": 100}, confirmation=report)
+            self.assertIn("| t | 100.0 ms | 120.0 ms | +20.0% ⚠️ |", text)
+            self.assertNotIn("measured again", text)
 
     def test_without_baseline(self):
         text = pr_page.comment({"time": [bench("t", 1)], "memory": []}, {}, None, {}, None, self.commit, "p", "r", "")
@@ -302,6 +321,8 @@ class ConfirmationTests(unittest.TestCase):
         metric = self.valid["metrics"][0]
         short = {**metric, "base": [1, 2], "head": [2, 3]}
         for bad in ({**self.valid, "base": "<b>"}, {**self.valid, "rounds": True},
+                    {**self.valid, "metrics": [metric, metric]},
+                    {**self.valid, "metrics": [{**metric, "unit": "B"}]},
                     {**self.valid, "metrics": [{**metric, "name": "a | b"}]},
                     {**self.valid, "metrics": [{**metric, "head": []}]},
                     {**self.valid, "metrics": [{**metric, "base": [float("nan")]}]},
@@ -356,16 +377,48 @@ class DataTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
-    def test_warning_requires_two_distinct_commits_and_quotes_the_branch_name(self):
-        target = {"sha": "a" * 40, "ref": "stack/`topic`"}
-        for tested in (target["sha"], None):
-            self.assertEqual(pr_page.base_warning(tested, target, "org/repo"), "")
-        self.assertIn("`` stack/`topic` ``", pr_page.base_warning("b" * 40, target, "org/repo"))
+    def test_publisher_checks_both_merge_parents_before_using_any_baseline(self):
+        base, head, merge, stale = (x * 40 for x in "abcd")
+        run = {"repository": {"full_name": "org/repo"}, "head_sha": head, "created_at": "today"}
+        commit = {"sha": merge, "parents": [{"sha": base}, {"sha": head}]}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pr_page, "api", return_value=commit) as api:
+            path = Path(tmp, "pr-base.json")
+            path.write_text(json.dumps({"sha": stale}))
+            self.assertEqual(pr_page.comparison_history(tmp, run, tmp), (None, None))
+            api.assert_not_called()
+            Path(tmp, "checkout.sha").write_text(merge + "\n")
+            for extra in ({}, {"results": {"time": [], "memory": []}}):
+                path.write_text(json.dumps({"sha": stale, **extra}))
+                with self.assertRaisesRegex(ValueError, "GitHub reports a merge into"):
+                    pr_page.comparison_history(tmp, run, tmp)
+            api.assert_called_with("/repos/org/repo/git/commits/" + merge)
+            path.write_text(json.dumps({"sha": base}))
+            self.assertEqual(pr_page.comparison_history(tmp, run, tmp), (base, None))
+            with self.assertRaisesRegex(ValueError, "PR head"):
+                pr_page.comparison_history(tmp, dict(run, head_sha=stale), tmp)
+            Path(tmp, "checkout.sha").write_text("../commits")
+            with self.assertRaisesRegex(ValueError, "checkout.sha"):
+                pr_page.comparison_history(tmp, run, tmp)
 
-    def test_changed_measurements_survive_publication_and_filter_history_by_input(self):
+    def test_warning_requires_two_distinct_commits_and_quotes_the_branch_name(self):
+        ref = "stack/`topic`"
+        with patch.object(pr_page, "api", return_value={"object": {"sha": "a" * 40}}) as api:
+            self.assertIsNone(pr_page.base_change(None, ref, "org/repo"))
+            api.assert_not_called()
+            self.assertIsNone(pr_page.base_change("a" * 40, ref, "org/repo"))
+            api.assert_called_once_with("/repos/org/repo/git/ref/heads/stack/%60topic%60")
+            change = pr_page.base_change("b" * 40, ref, "org/repo")
+            self.assertIn("`` stack/`topic` ``", pr_page.base_warning(change, "org/repo"))
+
+    def test_failed_branch_lookup_cannot_establish_a_change(self):
+        with patch.object(pr_page, "api", side_effect=OSError):
+            self.assertIsNone(pr_page.base_change("a" * 40, "deleted", "org/repo"))
+
+    @patch.object(pr_page, "verified_base", return_value="a" * 40)
+    def test_changed_measurements_survive_publication_and_filter_history_by_input(self, verified):
         sha = "a" * 40
         run = {"repository": {"full_name": "org/repo"}, "html_url": "run"}
-        pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": sha}}
+        pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "d" * 40}}
         commit = {"id": "b" * 40, "url": "head"}
         name = "ordinary / patterns / run / JS (4 to 256)"
         tag = "sha256:" + "c" * 64
@@ -377,18 +430,23 @@ class PublishTests(unittest.TestCase):
             old = {"commit": {"id": "old"}, "benches": [bench(name, 25, "us", extra=tag)]}
             base = {"commit": {"id": sha, "url": "base"}, "benches": [bench(name, 103.3, "us", extra="legacy")]}
             pr_page.write_page(root / "dev/bench", {"entries": {"Time": [old, base], "Memory": []}})
-            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            # The PR reports an older branch point, but the tested target is the live tip.
+            with patch.object(pr_page, "api", return_value={"object": {"sha": sha}}):
+                pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
             data = pr_page.compare.parse_data((root / "pr/730/data.js").read_text())
+            self.assertNotIn("baseChange", data["pr"])
             self.assertEqual(data["pr"]["noiseRanges"], {name: [25, 25]})
             for file in ("comment.md", "summary.md"):
                 report = (root / "report" / file).read_text()
+                self.assertNotIn("> [!WARNING]", report)
                 self.assertIn("-22.8%", report)
                 self.assertNotIn("103.3", report)
                 # The range holds a value other than the fresh baseline, so the noise rule applied.
                 self.assertIn("by more than 5% and beyond its range on matching inputs in the last 20", report)
                 self.assertNotIn("threshold alone", report)
 
-    def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
+    @patch.object(pr_page, "verified_base", return_value="a" * 40)
+    def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self, verified):
         sha = "a" * 40
         run = {"repository": {"full_name": "org/repo"}, "created_at": "2026-12-19", "html_url": "run"}
         pr = {"number": 720, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "b" * 40}}
@@ -404,7 +462,8 @@ class PublishTests(unittest.TestCase):
             record.write_text(json.dumps({"sha": sha}))
             self.assertEqual(pr_page.comparison_history(root, run, root), (sha, None))
             record.write_text(json.dumps({"sha": sha, "results": measured, "url": "unsafe"}))
-            pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
+            with patch.object(pr_page, "api", return_value={"object": {"sha": pr["base"]["sha"]}}):
+                pr_page.write_report(root, root / "report", results, None, run, pr, commit, root)
             data = pr_page.compare.parse_data((root / "pr/720/data.js").read_text())
             self.assertEqual(data["pr"]["base"], sha)
             self.assertEqual(data["pr"]["baseChange"], {"tested": sha, "ref": "hkmc2", "tip": "b" * 40})
@@ -419,7 +478,8 @@ class PublishTests(unittest.TestCase):
                 self.assertNotIn("| Metric | hkmc2 |", report)
                 self.assertNotIn("last 20", report)
 
-    def test_rejects_untrusted_baseline_fields(self):
+    @patch.object(pr_page, "verified_base", return_value="a" * 40)
+    def test_rejects_untrusted_baseline_fields(self, verified):
         with tempfile.TemporaryDirectory() as tmp:
             for record in ({"sha": "../path"}, {"sha": "a" * 40, "results": {"time": [bench("<b>", 1)]}}):
                 Path(tmp, "pr-base.json").write_text(json.dumps(record))
@@ -458,7 +518,9 @@ class PublishTests(unittest.TestCase):
             (root / "memory.json").write_text(json.dumps([bench("m", 20, "MB")]))
             pr = {"number": 7, "title": "Feature", "html_url": "https://example.org/pr/7",
                   "base": {"ref": "hkmc2", "sha": base["id"]}}
-            advanced = {**pr, "base": {"ref": "hkmc2", "sha": newer["id"]}}
+            # The target advances between attempts while the PR's base.sha stays fixed.
+            initial = {"object": {"sha": base["id"]}}
+            advanced = {"object": {"sha": newer["id"]}}
             commit = {"sha": "0123456789", "commit": {"message": "Feature", "committer": {"date": "2026-01-01"}}}
             run = {"head_sha": commit["sha"], "html_url": "https://example.org/run",
                    "repository": {"id": 1, "full_name": "org/repo"},
@@ -467,7 +529,10 @@ class PublishTests(unittest.TestCase):
             event.write_text(json.dumps({"workflow_run": run}))
             argv = ["pr_page.py", "--publish", "--pages", str(pages), "--out", str(out),
                     "--event", str(event), "--results", str(root)]
-            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=[pr, commit, advanced]), \
+            merge = {"sha": "c" * 40, "parents": [{"sha": base["id"]}, {"sha": commit["sha"]}]}
+            (root / "checkout.sha").write_text(merge["sha"])
+            replies = [pr, commit, merge, initial, pr, merge, advanced]
+            with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=replies), \
                     patch.object(pr_page.time, "sleep") as sleep:
                 pr_page.main()
             sleep.assert_called_once()

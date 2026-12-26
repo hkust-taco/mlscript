@@ -90,6 +90,22 @@ class CheckoutBaseTests(unittest.TestCase):
 
 
 class DependencyTests(unittest.TestCase):
+    def test_baseline_build_uses_the_current_measurement_drivers(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(confirm, "checkout_base"), \
+                patch.object(confirm, "install_base_dependencies"), patch.object(bench, "build") as build:
+            paths = (bench.PERF_CORE, bench.PERF_JVM, bench.PERF_JS)
+            for path in paths:
+                Path(root, path).parent.mkdir(parents=True)
+                Path(root, path).write_text("incompatible driver")
+
+            def check_sources(directory, *, scala_js):
+                for path in paths:
+                    self.assertEqual(Path(directory, path).read_bytes(), Path(bench.ROOT, path).read_bytes())
+
+            build.side_effect = check_sources
+            confirm.build_base("a" * 40, root, scala_js=False)
+            build.assert_called_once()
+
     def test_baseline_installs_its_own_locked_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:
             base, head_modules = Path(tmp, "base"), Path(tmp, "head", "node_modules")
@@ -112,6 +128,11 @@ class DependencyTests(unittest.TestCase):
 
 
 class MeasureAgainTests(unittest.TestCase):
+    def setUp(self):
+        stage = patch.object(confirm, "stage_plan")
+        stage.start()
+        self.addCleanup(stage.stop)
+
     def test_only_the_flag_keeps_a_shared_step_running(self):
         time = "finger-tree-stress / compile / JVM warm (40 warm-ups)"
         allocation = "finger-tree-stress / compile / JVM allocated (40 warm-ups)"
@@ -231,6 +252,10 @@ class ConfirmationPlanTests(unittest.TestCase):
 
         def measure(checkout, cmd):
             side = Path(checkout.root).name
+            if bench.RUN_JS in cmd:
+                # A Scala.js compiler process can run in an isolated input directory.
+                bundle = Path(cmd[cmd.index(bench.RUN_JS) + 2])
+                side = bundle.parents[len(Path(bench.JS_BUNDLE).parts) - 1].name
             commands.append((side, cmd))
             value = 1 if side == "baseline" else 2
             count = int(cmd[-2]) if "compile" in cmd else 1
@@ -243,6 +268,7 @@ class ConfirmationPlanTests(unittest.TestCase):
                 patch.object(compare, "load_results"), patch.object(compare, "fetch_data", return_value=None), \
                 patch.object(confirm, "recheck_plan", return_value=(names, {"id": "a" * 40}, candidates, {})), \
                 patch.object(confirm, "checkout_base"), patch.object(confirm, "install_base_dependencies"), \
+                patch.object(bench, "copy_inputs"), patch.object(bench, "stage_inputs"), \
                 patch.object(bench, "closure", return_value=["app.mls"]), \
                 patch.object(bench.Results, "js_output"), \
                 patch.object(bench.Checkout, "java", ["java"]), \
@@ -368,6 +394,59 @@ class PRBaselineTests(unittest.TestCase):
     SHA = "a" * 40
     TIME = {"name": "compiled / patterns / run / JS (4 to 256)", "unit": "us", "value": 46.7}
     MEMORY = {"name": "nofib / compile / JS retained heap", "unit": "MB", "value": 344}
+
+    def test_recheck_without_a_refresh_stages_the_current_imports_before_the_first_pair(self):
+        name = "parsing / compile / JVM cold"
+
+        def measure(checkout, cmd):
+            self.assertEqual(cmd, ["java", "compile", "1", "app.mls", "lib.mls"])
+            self.assertEqual(Path(checkout.root, "lib.mls").read_text(), "current library")
+            return 1, bench.MB, {"times_ms": [1]}
+
+        with tempfile.TemporaryDirectory() as head, tempfile.TemporaryDirectory() as base, \
+                patch.object(bench, "ROOT", head), patch.object(bench, "APPS", {"parsing": "app.mls"}), \
+                patch.object(bench.Checkout, "java", ["java"]), patch.object(bench.Checkout, "measure", measure):
+            Path(head, "app.mls").write_text('import "./lib.mjs"')
+            Path(head, "lib.mls").write_text("current library")
+            Path(base, "app.mls").write_text("old app")
+            Path(base, "lib.mls").write_text("old library")
+            checkouts = {"base": bench.Checkout(base), "head": bench.Checkout(head)}
+            metric, = confirm.measure_again([name], {name: (0.1, "ms")}, checkouts, 2)
+            self.assertEqual(metric["base"], [1, 1])
+            self.assertEqual(metric["head"], [1, 1])
+
+    def test_depth_one_merge_pins_the_tested_target_for_rechecks_and_publication(self):
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.org")
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream, checkout = Path(tmp, "upstream"), Path(tmp, "checkout")
+            upstream.mkdir()
+            with patch.object(bench, "ROOT", str(upstream)):
+                confirm.git("init", "-b", "target")
+                confirm.git(*identity, "commit", "--allow-empty", "-m", "branch point")
+                confirm.git("checkout", "-b", "feature")
+                confirm.git(*identity, "commit", "--allow-empty", "-m", "PR head")
+                head = confirm.git("rev-parse", "HEAD").strip()
+                with self.assertRaises(SystemExit):
+                    confirm.tested_base(head)
+                confirm.git("checkout", "target")
+                confirm.git(*identity, "commit", "--allow-empty", "-m", "unrelated optimization")
+                base = confirm.git("rev-parse", "HEAD").strip()
+                confirm.git(*identity, "merge", "feature", "-m", f"test merge\n\nparent {self.SHA}")
+                confirm.git("clone", "--depth=1", "--no-local", upstream, checkout)
+
+            results = {"time": [self.TIME], "memory": []}
+            history = compare.measured_history({"id": base}, {"time": [dict(self.TIME, value=60)], "memory": []})
+            with patch.object(bench, "ROOT", str(checkout)), \
+                    patch("sys.argv", ["confirm", "--results", tmp, "--pr-head", head]), \
+                    patch.object(compare, "load_results", return_value=results), \
+                    patch.object(compare, "fetch_data", return_value=history), patch.object(confirm, "build_base") as build, \
+                    patch.object(confirm, "measure_again", return_value=[]):
+                with self.assertRaises(SystemExit):
+                    confirm.tested_base(base)
+                confirm.main()
+                self.assertEqual(build.call_args.args[0], base)
+                self.assertEqual(json.loads(Path(tmp, "pr-base.json").read_text()), {"sha": base})
+                self.assertEqual(json.loads(Path(tmp, "confirm.json").read_text())["base"], base)
 
     def test_changed_sources_compile_once_on_the_base_even_with_no_initial_size_delta(self):
         apps = {"one": "one.mls", "two": "two.mls", "same": "same.mls"}
@@ -634,7 +713,7 @@ class PRBaselineTests(unittest.TestCase):
             if mode == "ordinary":
                 raise SystemExit("unsupported input")
 
-        with patch.object(confirm, "copy_inputs"), patch.object(bench.Results, "js_output"), \
+        with patch.object(bench, "stage_inputs"), patch.object(bench.Results, "js_output"), \
                 patch.object(bench, "run_step", side_effect=run_step), \
                 patch.object(confirm, "compile_for_run", side_effect=compile_for_run) as compile_run:
             confirm.refresh(bench.Checkout(), plan)
@@ -653,7 +732,7 @@ class PRBaselineTests(unittest.TestCase):
         for first, expected in (([], [bench.jvm_warm, ["java", "compile", "1", "Runtime.mls"], *runs]),
                                 ([app], [bench.jvm_warm, bench.jvm_warm, *runs])):
             events = []
-            with self.subTest(first=first), patch.object(confirm, "copy_inputs"), \
+            with self.subTest(first=first), patch.object(bench, "stage_inputs"), \
                     patch.object(bench.Results, "js_output"), \
                     patch.object(bench, "run_step", side_effect=lambda c, r, step, mode, n: events.append(step)), \
                     patch.object(bench, "closure", return_value=["Runtime.mls"]), \

@@ -14,10 +14,28 @@ def samples(sizes, batches, value):
 
 
 class PatternTests(unittest.TestCase):
+    def test_refresh_and_recheck_compile_the_same_variant_even_with_an_older_prelude(self):
+        mode = "compiled"
+        name = f"{mode} / patterns / compile / JVM warm (40 warm-ups)"
+        expected = bench.workload_files(bench.jvm_warm, mode)
+        with tempfile.TemporaryDirectory() as root:
+            prelude = Path(root, bench.PRELUDE)
+            prelude.parent.mkdir(parents=True)
+            prelude.write_text("older prelude without refocusing")
+            checkout = bench.Checkout(root)
+            for initial in (True, False):
+                plan = confirm.selected_steps([name], initial=initial)
+                confirm.stage_plan(checkout, plan)
+                files = bench.step_files(root, bench.jvm_warm, mode)
+                self.assertEqual(files, expected)
+                self.assertEqual(bench.source_digest(root, files).digest(),
+                                 bench.source_digest(bench.ROOT, expected).digest())
+                self.assertEqual(prelude.read_text(), "older prelude without refocusing")
+
     def test_pattern_modes_on_older_compilers_differ_only_at_match_sites(self):
         with tempfile.TemporaryDirectory() as root:
-            ordinary = patterns.prepare(root, "ordinary")
-            compiled = patterns.prepare(root, "compiled")
+            ordinary = patterns.prepare(root, "ordinary", Path(root, patterns.PRELUDE))
+            compiled = patterns.prepare(root, "compiled", Path(root, patterns.PRELUDE))
             self.assertEqual(len(ordinary), len(compiled))
             matches = 0
             for plain, annotated in zip(ordinary, compiled):
@@ -29,7 +47,7 @@ class PatternTests(unittest.TestCase):
 
     def test_only_the_selected_implementation_contributes_to_compilation_time(self):
         with tempfile.TemporaryDirectory() as root:
-            baseline = patterns.prepare(root, "recursive")
+            baseline = patterns.prepare(root, "recursive", Path(root, patterns.PRELUDE))
             self.assertEqual(len(baseline), 10)
             for file in baseline:
                 functions = Path(root, file).read_text()
@@ -37,7 +55,7 @@ class PatternTests(unittest.TestCase):
                 self.assertNotIn("@compile", functions)
                 self.assertNotIn("module Recursive", functions)
             for mode in ("ordinary", "compiled"):
-                files = patterns.prepare(root, mode)
+                files = patterns.prepare(root, mode, Path(root, patterns.PRELUDE))
                 self.assertEqual([Path(f).name for f in files], [Path(f).name for f in baseline])
                 for file in files:
                     source = Path(root, file).read_text()
@@ -49,7 +67,7 @@ class PatternTests(unittest.TestCase):
             prelude = Path(root, patterns.PRELUDE)
             prelude.parent.mkdir(parents=True)
             prelude.write_text("object naiveMatching\nobject refocus")
-            for file in patterns.prepare(root, "ordinary"):
+            for file in patterns.prepare(root, "ordinary", Path(root, patterns.PRELUDE)):
                 source = Path(root, file).read_text()
                 self.assertNotIn("@compile", source)
                 self.assertNotIn("@annotations.refocus", source)
@@ -65,7 +83,7 @@ class PatternTests(unittest.TestCase):
             for has_refocus in (False, True):
                 prelude.write_text("object naiveMatching" + ("\nobject refocus" if has_refocus else ""))
                 checked = []
-                for file in patterns.prepare(root, "compiled"):
+                for file in patterns.prepare(root, "compiled", Path(root, patterns.PRELUDE)):
                     source = Path(root, file).read_text()
                     self.assertNotIn("@annotations.naiveMatching", source)
                     for line in source.splitlines():

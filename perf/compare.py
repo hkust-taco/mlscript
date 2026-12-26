@@ -30,6 +30,8 @@ SIZE_THRESHOLD = 0.10
 NOISE_WINDOW = 20
 # Only timing and memory flags consume recheck slots.
 MAX_FLAGS = 5
+# An even number of pairs balances which revision runs first.
+PAIRS = 4
 
 
 def js_size(name):
