@@ -13,7 +13,11 @@ These pages are kept after the PR is closed, as a record of how its commits perf
 The worker records the first parent of the checked-out merge in `pr-base.json`. The pull
 request event's base SHA can predate changes already in that merge. The worker checks
 that the merge has two parents and that the second matches the event's PR head before
-comparing. The PR can change targets or `hkmc2` can advance while the job runs.
+comparing. The measurement step also checks the checkout against `GITHUB_SHA` before
+and after the benchmark and saves it in `checkout.sha`. The publisher looks up that
+merge on GitHub and verifies both parents against the recorded baseline and the
+workflow run's PR head. A mismatch stops publication. The PR can change targets or
+`hkmc2` can advance while the job runs.
 The worker and publisher use each available series through the tested commit. If only some
 series have been published, the worker keeps their matching measurements and fills in the
 missing ones.

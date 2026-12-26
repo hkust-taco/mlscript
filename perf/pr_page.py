@@ -89,6 +89,25 @@ def validate(results):
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
+def verified_base(run, results_dir):
+    """Look up the measured merge independently of the worker's choice of baseline."""
+    path = Path(results_dir, "checkout.sha")
+    if not path.exists():
+        # Older jobs did not identify the merge. Neither the PR branch point nor
+        # the target's current tip can establish which commit the worker tested.
+        print("::warning::No measured merge recorded. Skipping the PR comparison.", file=sys.stderr)
+        return None
+    sha = path.read_text().strip()
+    if not SHA.fullmatch(sha):
+        raise ValueError("checkout.sha: expected a full commit SHA")
+    repo = run["repository"]["full_name"]
+    merge = api(f"/repos/{repo}/git/commits/{sha}")
+    parents = [p["sha"] for p in merge["parents"]]
+    if merge["sha"] != sha or len(parents) != 2 or parents[1] != run["head_sha"]:
+        raise ValueError(f"Measured commit {sha} is not a merge of the workflow run's PR head")
+    return parents[0]
+
+
 def comparison_history(results_dir, run, pages):
     """Return the tested base SHA and any measurements available for it.
     The PR may have been retargeted since checkout, and the dashboard may have advanced."""
@@ -100,6 +119,11 @@ def comparison_history(results_dir, run, pages):
     if not isinstance(record, dict) or not isinstance(record.get("sha"), str) or not SHA.fullmatch(record["sha"]):
         raise ValueError("pr-base.json: expected a full base commit SHA")
     sha = record["sha"]
+    tested = verified_base(run, results_dir)
+    if not tested:
+        return None, None
+    if sha != tested:
+        raise ValueError(f"Worker compared with {sha}, but GitHub reports a merge into {tested}")
     if "results" in record:
         # Construct links from the workflow event. Never use URLs from a PR artifact.
         repo = run["repository"]["full_name"]

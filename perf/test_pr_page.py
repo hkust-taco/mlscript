@@ -356,6 +356,29 @@ class DataTests(unittest.TestCase):
 
 
 class PublishTests(unittest.TestCase):
+    def test_publisher_checks_both_merge_parents_before_using_any_baseline(self):
+        base, head, merge, stale = (x * 40 for x in "abcd")
+        run = {"repository": {"full_name": "org/repo"}, "head_sha": head, "created_at": "today"}
+        commit = {"sha": merge, "parents": [{"sha": base}, {"sha": head}]}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pr_page, "api", return_value=commit) as api:
+            path = Path(tmp, "pr-base.json")
+            path.write_text(json.dumps({"sha": stale}))
+            self.assertEqual(pr_page.comparison_history(tmp, run, tmp), (None, None))
+            api.assert_not_called()
+            Path(tmp, "checkout.sha").write_text(merge + "\n")
+            for extra in ({}, {"results": {"time": [], "memory": []}}):
+                path.write_text(json.dumps({"sha": stale, **extra}))
+                with self.assertRaisesRegex(ValueError, "GitHub reports a merge into"):
+                    pr_page.comparison_history(tmp, run, tmp)
+            api.assert_called_with("/repos/org/repo/git/commits/" + merge)
+            path.write_text(json.dumps({"sha": base}))
+            self.assertEqual(pr_page.comparison_history(tmp, run, tmp), (base, None))
+            with self.assertRaisesRegex(ValueError, "PR head"):
+                pr_page.comparison_history(tmp, dict(run, head_sha=stale), tmp)
+            Path(tmp, "checkout.sha").write_text("../commits")
+            with self.assertRaisesRegex(ValueError, "checkout.sha"):
+                pr_page.comparison_history(tmp, run, tmp)
+
     def test_warning_requires_two_distinct_commits_and_quotes_the_branch_name(self):
         ref = "stack/`topic`"
         with patch.object(pr_page, "api", return_value={"object": {"sha": "a" * 40}}) as api:
@@ -370,7 +393,8 @@ class PublishTests(unittest.TestCase):
         with patch.object(pr_page, "api", side_effect=OSError):
             self.assertIsNone(pr_page.base_change("a" * 40, "deleted", "org/repo"))
 
-    def test_changed_measurements_survive_publication_and_filter_history_by_input(self):
+    @patch.object(pr_page, "verified_base", return_value="a" * 40)
+    def test_changed_measurements_survive_publication_and_filter_history_by_input(self, verified):
         sha = "a" * 40
         run = {"repository": {"full_name": "org/repo"}, "html_url": "run"}
         pr = {"number": 730, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "d" * 40}}
@@ -400,7 +424,8 @@ class PublishTests(unittest.TestCase):
                 self.assertIn("by more than 5% and beyond its range on matching inputs in the last 20", report)
                 self.assertNotIn("threshold alone", report)
 
-    def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self):
+    @patch.object(pr_page, "verified_base", return_value="a" * 40)
+    def test_unpublished_base_survives_retargeting_and_a_later_dashboard_update(self, verified):
         sha = "a" * 40
         run = {"repository": {"full_name": "org/repo"}, "created_at": "2026-12-19", "html_url": "run"}
         pr = {"number": 720, "title": "Feature", "html_url": "pr", "base": {"ref": "hkmc2", "sha": "b" * 40}}
@@ -432,7 +457,8 @@ class PublishTests(unittest.TestCase):
                 self.assertNotIn("| Metric | hkmc2 |", report)
                 self.assertNotIn("last 20", report)
 
-    def test_rejects_untrusted_baseline_fields(self):
+    @patch.object(pr_page, "verified_base", return_value="a" * 40)
+    def test_rejects_untrusted_baseline_fields(self, verified):
         with tempfile.TemporaryDirectory() as tmp:
             for record in ({"sha": "../path"}, {"sha": "a" * 40, "results": {"time": [bench("<b>", 1)]}}):
                 Path(tmp, "pr-base.json").write_text(json.dumps(record))
@@ -482,7 +508,9 @@ class PublishTests(unittest.TestCase):
             event.write_text(json.dumps({"workflow_run": run}))
             argv = ["pr_page.py", "--publish", "--pages", str(pages), "--out", str(out),
                     "--event", str(event), "--results", str(root)]
-            replies = [pr, commit, initial, pr, advanced]
+            merge = {"sha": "c" * 40, "parents": [{"sha": base["id"]}, {"sha": commit["sha"]}]}
+            (root / "checkout.sha").write_text(merge["sha"])
+            replies = [pr, commit, merge, initial, pr, merge, advanced]
             with patch.object(sys, "argv", argv), patch.object(pr_page, "api", side_effect=replies), \
                     patch.object(pr_page.time, "sleep") as sleep:
                 pr_page.main()

@@ -75,7 +75,11 @@ jobs:
         if: ${{ !inputs.jvm_baseline }}
         # caffeinate keeps the machine awake while it measures.
         run: |
+          measured=$(git rev-parse HEAD)
+          test "$measured" = "$GITHUB_SHA"
           caffeinate -dimsu python3 perf/bench.py --build --out perf/results
+          test "$(git rev-parse HEAD)" = "$measured"
+          echo "$measured" > perf/results/checkout.sha
           cat perf/results/patterns.md perf/results/strings.md perf/results/size.md >> "$GITHUB_STEP_SUMMARY"
 
       # Leave the exclusion list empty if GitHub is unavailable. Keep the token out of builds.

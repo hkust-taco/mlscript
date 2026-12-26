@@ -593,6 +593,7 @@ def write(results, out, n):
     # baseline build or the recheck fails during this run.
     Path(out, "confirm.json").unlink(missing_ok=True)
     Path(out, "pr-base.json").unlink(missing_ok=True)
+    Path(out, "checkout.sha").unlink(missing_ok=True)
     for kind, entries in results.series().items():
         Path(out, f"{kind}.json").write_text(json.dumps(entries, indent=2))
     Path(out, "size.md").write_text(results.size_report())
