@@ -11,8 +11,8 @@ import hkmc2.Message.MessageContext
 import collection.mutable.HashMap
 
 
-class FirstClassFunctionTransformer
-      (using State, Raise, DebugPrinter)
+class FirstClassFunctionTransformer(handlerPaths: HandlerPaths)
+      (using State, Raise, DebugPrinter, Config)
     extends BlockTransformer(new SymbolSubst):
   // Anonymous lambdas' parameter lists cannot be retrieved from the term symbol
   private val funDefns = HashMap.empty[BlockMemberSymbol, FunDefn] 
@@ -118,6 +118,12 @@ class FirstClassFunctionTransformer
       Scoped(Set(saved), Assign(saved, qual, k(saved.asSimpleRef)))
 
   override def applyResult(r: Result)(k: Result => Block): Block = r match
+    // Handler lowering saves the current function and receiver separately. The runtime
+    // resumes with Function.apply, and the other slots are literals or saved locals.
+    // Wrapping this internal entry point creates a lifted class per suspension point,
+    // exhausting the JS compiler's stack on large modules. Match the generated path
+    // by identity so an ordinary source call named unwind still converts its arguments.
+    case c @ Call(fun, _) if config.target.backend == Backend.JS && (fun is handlerPaths.unwindPath) => k(c)
     case c @ Call(fun, argss) =>
       def emit(callee: Path, receiver: Opt[Path]): Block = applyArgss(argss): args =>
         val forwarded = receiver match

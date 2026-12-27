@@ -2,6 +2,7 @@
 
 import "../../mlscript-compile/slop/HandlerClient.mjs"
 import "../../mlscript-compile/slop/StackClient.mjs"
+import "../../mlscript-compile/slop/ConvertedStackClient.mjs"
 import "../../mlscript-compile/slop/ProfileCallback.mjs"
 
 // An ordinary library frame must resume after its callback.
@@ -13,6 +14,10 @@ HandlerClient()
 :expect [12000, 0, 0]
 StackClient()
 //│ = [12000, 0, 0]
+
+:expect [42, 12000, 0, true]
+ConvertedStackClient()
+//│ = [42, 12000, 0, true]
 
 :expect 42
 ProfileCallback.apply(() => 41)
