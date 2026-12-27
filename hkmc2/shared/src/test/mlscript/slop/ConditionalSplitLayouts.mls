@@ -805,6 +805,57 @@ fun alternativeChainInline(a, b) =
 [alternativeChainInline(true, false), alternativeChainInline(false, true), alternativeChainInline(false, false)]
 //│ = [1, 2, 3]
 
+// A comma after a continuation line without `else` separates the arguments of the enclosing call.
+:expect [true, 3]
+fun pair(x, y) = [x, y]
+fun continuedArgument(a, b) = pair(a
+  and b, 3)
+continuedArgument(true, true)
+//│ = [true, 3]
+
+// FIXME: a comma after an `else` clause of a continuation line should separate the arguments of the enclosing
+// call or the items of the enclosing tuple in the same way, so that the calls below return `[1, 3]` and `[2, 3]`.
+:fixme
+fun conditionalArgument(a) = pair(if a
+  then 1
+  else 2, 3)
+conditionalArgument(true)
+//│ ╔══[PARSE ERROR] Unexpected comma here
+//│ ║  l.+3: 	  else 2, 3)
+//│ ╙──      	        ^
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun conditionalArgument(a) = pair(if a
+//│ ║        	                             ^^^^^^^^^
+//│ ║  l.+2: 	  then 1
+//│ ║        	^^^^^^^^
+//│ ║  l.+3: 	  else 2, 3)
+//│ ║        	^^^^^^^^^^^^
+//│ ╟── Function 'pair' expected 2 arguments, but got 1
+//│ ║  l.XX: 	fun pair(x, y) = [x, y]
+//│ ╙──      	^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] Error: Function 'pair' expected at least 2 arguments but got 1
+
+:fixme
+fun conditionalItem(a) = [if a
+  and true then 1 else 2, 3]
+conditionalItem(false)
+//│ ╔══[PARSE ERROR] Unexpected comma here
+//│ ║  l.+2: 	  and true then 1 else 2, 3]
+//│ ╙──      	                        ^
+//│ = [2]
+
+// Without an `else`, a statement that follows an indented continuation is handed to the enclosing block:
+// `print('after)` runs after the conditional. It should be rejected like the statements after an `else` above.
+:breakme
+:pe
+fun trailingStatement(a) =
+  if a
+    then print('yes)
+    print('after)
+trailingStatement(true)
+//│ > yes
+//│ > after
+
 
 
 // Lines that would continue a right operand only
