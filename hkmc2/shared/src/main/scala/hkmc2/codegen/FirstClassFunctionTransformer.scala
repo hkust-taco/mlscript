@@ -140,23 +140,9 @@ class FirstClassFunctionTransformer
     case _: Lambda => lastWords("Lambda functions should be rewritten into function definitions first.")
     case _ => super.applyResult(r)(k)
   
-  class DesugarMultipleParamList extends BlockTransformer(new SymbolSubst):
-    override def applyFunDefn(fd: FunDefn): FunDefn = fd.params match
-      case Nil => fd
-      case _ :: Nil => fd
-      case head :: tail =>
-        def rec(params: List[LoweredParamList]): Block = params match
-          case head :: rest =>
-            val newBody = rec(rest)
-            val funSym = new BlockMemberSymbol("lambda$", Nil, false)
-            val funDef = FunDefn.withFreshSymbol(None, funSym, head :: Nil, N, newBody)(N, annotations = Nil)
-            Scoped(Set(funSym), Define(funDef, Return(funDef.sym.asMemberRef(funDef.dSym))))
-          case Nil => fd.body
-        // The curried definition keeps its symbol under its new signature (see `TermSymbol.irErasure`).
-        val signature = FunDefn.Signature.fromParams(head :: Nil, ErasedResult.fromAnnotations(N, fd.annotations))
-        FunDefn(fd.owner, fd.sym, fd.dSym, signature, rec(tail))(fd.configOverride, fd.annotations)
-  
+  // Keep curried signatures in agreement with saturated calls such as resume(trace)(value).
+  // An escaping partial application already returns a native JS function, which accepts
+  // the same explicit receiver as a converted function.
   def transform(b: Block): Block =
-    val desugared = new DesugarMultipleParamList().applyBlock(b)
-    collectFunctions(desugared)
-    applyBlock(desugared)
+    collectFunctions(b)
+    applyBlock(b)

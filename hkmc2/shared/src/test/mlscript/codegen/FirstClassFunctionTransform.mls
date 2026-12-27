@@ -465,24 +465,7 @@ f(1)(2)
 :sir
 fun foo(x)(y) = x + y
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let lambda$, Function$;
-//│ define lambda$ as fun lambda$⁰(x, y) {
-//│   return +⁰(x, y)
-//│ };
-//│ define Function$ as class Function$⁶ extends runtime⁰.Callable⁰ {
-//│   private val x¹;
-//│   constructor(x) {
-//│     do super⁰();
-//│     end;
-//│     set Function$⁶.this.x¹ = x;
-//│     end
-//│   }
-//│   method call¹² = fun call¹³(thisArg, y) {
-//│     return lambda$⁰(Function$⁶.this.x¹, y)
-//│   }
-//│ };
-//│ define foo⁵ as fun foo⁶(x) { let tmp; set tmp = new Function$⁶(x); return tmp };
-//│ end
+//│ define foo⁵ as fun foo⁶(x)(y) { return +⁰(x, y) }; end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 
 
@@ -523,12 +506,12 @@ foo(tuple)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let method, Function$, tmp;
 //│ set method = Predef⁰.tuple⁰;
-//│ define Function$ as class Function$⁷ extends runtime⁰.Callable⁰ {
-//│   method call¹⁴ = fun call¹⁵(thisArg, ...xs) {
+//│ define Function$ as class Function$⁶ extends runtime⁰.Callable⁰ {
+//│   method call¹² = fun call¹³(thisArg, ...xs) {
 //│     return method.call﹖(thisArg, ...xs)
 //│   }
 //│ };
-//│ set tmp = new Function$⁷();
+//│ set tmp = new Function$⁶();
 //│ return foo⁷(tmp)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = ["abc"]
