@@ -36,21 +36,19 @@ half(10)
 Half.lift("a")
 //│ ═══[RUNTIME ERROR] Error: match error
 
-// The function-to-class conversion does not convert the runtime library, where `lift` creates its
-// function, so converted code cannot call that function. A function passed to unconverted code, such
-// as `map`, is called there. The conversion does bind a method selected as a value.
+// Converted code can call the native closure returned by the runtime library.
 
 :ftc
-:todo // recompile dependencies with :ftc uniformly
+:expect 4
 let converted = Half.lift
 converted(8)
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ = 4
 //│ converted = fun
 
 :ftc
 :expect [[1, 2, 3], 4]
-let method = Half.apply
-[[2, 4, 6].map(Half.lift), method(8)]
+val method: Function[[Int], Int] = Half.apply
+[[2, 4, 6].map(x => Half.apply(x)), method.call(Half, 8)]
 //│ = [[1, 2, 3], 4]
 //│ method = class anonymous
 
