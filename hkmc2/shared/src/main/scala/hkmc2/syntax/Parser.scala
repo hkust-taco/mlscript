@@ -986,7 +986,9 @@ abstract class Parser(
     case (SELECT(nme, dyn), l0) :: rest =>
       assert(SelPrec <= prec)
       ??? // TODO?
-    case (IDENT(op, true), l0) :: rest =>
+    // Symbolic keywords such as `|` have keyword precedence and go through the
+    // branch continuation below. Only ordinary operators obey opPrec here.
+    case (OP(op), l0) :: rest =>
       assert(opPrec(op)._1 <= prec)
       if rest.collectFirst{ case (_: NEWLINE_COMMA | IDENT("then", false), _) => }.isEmpty // TODO dedup
       then

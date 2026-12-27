@@ -54,6 +54,33 @@ fun nestedEither(x) = if x is Box(value) and value
 
 
 
+// In a nested operator split, `|` has the same precedence as on one line.
+// Without parentheses it forms an alternation of `value is 0` and `1` in term position.
+:e
+fun ungrouped(enabled, value) = if enabled and value
+  is 0 | 1 then 'hit
+  _ then 'miss
+//│ ╔══[COMPILATION ERROR] Resolution error in alternation
+//│ ║  l.+1: 	fun ungrouped(enabled, value) = if enabled and value
+//│ ║        	                                               ^^^^^
+//│ ║  l.+2: 	  is 0 | 1 then 'hit
+//│ ║        	^^^^^^^^^^
+//│ ╙── A type cannot be used as a runtime value.
+//│ ╔══[COMPILATION ERROR] Unexpected term form in expression position (alternation)
+//│ ║  l.+1: 	fun ungrouped(enabled, value) = if enabled and value
+//│ ║        	                                               ^^^^^
+//│ ║  l.+2: 	  is 0 | 1 then 'hit
+//│ ╙──      	^^^^^^^^^^
+
+:expect ["hit", "hit", "miss"]
+fun grouped(enabled, value) = if enabled and value
+  is (0 | 1) then 'hit
+  _ then 'miss
+[grouped(true, 0), grouped(true, 1), grouped(true, 2)]
+//│ = ["hit", "hit", "miss"]
+
+
+
 // Operand splits
 
 
