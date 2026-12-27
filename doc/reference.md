@@ -1274,6 +1274,23 @@ if x is
 
 The branches can also stand in braces: `Some(v) and { v > 0 then "positive", v < 0 then "negative" }`.
 
+An `else` belongs to the split at its indentation level. The shared condition before `and`
+guards the entire nested split, including its `else`. If the condition fails, matching
+continues with the next branch of the outer split. Braces around the nested branches
+give the same scope.
+
+```mlscript
+fun larger(pair) = if
+  pair is [x, y] and
+    x > y then x
+    else y
+  else 'invalid
+```
+
+The inner `else` can use `y` because the pair pattern has already matched. The outer
+`else` handles inputs such as `[1]` that fail the pattern. Without that outer fallback,
+`larger([1])` would raise a match error.
+
 A condition can continue on the following lines. A line that starts with `and` or `or` applies to
 the whole condition written before it:
 

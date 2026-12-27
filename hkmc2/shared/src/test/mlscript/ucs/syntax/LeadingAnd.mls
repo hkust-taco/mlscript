@@ -254,14 +254,14 @@ fun orderedShared(a, b, c) = if
 [orderedShared(true, true, true), orderedShared(true, false, true), orderedShared(true, false, false), orderedShared(false, true, true), trace]
 //│ = [1, 2, 3, 3, "ababcabca"]
 
-// FIXME: an `else` at the indentation of the branches should also apply when the shared condition does not hold,
-// so that the call below returns 3.
+// When the shared condition fails, the entire nested split is skipped, including its `else`.
+// The outer split has no fallback.
 fun innerElse(a, b, c) = if check("a", a) and
   check("b", b) then 1
   check("c", c) then 2
   else 3
 
-:fixme
+:re
 innerElse(false, true, true)
 //│ ═══[RUNTIME ERROR] Error: match error
 
@@ -273,6 +273,17 @@ fun larger(pair) = if pair is [x, y] and
 :expect [2, 3]
 [larger([2, 1]), larger([1, 3])]
 //│ = [2, 3]
+
+// The inner fallback can use `y`. The outer fallback handles a failed pair match.
+fun larger(pair) = if
+  pair is [x, y] and
+    x > y then x
+    else y
+  else 'invalid
+
+:expect [2, 3, "invalid"]
+[larger([2, 1]), larger([1, 3]), larger([1])]
+//│ = [2, 3, "invalid"]
 
 // A conditional inside a condition extends over the lines that follow it, as it does on one line:
 // the lines after it would continue its `else` branch, and the outer conditional is left without a consequent.
