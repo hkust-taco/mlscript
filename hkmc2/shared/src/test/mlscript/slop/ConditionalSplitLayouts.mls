@@ -54,6 +54,27 @@ fun nestedEither(x) = if x is Box(value) and value
 
 
 
+// A split nested under `and` accepts the same continued branches as a top-level split.
+:expect ["small", "other", "special", "special", "other", "disabled"]
+fun ranges(enabled, value) = if enabled and value
+  > 0
+  and value < 5
+  then 'small
+  == 0
+  or value == -5 then 'special
+  _ then 'other
+else 'disabled
+[ranges(true, 4), ranges(true, 5), ranges(true, 0), ranges(true, -5), ranges(true, -1), ranges(false, 4)]
+//│ = ["small", "other", "special", "special", "other", "disabled"]
+
+:expect ["pos", "other"]
+fun withIndent(value) = if true and value
+  > 0
+    then 'pos
+  _ then 'other
+[withIndent(1), withIndent(0)]
+//│ = ["pos", "other"]
+
 // In a nested operator split, `|` has the same precedence as on one line.
 // Without parentheses it forms an alternation of `value is 0` and `1` in term position.
 :e

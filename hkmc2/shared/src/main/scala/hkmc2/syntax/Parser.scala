@@ -968,16 +968,29 @@ abstract class Parser(
   def opSplit(lhs: Tree, splittingOpLoc: Loc, prec: Int)(using Line): Tree =
     wrap((lhs, splittingOpLoc, prec))(opSplitImpl(lhs, splittingOpLoc, prec, Nil))
   def opSplitImpl(lhs: Tree, splittingOpLoc: Loc, prec: Int, acc: Ls[Tree]): Tree =
-    val (newAcc, e) = yeetSpaces match
+    def finishBranch(e: Tree): Tree =
+      // * `prec` is the precedence that the left-hand side of the split was parsed with. It also bounds
+      // * the branch `e`, which therefore stops before an infix keyword that binds more loosely:
+      // * in `x is Box(v) and v` followed by the indented line `> 0 and ok then a`, the branch `> 0`
+      // * is parsed as part of the right operand of the first `and` and stops before the second one.
+      // * Continue the branch like an item of an operand split (see `splitItem`), including when
+      // * the keyword starts the next line. Keep the original precedence for symbolic operators
+      // * and for chains of `\`, whose newline precedence differs from their inline precedence.
+      val continues = yeetSpaces match
+        case (KEYWORD(kw), _) :: _ => infixRules.kwAlts.contains(kw.name)
+        case (NEWLINE, _) :: (KEYWORD(kw), _) :: _ =>
+          kw.leftPrecOrMin <= prec && kw.canStartInfixOnNewLine && infixRules.kwAlts.contains(kw.name)
+        case (Bracketed(_: Indent_Curly, (KEYWORD(kw), _) :: _), _) :: _ => infixRules.kwAlts.contains(kw.name)
+        case _ => false
+      if continues then exprCont(e, CommaPrecNext, allowNewlines = false) else e
+    val newAcc = yeetSpaces match
       case (PrefixRule(kw, rule), loc) :: _ =>
         consume
         val e = parseRule(kw.rightPrecOrMin, rule.map(_.withLoc(S(loc))), allowNewlines = true).getOrElse(errExpr)
-        (e :: acc, S(e))
+        finishBranch(e) :: acc
       case _ => exprCont(SplitPoint(), prec, allowNewlines = false) match
-        case SplitPoint() => // * Note: nothing was parsed!
-          // A previous continuation may have consumed the whole branch.
-          (acc, N)
-        case e => (e :: acc, S(e))
+        case SplitPoint() => acc // * Note: nothing was parsed!
+        case e => finishBranch(e) :: acc
     yeetSpaces match
     case Nil => OpSplit(lhs, newAcc.reverse)
     case (_: NEWLINE_COMMA, l0) :: _ =>
@@ -987,7 +1000,7 @@ abstract class Parser(
       assert(SelPrec <= prec)
       ??? // TODO?
     // Symbolic keywords such as `|` have keyword precedence and go through the
-    // branch continuation below. Only ordinary operators obey opPrec here.
+    // branch continuation above. Only ordinary operators obey opPrec here.
     case (OP(op), l0) :: rest =>
       assert(opPrec(op)._1 <= prec)
       if rest.collectFirst{ case (_: NEWLINE_COMMA | IDENT("then", false), _) => }.isEmpty // TODO dedup
@@ -1002,17 +1015,6 @@ abstract class Parser(
           Nil)
         val rhs = expr(opPrec(op)._2, allowNewlines = false)
         opSplitImpl(OpApp(lhs, Ident(op).withLoc(S(l0)), rhs :: Nil), splittingOpLoc, prec, newAcc)
-    case (KEYWORD(kw), _) :: _ if e.isDefined && infixRules.kwAlts.contains(kw.name) =>
-      // * `prec` is the precedence that the left-hand side of the split was parsed with. It also bounds
-      // * the branch `e`, which therefore stops before an infix keyword that binds more loosely:
-      // * in `x is Box(v) and v` followed by the indented line `> 0 and ok then a`, the branch `> 0`
-      // * is parsed as part of the right operand of the first `and` and stops before the second one.
-      // * The rest of the line still belongs to the branch, which continues here like an item
-      // * of an operand split (see `splitItem`): up to the end of the line or the next comma.
-      e match
-      case N => die
-      case S(e) =>
-        opSplitImpl(lhs, splittingOpLoc, prec, exprCont(e, CommaPrecNext, allowNewlines = false) :: acc)
     case (tok, loc) :: _ => // TODO indented op block
       err(msg"Unexpected ${tok.describe} in this operator split inner position" -> S(loc)::
           msg"Note: the operator split starts here" -> S(splittingOpLoc)
