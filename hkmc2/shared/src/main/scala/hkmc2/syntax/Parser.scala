@@ -812,23 +812,25 @@ abstract class Parser(
         case (QUOTE, l) :: (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _ =>
             consume
             consume
-            val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+            val arrow = new Keywrd(kw).withLoc(S(l0))
+            val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
             val lhs = bk match
               case Round => Tup(ps)
               case Curly => Bra(Curly, Block(ps))
               case Square => TyTup(ps)
             exprCont(
-              Quoted(InfixApp(lhs, new Keywrd(kw).withLoc(S(l0)), Unquoted(rhs)).withLoc(S(loc))).withLoc(S(l ++ loc)),
+              Quoted(InfixApp(lhs, arrow, Unquoted(rhs)).withLoc(S(loc))).withLoc(S(l ++ loc)),
               prec, allowNewlines = allowNewlines)
         case (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _
         if kw.leftPrecOrMin > prec =>
           consume
-          val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+          val arrow = new Keywrd(kw).withLoc(S(l0))
+          val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
           val lhs = bk match
             case Round => Tup(ps)
             case Curly => ???
             case Square => TyTup(ps)
-          val res = InfixApp(lhs.withLoc(S(loc)), new Keywrd(kw).withLoc(S(l0)), rhs)
+          val res = InfixApp(lhs.withLoc(S(loc)), arrow, rhs)
           exprCont(res, prec, allowNewlines = allowNewlines)
         case _ =>
           val sts = ps
@@ -925,14 +927,18 @@ abstract class Parser(
     errExpr
   
   
-  def effectfulRhs(prec: Int, allowNewlines: Bool)(using Line): Tree =
-    yeetSpaces match
-      case (br @ Bracketed(Curly, toks), loc) :: _ =>
-        consume
-        val eff = rec(toks, S(loc), "effect type").concludeWith(_.expr(0, allowNewlines = allowNewlines))
-        Effectful(eff, expr(prec, allowNewlines = allowNewlines))
-      case _ => expr(prec, allowNewlines = allowNewlines)
-      // case _ => Block.mk(blockMaybeIndented)
+  // Parentheses around the parameters delimit only the left side of the arrow.
+  // Both forms of the parameter list leave the body in the enclosing layout.
+  private def effectfulRhs(arrow: Keywrd[Keyword.`=>`.type | Keyword.`->`.type], allowNewlines: Bool)(using Line): Tree =
+    rightOperandOf(arrow.toLoc):
+      val prec = arrow.kw.rightPrecOrMin
+      yeetSpaces match
+        case (br @ Bracketed(Curly, toks), loc) :: _ =>
+          consume
+          val eff = rec(toks, S(loc), "effect type").concludeWith(_.expr(0, allowNewlines = allowNewlines))
+          Effectful(eff, expr(prec, allowNewlines = allowNewlines))
+        case _ => expr(prec, allowNewlines = allowNewlines)
+        // case _ => Block.mk(blockMaybeIndented)
   
   
   def split(using Line): Ls[Tree] = wrap("")(splitItem(Nil).reverse)
@@ -1093,9 +1099,9 @@ abstract class Parser(
         case _ :: (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _ if kw.leftPrecOrMin > prec =>
           consume
           consume
-          val kwLoc = S(l0)
-          val rhs = rightOperandOf(kwLoc)(effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines))
-          continueWith(Quoted(InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(kwLoc), Unquoted(rhs))))
+          val arrow = new Keywrd(kw).withLoc(S(l0))
+          val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
+          continueWith(Quoted(InfixApp(PlainTup(acc), arrow, Unquoted(rhs))))
         case _ :: (br @ Bracketed(Round, _), loc) :: _ =>
           consume
           consume
@@ -1138,10 +1144,10 @@ abstract class Parser(
       case (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _
       if kw.leftPrecOrMin > prec =>
         consume
-        val kwLoc = S(l0)
-        val rhs = rightOperandOf(kwLoc)(effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines))
+        val arrow = new Keywrd(kw).withLoc(S(l0))
+        val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
         val res = acc match
-          case _ => InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(kwLoc), rhs)
+          case _ => InfixApp(PlainTup(acc), arrow, rhs)
         continueWith(res)
         
       case (IDENT("!", _), l0) :: (br @ Bracketed(bk, toks), l1) :: _ =>

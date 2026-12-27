@@ -694,6 +694,38 @@ positive(1)
 //│ = false
 //│ positive = fun
 
+// Parenthesizing the parameters leaves the body of the arrow in the same layout.
+:pe
+:expect true
+let same = (a, b) => a == b
+or true
+same(1, 2)
+//│ ╔══[PARSE ERROR] This keyword 'or' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	or true
+//│ ║        	^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	let same = (a, b) => a == b
+//│ ╙──      	                  ^^
+//│ = true
+//│ same = fun
+
+:pe
+type Binary = (Int, Int) -> Int
+| Str
+//│ ╔══[PARSE ERROR] This keyword '|' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	| Str
+//│ ║        	^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	type Binary = (Int, Int) -> Int
+//│ ╙──      	                         ^^
+
+:expect [true, false]
+let within = (x) => x > 0
+  and x < 10
+[within(4), within(10)]
+//│ = [true, false]
+//│ within = fun
+
 fun id(x) = x
 
 :pe
