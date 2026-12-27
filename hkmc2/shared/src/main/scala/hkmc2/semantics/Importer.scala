@@ -25,6 +25,7 @@ object ImportSelection:
     case Tree.Sel(prefix, _) => fileRoot(prefix)
     case Tree.ImportIn(prefix, _) => fileRoot(prefix)
     case Tree.Reft(prefix, _) => fileRoot(prefix)
+    case Tree.Jux(Tree.Keywrd(Keyword.`dyn`), body) => fileRoot(body)
     case Tree.Jux(prefix, _: Tree.Block) => fileRoot(prefix)
     case Tree.InfixApp(prefix, Tree.Keywrd(Keyword.`as`), _) => fileRoot(prefix)
     case _ => N

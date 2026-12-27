@@ -89,6 +89,18 @@ fun Lib() = Value()""")
       source(root / "lib" / "Value.mls", """import "lib/../Other.mls"""")
       intercept[IllegalArgumentException](resolve(app))
 
+  test("vendor discovery follows dynamic source imports across a cycle"):
+    withWorkspace: root =>
+      val app = root / "app"
+      val lib = root / "lib"
+      source(app / "Main.mls", "fun Main() = 0")
+      source(lib / "Entry.mls", """import dyn "./Helper.mls" as Helper""")
+      source(lib / "Helper.mls", """import "./Entry.mls"""")
+      manifest(app, "Main.mls", "Main", vendor("lib/", "../lib", "Entry.mls"))
+      val sources = resolve(app).vendoredSources.map(_.source)
+      assert(sources.count(_ == lib / "Helper.mls") == 1)
+      assert(sources.count(_ == lib / "Entry.mls") == 1)
+
   test("only package sources and selected dependencies can supply deployment paths"):
     import io.PlatformPath.given
     withWorkspace: root =>
