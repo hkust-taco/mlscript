@@ -845,6 +845,22 @@ else 2
 //│ = [1, 2]
 //│ sign = fun sign
 
+// Braces delimit the condition. The following `then` continues the body of the lambda.
+:pe
+:expect [1, 2]
+let blockSign = x => if { x > 0 }
+then 1
+else 2
+[blockSign(1), blockSign(-1)]
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	then 1
+//│ ║        	^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	let blockSign = x => if { x > 0 }
+//│ ╙──      	                  ^^
+//│ = [1, 2]
+//│ blockSign = fun blockSign
+
 // A line that is indented further than the operand continues it.
 :expect [true, false, 1, 2]
 let digit = x => x > 0

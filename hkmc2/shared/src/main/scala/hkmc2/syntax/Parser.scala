@@ -546,16 +546,17 @@ abstract class Parser(
       case (KEYWORD(kw), _) :: _ => infixes.contains(kw)
       case _ => false
     yeetSpaces match
-      case (_: NEWLINE_COMMA, _) :: (KEYWORD(kw), _) :: _
-      if infixes.contains(kw) && kw.canStartInfixOnNewLine =>
-        consume
-        blockContinuation(block, prec, infixes, rest)
       case (br @ BRACKETS(Curly, toks), _) :: _ if startsInfix(toks) =>
         consume
         rec(toks, S(br.innerLoc), br.describe)
           .concludeWith(_.blockContinuation(block, prec, infixes, rest))
       case _ =>
         val continued = yeetSpaces match
+          // Leave the separator for exprCont so that a clause following a block condition
+          // gets the same right-operand check as one following an ordinary condition.
+          case (_: NEWLINE_COMMA, _) :: (KEYWORD(kw), _) :: _
+          if infixes.contains(kw) && kw.canStartInfixOnNewLine =>
+            exprCont(block, prec, allowNewlines = true)
           case (br @ BRACKETS(Indent, toks), _) :: _ if startsInfix(toks) =>
             consume
             indentedExprCont(br, block, prec, allowNewlines = true)
