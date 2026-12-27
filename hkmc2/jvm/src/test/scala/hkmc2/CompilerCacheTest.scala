@@ -36,6 +36,26 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
   private def newCache(): ArtifactCache[Entry] =
     new ArtifactCache[Entry](TrieMap.empty, TrieMap.empty)
 
+  test("a reader can finish loading a module while another session replaces it"):
+    // An open stream reproduces the overlap deterministically. A worksheet only
+    // sees a module after Node has finished reading it.
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-output-")
+    try
+      val file = dir / "modules" / "Library.mjs"
+      val old = "export const before = 1;"
+      val next = "export const after = 2;"
+      val fs = io.FileSystem.default
+      fs.write(file, old)
+      val reader = java.nio.file.Files.newInputStream(file.toNIO)
+      try
+        fs.write(file, next)
+        assert(new String(reader.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8) == old)
+        assert(fs.read(file) == next)
+        assert(os.list(file / os.up).toList == file :: Nil)
+      finally reader.close()
+    finally os.remove.all(dir)
+
   test("artifact cache evaluates independent paths concurrently"):
     val cache = newCache()
     val bothStarted = new CountDownLatch(2)
