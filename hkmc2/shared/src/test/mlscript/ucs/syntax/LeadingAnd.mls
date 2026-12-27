@@ -298,7 +298,7 @@ fun conditional(a, b) = if true
 //│ ║        	  ^^^
 //│ ╟── as it is parsed as part of the expression after the keyword here
 //│ ║  l.+2: 	  and if a then b else false
-//│ ╙──      	  ^^^
+//│ ╙──      	                  ^^^^
 //│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
 //│ ║  l.+4: 	  and true then 2
 //│ ║        	  ^^^

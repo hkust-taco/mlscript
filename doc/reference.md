@@ -3725,9 +3725,9 @@ or b
 and c             // error: this line would only apply to `b`
 ```
 
-The same holds after the result of a `then`, the body of a `=>`, the arguments of an `of`,
-and the right side of any other infix keyword. Indent a line further to continue the end of the
-line before it, or use parentheses to say what a line applies to:
+The same holds after the result of a `then` or an `else`, the body of a `=>`, the arguments of
+an `of`, and the right side of any other infix keyword. Indent a line further to continue the end
+of the line before it, or use parentheses to say what a line applies to:
 
 ```mlscript
 a
@@ -3736,6 +3736,21 @@ or b
 
 (a or b)
 and c             // (a or b) and c
+```
+
+For this reason, the `then` of an `else if` goes on the same line, or on a line indented further:
+
+```mlscript
+if a
+then 1
+else if b
+then 2            // error: this line would only apply to `if b`
+else 3
+
+if a
+then 1
+else if b then 2
+else 3
 ```
 
 ### Dot Selections on New Lines

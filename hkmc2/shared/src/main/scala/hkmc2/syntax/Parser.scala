@@ -194,13 +194,14 @@ abstract class Parser(
   // * the expressions of that block, whichever operand the block itself is part of.
   // * Two kinds of operands are not tracked. The right operand of a symbolic operator binds tighter than
   // * every keyword that can start a line, so it does not take such a line, unless the operator stands alone
-  // * on its line, in which case its operands are the lines around it. The expression of an `else`
-  // * is parsed by the rule of its conditional (see `ParseRules.ifLike`), like the expression of a `let`:
-  // * a line that starts with an infix keyword continues these expressions without error.
+  // * on its line, in which case its operands are the lines around it. The expression that follows the
+  // * first keyword of a statement or one of its clause keywords other than `else` (see `keywordRule`),
+  // * as in `return a` or `let x = a`, is the whole expression that the following lines continue:
+  // * a line that starts with an infix keyword continues it without error.
   private var rightOperandKeywordLoc: Opt[Loc] = N
   
-  /** Parses with `parse` the right operand of an infix keyword located at `keywordLoc`, such as the
-    * consequent of a `then`, the body of a `=>`, or the arguments of an `of`.
+  /** Parses with `parse` the right operand of a keyword located at `keywordLoc`, such as the
+    * consequent of a `then`, the alternative of an `else`, the body of a `=>`, or the arguments of an `of`.
     * A line that starts with an infix keyword at the indentation of the lines before it is expected to
     * continue the whole expression written on these lines. `parse` reports an error for such a line
     * when it continues the operand, which makes the line apply to the end of that expression only:
@@ -212,6 +213,17 @@ abstract class Parser(
     val res = parse
     rightOperandKeywordLoc = enclosing
     res
+  
+  /** Parses `subRule`, the rule of what follows the keyword `kw` located at `kwLoc`, with precedence `prec`.
+    * `kw` starts an expression or a statement, as `if`, `let` and `return` do, or a clause of one, as the
+    * `else` of a conditional does. Returns `N` after reporting an error when `subRule` cannot parse the input.
+    * What follows an `else` is the right operand of that keyword (see `rightOperandOf`), like the consequent
+    * of the `then` before it: after `else if c`, a line `then 2` at the same indentation would continue
+    * the alternative `if c` alone, which is an error. This holds for an `else` that starts a line as well. */
+  private def keywordRule[A](kw: Keyword, kwLoc: Loc, prec: Int, subRule: ParseRule[A], allowNewlines: Bool)(using Line): Opt[A] =
+    if kw is Keyword.`else`
+    then rightOperandOf(S(kwLoc))(parseRule(prec, subRule, allowNewlines = allowNewlines))
+    else parseRule(prec, subRule, allowNewlines = allowNewlines)
   
   private def preprocessTokens(tokens: Ls[TokLoc]): Ls[TokLoc] =
     // Flat token streams can exceed the JavaScript stack even without nested syntax.
@@ -495,7 +507,7 @@ abstract class Parser(
             blk.map(annotations.annotate) ::: blockContOf(rule)
           case _ =>
             val p = kw.rightPrec.getOrElse(CommaPrecNext)
-            val res = parseRule(p, subRule, allowNewlines = allowNewlines).getOrElse(errExpr)
+            val res = keywordRule(kw, loc, p, subRule, allowNewlines = allowNewlines).getOrElse(errExpr)
             blockEntry(exprCont(res, CommaPrecNext, allowNewlines = allowNewlines))
         case N =>
           
@@ -518,7 +530,7 @@ abstract class Parser(
             case _ =>
               prefixRules.getKwAlt(kw, S(loc)) match
               case S(subRule) =>
-                val e = exprCont(parseRule(CommaPrecNext, subRule, allowNewlines = allowNewlines)
+                val e = exprCont(keywordRule(kw, loc, CommaPrecNext, subRule, allowNewlines = allowNewlines)
                   .getOrElse(errExpr), CommaPrecNext, allowNewlines = allowNewlines)
                 blockEntry(parseRule(CommaPrecNext, exprAlt.rest, allowNewlines = allowNewlines).map(res => exprAlt.k(e, res)).getOrElse(errExpr))
               case N =>
@@ -618,7 +630,7 @@ abstract class Parser(
             rec(toks, S(tok.innerLoc), tok.describe)
               .concludeWith(_.parseRule(kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = true))
           case _ =>
-            parseRule(kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = allowNewlines)
+            keywordRule(kw, loc, kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = allowNewlines)
         case N =>
           if verbose then printDbg(s"$$ cannot find a rule starting with: ${id.name}")
           rule.exprAlt match
@@ -650,7 +662,7 @@ abstract class Parser(
                   exprCont(tree, prec, allowNewlines = allowNewlines)
                 case _ =>
                   exprCont(
-                    parseRule(kw.rightPrecOrMin, subRule, allowNewlines = allowNewlines)
+                    keywordRule(kw, loc, kw.rightPrecOrMin, subRule, allowNewlines = allowNewlines)
                       .getOrElse(errExpr), prec, allowNewlines = allowNewlines)
               parseRule(prec, exprAlt.rest, allowNewlines = allowNewlines).map(res => exprAlt.k(e, res))
             case N =>
@@ -1002,7 +1014,7 @@ abstract class Parser(
     val newAcc = yeetSpaces match
       case (PrefixRule(kw, rule), loc) :: _ =>
         consume
-        val e = parseRule(kw.rightPrecOrMin, rule.map(_.withLoc(S(loc))), allowNewlines = true).getOrElse(errExpr)
+        val e = keywordRule(kw, loc, kw.rightPrecOrMin, rule.map(_.withLoc(S(loc))), allowNewlines = true).getOrElse(errExpr)
         finishBranch(e) :: acc
       case _ => exprCont(SplitPoint(), prec, allowNewlines = false) match
         case SplitPoint() => acc // * Note: nothing was parsed!

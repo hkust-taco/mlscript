@@ -552,12 +552,20 @@ fun afterOr(x, y, b, c) = if x or y
 //│ ║  l.+3: 	  and c then 2
 //│ ╙──      	^^^^^^^^^^^^^^
 
-// A line that starts with `and` after an `else` continues the expression of that `else`.
+// A line that starts with `and` after an `else` would continue the alternative of that `else` alone,
+// which is an error.
+:pe
 :e
 fun afterElse(p, q, r) = if p
   and q then 1
   else 2
   and r then 3
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	  and r then 3
+//│ ║        	  ^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	  else 2
+//│ ╙──      	  ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	  else 2
 //│ ║        	       ^
@@ -763,6 +771,10 @@ commaAfterElse(false)
 //│ > no
 
 // Separators can belong to the alternative itself, in an argument list or a nested conditional.
+// In `alternativeChain`, the line `else 3` belongs to the nested conditional. The line `then 2` would continue
+// the alternative `if b` alone, which is an error (see `chain` below). What is compiled despite the error
+// keeps that grouping.
+:pe
 :expect [0, 2, 1, 2, 3]
 fun second(x, y) = y
 fun alternativeCall(a) =
@@ -775,7 +787,23 @@ fun alternativeChain(a, b) =
     then 2
     else 3
 [alternativeCall(true), alternativeCall(false), alternativeChain(true, false), alternativeChain(false, true), alternativeChain(false, false)]
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+9: 	    then 2
+//│ ║        	    ^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+8: 	    else if b
+//│ ╙──      	    ^^^^
 //│ = [0, 2, 1, 2, 3]
+
+// With the `then` on the line of its `else if`, the nested conditional takes the last line without error.
+:expect [1, 2, 3]
+fun alternativeChainInline(a, b) =
+  if a
+    then 1
+    else if b then 2
+    else 3
+[alternativeChainInline(true, false), alternativeChainInline(false, true), alternativeChainInline(false, false)]
+//│ = [1, 2, 3]
 
 
 
@@ -988,7 +1016,10 @@ fun bound(a, b) =
 bound(true, false)
 //│ = false
 
-// A chain of `else if` can keep each `then` on a line of its own.
+// The alternative of an `else` is a right operand as well. After `else if c`, a `then` on a line of its own
+// at the same indentation would continue the alternative `if c` alone, which is an error.
+// What is compiled despite the error keeps that grouping.
+:pe
 :expect [1, 2, 3]
 fun chain(a, c) =
   if a
@@ -997,12 +1028,55 @@ fun chain(a, c) =
   then 2
   else 3
 [chain(true, false), chain(false, true), chain(false, false)]
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+5: 	  then 2
+//│ ║        	  ^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+4: 	  else if c
+//│ ╙──      	  ^^^^
 //│ = [1, 2, 3]
 
-// The result of an `else` is not the right operand of an infix keyword either:
-// the last line continues it without an error, which makes the alternative `2 and b`.
+// The `then` of an `else if` goes on the same line, or on a line that is indented further.
+:expect [1, 2, 3, 1, 2, 3]
+fun chainInline(a, c) =
+  if a
+  then 1
+  else if c then 2
+  else 3
+fun chainIndented(a, c) =
+  if a
+  then 1
+  else if c
+    then 2
+  else 3
+[
+  chainInline(true, false), chainInline(false, true), chainInline(false, false)
+  chainIndented(true, false), chainIndented(false, true), chainIndented(false, false)
+]
+//│ = [1, 2, 3, 1, 2, 3]
+
+// The last line would continue the alternative `2` of the `else` alone, which is the same error.
+// What is compiled despite the error makes the alternative `2 and b`.
+:pe
 :expect [1, false]
 fun alternative(a, b) = if a then 1 else 2
 and b
 [alternative(true, true), alternative(false, true)]
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	and b
+//│ ║        	^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	fun alternative(a, b) = if a then 1 else 2
+//│ ╙──      	                                    ^^^^
+//│ = [1, false]
+
+// A line that is indented further continues the alternative,
+// and parentheses make the last line apply to the whole conditional.
+:expect [1, false]
+fun alternativeIndented(a, b) = if a then 1 else 2
+  and b
+fun conditionalParenthesized(a, b) =
+  (if a then 1 else 2)
+  and b
+[alternativeIndented(true, true), conditionalParenthesized(true, true)]
 //│ = [1, false]
