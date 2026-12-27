@@ -1,7 +1,8 @@
 :.
 
 // Function-to-class conversion follows the JavaScript receiver convention. These tests run
-// each scenario with and without `:ftc` and expect the same result from both.
+// each scenario with and without `:ftc`. Unbound calls pass null as the explicit
+// receiver of `call`. A strict JS function called directly receives undefined.
 
 class Tagged(val tag: Str) {
   fun show(suffix: Str): Str = tag + suffix
@@ -39,7 +40,7 @@ fun convertedDetached(t: Tagged): Str =
   let method = t.show
   method("!")
 convertedDetached(tagged)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'tag')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'tag')
 
 // FIXME: without `:ftc`, the block simplifier merges a method alias into a call that directly
 // follows it and whose result is returned unchanged, which turns the call into a method call
@@ -58,7 +59,7 @@ fun convertedCollapsed(t: Tagged) =
   let method = t.plain
   method("!")
 convertedCollapsed(tagged)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'tag')
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'tag')
 
 
 // A function held in a field is called with the object that holds it.

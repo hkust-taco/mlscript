@@ -125,7 +125,7 @@ class FirstClassFunctionTransformer
           case N => args
         k(if (callee is fun) && (forwarded is argss) then c else Call(callee, forwarded)(c.metadata, c.toLoc))
       def indirect(callee: Path, receiver: Path): Block = emit(callee.selSN("call"), S(receiver))
-      val unbound = Value.Lit(Tree.UnitLit(false))(c.toLoc)
+      val unbound = Value.Lit(Tree.UnitLit(true))(c.toLoc)
       fun match
         case Value.SimpleRef(_: VarSymbol | _: TempSymbol) => indirect(fun, unbound)
         case sel: Select if !sel.symbol.exists(_.asTrm.exists(_.k is syntax.Fun)) =>

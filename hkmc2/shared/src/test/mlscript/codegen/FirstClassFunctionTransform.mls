@@ -7,8 +7,8 @@ fun aux(f: Int -> Int) = f(1) + f(10)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define aux⁰ as fun aux¹(f) {
 //│   let tmp, tmp1;
-//│   set tmp = f.call﹖(undefined, 1);
-//│   set tmp1 = f.call﹖(undefined, 10);
+//│   set tmp = f.call﹖(null, 1);
+//│   set tmp1 = f.call﹖(null, 10);
 //│   return (+⁰(tmp, tmp1) as! Int⁰)
 //│ };
 //│ end
@@ -90,7 +90,7 @@ bar(foo)
 //│   return +⁰(x, 1)
 //│ };
 //│ define bar⁰ as fun bar¹(f) {
-//│   return (f.call﹖(undefined, 0) as! Int⁰)
+//│   return (f.call﹖(null, 0) as! Int⁰)
 //│ };
 //│ define Function$ as class Function$¹ extends runtime⁰.Callable⁰ {
 //│   method call² = fun call³(thisArg, x) {
@@ -187,7 +187,7 @@ foo()(1)
 //│   return tmp
 //│ };
 //│ set baseCall = foo⁴();
-//│ return baseCall.call﹖(undefined, 1)
+//│ return baseCall.call﹖(null, 1)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
 
