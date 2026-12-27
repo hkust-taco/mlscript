@@ -340,16 +340,26 @@ abstract class Parser(
     * The returned tokens start with a `NEWLINE` when a line break was skipped:
     * the enclosing rule then sees them on a line of their own, as they were written.
     * For instance, an `else` that ends the last line of an indented block continues that line,
-    * while an `else` written on the next line starts a line of the enclosing block. */
+    * while an `else` written on the next line starts a line of the enclosing block.
+    * An `else` clause containing separators retains its indentation boundary so the enclosing
+    * rule must consume the entire clause. */
   final def continueWith[R](f: this.type => R): (R, Ls[TokLoc]) =
     val res = f(this)
     var brokeLine = false
     val rest = cur.dropWhile: tk =>
       (tk._1 === SPACE || tk._1 === NEWLINE) && { if tk._1 === NEWLINE then brokeLine = true; consume; true }
     printDbg(s"Continued with $res, $rest")
-    (res, rest match
-      case (_, loc) :: _ if brokeLine => (NEWLINE, loc.left) :: rest
-      case _ => rest)
+    val remaining = rest match
+      // Keep a clause containing separators inside its indentation boundary. Only the
+      // enclosing rule knows how much of it belongs to the alternative (e.g. the comma
+      // in `else f of x, y`). Its nested parser diagnoses any unconsumed statements.
+      case (KEYWORD(Keyword.`else`), loc) :: tail if tail.exists(_._1.isInstanceOf[NEWLINE_COMMA]) =>
+        val span = loc ++ rest.last._2
+        BRACKETS(Indent, rest)(span) -> span :: Nil
+      case _ => rest
+    (res, remaining match
+      case (_, loc) :: _ if brokeLine => (NEWLINE, loc.left) :: remaining
+      case _ => remaining)
   
   /** Parses the statements of a block `br` that a rule accepts in place of an expression,
     * such as the indented consequent of a conditional.
@@ -364,7 +374,9 @@ abstract class Parser(
     if br.k is Curly then nested.concludeWith(_.block(allowNewlines = true)) else
       val (body, rest) = nested.continueWith(_.block(allowNewlines = true))
       rest match
-        case (KEYWORD(Keyword.`else`), _) :: tail if !tail.exists(_._1 === NEWLINE) => cur = rest ::: cur
+        case (KEYWORD(Keyword.`else`), _) :: _ => cur = rest ::: cur
+        case (BRACKETS(Indent, (KEYWORD(Keyword.`else`), _) :: tail), _) :: Nil
+        if !tail.exists(_._1 === NEWLINE) => cur = rest ::: cur
         case _ => nested.concludeWith(_ => ())
       body
   
@@ -648,6 +660,10 @@ abstract class Parser(
     // Expected clause keywords continue this rule even when newline-separated list items
     // are disabled, as for an indented `else` inside parentheses.
     case (tok @ (_: NEWLINE_COMMA), l0) :: (id: IDENT, l1) :: _ if rule.kwAlts.contains(id.name) =>
+      consume
+      parseRule(prec, rule, allowNewlines = allowNewlines)
+    case (NEWLINE, _) :: (BRACKETS(Indent, (KEYWORD(Keyword.`else`), _) :: _), _) :: _
+    if rule.kwAlts.contains(Keyword.`else`.name) =>
       consume
       parseRule(prec, rule, allowNewlines = allowNewlines)
     case (tok @ (_: NEWLINE_COMMA), l0) :: _ =>
