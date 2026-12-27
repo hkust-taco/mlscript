@@ -185,6 +185,7 @@ abstract class MLsDiffMaker extends DiffMaker:
 
       qqEnabled = importQQ.isSet,
       funcToCls = funcToCls.isSet,
+      funcToClsDirective = N,
       commentGeneratedCode = debug.isSet,
       noFreeze = noFreeze.isSet,
       noModuleCheck = noModuleCheck.isSet,

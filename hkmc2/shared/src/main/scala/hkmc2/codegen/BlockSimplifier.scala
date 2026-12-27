@@ -1581,7 +1581,7 @@ class BlockSimplifier
           // Error recovery can reach a dependency with a conflicting explicit target.
           // Its body may reference bindings emitted only by the other backend.
           if defn.dSym.getState.compilationUnitConfig.exists(cfg =>
-            cfg.noFreeze =/= config.noFreeze || !cfg.target.sameBackend(config.target))
+            cfg.noFreeze =/= config.noFreeze || cfg.funcToCls =/= config.funcToCls || !cfg.target.sameBackend(config.target))
           then return false
           true
 

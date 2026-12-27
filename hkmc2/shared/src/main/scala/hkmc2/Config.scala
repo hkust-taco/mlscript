@@ -10,8 +10,10 @@ import Message.MessageContext
 /** Choices shared by the source modules of one program. Each file keeps its own
   * language version and local options, including whether to emit JS cast comments. */
 final case class CompilationProfile(backend: Backend, binaryVersion: Int, preset: Optimizer.Preset,
-    instrumentation: Instrumentation):
-  def directory: Str = s"abi${binaryVersion}_${backend.id}${instrumentation.suffix}_${preset.id}"
+    instrumentation: Instrumentation, funcToCls: Bool):
+  def directory: Str =
+    val functions = if funcToCls then "_ftc" else ""
+    s"abi${binaryVersion}_${backend.id}${instrumentation.suffix}${functions}_${preset.id}"
 
 object CompilationProfile:
   // All supported source languages, including a missing #lang, share this binary interface.
@@ -71,6 +73,7 @@ case class Config(
   rewriteWhileLoops: Bool,
   qqEnabled: Bool,
   funcToCls: Bool,
+  funcToClsDirective: Opt[Located],
   commentGeneratedCode: Bool,
   noFreeze: Bool,
   noModuleCheck: Bool,
@@ -86,7 +89,7 @@ case class Config(
     val level = if stackSafety.isDefined then Instrumentation.StackSafe
       else if effectHandlers.isDefined then Instrumentation.Handlers
       else Instrumentation.Ordinary
-    CompilationProfile(target.backend, CompilationProfile.currentBinaryVersion, optimizer.preset, level)
+    CompilationProfile(target.backend, CompilationProfile.currentBinaryVersion, optimizer.preset, level, funcToCls)
 
   /** Initial options for a file requested under `profile`, before its own directives.
     * The importer's other settings never affect an imported file. */
@@ -96,6 +99,7 @@ case class Config(
       case Backend.JS => CompilationTarget.JS(emitCastComments = false)
     val initial = if optimizer.preset == profile.preset then optimizer else profile.preset.options
     copy(target = requested, targetDirective = N, optimizer = initial,
+      funcToCls = profile.funcToCls, funcToClsDirective = N,
       effectHandlers = profile.instrumentation.requiredFrom(effectHandlers), handlersDirective = N)
 
   def stackSafety: Opt[StackSafety] = effectHandlers.flatMap(_.stackSafety)
@@ -150,6 +154,7 @@ object Config:
     stageCode = false,
     qqEnabled = false,
     funcToCls = false,
+    funcToClsDirective = N,
     commentGeneratedCode = false,
     noFreeze = false,
     noModuleCheck = false,
@@ -550,6 +555,11 @@ object ConfigParser:
             msg"Compilation target can only be set by a top-level '#config' directive" -> arg.toLoc :: Nil,
             source = Diagnostic.Source.Compilation))
           identity[Config]
+        case NamedArg("funcToCls", _) if !allowCompilationTarget =>
+          raise(ErrorReport(
+            msg"Function-to-class conversion can only be set by a top-level '#config' directive" -> arg.toLoc :: Nil,
+            source = Diagnostic.Source.Compilation))
+          identity[Config]
         case _ => parseOverride(arg)
       cfg => override_(acc(cfg))
   
@@ -928,7 +938,7 @@ object ConfigParser:
     case "qqEnabled" =>
       parsedField(value)(parseBool)(v => _.copy(qqEnabled = v))
     case "funcToCls" =>
-      parsedField(value)(parseBool)(v => _.copy(funcToCls = v))
+      parsedField(value)(parseBool)(v => _.copy(funcToCls = v, funcToClsDirective = S(value)))
     case "commentGeneratedCode" =>
       parsedField(value)(parseBool)(v => _.copy(commentGeneratedCode = v))
     case "effectHandlers" =>

@@ -14,3 +14,37 @@ PlainCallbacks.send()
 :expect 2
 PlainCallbacks.receive()
 //│ = 2
+
+import "../../mlscript-compile/slop/ConvertedCallbacks.mjs" as Converted
+import "../../mlscript-compile/slop/CallbackLibrary.mjs" as Standalone
+
+// Static and dynamic source imports share the converted library. Its default
+// build provides a separate class identity even in the same Node process.
+:expect [2, true]
+[Converted.throughLibrary(), Converted.shared()]
+//│ = [2, true]
+
+:expect false
+Standalone.accepts(Converted.token())
+//│ = false
+
+:ge
+:noCodeGen
+import "../../mlscript-compile/slop/ConvertedCallbacks.mls" as WrongProfile
+//│ ╔══[COMPILATION ERROR] Cannot import '../../mlscript-compile/slop/ConvertedCallbacks.mls' because this program requires `funcToCls: false`
+//│ ║  l.+1: 	import "../../mlscript-compile/slop/ConvertedCallbacks.mls" as WrongProfile
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The imported file specifies `funcToCls: true` here
+//│ ║  in ../../mlscript-compile/slop/ConvertedCallbacks.mls
+//│ ║  l.XX: 	#config(funcToCls: true)
+//│ ╙──      	                   ^^^^
+
+:ge
+:noCodeGen
+fun localOverride() = {
+  #config(funcToCls: true)
+  42
+}
+//│ ╔══[COMPILATION ERROR] Function-to-class conversion can only be set by a top-level '#config' directive
+//│ ║  l.+2: 	  #config(funcToCls: true)
+//│ ╙──      	          ^^^^^^^^^^^^^^^

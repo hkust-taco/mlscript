@@ -142,7 +142,8 @@ class MLsCompiler
           visited(path) = artifact
           // The importer reports conflicting targets. A failed JS build must never write
           // JS code to the path of an explicitly Wasm dependency's loader.
-          val valid = (path == runtimeSourceFile || visit(runtimeSourceFile, artifact.state.runtimeArtifact))
+          val valid = artifact.profile.funcToCls == root.profile.funcToCls
+            && (path == runtimeSourceFile || visit(runtimeSourceFile, artifact.state.runtimeArtifact))
             && artifact.sourceImports.forall(dep =>
               dep.artifact.config.target.backend != Backend.JS || visit(dep.path, dep.artifact))
             && artifact.deferredImports.forall(link(path, _))

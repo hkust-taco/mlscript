@@ -170,6 +170,40 @@ class CompilerTest extends AnyFunSuite:
     assert(fs.read("/A.mjs").contains("from \"./B.mjs\""))
     assert(fs.read(standalone) != "existing")
 
+  test("function conversion selects separate artifacts and checks edited constraints on static and dynamic imports"):
+    // Only a host session can reuse the same cache across source edits and inspect the
+    // deployment paths of the support modules, including imports reached via a cycle.
+    val fs = new CountingFileSystem(loadStandardLibrary())
+    val compiler = compilerWithResolver(fs, new ModuleResolver.StandardLibrary(Path("/std")))
+    val lib = Path("/Library.mls")
+    val body = "fun Library(f: Int -> Int) = f(1)"
+    fs.write(lib, "#lang(0.3.x)\n" + body)
+    val root = "#lang(0.3.x)\n#config(funcToCls: true)\n"
+    fs.write("/Static.mls", root + "import \"./Library.mls\"\nfun Static() = 0")
+    fs.write("/Dynamic.mls", root + "import dyn \"./Library.mls\"\nfun Dynamic() = 1")
+    def compile(file: String): Unit =
+      val result = compiler.compile(file)
+      assert(result.compiled && result.diagnostics.isEmpty, js.JSON.stringify(result))
+    compile("/Static.mls")
+    compile(lib.toString)
+    compile("/Dynamic.mls")
+    assert(fs.readCount(lib) == 2)
+    val profile = "/.mls-build/abi1_js_ftc_fastopt/"
+    val variant = profile + "Library.mjs"
+    assert(fs.read(variant).contains("f.call(null, 1)"))
+    assert(fs.read("/Library.mjs").contains("f(1)"))
+    assert(fs.exists(Path(profile + "std/Runtime.mjs")))
+    assert(fs.exists(Path(profile + "std/Iter.mjs")))
+    val previous = fs.read(variant)
+    fs.write(lib, "#lang(0.3.x)\n#config(funcToCls: false)\n" + body)
+    for file <- "/Static.mls" :: "/Dynamic.mls" :: Nil do
+      val conflict = compiler.compile(file)
+      assert(!conflict.compiled && js.JSON.stringify(conflict).contains("funcToCls: true"), js.JSON.stringify(conflict))
+      assert(fs.read(variant) == previous)
+    fs.write(lib, "#lang(0.3.x)\n" + body)
+    compile("/Dynamic.mls")
+    compile("/Static.mls")
+
   test("stack limits share library artifacts and edits to instrumentation constraints invalidate importers"):
     // Only a session can compare reads across entry points and change directives under a cached importer.
     val fs = new CountingFileSystem(loadStandardLibrary())

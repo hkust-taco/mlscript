@@ -1929,9 +1929,6 @@ Limitations:
 * Definition lifting does not yet support a pattern defined in a function, a class or an
   object: such a definition is a compilation error where lifting is enabled. Patterns
   defined at the top level or in a module are not affected.
-* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
-  its function: converted code cannot call that function, while unconverted code, such as
-  `map`, can.
 
 ### String Sequence Patterns
 

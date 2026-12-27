@@ -896,6 +896,13 @@ object Elaborator:
     @deprecated("Use the `NoSymbol` singleton instead.")
     val noSymbol = NoSymbol
     val runtimeSymbol = VarSymbol(Ident("runtime"), erasedType = N, mut = false)
+    // A converted JS module can define a wrapper class before Runtime initializes.
+    // The wrapper's superclass must come directly from the acyclic JS support module.
+    // Worksheets already have a fully initialized Runtime in their environment.
+    lazy val runtimeJsSymbol = VarSymbol(Ident("runtimeJS"), erasedType = N, mut = false)
+    def callableOwner: VarSymbol = compilationUnitConfig match
+      case S(cfg) if cfg.funcToCls && cfg.target.backend == Backend.JS => runtimeJsSymbol
+      case _ => runtimeSymbol
     val definitionMetadataSymbol = TempSymbol(N, initErasedType = N, "definitionMetadata")
     val prettyPrintSymbol = TempSymbol(N, initErasedType = N, "prettyPrint")
     lazy val patternHelpers = new ups.PatternHelpers(using this)

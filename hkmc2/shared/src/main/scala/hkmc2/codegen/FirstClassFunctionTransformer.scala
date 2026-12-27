@@ -45,7 +45,7 @@ class FirstClassFunctionTransformer
     val callDef = FunDefn.withFreshSymbol(Some(clsSym), new BlockMemberSymbol("call", Nil, true), signature :: Nil, N,
       Return(Call(callee, args ne_:: Nil)(CallMetadata.defaultMlsFun, N)))(N, annotations = Nil)
     ClsLikeDefn(None, clsSym, defSym, None, syntax.Cls, None, Nil,
-      Some(State.runtimeSymbol.asSimpleRef.sel(State.callableSymbol)),
+      Some(State.callableOwner.asSimpleRef.sel(State.callableSymbol)),
       callDef :: Nil, Nil, Nil, Assign.discard(
         Call(State.builtinOpsMap("super").asSimpleRef, Nil ne_:: Nil)(CallMetadata.defaultFun, N),
         End()), End(), None, None, None, methodKeys = Map.empty)(N, annotations = Nil)

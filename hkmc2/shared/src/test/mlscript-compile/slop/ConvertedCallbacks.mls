@@ -1,7 +1,14 @@
 #lang(0.3.x)
 #config(funcToCls: true)
 
+import "./CallbackLibrary.mls"
+import dyn "./CallbackLibrary.mls" as Dynamic
+
 module ConvertedCallbacks {
+  fun token() = CallbackLibrary.make()
+  fun shared() = Dynamic.accepts(CallbackLibrary.make())
+  fun throughLibrary() = CallbackLibrary.apply((x, y) => x)
+
   @annotations.noInline
   fun invoke(f: (Int, Int) -> Int): Int = f(2, 3)
 

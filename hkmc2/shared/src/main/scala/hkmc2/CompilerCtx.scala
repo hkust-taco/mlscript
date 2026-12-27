@@ -211,7 +211,8 @@ class CompilerCtx(
     // the same syntax without letting the request change the file's defaults.
     val standalone = if requested.isEmpty then phaseConfig.profile
       else Config.elaborationConfig(parsed, file.up)(using rootConfig).profile
-    val selected = requested.fold(standalone)(_.copy(backend = phaseConfig.target.backend))
+    val selected = requested.fold(standalone)(_.copy(
+      backend = phaseConfig.target.backend, funcToCls = phaseConfig.funcToCls))
     val artifactCtx = derive(parse.origin.fileName, dependencies, selected)
     val elab =
       given CompilerCtx = artifactCtx
@@ -268,7 +269,10 @@ class CompilerCtx(
   /** JS programs link the runtime that owns their profile's symbols. The Wasm
     * system module uses the declarations of the standalone JS runtime. */
   private[hkmc2] def runtimeArtifact(file: io.Path, prelude: Ctx)(using TL, Raise): Artifact =
-    requestArtifact(file, prelude, graphProfile.filter(_.backend == Backend.JS), outermostRequest(_ => summon[Raise]))
+    val required = graphProfile.filter(_.backend == Backend.JS)
+    val runtime = requestArtifact(file, prelude, required, outermostRequest(_ => summon[Raise]))
+    required.foreach(runtime.checkImport(file.last, N, _))
+    runtime
 
   /** Fetch a compilation unit and report each diagnostic through the sink for its producing
     * source, including diagnostics replayed from dependencies. A nested request inherits the
@@ -326,8 +330,13 @@ class CompilerCtx(
             case N => dependencies.noteFile(termSource, N)
         binding :: blk0.stats
       else blk0.stats
+      val supportImports = if artifactConfig.funcToCls && source.profile.backend == Backend.JS then
+        val host = paths.runtimeSourceFile.up / "RuntimeJS.mjs"
+        val deployed = moduleResolver.targetPathForSource(host).getOrElse(host)
+        Import(State.runtimeJsSymbol, deployed.toString, host, ImportKind.Default)(N) :: stats
+      else stats
       val blk = new Term.Blk(
-        Import(State.runtimeSymbol, runtime.toString, runtime, ImportKind.Default)(N) :: stats,
+        Import(State.runtimeSymbol, runtime.toString, runtime, ImportKind.Default)(N) :: supportImports,
         blk0.res
       )
       // Prepending runtime imports preserves the fields discovered during resolution.
@@ -336,6 +345,8 @@ class CompilerCtx(
       val importedModulePaths = CompilerCtx.collectImportedModulePaths(blk)(using state)
       softAssert(artifactConfig.target.backend == source.profile.backend,
         s"Elaboration and emission chose different backends for $file")
+      softAssert(artifactConfig.funcToCls == source.profile.funcToCls,
+        s"Elaboration and emission chose different function representations for $file")
       // The JS emitter, the Wasm loader and the import provenance of references inlined into
       // other units must all take this path from the same artifact.
       val compilationUnit = CompilationUnit(
@@ -677,6 +688,12 @@ object CompilerCache:
             loc :: msg"The imported file specifies its target here" -> config.targetDirective.flatMap(_.toLoc) :: Nil,
           source = Diagnostic.Source.Compilation))
         false
+      else if config.funcToCls != required.funcToCls then
+        raise(ErrorReport(
+          msg"Cannot import '$name' because this program requires `funcToCls: ${required.funcToCls.toString}`" -> loc ::
+            msg"The imported file specifies `funcToCls: ${config.funcToCls.toString}` here" -> config.funcToClsDirective.flatMap(_.toLoc) :: Nil,
+          source = Diagnostic.Source.Compilation))
+        false
       else if config.profile.instrumentation.ordinal < required.instrumentation.ordinal then
         val feature = if config.effectHandlers.isEmpty then "effect handlers" else "stack safety"
         raise(ErrorReport(
@@ -875,16 +892,19 @@ object CompilerCache:
           entries(path) = store(previous, entry)
           Lookup.Created(entry)
 
-  /** The source directives identify the standalone request and constrain the backend.
-    * Other profile dimensions can vary even for a file with a fixed backend. */
+  /** The standalone request supplies defaults. Fixed choices also select the artifact
+    * used to diagnose a conflict, so an invalid request cannot create a variant with
+    * the wrong backend or calling convention under the requester's profile. */
   private[hkmc2] final class Variants(
       val standalone: CompilationProfile,
       val fixedBackend: Bool,
+      val fixedFunctions: Bool,
       val builds: Map[CompilationProfile, Artifact],
   ):
     def select(requested: Opt[CompilationProfile]): Opt[Artifact] =
       val profile = requested.getOrElse(standalone)
-      builds.get(if fixedBackend then profile.copy(backend = standalone.backend) else profile)
+      val constrained = if fixedBackend then profile.copy(backend = standalone.backend) else profile
+      builds.get(if fixedFunctions then constrained.copy(funcToCls = standalone.funcToCls) else constrained)
   
 end CompilerCache
 
@@ -917,11 +937,13 @@ trait CompilerCache:
   def upsert(path: io.Path, profile: Opt[CompilationProfile])
         (isCurrent: (io.Path, Artifact) => Bool, create: => Artifact): Lookup[Artifact] =
     elabCache.selectOrCreate(path)(_.select(profile).filter(isCurrent(path, _)), create): (previous, artifact) =>
-      val fixed = artifact.config.targetDirective.isDefined
+      val fixedBackend = artifact.config.targetDirective.isDefined
+      val fixedFunctions = artifact.config.funcToClsDirective.isDefined
       val builds = previous match
-        case S(prev) if prev.standalone == artifact.standalone && prev.fixedBackend == fixed => prev.builds
+        case S(prev) if prev.standalone == artifact.standalone
+            && prev.fixedBackend == fixedBackend && prev.fixedFunctions == fixedFunctions => prev.builds
         case _ => Map.empty[CompilationProfile, Artifact]
-      Variants(artifact.standalone, fixed, builds.updated(artifact.profile, artifact))
+      Variants(artifact.standalone, fixedBackend, fixedFunctions, builds.updated(artifact.profile, artifact))
 
   /** Diff-test and compile-test runners request the Prelude in parallel.
     *
