@@ -24,6 +24,7 @@ here and only ever handled as data.
 """
 
 import argparse
+from http.client import HTTPException
 import itertools
 import json
 import math
@@ -47,7 +48,7 @@ HISTORY = 50
 DASHBOARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard", "index.html")
 
 NAME = re.compile(r"[A-Za-z0-9 ./()_-]{1,120}")
-UNIT = re.compile(r"[A-Za-z%]{1,8}")
+UNITS = {"time": ("ms", "us"), "memory": ("MB",), "size": ("B",)}
 RANGE = re.compile(r"[0-9.]{1,20} \.\. [0-9.]{1,20}")
 
 
@@ -57,6 +58,9 @@ def validate(results):
     if not isinstance(results, dict):
         raise ValueError("Expected an object with time and memory measurements")
     clean = {}
+    # Comparisons key all three series by name. A duplicate could silently
+    # substitute another metric's baseline, even across measurement kinds.
+    names = set()
     for kind in compare.KINDS:
         if kind == "size" and kind not in results:
             continue
@@ -69,13 +73,14 @@ def validate(results):
                 raise ValueError(f"{kind}: expected objects")
             value = b.get("value")
             if not (isinstance(b.get("name"), str) and NAME.fullmatch(b["name"])
-                    and isinstance(b.get("unit"), str) and UNIT.fullmatch(b["unit"])
+                    and b["name"] not in names and b.get("unit") in UNITS[kind]
+                    and compare.js_size(b["name"]) == (kind == "size")
                     and isinstance(value, (int, float)) and not isinstance(value, bool)
                     and math.isfinite(value) and value >= 0):
                 raise ValueError(f"{kind}: invalid bench {str(b)[:200]!r}")
+            names.add(b["name"])
             entry = {"name": b["name"], "unit": b["unit"], "value": value}
-            if kind == "size" and (b["unit"] != "B" or not isinstance(value, int)
-                                   or not compare.js_size(b["name"])):
+            if kind == "size" and not isinstance(value, int):
                 raise ValueError("size: expected a JS output size in whole bytes")
             if isinstance(b.get("range"), str) and RANGE.fullmatch(b["range"]):
                 entry["range"] = b["range"]
@@ -86,6 +91,25 @@ def validate(results):
 
 
 SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def verified_base(run, results_dir):
+    """Look up the measured merge independently of the worker's choice of baseline."""
+    path = Path(results_dir, "checkout.sha")
+    if not path.exists():
+        # Older jobs did not identify the merge. Neither the PR branch point nor
+        # the target's current tip can establish which commit the worker tested.
+        print("::warning::No measured merge recorded. Skipping the PR comparison.", file=sys.stderr)
+        return None
+    sha = path.read_text().strip()
+    if not SHA.fullmatch(sha):
+        raise ValueError("checkout.sha: expected a full commit SHA")
+    repo = run["repository"]["full_name"]
+    merge = api(f"/repos/{repo}/git/commits/{sha}")
+    parents = [p["sha"] for p in merge["parents"]]
+    if merge["sha"] != sha or len(parents) != 2 or parents[1] != run["head_sha"]:
+        raise ValueError(f"Measured commit {sha} is not a merge of the workflow run's PR head")
+    return parents[0]
 
 
 def comparison_history(results_dir, run, pages):
@@ -99,6 +123,11 @@ def comparison_history(results_dir, run, pages):
     if not isinstance(record, dict) or not isinstance(record.get("sha"), str) or not SHA.fullmatch(record["sha"]):
         raise ValueError("pr-base.json: expected a full base commit SHA")
     sha = record["sha"]
+    tested = verified_base(run, results_dir)
+    if not tested:
+        return None, None
+    if sha != tested:
+        raise ValueError(f"Worker compared with {sha}, but GitHub reports a merge into {tested}")
     if "results" in record:
         # Construct links from the workflow event. Never use URLs from a PR artifact.
         repo = run["repository"]["full_name"]
@@ -127,15 +156,18 @@ def validate_confirmation(confirmation):
                         for x in xs))
 
     metrics = []
+    names = set()
     for m in confirmation["metrics"]:
         if not (isinstance(m, dict) and isinstance(m.get("name"), str) and NAME.fullmatch(m["name"])
-                and isinstance(m.get("unit"), str) and UNIT.fullmatch(m["unit"])
+                and m["name"] not in names
+                and m.get("unit") in (UNITS["size"] if compare.js_size(m["name"]) else UNITS["time"] + UNITS["memory"])
                 and samples(m.get("base")) and samples(m.get("head"))
                 and len(m["base"]) == len(m["head"])):
             raise ValueError(f"confirm.json: invalid metric {str(m)[:200]!r}")
+        names.add(m["name"])
         metric = {k: m[k] for k in ("name", "unit", "base", "head")}
         if compare.js_size(m["name"]):
-            if (m["unit"] != "B" or "stopped_early" in m or len(m["base"]) != 1
+            if ("stopped_early" in m or len(m["base"]) != 1
                     or not all(isinstance(x, int) for x in m["base"] + m["head"])):
                 raise ValueError("confirm.json: expected one byte count per revision")
         elif m.get("stopped_early") is True and rounds > 2 and len(m["base"]) == 2:
@@ -288,11 +320,26 @@ def metric_row(bench, old, change, marked):
             f"{change:+.1%}{compare.mark(change, marked)} |")
 
 
-def base_warning(tested, target, repo):
+def base_change(tested, ref, repo):
+    """Describe a difference between the tested base and the current target branch, if known."""
+    if not tested:
+        return None
+    # The PR's base.sha can name the branch point even when the target has advanced.
+    # Only the live ref tells us where that branch points at publication.
+    try:
+        tip = api(f"/repos/{repo}/git/ref/heads/{urllib.parse.quote(ref)}")["object"]["sha"]
+    except (OSError, HTTPException, ValueError) as error:
+        # A deleted branch or a failed lookup doesn't invalidate the measured comparison.
+        print(f"Could not check the PR target branch ({type(error).__name__}).", file=sys.stderr)
+        return None
+    if tested == tip:
+        return None
+    return {"tested": tested, "ref": ref, "tip": tip}
+
+
+def base_warning(change, repo):
     """Warn when the PR targets a different commit at publication, even without baseline measurements."""
-    if not tested or tested == target["sha"]:
-        return ""
-    ref, tip = target["ref"], target["sha"]
+    tested, ref, tip = change["tested"], change["ref"], change["tip"]
     # Git allows backticks in branch names. Keep the whole ref inside one Markdown code span.
     fence = "`" * (1 + max(map(len, re.findall(r"`+", ref)), default=0))
     branch = f"{fence} {ref} {fence}" if "`" in ref else f"`{ref}`"
@@ -327,23 +374,28 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
         big = sorted((c for c in changes if c[3] and not compare.js_size(c[0]["name"])), key=lambda c: -abs(c[2]))
         sizes = [c for c in changes if c[3] and compare.js_size(c[0]["name"])]
         criterion = compare.criterion(results, base, ranges)
-        if not big:
+        if not compare.noise_coverage(results, base, ranges)[1]:
+            lines += ["", "No eligible timing or memory metric had a matching baseline."]
+        elif not big:
             # A size table below says nothing about time and memory. State their outcome in every report.
             subject = "timing or memory metric" if results.get("size") else "metric"
             lines += ["", f"No {subject} changed {criterion}."]
         else:
             lines.append("")
             shown = big[:compare.MAX_FLAGS]
-            # Rechecks only apply to the same base commit as the initial comparison.
+            # Only the CI sampling plan can certify a change. Shorter local runs
+            # can have completely separated samples by chance.
             samples = {}
-            if confirmation and confirmation["base"] == base_commit["id"]:
+            if (confirmation and confirmation["base"] == base_commit["id"]
+                    and confirmation["rounds"] == compare.PAIRS):
                 samples = {m["name"]: m for m in confirmation["metrics"]}
             again = {}
             for b, _, change, _ in shown:
                 metric = samples.get(b["name"])
                 # A short run is conclusive only when its samples already rule
                 # out separation in the direction flagged by this report.
-                if metric and not (metric.get("stopped_early") and compare.separated(metric, change)):
+                if (metric and metric["unit"] == b["unit"]
+                        and not (metric.get("stopped_early") and compare.separated(metric, change))):
                     again[b["name"]] = compare.remeasured(metric, change)
             lines.append(f"{len(big)} metric{'s' if len(big) > 1 else ''} changed {criterion}"
                          + (f"; the {len(shown)} largest:" if len(big) > len(shown) else ":"))
@@ -416,7 +468,9 @@ def comment(results, base, base_commit, ranges, confirmation, commit, page_url, 
 def write_report(pages, out, results, confirmation, run, pr, commit, results_dir):
     """Write the PR pages, comment and summary against the tested base."""
     tested, history = comparison_history(results_dir, run, pages)
-    warning = base_warning(tested, pr["base"], run["repository"]["full_name"])
+    repo = run["repository"]["full_name"]
+    change = base_change(tested, pr["base"]["ref"], repo)
+    warning = base_warning(change, repo) if change else ""
     base, base_commit = compare.baseline(history, results)
     ranges = compare.noise_ranges(history, base_commit, results)
 
@@ -434,8 +488,8 @@ def write_report(pages, out, results, confirmation, run, pr, commit, results_dir
         json.dump(runs, f, separators=(",", ":"), ensure_ascii=False)
 
     data = pr_data(history, runs, pr, base_commit, ranges)
-    if warning:
-        data["pr"]["baseChange"] = {"tested": tested, "ref": pr["base"]["ref"], "tip": pr["base"]["sha"]}
+    if change:
+        data["pr"]["baseChange"] = change
     run_dir = commit["id"][:8]
     write_page(os.path.join(pr_dir, run_dir), data)
     write_page(pr_dir, data)

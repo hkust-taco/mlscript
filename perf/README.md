@@ -10,10 +10,17 @@ a comment summarizing the changes from the base of the merge that GitHub tested.
 `https://hkust-taco.github.io/mlscript-perf/pr/<PR>/` shows every measured commit of the PR.
 These pages are kept after the PR is closed, as a record of how its commits performed.
 
-The worker records the pull request event's base SHA in `pr-base.json`. The PR can change
-targets or `hkmc2` can advance while the job runs. The worker and publisher use each available
-series through that exact commit. If only some series have been published, the worker keeps
-their matching measurements and fills in the missing ones.
+The worker records the first parent of the checked-out merge in `pr-base.json`. The pull
+request event's base SHA can predate changes already in that merge. The worker checks
+that the merge has two parents and that the second matches the event's PR head before
+comparing. The measurement step also checks the checkout against `GITHUB_SHA` before
+and after the benchmark and saves it in `checkout.sha`. The publisher looks up that
+merge on GitHub and verifies both parents against the recorded baseline and the
+workflow run's PR head. A mismatch stops publication. The PR can change targets or
+`hkmc2` can advance while the job runs.
+The worker and publisher use each available series through the tested commit. If only some
+series have been published, the worker keeps their matching measurements and fills in the
+missing ones.
 For an unpublished base, such as another branch in a stack, the worker runs the suite once
 on that checkout with the same harness and sampling plan, saves the measurements in
 `pr-base.json`, and reuses the build for rechecks. If the publisher cannot recover the
@@ -22,7 +29,9 @@ tested baseline, it publishes the PR's measurements without attributing any chan
 A metric name alone cannot identify a workload. For example, adding a case to the pattern
 suite changes the geometric mean even when the input sizes and metric name stay the same.
 Each measurement records a fingerprint of the source paths and contents, including imports
-and generated pattern variants. Node measurements also track their JS driver. Pattern runs
+and generated pattern variants. Timing and memory fingerprints also cover the measurement
+step, its warm-up and sampling window, and the relevant Scala or Node driver. The worker
+builds both compilers with the same Scala measurement drivers. Pattern runs
 include the selected sizes, workload groups and scoring function. Changing only the pattern
 driver therefore leaves compilation and byte counts reusable.
 
@@ -38,9 +47,10 @@ Historical timing and memory results without fingerprints cannot establish that 
 match a tagged measurement. The first comparison against an untagged base therefore needs
 a fresh baseline. After publication, matching steps reuse those tagged measurements.
 
-If the target branch points to a different commit when the publisher writes the report,
-the PR comment, job summary and dashboard flag the difference and show both commits.
-The comparison and any rechecks remain tied to the tested base.
+The publisher checks the live target branch on each publication attempt. If the tip
+differs from the tested base, the PR comment, job summary and dashboard flag the
+difference and show both commits. If the lookup fails, the publisher logs the failure
+and omits the warning. The comparison and any rechecks remain tied to the tested base.
 
 Pushes to `hkmc2` check for regressions even if the PR had no performance run.
 Before selecting up to five time or memory regressions to recheck, the worker skips metrics the
@@ -74,6 +84,10 @@ Two sample applications, each compiled with all the modules it imports (standard
 - `nofib`: a few nofib programs (`boyer`, `clausify`, `lambda`, `life`, `cse`),
   driven by `hkmc2Perf/bench/NofibBench.mls`.
 
+After each invocation the Node driver checks the sequence of 1,600 top-level parse
+trees or all five nofib results against their individual test outputs. These checks
+run outside the timer. A wrong result fails the measurement.
+
 For each application:
 
 | Measurement | Meaning |
@@ -87,7 +101,11 @@ For each application:
 | `compile / JS cold`, `JS warm` | The same with the Scala.js build of the compiler, under Node.js |
 | `... peak RSS` | Peak resident memory of the process (median when several processes run) |
 | `JS output size` | Total bytes in the emitted driver and its transitive MLscript imports |
-| `run / JS` | Median time of the app's `run()` in the emitted JavaScript, after warm-up runs |
+| `run / JS` | Median time of the app's `run()` in the JVM compiler's emitted JavaScript, after warm-up runs |
+
+The Scala.js compiler measures application compilation on an isolated copy of its inputs.
+This keeps the JVM compiler's output, including the shared runtime, intact for all execution
+benchmarks regardless of which compilation steps a recheck selects.
 
 For JS retained heap, Node runs GC before and after an event-loop turn at each sampling
 point. The warm-up context can survive several collections in a single turn. Subtracting
@@ -222,7 +240,8 @@ checks them on small inputs during the regular test suite.
   list fusion, the two NIER variants and the precedence parser require `@refocus`
   so losing the context stack fails compilation.
   The shift-reduce parser uses a flat loop with its own explicit stack. When testing
-  a revision whose prelude predates `@refocus`, the harness omits that annotation.
+  a baseline whose prelude predates `@refocus`, the harness keeps the head's annotations.
+  If the baseline rejects them, the report omits that comparison.
 
 | Workload | Input of size n | Result checked |
 |---|---|---|
@@ -589,8 +608,8 @@ For each application the runner starts four pairs of JVMs, one per revision in e
 the order on alternate pairs. The table shows each pair's relative change in median compilation
 time and the median of those four changes, separately for each window. A positive value means the
 head was slower. Check consistency across pairs and both orders. A change confined to the early
-window may reflect warm-up. The comparison uses each revision's own benchmark sources, so check
-that the workload is comparable.
+window may reflect warm-up. Both revisions compile the head's application sources and imports.
+The runner stops if those imports resolve to different inputs on the baseline.
 
 To run locally after `npm ci`, use `python3 perf/compare_jvm.py <full-ancestor-sha>`. As with
 automatic confirmation, the script builds the baseline in a dedicated `../perf-base` worktree.
@@ -659,6 +678,10 @@ Results go to `perf/results/` (`time.json`, `memory.json`, `size.json`, `pattern
 then measures flagged time and memory metrics again (see above).
 `python3 -m unittest discover -s perf` tests the scripts (the benchmark test needs a build).
 `node --test perf/test_dashboard.mjs` tests the comparisons shown on PR dashboards.
+Before uploading a full run, CI runs `python3 perf/verify.py perf/results` to check the
+medians and ranges against raw samples, pattern and string scores against their batches,
+JVM timing windows against the complete curves,
+and the sample counts, source fingerprints and output module totals against the suite.
 
 ## Setting up the runner
 

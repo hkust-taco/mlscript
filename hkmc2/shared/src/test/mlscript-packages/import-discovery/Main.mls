@@ -1,0 +1,12 @@
+#lang(0.3.x)
+
+// Example is available through the vendor prefix only if discovery followed
+// the real import in VendorImports. The manifest names only that entry point.
+import "std/Example.mls"
+import "std/slop/VendorImports.mls"
+
+// The JavaScript spelling of a selected source must load the same deployed module,
+// even when a previous compilation left an output beside the source.
+import "std/slop/VendorImports.mjs" as FromJS
+
+fun Main() = FromJS(VendorImports(Example.inc(39)))

@@ -13,6 +13,11 @@ import bench
 import confirm
 
 
+def stage_applications(base):
+    """Give both compilers the same application sources and verify their resolved imports."""
+    bench.stage_inputs(base, list(bench.APPS.values()))
+
+
 def measure(checkouts):
     """Keep each JVM's complete time series, including warm-up, in pair order."""
     curves = {}
@@ -57,11 +62,11 @@ def main():
     except subprocess.CalledProcessError:
         ap.error("the baseline must be an ancestor of HEAD in the local Git history")
     head = confirm.git("rev-parse", "HEAD").strip()
-    confirm.checkout_base(args.base, args.base_dir)
-    confirm.install_base_dependencies(args.base_dir)
-    checkouts = {"base": bench.Checkout(args.base_dir), "head": bench.Checkout()}
+    base = confirm.build_base(args.base, args.base_dir, scala_js=False)
+    stage_applications(base.root)
+    bench.build(bench.ROOT, scala_js=False)
+    checkouts = {"base": base, "head": bench.Checkout()}
     for checkout in checkouts.values():
-        bench.build(checkout.root, scala_js=False)
         # Resolve both classpaths before timing so no sbt build separates the first pair.
         _ = checkout.java
 

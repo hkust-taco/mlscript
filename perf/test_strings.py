@@ -23,7 +23,7 @@ class StringBenchmarks(unittest.TestCase):
 
     def test_driver_changes_do_not_invalidate_compile_or_size_inputs(self):
         def tags():
-            return [bench.workload_id(step, "stress") for step in (bench.jvm_warm, bench.run_strings)]
+            return [bench.workload_id(step, "stress", bench.iterations(False)) for step in (bench.jvm_warm, bench.run_strings)]
 
         compile_id, run_id = tags()
         with patch.object(strings, "RUNNER", Path(__file__)):
@@ -41,7 +41,7 @@ class StringBenchmarks(unittest.TestCase):
             plan = [step for step in bench.steps() if step[1] in strings.MODULES]
             n = dict(bench.iterations(False), jvm_warm_procs=1, pattern_procs=1)
             for suite in strings.MODULES:
-                confirm.copy_inputs(bench.ROOT, root, strings.files(suite))
+                bench.copy_inputs(bench.ROOT, root, strings.files(suite))
             Path(root, "hkmc2Perf/bench/strings/unused.mjs").write_bytes(b"unused")
 
             def measure(cmd):
@@ -64,7 +64,7 @@ class StringBenchmarks(unittest.TestCase):
                               "stress / strings / JS output size": len("OverlapLookahead")})
             for b in clean["size"]:
                 suite = b["name"].split(" / ")[0]
-                self.assertEqual(b["extra"], bench.workload_id(bench.jvm_warm, suite))
+                self.assertEqual(b["extra"], "sha256:" + bench.source_digest(root, strings.files(suite)).hexdigest())
             bench.write(results, root, n)
             self.assertIn("suffix8192", Path(root, "strings.md").read_text())
             sizes = Path(root, "size.md").read_text()

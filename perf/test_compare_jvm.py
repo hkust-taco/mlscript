@@ -1,5 +1,7 @@
 import contextlib
 import io
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +10,22 @@ import compare_jvm
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_manual_comparison_stages_current_imports_and_rejects_shadowing(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "ROOT", tmp), \
+                patch.object(bench, "APPS", {"app": "app.mls"}):
+            base = Path(tmp, "base")
+            base.mkdir()
+            (base / "app.mls").write_text("old benchmark")
+            Path(tmp, "app.mls").write_text('import "./lib.mls"')
+            Path(tmp, "lib.mls").write_text('import "./external.mjs"')
+            Path(tmp, "external.mjs").write_text("export default 1")
+            compare_jvm.stage_applications(base)
+            for name in ("app.mls", "lib.mls", "external.mjs"):
+                self.assertEqual((base / name).read_bytes(), Path(tmp, name).read_bytes())
+            (base / "external.mls").write_text("old module")
+            with self.assertRaisesRegex(SystemExit, "different benchmark inputs"):
+                compare_jvm.stage_applications(base)
+
     def test_window_changes_compare_neighbors_before_taking_the_median(self):
         # Large differences between pairs make a ratio of pooled medians give a different answer.
         calls = []

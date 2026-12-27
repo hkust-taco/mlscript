@@ -8,7 +8,7 @@
 //   node --expose-gc perf/run-js.mjs worksheet <bundle>
 //     The memory retained by a worksheet session of the Scala.js compiler,
 //     including the memory taken by loading the compiler itself.
-//   node perf/run-js.mjs run <module.mjs> <warmup> <iterations>
+//   node perf/run-js.mjs run <module.mjs> <application> <warmup> <iterations>
 //     Times the `run()` function of a compiled MLscript module.
 
 import { pathToFileURL } from "node:url";
@@ -32,6 +32,41 @@ async function settledHeap() {
 
 const importFile = (file) => import(pathToFileURL(resolve(file)).href);
 const now = () => performance.now();
+
+// Validate results outside the timer. A compiler that drops work or a parser
+// that stops at the first error can otherwise look like a large speedup.
+async function applicationCheck(app) {
+  const { default: assert } = await import("node:assert/strict");
+  if (app === "nofib") {
+    // Use the same answers as the individual nofib tests in the driver's checkout.
+    const { readFileSync } = await import("node:fs");
+    const expected = ["boyer", "clausify", "lambda", "life", "cse"].map(name => {
+      const path = new URL(`../hkmc2/shared/src/test/mlscript/nofib/${name}.mls`, import.meta.url);
+      const answer = readFileSync(path, "utf8").match(/^\/\/│ = (.+)$/m);
+      assert.ok(answer, `Missing expected result for ${name}`);
+      return JSON.parse(answer[1]);
+    });
+    return answers => assert.deepEqual(answers, expected);
+  }
+  if (app === "parsing") {
+    const dir = "hkmc2/shared/src/test/mlscript-compile";
+    const { default: Stack } = await importFile(dir + "/Stack.mjs");
+    const { default: Tree } = await importFile(dir + "/apps/parsing/Tree.mjs");
+    const { LetIn, App, Define, Ternary } = Tree;
+    const sequence = [LetIn, LetIn, LetIn, App, Define, Ternary, App, App];
+    return trees => {
+      for (let copy = 0; copy < 200; ++copy) {
+        for (const kind of sequence) {
+          assert.ok(trees instanceof Stack.Cons.class);
+          assert.ok(trees.head instanceof kind.class);
+          trees = trees.tail;
+        }
+      }
+      assert.equal(trees, Stack.Nil);
+    };
+  }
+  throw new Error("Unknown application " + app);
+}
 
 const [mode, target, ...rest] = process.argv.slice(2);
 let result;
@@ -79,15 +114,18 @@ switch (mode) {
     break;
   }
   case "run": {
-    const [warmup, iterations] = rest.map(Number);
+    const [app, ...counts] = rest;
+    const [warmup, iterations] = counts.map(Number);
     const mod = (await importFile(target)).default;
-    for (let i = 0; i < warmup; i++) mod.run();
+    const check = await applicationCheck(app);
+    for (let i = 0; i < warmup; i++) check(mod.run());
     const times = [];
     let keep;
     for (let i = 0; i < iterations; i++) {
       const start = now();
       keep = mod.run();
       times.push(now() - start);
+      check(keep);
     }
     result = { times_ms: times, keep: keep === undefined ? 0 : 1 };
     break;
