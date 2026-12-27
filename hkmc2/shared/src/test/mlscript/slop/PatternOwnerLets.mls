@@ -1,0 +1,73 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// A matcher puts a copy of the body of a module's pattern at each use.
+// A transformation and a guard of this module read a variable that the
+// module declares with `let`. Compile the copies in the same block as
+// the owner because each worksheet block has its own private accessors.
+:expect [7, [true, false], [true, false], [0, 1]]
+module Shift {
+  let offset = 2
+  pattern Move = (Int as x) => x + offset
+  pattern Small = Int as x where x < offset
+  pattern Step =
+    | ((Int as x) :: rest where x > offset) => (x - offset) :: rest
+    | 0 :: Step
+  fun inside(x) = [if x is @compile Move as y then y else false, x is @compile Small]
+}
+// The compiler also copies patterns without an explicit request.
+pattern Pair = [Shift.Small, Shift.Small]
+@refocus pattern Loop = Shift.Step >> Loop | _
+[
+  if 5 is @compile Shift.Move as y then y else false
+  [1 is @compile Shift.Small, 5 is @compile Shift.Small]
+  [[1, 1] is Pair, [1, 5] is Pair]
+  Stack.toReverseArray(Loop.apply(0 :: 7 :: Nil))
+]
+//│ = [7, [true, false], [true, false], [0, 1]]
+
+// The methods of the patterns and a use inside the module read the variable.
+:expect [7, false, true, [7, false]]
+[Shift.Move.apply(5), 5 is Shift.Small, 1 is Shift.Small, Shift.inside(5)]
+//│ = [7, false, true, [7, false]]
+
+
+// The selected object supplies the receiver of the guard.
+:expect [true, false]
+object Config {
+  let limit = 3
+  pattern Small = Int as n where n < limit
+}
+[1 is @compile Config.Small, 5 is @compile Config.Small]
+//│ = [true, false]
+
+:expect [false, true]
+[5 is Config.Small, 1 is Config.Small]
+//│ = [false, true]
+
+
+// A class parameter and a variable belong to the selected instance.
+// Read the current value even when another instance runs the match.
+class Window(limit: Int) {
+  let offset = 0
+  fun shift(n) = set offset = n
+  pattern Below(pattern P) = P as x where x < limit + offset
+  fun test(other: Window, x) = [x] is @compile [other.Below(Int)]
+}
+
+:expect [false, true, false]
+let low = new Window(2)
+let high = new Window(4)
+let before = high.test(low, 3)
+low.shift(2)
+[before, high.test(low, 3), low.test(high, 4)]
+//│ = [false, true, false]
+//│ before = false
+//│ high = Window(_)
+//│ low = Window(_)
