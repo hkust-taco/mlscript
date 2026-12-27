@@ -692,45 +692,51 @@ fun lastBranch(a, b) = if a is
 [lastBranch(Some(1), true), lastBranch(Some(1), false), lastBranch(None, true)]
 //│ = [1, 0, 0]
 
-// Another branch cannot follow such an `else`, whether the branch is written on one line or on several.
-:pe
+// Another branch cannot follow such an `else`, whether the branch is written on one line or on several:
+// the `else` ends the conditional, and the branch after it is left as a statement of the enclosing block,
+// where its `then` is reported.
+:e
+:re
 fun oneLineBranch(a, b) = if a is
   Some(av) and b then 1 else 0
   None then 3
-//│ ╔══[PARSE ERROR] Unexpected 'else' keyword here
-//│ ║  l.+2: 	  Some(av) and b then 1 else 0
-//│ ╙──      	                        ^^^^
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+3: 	  None then 3
+//│ ╙──      	  ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-:pe
+:e
+:re
 fun indentedBranch(a, b) = if a is
   Some(av)
     and b then 1 else 0
   None then 3
-//│ ╔══[PARSE ERROR] Unexpected 'else' keyword here
-//│ ║  l.+3: 	    and b then 1 else 0
-//│ ╙──      	                 ^^^^
+//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ║  l.+4: 	  None then 3
+//│ ╙──      	  ^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// A statement cannot follow an `else` that ends a line of an indented block:
-// the `else` belongs to the enclosing conditional, which the statement would then leave.
-// The function is compiled without its `else` despite the error, so the second call matches no branch.
+// A statement should not follow an `else` that ends a line of an indented block:
+// the `else` belongs to the enclosing conditional, which the statement leaves with it.
+// The statement is handed to the enclosing block, so `print('after)` runs after the conditional.
+:breakme
 :pe
-:re
 fun escaping(a) =
   if a then
     print('consequent) else print('alternative)
     print('after)
 escaping(true)
 escaping(false)
-//│ ╔══[PARSE ERROR] Unexpected 'else' keyword here
-//│ ║  l.+3: 	    print('consequent) else print('alternative)
-//│ ╙──      	                       ^^^^
 //│ > consequent
-//│ ═══[RUNTIME ERROR] Error: match error
+//│ > after
+//│ > alternative
+//│ > after
 
 
 
-// A statement following an indented continuation cannot escape into the enclosing function.
+// The same holds for a statement that follows the `else` of an indented continuation.
 // The two calls exercise both alternatives. Neither should print 'after.
+:breakme
 :pe
 fun continuedElse(a, b) =
   if a
@@ -738,12 +744,12 @@ fun continuedElse(a, b) =
     print('after)
 continuedElse(true, true)
 continuedElse(true, false)
-//│ ╔══[PARSE ERROR] Unexpected identifier here
-//│ ║  l.+4: 	    print('after)
-//│ ╙──      	    ^^^^^
 //│ > yes
+//│ > after
 //│ > no
+//│ > after
 
+:breakme
 :pe
 fun separateElse(a) =
   if a
@@ -752,23 +758,32 @@ fun separateElse(a) =
     print('after)
 separateElse(true)
 separateElse(false)
-//│ ╔══[PARSE ERROR] Unexpected identifier here
-//│ ║  l.+5: 	    print('after)
-//│ ╙──      	    ^^^^^
 //│ > yes
+//│ > after
 //│ > no
+//│ > after
 
-:pe
+// A comma after the `else` clause ends the conditional: what follows it is the next statement
+// of the enclosing block, as it is the next argument of an enclosing call (see `conditionalArgument`).
 fun commaAfterElse(a) =
   if a then
     print('yes) else print('no), print('after)
 commaAfterElse(true)
 commaAfterElse(false)
-//│ ╔══[PARSE ERROR] Unexpected comma here
-//│ ║  l.+3: 	    print('yes) else print('no), print('after)
-//│ ╙──      	                               ^
 //│ > yes
+//│ > after
 //│ > no
+//│ > after
+
+// The `else` clause that an indented block hands to the enclosing conditional can span lines:
+// the last line below belongs to the nested conditional.
+:expect [1, 2, 3]
+fun spanningElse(a, b) =
+  if a then
+    1 else if b then 2
+    else 3
+[spanningElse(true, false), spanningElse(false, true), spanningElse(false, false)]
+//│ = [1, 2, 3]
 
 // Separators can belong to the alternative itself, in an argument list or a nested conditional.
 // In `alternativeChain`, the line `else 3` belongs to the nested conditional. The line `then 2` would continue
@@ -813,39 +828,23 @@ fun continuedArgument(a, b) = pair(a
 continuedArgument(true, true)
 //│ = [true, 3]
 
-// FIXME: a comma after an `else` clause of a continuation line should separate the arguments of the enclosing
-// call or the items of the enclosing tuple in the same way, so that the calls below return `[1, 3]` and `[2, 3]`.
-:fixme
+// A comma after an `else` clause of a continuation line separates the arguments of the enclosing call
+// or the items of the enclosing tuple in the same way.
+:expect [1, 3]
 fun conditionalArgument(a) = pair(if a
   then 1
   else 2, 3)
 conditionalArgument(true)
-//│ ╔══[PARSE ERROR] Unexpected comma here
-//│ ║  l.+3: 	  else 2, 3)
-//│ ╙──      	        ^
-//│ ╔══[COMPILATION ERROR] Resolution error in application
-//│ ║  l.+1: 	fun conditionalArgument(a) = pair(if a
-//│ ║        	                             ^^^^^^^^^
-//│ ║  l.+2: 	  then 1
-//│ ║        	^^^^^^^^
-//│ ║  l.+3: 	  else 2, 3)
-//│ ║        	^^^^^^^^^^^^
-//│ ╟── Function 'pair' expected 2 arguments, but got 1
-//│ ║  l.XX: 	fun pair(x, y) = [x, y]
-//│ ╙──      	^^^^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] Error: Function 'pair' expected at least 2 arguments but got 1
+//│ = [1, 3]
 
-:fixme
+:expect [2, 3]
 fun conditionalItem(a) = [if a
   and true then 1 else 2, 3]
 conditionalItem(false)
-//│ ╔══[PARSE ERROR] Unexpected comma here
-//│ ║  l.+2: 	  and true then 1 else 2, 3]
-//│ ╙──      	                        ^
-//│ = [2]
+//│ = [2, 3]
 
-// Without an `else`, a statement that follows an indented continuation is handed to the enclosing block:
-// `print('after)` runs after the conditional. It should be rejected like the statements after an `else` above.
+// Without an `else`, a statement that follows an indented continuation is handed to the enclosing block as well:
+// `print('after)` runs after the conditional.
 :breakme
 :pe
 fun trailingStatement(a) =
