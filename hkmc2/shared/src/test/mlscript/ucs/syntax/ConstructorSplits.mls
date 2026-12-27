@@ -112,9 +112,8 @@ fun firstIsZero(x) = x is (Pair(0) \ _)
 [firstIsZero(Pair(0, 1)), firstIsZero(Pair(1, 0)), firstIsZero(None)]
 //│ = [true, false, false]
 
-// The second `and` line applies to the whole condition before it, which includes the first split
-// (see `LeadingAnd.mls`). The definition is rejected, and what is compiled for it despite the error
-// returns arbitrary results.
+// The second `and` would continue the argument of `\` alone (see `LeadingAnd.mls`).
+// The parser rejects that layout. The results below show error recovery only.
 :pe
 :e
 fun chooseSome(a, b) = if true
