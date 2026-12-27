@@ -19,7 +19,7 @@ object WasmCompiler:
     // The JavaScript compiler emits the host library from RuntimeWasm.mls. The import and the
     // overwrite checks must refer to that output even when the resolver renames or moves it.
     val hostSource = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.mls"
-    val runtimeLoaderPath = cctx.moduleResolver.jsTarget(hostSource)
+    lazy val runtimeLoaderPath = cctx.moduleResolver.jsTarget(hostSource)
     val runtimeWatPath = cctx.paths.runtimeSourceFile.up / "RuntimeWasm.wat"
 
     def reserved(path: io.Path): Bool = path == runtimeLoaderPath || path == runtimeWatPath

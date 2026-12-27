@@ -30,6 +30,11 @@ trait ModuleResolver:
   final def jsTarget(file: io.Path): io.Path =
     targetPathForSource(file).getOrElse(file.up / io.RelPath(file.baseName + ".mjs"))
 
+  /** The JS output to reserve for a support file that may be absent from this build.
+    * A resolver that restricts deployment to selected sources can return none for
+    * an unselected file without accepting an import of that file. */
+  private[hkmc2] def reservedJsTarget(file: io.Path): Opt[io.Path] = S(jsTarget(file))
+
   /** The location of a compiled JS module or Wasm loader given its standalone
     * deployment path `out`. A standalone build keeps its
     * usual URL. Group variants by profile under the owning output root, independently
