@@ -1970,6 +1970,9 @@ class BlockSimplifier
               case S(_) if !spendInlineFuel(cost) =>
                 super.applyResult(call)(k)
               case S(matchedArgs) =>
+                // `matchAllArgs` requires every parameter list of `info.defn` to be supplied,
+                // so an inlined call is never a resource partial application.
+                softAssert(!call.rsc, s"Inlined call to ${callee.showDbg} cannot be 'rsc'")
                 registerChange(s"inline call ${callee.showDbg}")
                 log(dbg"Inline call for ${callee}, with args ${argss}")
                 val extraArgss = argss.drop(info.defn.params.length)
@@ -1991,7 +1994,7 @@ class BlockSimplifier
                         k(Call(resSym.asSimpleRef, extraArgss.ne_!)(
                           call.metadata.copy(
                             annotations = call.metadata.annotations.filterNot(_.isInstanceOf[Annot.TailCall]),
-                          ), call.rsc, call.toLoc)))))
+                          ), rsc = false, call.toLoc)))))
                   case (sym, value) :: argRest =>
                     val newSym = VarSymbol(sym.id, erasedType = sym.erasedType, mut = sym.mut)
                     go(acc.assignScoped(newSym, value), argRest, mapping + (sym -> newSym))
