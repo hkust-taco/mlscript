@@ -249,8 +249,9 @@ fun render(target, ...args): Str =
       let
         key = entries.[i].0
         desc = entries.[i].1
-      skipNonEnumerable()
+      // Leave `i` at the next enumerable property, which `done` and the next call read.
       set i += 1
+      skipNonEnumerable()
       let keyStr = if key noNeedForQuotes() then key else renderValue(key, 0, 0, 0)
       if desc is
         (:value) then

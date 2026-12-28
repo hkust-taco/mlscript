@@ -204,16 +204,20 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
   def transformResult(r: Result)(using Context)(k: Path => Block): Block = r match
     case p: Path => transformPath(p)(k)
     case cast: CastResult => transformCast(cast)(k)
-    case Tuple(mut, elems) =>
-      assert(!mut, "mutable tuple not supported")
+    case Tuple(mut = true) =>
+      raise(ErrorReport(msg"Mutable tuples are not supported in staged modules." -> r.toLoc :: Nil))
+      End()
+    case Tuple(_, elems) =>
       transformArgs(elems): xs =>
         tuple(xs.map(_._1)): codes =>
           blockCtor("Tuple", Ls(codes), "tup")(k)
+    case inst: Instantiate if inst.mut =>
+      raise(ErrorReport(msg"Mutable instantiation is not supported in staged modules." -> r.toLoc :: Nil))
+      End()
     case inst: Instantiate if inst.rsc =>
       raise(ErrorReport(msg"Resource instantiation not supported in staged module." -> r.toLoc :: Nil))
       Lowering.compError
-    case inst @ Instantiate(cls, argss) =>
-      assert(!inst.mut, "mutable instantiation not supported")
+    case Instantiate(cls, argss) =>
       argss match
         case Nil =>
           raise(ErrorReport(msg"Instantiate with no argument lists not supported in staged module." -> r.toLoc :: Nil))

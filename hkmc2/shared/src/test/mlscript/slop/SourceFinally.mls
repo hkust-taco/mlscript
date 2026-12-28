@@ -1,0 +1,63 @@
+:.
+
+:silent
+import "../../mlscript-compile/RuntimeJS.mjs"
+
+// A cleanup runs for effects. Its value must not replace the result.
+:expect [42, 1]
+let cleanups = mut []
+let answer = try 42 finally cleanups.push('normal)
+[answer, cleanups.length]
+//│ = [42, 1]
+//│ answer = 42
+//│ cleanups = ["normal"]
+
+// The original exception reaches the caller after cleanup.
+:expect [true, 2]
+let failure = Error("failed computation")
+let caught = RuntimeJS.try_catch(
+  () => try throw failure finally cleanups.push('error)
+  error => error
+)
+[caught === failure, cleanups.length]
+//│ = [true, 2]
+//│ caught = Error: failed computation
+//│ failure = Error: failed computation
+
+// Unwinding continues through the outer cleanup when the inner one throws.
+:expect [true, "normal,error,outer"]
+let replacement = Error("failed cleanup")
+let escaped = RuntimeJS.try_catch(
+  () => try
+    try throw failure finally throw replacement
+  finally cleanups.push('outer)
+  error => error
+)
+[escaped === replacement, cleanups.join(",")]
+//│ = [true, "normal,error,outer"]
+//│ escaped = Error: failed cleanup
+//│ replacement = Error: failed cleanup
+
+:expect [7, "normal,error,outer,return"]
+fun early() = try return 7 finally cleanups.push('return)
+[early(), cleanups.join(",")]
+//│ = [7, "normal,error,outer,return"]
+
+// A throwing call unwinds both cleanups before the handler observes the error.
+:expect [true, "inner,outer,handler"]
+private fun protect(run: () -> Any, log: Array[Str]) =
+  try
+    try run()
+    finally log.push('inner)
+  finally log.push('outer)
+let events = mut []
+let observed = RuntimeJS.try_catch(
+  () => protect(() => throw failure, events)
+  error =>
+    events.push('handler)
+    error
+)
+[observed === failure, events.join(",")]
+//│ = [true, "inner,outer,handler"]
+//│ events = ["inner", "outer", "handler"]
+//│ observed = Error: failed computation

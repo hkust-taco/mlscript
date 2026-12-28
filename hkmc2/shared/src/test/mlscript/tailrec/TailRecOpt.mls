@@ -464,14 +464,14 @@ typedSpread(0, 1, 2, 3, 4)
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ define typedSpread⁰ as fun typedSpread¹(a: Int⁰, b?: Unknown, ...z: Array⁰): Int⁰ {
 //│   loop loopLabel:
-//│     let xs: Array⁰, middleElements: ?, element0$: ?, tmp: Int⁰, tmp1: Array⁰;
+//│     let xs: Array⁰, element0$: ?, middleElements: ?, tmp: Int⁰, tmp1: Array⁰;
 //│     match z
 //│       Array(0) =>
 //│         return a
 //│       Array(1+) =>
 //│         let argList: Array⁰, optionalArg: Unknown, sliceRes: Array⁰;
-//│         set element0$ = runtime⁰.Tuple⁰.get⁰(z, 0);
-//│         set middleElements = runtime⁰.Tuple⁰.slice¹(z, 1, 0);
+//│         set element0$ = @internalCall runtime⁰.Tuple⁰.get⁰(z, 0);
+//│         set middleElements = @internalCall runtime⁰.Tuple⁰.slice¹(z, 1, 0);
 //│         set xs = (middleElements as! Array⁰);
 //│         do (element0$ as! Unknown);
 //│         set tmp = +⁰(a, 1);

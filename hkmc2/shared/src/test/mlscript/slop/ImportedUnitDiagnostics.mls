@@ -1,0 +1,26 @@
+:.
+
+// A block that imports a compilation unit reports the diagnostics of that unit.
+// The first import below builds the unit, and the second one reuses it.
+// The blocks do not run, since the unit with errors has no compiled module to load.
+:!js
+:e
+import "./ImportedUnitDiagnosticsFixture.mls"
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'ImportedUnitDiagnosticsFixture'
+//│ ╟── defined here
+//│ ║  l.XX: 	fun ImportedUnitDiagnosticsFixture() = 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.XX: 	fun ImportedUnitDiagnosticsFixture() = 2
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:!js
+:e
+import "./ImportedUnitDiagnosticsFixture.mls"
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'ImportedUnitDiagnosticsFixture'
+//│ ╟── defined here
+//│ ║  l.XX: 	fun ImportedUnitDiagnosticsFixture() = 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.XX: 	fun ImportedUnitDiagnosticsFixture() = 2
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

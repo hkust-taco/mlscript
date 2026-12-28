@@ -1,0 +1,272 @@
+:.
+
+class Count(val n: 1)
+
+fun one() = new Count(1)
+//│ Signature of one: () -> Count
+
+:e
+fun bad() = new Count(2)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type 1
+//│ ║  l.+1: 	fun bad() = new Count(2)
+//│ ║        	                      ^
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Signature of bad: () -> Count
+
+fun read(c: Count) = c.Count#n
+//│ Signature of read: (Count) -> 1
+
+// A class without a parameter list takes no arguments.
+class Plain
+class Box[T]
+fun plain() = new Plain
+fun plainCall() = new Plain()
+fun box() = new Box
+//│ Signature of plain: () -> Plain
+//│ Signature of plainCall: () -> Plain
+//│ Signature of box: ['T] -> () -> Box['T]
+
+// An instantiation requires a declared parameter type for checking the
+// argument. It still evaluates the argument when the annotation is missing.
+class Unannotated(x)
+
+:e
+fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker requires a type annotation for this class parameter.
+//│ ║  l.XX: 	class Unannotated(x)
+//│ ║        	                  ^
+//│ ╟── It cannot check this argument against the parameter otherwise.
+//│ ║  l.+1: 	fun unannotated(f: () ->{Str} Int) = new Unannotated(f())
+//│ ╙──      	                                                     ^^^
+//│ Signature of unannotated: (() ->{Str} Int) ->{Str} Unannotated
+
+// Only the first parameter list of a class gives parameter types.
+class Curried(val a: Int)(val b: Int)
+
+:e
+fun curried(f: () ->{Str} Int) = new Curried(1)(f())
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support this object instantiation.
+//│ ║  l.+1: 	fun curried(f: () ->{Str} Int) = new Curried(1)(f())
+//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^^^
+//│ Signature of curried: (() ->{Str} Int) ->{Str} ‹error›
+
+:e
+fun spread(f: () ->{Str} Int) = new Count(...[f()])
+//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support spread arguments.
+//│ ║  l.+1: 	fun spread(f: () ->{Str} Int) = new Count(...[f()])
+//│ ╙──      	                                             ^^^^^
+//│ Signature of spread: (() ->{Str} Int) ->{Str} ‹error›
+
+// Construction performs the strict statements of the class body.
+fun eff: () ->{Str} Int
+
+class EffectfulField() {
+  val x: Int = eff()
+}
+
+:e
+fun pureField: () -> EffectfulField
+fun pureField() = new EffectfulField()
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type () -> EffectfulField
+//│ ║  l.+2: 	fun pureField() = new EffectfulField()
+//│ ║        	             ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+class EffectfulStatement() {
+  eff()
+}
+
+:e
+fun pureStatement: () -> EffectfulStatement
+fun pureStatement() = new EffectfulStatement()
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type () -> EffectfulStatement
+//│ ║  l.+2: 	fun pureStatement() = new EffectfulStatement()
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+class EffectfulParameter(val g: () ->{Bool} Int) {
+  let z = g()
+}
+
+// A result annotation leaves the effect to inference. A full signature
+// requires a pure constructor call.
+fun inferred(h: () ->{Bool} Int): EffectfulParameter = new EffectfulParameter(h)
+//│ Signature of inferred: (() ->{Bool} Int) ->{Bool} EffectfulParameter
+
+:e
+fun pureParameter: (() ->{Bool} Int) -> EffectfulParameter
+fun pureParameter(h) = new EffectfulParameter(h)
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (() ->{Bool} Int) -> EffectfulParameter
+//│ ║  l.+2: 	fun pureParameter(h) = new EffectfulParameter(h)
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Bool  <:  ⊥
+
+:e
+class IllTypedBinding() {
+  let s = 1 as Str
+}
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	  let s = 1 as Str
+//│ ║        	          ^
+//│ ╙── because: cannot constrain  1  <:  Str
+
+:e
+class IllTypedField() {
+  val s = 1 as Str
+}
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+2: 	  val s = 1 as Str
+//│ ║        	          ^
+//│ ╙── because: cannot constrain  1  <:  Str
+
+// Each instance chooses its own effect. Reading the parameter and calling
+// the callback must use the same choice.
+class Run[E](val g: () ->{E} Int) {
+  val x = g()
+}
+
+fun runStr(f: () ->{Str} Int) = new Run(f)
+fun runBool(f: () ->{Bool} Int) = new Run(f)
+//│ Signature of runStr: ['E] -> (() ->{Str} Int) ->{'E} Run['E]
+//│ Where:
+//│   Str <: 'E
+//│ Signature of runBool: ['E] -> (() ->{Bool} Int) ->{'E} Run['E]
+//│ Where:
+//│   Bool <: 'E
+
+// A call in a preceding function body sees the same constructor.
+fun forward() = new Later()
+class Later() {
+  let n = eff()
+}
+//│ Signature of forward: () ->{Str} Later
+
+class Child() extends EffectfulField()
+fun inherit() = new Child()
+//│ Signature of inherit: () ->{Str} Child
+
+class Delayed() {
+  fun later() = eff()
+}
+fun delayed() = new Delayed()
+//│ Signature of later: () ->{Str} Int
+//│ Signature of delayed: () -> Delayed
+
+// A recursive use needs a pending signature while the body is checked.
+class Recursive() {
+  let x = eff()
+  let again = new Recursive()
+}
+fun recursive() = new Recursive()
+//│ Signature of recursive: () ->{Str | 'eff} Recursive
+//│ Where:
+//│   Str <: 'eff
+
+fun abort: () ->{Bool} Nothing
+
+:w
+class EarlyExit() {
+  let x = abort()
+  let y = eff()
+}
+fun early() = new EarlyExit()
+//│ ╔══[WARNING] This expression is unreachable.
+//│ ║  l.+3: 	  let y = eff()
+//│ ╙──      	          ^^^^^
+//│ Signature of early: () ->{Bool} ⊥
+
+:e
+fun mustBePure: (() ->{Str} Int) -> Run[Str]
+fun mustBePure(g) = new Run(g)
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type (() ->{Str} Int) -> Run[Str]
+//│ ║  l.+2: 	fun mustBePure(g) = new Run(g)
+//│ ║        	              ^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'E  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+// A subclass invokes its parent with the written type argument.
+class Concrete(g: () ->{Bool} Int) extends Run[Bool](g)
+fun parent(g: () ->{Bool} Int) = new Concrete(g)
+//│ Signature of parent: (() ->{Bool} Int) ->{Bool} Concrete
+
+// The constructor of Second finishes inference before First. Its effect
+// must keep the link to First until both constructors have been checked.
+class First() {
+  let before = eff()
+  let second = new Second()
+}
+class Second() {
+  let first = new First()
+}
+fun mutual() = new Second()
+//│ Signature of mutual: () ->{'eff} Second
+//│ Where:
+//│   Str <: 'eff
+
+:e
+fun badMutual: () -> Second
+fun badMutual() = new Second()
+//│ ╔══[COMPILATION ERROR] Type error in function literal with expected type () -> Second
+//│ ║  l.+2: 	fun badMutual() = new Second()
+//│ ║        	             ^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'eff  <:  ⊥
+//│ ╙── because: cannot constrain  Str  <:  ⊥
+
+// An inferred field is available to a later method.
+class Read[T](val v: T) {
+  val copy = v
+  fun get(): T = copy
+}
+//│ Signature of get: () -> T
+
+// Calling a method during construction incurs its latent effect.
+class Invoke() {
+  fun method() = eff()
+  let init = method()
+}
+fun invoked() = new Invoke()
+//│ Signature of method: () ->{Str} Int
+//│ Signature of invoked: () ->{Str} Invoke
+
+// A method may construct another instance with a different type argument.
+class Wrap[T](val x: T) {
+  fun fresh() = new Wrap(1)
+}
+//│ Signature of fresh: ['T] -> () ->{'eff} Wrap['T]
+//│ Where:
+//│   1 <: 'T
+
+class Nested[T](val input: () ->{T} Int) {
+  let y = input()
+  fun again() = new Nested(input)
+}
+fun specific(input: () ->{Str} Int) = new Nested(input)
+//│ Signature of again: ['T] -> () ->{'eff} Nested['T]
+//│ Where:
+//│   T1 <: 'T
+//│ Signature of specific: ['T] -> (() ->{Str} Int) ->{'T} Nested['T]
+//│ Where:
+//│   Str <: 'T
+
+// The first argument never returns, so construction cannot run the body.
+class AfterArgument(n: Int) {
+  let value = eff()
+}
+
+fun stopped() = new AfterArgument(abort())
+//│ Signature of stopped: () ->{Bool} ⊥
+
+// The first use occurs in a conditional arm. The unconditional call must
+// retain the effect independently of that arm.
+fun choose(flag) = if flag is true then new Guarded() else ()
+class Guarded() {
+  let n = eff()
+}
+fun unconditional() = new Guarded()
+//│ Signature of choose: ['flag, 'eff, 'res] -> ('flag) ->{'eff} 'res
+//│ Where:
+//│   'flag <: true ∨ () <: 'res
+//│   'flag >:< true =>
+//│       Str <: 'eff
+//│       Guarded <: 'res
+//│ Signature of unconditional: () ->{Str} Guarded

@@ -17,9 +17,9 @@ fun matches(x) = [
 matches("a")
 //│ = [true, true, true, true, true]
 
-:expect [false, false, false, true, false]
+:expect [false, false, true, true, false]
 matches("")
-//│ = [false, false, false, true, false]
+//│ = [false, false, true, true, false]
 
 :expect [false, false, false, false, false]
 matches(null)

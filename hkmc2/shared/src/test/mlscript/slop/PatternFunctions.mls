@@ -61,10 +61,10 @@ let method = Half.apply
 //│ = [true, false]
 
 :expect 3
-if 12 is Half as Half(n) then n else -1
+if 12 is Half >> Half(n) then n else -1
 //│ = 3
 
-pattern Quarter = Half as Half
+pattern Quarter = Half >> Half
 
 :expect 4
 Quarter.lift(16)
@@ -88,27 +88,23 @@ pattern Small = 0 | 1
 //│ let Small1;
 //│ (class Small extends runtime.Pattern {
 //│   static {
-//│     new this
+//│     globalThis.Object.freeze(new this)
 //│   }
 //│   constructor() {
 //│     super();
 //│     Small1 = this;
-//│     globalThis.Object.freeze(this);
 //│   }
-//│   unapply(input) {
-//│     switch (input) {
+//│   unapply(input1) {
+//│     switch (input1) {
 //│       case 0:
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input1, null /* as! Unknown */));
 //│       case 1:
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input, null /* as! Unknown */));
+//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(input1, null /* as! Unknown */));
 //│     }
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│   }
-//│   unapplyStringPrefix(input) {
-//│     if (typeof input === 'string') {
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
-//│     }
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));
+//│   unapplyStringPrefix(input1) {
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */))
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Small"];
@@ -119,7 +115,7 @@ pattern Small = 0 | 1
 1 is Small
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let unapplyResult4;
-//│ unapplyResult4 = runtime.safeCall(Small1.unapply(1));
+//│ unapplyResult4 = Small1.unapply(1);
 //│ if (unapplyResult4 instanceof runtime.MatchSuccess.class) { return true }
 //│ return false;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -234,9 +230,9 @@ pattern Step =
   | Add(Step, _)
   | Add(Lit, Step)
 
-pattern Steps = Step as Steps | _
+pattern Steps = Step >> Steps | _
 
-pattern FastSteps = @compile (Step as FastSteps | _)
+pattern FastSteps = @compile (Step >> FastSteps | _)
 
 let sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
 //│ sum = Add(Add(Lit(1), Lit(2)), Add(Lit(3), Lit(4)))
@@ -504,7 +500,7 @@ module LeftPatterns with
 module RightPatterns with
   pattern Coin = 0 | 1
 fun ambiguous(x: Coin) = x
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+7: 	fun ambiguous(x: Coin) = x
 //│ ║        	                 ^^^^
 //│ ╟── This type is ambiguous, as it has multiple resolved targets

@@ -27,8 +27,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
   /** Outputs the compiled module as folded text (i.e. S-expression). */
   val fwat = NullaryCommand("fwat")
 
-  private val baseScp: utils.Scope =
-    utils.Scope.empty(utils.Scope.Cfg.default)
+  private val wasmSuppNme = "wasm"
   private val wasmWorksheetNme = s"${wasmSuppNme}Worksheet"
   private val worksheetInterfaces = mutable.ArrayBuffer.empty[FileInterface]
   private var wasmSessionInitialized = false
@@ -43,34 +42,27 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
     try super.init()
     finally initializingPrelude = false
 
-  override def processTerm(blk: Blk, inImport: Bool)(using Config, Raise): Unit =
-    if wasm.isSet && config.target == CompilationTarget.Wasm && !inImport && !initializingPrelude then
+  override def processTerm(blk: Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    if wasm.isSet && config.target == CompilationTarget.Wasm && imports.nonEmpty && !initializingPrelude then
       val compiler = new WasmCompiler(using cctx, ltl)
       // A block is compiled only if the files it imports are. The importer reported a source import of another
       // target when elaborating the block.
       var linkable = true
-      def collect(statement: semantics.Statement): Unit =
-        statement match
-          case imp: semantics.Import if imp.file.ext == "mls" =>
-            val artifact = cctx.getElaboratedBlock(imp.file, prelude)(using ltl, summon[Raise])
-            if !artifact.config.target.sameBackend(config.target) then linkable = false
-            else compiler.compile(imp.file, artifact, _ => summon[Raise]) match
-              case S(graph) =>
-                graph.files.foreach: (art, path, compiled) =>
-                  linkedFiles(art) = path -> compiled
-                sourceImports += imp.sym
-              case N =>
-                raise(WasmCompiler.failedImport(imp.file, imp.toLoc))
-                linkable = false
-          case _ => ()
-        statement.subStatements.foreach(collect)
-      collect(blk)
+      imports.foreach: imp =>
+        if !imp.artifact.config.target.sameBackend(config.target) then linkable = false
+        else compiler.compile(imp.path, imp.artifact, _ => summon[Raise]) match
+          case S(graph) =>
+            graph.files.foreach: (art, path, compiled) =>
+              linkedFiles(art) = path -> compiled
+            sourceImports += imp.sym
+          case N =>
+            raise(WasmCompiler.failedImport(imp.path, imp.loc))
+            linkable = false
       if !linkable then return
-    super.processTerm(blk, inImport)
+    super.processTerm(blk, imports)
 
 
   final lazy val wasmSuppFile: io.Path = predefFile.up / "wasm" / "Wasm.mjs"
-  final lazy val wasmSuppNme = baseScp.allocateName(Elaborator.State.wasmSymbol)(using throw _)
   final lazy val loadWasm: Unit =
     host.execute(
       s"const $wasmSuppNme = (await import(\"${wasmSuppFile}\")).default;",
@@ -111,7 +103,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
           errored = true
           outerRaise(d)
         case d => outerRaise(d)
-      val runtime = new WasmCompiler(using cctx, ltl).runtime() match
+      val runtime = new WasmCompiler(using cctx, ltl).runtime(summon[Elaborator.State].runtimeArtifact) match
         case S(runtime) => runtime
         case N => return
       val compiled = ltl.givenIn:
@@ -201,7 +193,7 @@ abstract class WasmDiffMaker extends InvalMLDiffMaker:
         if !executeSetup(s"const $wasmWorksheetNme = await $wasmSuppNme.worksheet($runtimeUrl, $entry, ${WasmCompiler.nativeBridge});") then return
         wasmSessionInitialized = true
       val files = linkedFiles.valuesIterator.map: (source, _) =>
-        val out = source.up / (source.baseName + ".mjs")
+        val out = cctx.moduleResolver.jsTarget(source)
         JSBuilder.makeStringLiteral(new java.io.File(out.toString).toURI.toASCIIString)
       .mkString("[", ", ", "]")
       if !executeSetup(s"await $wasmWorksheetNme.loadFiles($files);") then return

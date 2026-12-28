@@ -64,9 +64,7 @@ handle h = Identity[Str] { fun perform(arg)(k) = k(arg) }
 h.perform("generic").toUpperCase()
 //│ = "GENERIC"
 
-// FIXME: Lifting moves the handler subclass before its parent's initialization
-// when both classes are declared in the same block.
-:fixme
+// Lifting defines the handler subclass after its parent, which the same block declares.
 :expect 42
 private abstract class PrivateAnswer {
   fun answer(): Int
@@ -76,8 +74,7 @@ fun privateHandled() =
   h.answer()
   0
 privateHandled()
-//│ ═══[RUNTIME ERROR] TypeError: Class extends value undefined is not a constructor or null
-//│ ═══[RUNTIME ERROR] Expected: '42', got: 'undefined'
+//│ = 42
 
 // Omitted optional arguments keep the ordinary constructor's null default.
 data abstract class OptionalEffect(value?: Int) {
@@ -125,6 +122,7 @@ handle h = Effects.Offset() { fun perform(arg)(k) = k(arg) }
 //│ ╟── Constructor of class 'Offset' expected 1 argument, but got 0
 //│ ║  l.XX: 	  data abstract class Offset(value: Int) with
 //│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 abstract class PrivateEffect {
   private constructor
@@ -189,9 +187,7 @@ handle h = CurriedEffect(1)(2)(3) { fun perform()(k) = k(42) }
 //│ ╟── Class 'CurriedEffect' expected at most 2 argument lists, but got 3
 //│ ║  l.XX: 	abstract class CurriedEffect(val x: Int)(val y: Int) {
 //│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╔══[COMPILATION ERROR] Too many parameter lists for parent class
-//│ ║  l.+1: 	handle h = CurriedEffect(1)(2)(3) { fun perform()(k) = k(42) }
-//│ ╙──      	           ^^^^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 abstract class OptionalLists(val first?: Int)(val second: Int) {
   constructor(val third?: Int)

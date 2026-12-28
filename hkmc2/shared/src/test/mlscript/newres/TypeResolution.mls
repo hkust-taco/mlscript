@@ -26,7 +26,7 @@ module LeftTypes with
 module RightTypes with
   type Ambiguous = Str
 fun ambiguous(n: Ambiguous) = n
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+7: 	fun ambiguous(n: Ambiguous) = n
 //│ ║        	                 ^^^^^^^^^
 //│ ╟── This type is ambiguous, as it has multiple resolved targets

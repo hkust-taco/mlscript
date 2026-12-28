@@ -32,11 +32,15 @@ fun Annotated() = 42
 
 :ge
 import "node:fs"
-//│ ═══[COMPILATION ERROR] Import of symbol `node:fs` not implemented yet
+//│ ╔══[COMPILATION ERROR] Import of symbol `node:fs` not implemented yet
+//│ ║  l.+1: 	import "node:fs"
+//│ ╙──      	       ^^^^^^^^^
 
 :ge
 import "../../mlscript-compile/wasm/Shared.mjs"
-//│ ═══[COMPILATION ERROR] Import of symbol `../../mlscript-compile/wasm/Shared.mjs` not implemented yet
+//│ ╔══[COMPILATION ERROR] Import of symbol `../../mlscript-compile/wasm/Shared.mjs` not implemented yet
+//│ ║  l.+1: 	import "../../mlscript-compile/wasm/Shared.mjs"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :ge
 import "../../mlscript-compile/Example.mls"
@@ -62,6 +66,8 @@ module Multiple with
 :e
 :ge
 import "../../mlscript-compile/wasm/modules/NoDefault.mls"
-//│ ═══[COMPILATION ERROR] File '../../mlscript-compile/wasm/modules/NoDefault.mls' does not define a default export named 'NoDefault'
+//│ ╔══[COMPILATION ERROR] File '../../mlscript-compile/wasm/modules/NoDefault.mls' does not define a default export named 'NoDefault'
+//│ ║  l.+1: 	import "../../mlscript-compile/wasm/modules/NoDefault.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Wasm result:
 //│ = {}

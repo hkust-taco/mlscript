@@ -1,0 +1,40 @@
+:.
+
+fun touch(x: Int, y: Int) = 1
+fun finish(z: Bool) = 2
+//│ Signature of touch: (Int, Int) -> 1
+//│ Signature of finish: (Bool) -> 2
+
+// Both pattern tests hold on the way to finish. The join has no remaining
+// tests, so both the argument and result constraints belong in this branch.
+:ns
+fun covered(x, y, z) = if x is Int and y is Int then
+  let a = touch(x, y)
+  finish(z)
+//│ Signature of covered: ['x, 'y, 'z, 'res] -> ('x, 'y, 'z) -> 'res
+//│ Where:
+//│   'x <: Int
+//│   'x >:< Int =>
+//│       'y <: Int
+//│       'y >:< Int =>
+//│           'z <: ⊥ ∨ 2 <: 'res
+//│           'z <: Bool
+//│ Raw signature of covered: [outer, 'x, 'reach, 'y, 'eff, 'reach1, 'z, 'res] -> ('x, 'y, 'z) ->{'eff} 'res
+//│ Where:
+//│   'x <: Int ∨ ⊤ <: 'reach
+//│   'reach <: ⊥ ∨ ⊤ <: ⊥
+//│   'x <: ¬Int ∨ 'y <: Int ∨ ⊤ <: 'reach
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ ⊥ <: 'eff
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ 'reach1 <: ⊥ ∨ 'z <: ⊥ ∨ 2 <: 'res
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ 'reach1 <: ⊥ ∨ 'z <: Bool
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ 'x & Int <: ⊥ ∨ 'y & Int <: ⊥ ∨ ⊤ <: 'reach1
+//│ Simplified signature of covered: ['x, 'y, 'reach1, 'z, 'res] -> ('x, 'y, 'z) -> 'res
+//│ Where:
+//│   'x <: Int
+//│   'x <: ¬Int ∨ 'y <: Int
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ 'reach1 <: ⊥ ∨ 'z <: ⊥ ∨ 2 <: 'res
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ 'reach1 <: ⊥ ∨ 'z <: Bool
+//│   'x <: ¬Int ∨ 'y <: ¬Int ∨ ⊤ <: 'reach1
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()

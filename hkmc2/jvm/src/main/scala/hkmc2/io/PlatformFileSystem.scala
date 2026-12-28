@@ -12,7 +12,11 @@ private[io] class JavaFileSystem extends FileSystem:
 
   def exists(path: Path): Bool = os.exists(unwrap(path))
   
-  def getLastChangedTimestamp(path: Path): Long = os.mtime(unwrap(path))
+  def getLastChangedTimestamp(path: Path): Long =
+    // A directory can replace a cached source without having a newer timestamp.
+    val stat = os.stat(unwrap(path))
+    if !stat.isFile then throw new FileSystem.FileNotFoundException(path)
+    stat.mtime.toMillis
   
   private def unwrap(path: Path): os.Path = path match
     case path: WrappedPath => path.underlying

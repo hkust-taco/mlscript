@@ -1,0 +1,147 @@
+:js
+
+open annotations
+
+// Recursion between two delimiters consumes input on every call. The
+// caller checks its closing delimiter when the inner prefix returns.
+:w
+pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ╙──      	                        ^^^^^^
+
+:expect true
+"(())" is Parens
+//│ = true
+
+:expect true
+"" is Parens
+//│ = true
+
+// An explicit request for a finite matcher must reject the whole pattern.
+:e
+:expect false
+"" is @compile Parens
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Parens` is not in tail position.
+//│ ║  l.XX: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ║        	                        ^^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.XX: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ╙──      	                        ^^^^^^
+//│ = false
+
+// A recursive call before the first required character can loop forever.
+
+:e
+pattern Lefty = (Lefty ~ "a") | "b"
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Lefty` is not in tail position.
+//│ ║  l.+1: 	pattern Lefty = (Lefty ~ "a") | "b"
+//│ ║        	                 ^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Lefty = (Lefty ~ "a") | "b"
+//│ ╙──      	                 ^^^^^
+
+"baa" is Lefty
+//│ = false
+
+// Mutual recursion is fine as long as all the references are in tail
+// position. Here `Even` matches (aba)* and `Odd` matches a(aba)*.
+
+pattern Even = ("ab" ~ Odd) | ""
+pattern Odd = "a" ~ Even
+
+:expect true
+"a" is Odd
+//│ = true
+
+:expect true
+"aaba" is Odd
+//│ = true
+
+:expect true
+"abaaba" is Even
+//│ = true
+
+:expect false
+"ab" is Even
+//│ = false
+
+// Each full cycle consumes input before it returns to the same pattern.
+:w
+pattern Outer = ("a" ~ Inner ~ "c") | ""
+pattern Inner = "b" ~ Outer
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Outer = ("a" ~ Inner ~ "c") | ""
+//│ ║        	                 ^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Outer = ("a" ~ Inner ~ "c") | ""
+//│ ╙──      	                       ^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+2: 	pattern Inner = "b" ~ Outer
+//│ ║        	                ^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Outer = ("a" ~ Inner ~ "c") | ""
+//│ ╙──      	                       ^^^^^
+
+:expect true
+"abc" is Outer
+//│ = true
+
+
+// A conjunction of pure branches compiles: the conjuncts run in lockstep as
+// determinized constraints. `ProbeA & ProbeB` admits no slice, so it matches
+// nothing — but it compiles rather than being rejected.
+
+pattern ProbeA = "a"
+
+pattern ProbeB = "b"
+
+fun probeConj(s) = s is @compile ("x" ~ (ProbeA & ProbeB))
+
+:expect false
+probeConj("xa")
+//│ = false
+
+
+// A conjunction over definitions from *different* source blocks must report
+// its rejection without crashing: the instantiated junction spans several
+// origins, which the auto-computed location machinery asserts against, so the
+// diagnostic falls back to `diagnosticLoc`. Two transforming branches is a
+// case the automaton still cannot express.
+
+pattern TaggedA = "a" => "A"
+
+pattern TaggedB = "a" => "B"
+
+:e
+fun probeImpureConj(s) = s is @compile ("x" ~ (TaggedA & TaggedB))
+//│ ╔══[COMPILATION ERROR] Conjunctions where more than one branch carries bindings or transformations are not supported within string patterns.
+//│ ║  l.XX: 	pattern TaggedA = "a" => "A"
+//│ ╙──      	        ^^^^^^^
+
+:expect false
+probeImpureConj("xa")
+//│ = false
+
+
+// `Str` cannot take arguments; after the error the pattern matches nothing
+// (it used to behave like a bare `Str` and match every string).
+
+:e
+pattern StrArg = Str("x") ~ "b"
+//│ ╔══[COMPILATION ERROR] Class `Str` has no parameters.
+//│ ║  l.+1: 	pattern StrArg = Str("x") ~ "b"
+//│ ╙──      	                     ^^^
+
+:expect false
+"xb" is StrArg
+//│ = false
+
+:expect false
+"zb" is StrArg
+//│ = false

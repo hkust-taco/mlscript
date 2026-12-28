@@ -61,9 +61,9 @@ abstract class CompileTestRunnerBase(
             .map("\n\t"+relativeName+"."+file.ext+":"+_)
           fail(if locations.isEmpty then s"Unexpected diagnostic in: $relativeName.${file.ext}"
             else "Unexpected diagnostic at: " + locations.mkString(", "))
-        // A test whose file another test imported reuses its artifact, and does not report its errors again.
+        // Every reason for not emitting a module comes with a diagnostic, which fails the test above.
         if !compiled then
-          fail(s"Not compiled: $relativeName.${file.ext}, whose errors were reported when another test built it")
+          fail(s"Not compiled, although no diagnostic says why: $relativeName.${file.ext}")
   }
 
 end CompileTestRunnerBase

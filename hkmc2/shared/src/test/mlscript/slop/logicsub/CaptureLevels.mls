@@ -1,0 +1,40 @@
+:.
+
+// Only a call to use with true requires the captured value to be an Int.
+fun unused(x) = {
+  fun use(flag) = if flag is true then x as Int else 0
+  0
+}
+//│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: true ∨ 0 <: 'res
+//│   'flag >:< true =>
+//│       Int <: 'res
+//│       'x <: Int
+//│ Signature of unused: (⊤) -> 0
+
+unused('ok)
+//│ Type: 0
+
+fun used(x) = {
+  fun use(flag) = if flag is true then x as Int else 0
+  use(true)
+}
+//│ Signature of use: ['flag, 'res] -> ('flag) -> 'res
+//│ Where:
+//│   'flag <: true ∨ 0 <: 'res
+//│   'flag >:< true =>
+//│       Int <: 'res
+//│       'x <: Int
+//│ Signature of used: (Int) -> Int
+
+used(42)
+//│ Type: Int
+
+:e
+used('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	used('bad)
+//│ ║        	^^^^^^^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int

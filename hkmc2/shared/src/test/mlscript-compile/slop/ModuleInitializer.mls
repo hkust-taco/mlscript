@@ -1,0 +1,8 @@
+#lang(0.3.x)
+
+let messages = mut []
+
+fun ModuleInitializer() = messages.at(0)
+
+// The last expression has an observable effect and returns the new length.
+messages.push(42)

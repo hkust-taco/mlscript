@@ -1,0 +1,61 @@
+:..
+:noCodeGen
+
+// Two different invalid receivers reach the same checked index.
+:e
+private fun plain(xs, tag) = xs.[0]
+plain(1, true)
+plain(false, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	private fun plain(xs, tag) = xs.[0]
+//│ ║        	                             ^^^^^
+//│ ╟── Integer literal does not support checked array indexing.
+//│ ║  l.+2: 	plain(1, true)
+//│ ║        	      ^
+//│ ╙── Use '![...]' for a dynamic access.
+
+// Making only the tag generic must not change the number of diagnostics.
+:e
+private fun tagged[A](xs, tag: A) = xs.[0]
+tagged(1, true)
+tagged(false, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	private fun tagged[A](xs, tag: A) = xs.[0]
+//│ ║        	                                    ^^^^^
+//│ ╟── Integer literal does not support checked array indexing.
+//│ ║  l.+2: 	tagged(1, true)
+//│ ║        	       ^
+//│ ╙── Use '![...]' for a dynamic access.
+
+// Both activations reach the same invalid value.
+:e
+private fun repeat[A](xs, tag: A) = xs.[0]
+let value = 1
+repeat(value, true)
+repeat(value, 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	private fun repeat[A](xs, tag: A) = xs.[0]
+//│ ║        	                                    ^^^^^
+//│ ╟── Integer literal does not support checked array indexing.
+//│ ║  l.+2: 	let value = 1
+//│ ║        	            ^
+//│ ╙── Use '![...]' for a dynamic access.
+
+// The second call supplies a valid array. Its element must reach the selection.
+:e
+private fun read[A](xs, tag: A) = xs.[0].missing
+read(1, true)
+read([{other: 1}], 2)
+//│ ╔══[COMPILATION ERROR] Resolution error in array index
+//│ ║  l.+1: 	private fun read[A](xs, tag: A) = xs.[0].missing
+//│ ║        	                                  ^^^^^
+//│ ╟── Integer literal does not support checked array indexing.
+//│ ║  l.+2: 	read(1, true)
+//│ ║        	     ^
+//│ ╙── Use '![...]' for a dynamic access.
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	private fun read[A](xs, tag: A) = xs.[0].missing
+//│ ║        	                                    ^^^^^^^^^^^^
+//│ ╟── Record literal does not contain member 'missing'
+//│ ║  l.+3: 	read([{other: 1}], 2)
+//│ ╙──      	       ^^^^^^^^

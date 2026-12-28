@@ -1,0 +1,47 @@
+#lang(0.3.x)
+
+import "../js/LiveImportBindings.mjs" as current
+import "../js/LiveImportBindings.mjs/*".{ start, advance, count, read, reader }
+import "../js/LiveImportBindings.mjs/*".{ install, handler, change, choose }
+import "../js/LiveImportBindings.mjs".{ plus }
+import "../js/LiveImportBindings.mjs/*" as ns
+
+module LiveImportClient {
+  fun readOperands() = {
+    start(1)
+    [current, count, advance(), count, current]
+  }
+
+  fun readInClosure() = {
+    start(2)
+    fun evaluate() = [current, count, advance(), read(), current]
+    evaluate()
+  }
+
+  fun passToGetter() = {
+    start(1)
+    let host = reader
+    host.run(current) === current
+  }
+
+  fun replaceMethod() = {
+    install(3)
+    [handler(change()), handler(10)]
+  }
+
+  fun callThroughAlias() = {
+    install(2)
+    let saved = ns
+    saved.handler(change())
+  }
+
+  fun replaceReceiver() = {
+    choose(40)
+    [plus(choose(10)), plus(2)]
+  }
+
+  fun computedCall() = {
+    choose(10)
+    [ns.('read)().base, ns.('read)(choose(11)).base]
+  }
+}

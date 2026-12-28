@@ -57,7 +57,7 @@ private fun nested(enclosing) =
 nested({answer: 43})
 //│ = 43
 
-// Captures of inherited wildcard opens cross instance scopes too.
+// Captures of inherited wildcard imports cross instance scopes too.
 // FIXME: Capturing a constructor alias loses its calling activation.
 :fixme
 :expect 44

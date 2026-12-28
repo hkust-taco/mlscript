@@ -193,14 +193,14 @@ fun f() = case [...x, y, z] then x
 //│ do runtime⁰.resetEffects﹖();
 //│ @private
 //│ define lambda as fun lambda⁰(caseScrut) {
-//│   let lastElement1$, lastElement2$;
+//│   let lastElement2$, lastElement1$;
 //│   match caseScrut
 //│     Array(2+) =>
 //│       let inlinedVal, tmp;
 //│       set tmp = -⁰(caseScrut.length⁰, 2);
 //│       set inlinedVal = caseScrut.slice⁰(0, tmp);
-//│       set lastElement2$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
-//│       set lastElement1$ = runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
+//│       set lastElement2$ = @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
+//│       set lastElement1$ = @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
 //│       do (lastElement1$ as! Unknown);
 //│       do (lastElement2$ as! Unknown);
 //│       return (inlinedVal as! Unknown)

@@ -10,7 +10,7 @@ class BenchDiffMaker
     (using val cctx: CompilerCtx)
   extends InvalMLDiffMaker:
   
-  override def processTerm(blk: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
-    super.processTerm(blk, inImport)
+  override def processTerm(blk: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    super.processTerm(blk, imports)
 
 

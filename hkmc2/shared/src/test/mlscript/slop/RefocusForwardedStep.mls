@@ -1,0 +1,78 @@
+:.
+:checkIR
+
+open annotations.{ naiveMatching, refocus }
+
+data class Box(value)
+pattern Step = 0 => 1 | 1 => 2 | Box(Step)
+pattern Forward(pattern P) = P
+pattern Unbox = Box(x) => x
+
+// Forwarding through a pattern parameter preserves the context.
+@refocus pattern One = Forward(Step) >> One | _
+
+:expect Box(2)
+One.lift(Box(0))
+//│ = Box(2)
+
+// Adding a second step makes the machine restart at the root, whether
+// the first step is passed directly or through Forward.
+:w
+pattern Direct = Step >> Direct | Unbox >> Direct | _
+//│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
+//│ ║  l.+1: 	pattern Direct = Step >> Direct | Unbox >> Direct | _
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Direct` with `@unfocused` to accept restarting at the root.
+
+:w
+pattern Indirect = Forward(Step) >> Indirect | Unbox >> Indirect | _
+//│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
+//│ ║  l.+1: 	pattern Indirect = Forward(Step) >> Indirect | Unbox >> Indirect | _
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── Annotate `Indirect` with `@unfocused` to accept restarting at the root.
+
+:expect [2, 2]
+[Direct.lift(Box(0)), Indirect.lift(Box(0))]
+//│ = [2, 2]
+
+
+// A final alternative that needs ordinary matching also prevents refocusing.
+@naiveMatching pattern Finish = _
+
+:w
+pattern Fallback = Step >> Fallback | Finish
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Fallback = Step >> Fallback | Finish
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Fallback` with `@unfocused` to accept restarting at the root.
+
+:w
+pattern Via = Forward(Step) >> Via | Finish
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Via = Forward(Step) >> Via | Finish
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Via` with `@unfocused` to accept restarting at the root.
+
+:expect [Box(2), Box(2)]
+[Fallback.lift(Box(0)), Via.lift(Box(0))]
+//│ = [Box(2), Box(2)]
+
+// Follow only the selected argument, even across several calls to Forward.
+pattern Choose(pattern P, pattern Q) = Forward(Forward(Q))
+
+:w
+pattern Nested = Choose(Unbox, Step) >> Nested | Unbox >> Nested | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Nested = Choose(Unbox, Step) >> Nested | Unbox >> Nested | _
+//│ ║        	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A step or trailing alternative requires ordinary matching.
+//│ ╙── Annotate `Nested` with `@unfocused` to accept restarting at the root.
+
+// An unused recursive argument must not make a flat step look recursive.
+pattern Flat = Choose(Step, Unbox) >> Flat | _
+
+:expect [2, 0]
+[Nested.lift(Box(0)), Flat.lift(Box(0))]
+//│ = [2, 0]

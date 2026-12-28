@@ -664,6 +664,9 @@ object Normalization:
     case (Lit(Tree.IntLit(_)), ClassLike(symbol = blt.`Int` | blt.`Int31` | blt.`Num`)) => true
     case (Lit(Tree.StrLit(_)), ClassLike(symbol = blt.`Str`)) => true
     case (Lit(Tree.DecLit(_)), ClassLike(symbol = blt.`Num`)) => true
+    // A decimal literal tests a floating-point value. The Int test observes that same
+    // value, including any rounding to an integer, regardless of the literal's spelling.
+    case (Lit(Tree.DecLit(value)), ClassLike(symbol = blt.`Int`)) => value.toDouble.isWhole
     case (Lit(Tree.BoolLit(_)), ClassLike(symbol = blt.`Bool`)) => true
     case (Lit(Tree.MachineNumLit(num)), ClassLike(symbol = cls)) => isSubclassOf(blt.machineNumClass(num.tpe), cls)
     case (Record(entries1), Record(entries2)) =>

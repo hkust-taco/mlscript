@@ -1,0 +1,218 @@
+:.
+:js
+
+
+// In a sequence, `Str` matches any string. The guard makes the sequence
+// match one part after the other, and `Str` takes the whole input. Nothing
+// is left for the guarded part, so no input matches this pattern.
+:w
+pattern Shout = Str ~ ("!" where true)
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Shout = Str ~ ("!" where true)
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Shout = Str ~ ("!" where true)
+//│ ╙──      	                       ^^^^^^^^^^^^^^
+
+:expect [false, false, false]
+["a!" is Shout, "ab!" is Shout, "!" is Shout]
+//│ = [false, false, false]
+
+// Without the guard, the sequence finds where to cut the input.
+pattern Exclaim = Str ~ "!"
+
+:expect [true, true, true]
+["a!" is Exclaim, "ab!" is Exclaim, "!" is Exclaim]
+//│ = [true, true, true]
+
+
+// A recursive call followed by a closing delimiter needs an ordinary
+// call stack. Each step consumes an opening delimiter before recurring.
+:w
+pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ║        	                               ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ╙──      	                                     ^^^^^^^^^^^
+
+:expect [true, true, false, false]
+["[[x]]" is Balanced("x"), "x" is Balanced("x"), "[x" is Balanced("x"), "x]" is Balanced("x")]
+//│ = [true, true, false, false]
+
+:w
+pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ╙──      	                        ^^^^^^
+
+:expect [true, true, true, false, false, false]
+["" is Parens, "()" is Parens, "(())" is Parens, "()()" is Parens, "(()" is Parens, "())" is Parens]
+//│ = [true, true, true, false, false, false]
+
+:expect ["(())", "()!"]
+Parens.unapplyStringPrefix("(())()!").output
+//│ = ["(())", "()!"]
+
+:expect ["", "rest"]
+Parens.unapplyStringPrefix("rest").output
+//│ = ["", "rest"]
+
+open annotations.{ compile }
+
+// Explicit compilation never substitutes ordinary matching.
+:e
+:expect false
+"(())" is @compile Parens
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Parens` is not in tail position.
+//│ ║  l.XX: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ║        	                        ^^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.XX: 	pattern Parens = ("(" ~ Parens ~ ")") | ""
+//│ ╙──      	                        ^^^^^^
+//│ = false
+
+:e
+:expect false
+"[[x]]" is @compile Balanced("x")
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Balanced` is not in tail position.
+//│ ║  l.XX: 	pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ║        	                                     ^^^^^^^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.XX: 	pattern Balanced(pattern P) = ("[" ~ Balanced(P) ~ "]") | P
+//│ ╙──      	                                     ^^^^^^^^^^^
+//│ = false
+
+// Every alternative of an opening delimiter must consume a character.
+// Even with a nonempty alternative first, the empty one permits a loop.
+pattern MaybeOpen = "(" | ""
+
+:e
+pattern Stuck = (MaybeOpen ~ Stuck ~ ")") | ""
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Stuck` is not in tail position.
+//│ ║  l.+1: 	pattern Stuck = (MaybeOpen ~ Stuck ~ ")") | ""
+//│ ║        	                             ^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Stuck = (MaybeOpen ~ Stuck ~ ")") | ""
+//│ ╙──      	                             ^^^^^
+
+:expect false
+"" is Stuck
+//│ = false
+
+// Only one edge in this cycle has to consume input.
+:w
+pattern Nest = (Inside ~ "]") | ""
+pattern Inside = "[" ~ Nest
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Nest = (Inside ~ "]") | ""
+//│ ║        	                ^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Nest = (Inside ~ "]") | ""
+//│ ╙──      	                ^^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+2: 	pattern Inside = "[" ~ Nest
+//│ ║        	                 ^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Nest = (Inside ~ "]") | ""
+//│ ╙──      	                ^^^^^^
+
+:expect [true, false]
+["[[]]" is Nest, "[[]" is Nest]
+//│ = [true, false]
+
+// Falling back must preserve the value of each inner call. A failed match
+// or a recognition-only use must not force the suspended transformations.
+let calls = 0
+fun level(n) = {
+  set calls += 1
+  n + 1
+}
+//│ calls = 0
+
+:w
+pattern Depth = (("(" ~ (Depth as n) ~ ")") => level(n)) | ("" => 0)
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern Depth = (("(" ~ (Depth as n) ~ ")") => level(n)) | ("" => 0)
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Non-tail recursive calls are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern Depth = (("(" ~ (Depth as n) ~ ")") => level(n)) | ("" => 0)
+//│ ╙──      	                         ^^^^^
+
+:expect [false, true, 0]
+["(()" is Depth, "(())" is Depth, calls]
+//│ = [false, true, 0]
+
+:expect [2, 2]
+[Depth.unapply("(())").output, calls]
+//│ = [2, 2]
+
+:expect [[2, "tail"], 4]
+[Depth.unapplyStringPrefix("(())tail").output, calls]
+//│ = [[2, "tail"], 4]
+
+// A consuming path must not hide a second, non-consuming cycle.
+:e
+pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Mixed` is not in tail position.
+//│ ║  l.+1: 	pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
+//│ ║        	                       ^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
+//│ ╙──      	                       ^^^^^
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Mixed` is not in tail position.
+//│ ║  l.+1: 	pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
+//│ ║        	                                       ^^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Mixed = ("x" ~ Mixed ~ "y") | (Mixed ~ "!") | ""
+//│ ╙──      	                       ^^^^^
+
+// A guard requires ordinary splitting even without the recursive call.
+// Refuse it here because it could call itself on the original input.
+:e
+pattern GuardedLoop = (GuardedLoop ~ ("!" where true)) | ""
+//│ ╔══[COMPILATION ERROR] This recursive prefix call can repeat without consuming any input.
+//│ ║  l.+1: 	pattern GuardedLoop = (GuardedLoop ~ ("!" where true)) | ""
+//│ ║        	                       ^^^^^^^^^^^
+//│ ╙── Match a nonempty prefix before returning to the same pattern.
+
+:expect [false, MatchFailure(null)]
+["" is GuardedLoop, GuardedLoop.unapplyStringPrefix("!")]
+//│ = [false, MatchFailure(null)]
+
+// A guard on a different part of the sequence cannot invalidate an
+// independent finite matcher that handles an empty loop internally.
+pattern EmptyLoop = ("" ~ EmptyLoop) | "a"
+
+:w
+:expect true
+"a!" is EmptyLoop ~ ("!" where true)
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	"a!" is EmptyLoop ~ ("!" where true)
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	"a!" is EmptyLoop ~ ("!" where true)
+//│ ╙──      	                     ^^^^^^^^^^^^^^
+//│ = true
+
+:w
+pattern GuardedNest = ("(" ~ GuardedNest ~ (")" where true)) | ""
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	pattern GuardedNest = ("(" ~ GuardedNest ~ (")" where true)) | ""
+//│ ║        	                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	pattern GuardedNest = ("(" ~ GuardedNest ~ (")" where true)) | ""
+//│ ╙──      	                                            ^^^^^^^^^^^^^^
+
+:expect [true, false]
+["(())" is GuardedNest, "(()" is GuardedNest]
+//│ = [true, false]

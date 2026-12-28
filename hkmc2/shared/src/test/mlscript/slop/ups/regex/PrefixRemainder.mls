@@ -1,0 +1,26 @@
+:.
+:js
+
+// A prefix can finish with several pending transformations. Commit all
+// of them at the boundary, even when none of the remainder is consumed.
+let calls = 0
+fun step(n) = {
+  set calls += 1
+  n + 1
+}
+pattern Count = (("x" ~ (Count as rest)) => step(rest)) | ("" => 0)
+//│ calls = 0
+
+:expect [0, true, 0]
+if Count.unapplyStringPrefix("!".repeat(8192)).output is [count, rest] then
+  [count, rest == "!".repeat(8192), calls]
+//│ = [0, true, 0]
+
+:expect [3, true, 3]
+if Count.unapplyStringPrefix("xxx" + "!".repeat(8192)).output is [count, rest] then
+  [count, rest == "!".repeat(8192), calls]
+//│ = [3, true, 3]
+
+:expect [false, true, 3]
+["xxx!" is Count, "xxx" is Count, calls]
+//│ = [false, true, 3]

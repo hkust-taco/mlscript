@@ -13,6 +13,10 @@ import sourcecode.{FileName, Line, Name}
   * to avoid redundant work.
   */
 class Context(val definitions: Map[Pattern.Instantiation, Pat]):
+  /** A guard or spread in a named pattern makes its callers order-sensitive too. */
+  private[ups] lazy val orderedTests: Instantiation => Bool =
+    PatternAnalysis.reachable[Instantiation]((name, visit) => definitions.get(name).exists(_.needsControl(visit)))
+
   def get(instantiation: Instantiation)(using Raise): Pat =
     definitions.get(instantiation) match
       case Some(pattern) => pattern

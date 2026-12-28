@@ -1,0 +1,192 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+// Failure and an uncomputed slice have internal markers. Both markers
+// and a function can also be successful results, even inside a tuple.
+pattern Result = 0 => false | 1 => null | 2 => (x => x + 1)
+pattern Results = [Result, Result, Result]
+
+:expect [false, null, 4]
+if [0, 1, 2] is @compile Results as [a, b, f] then [a, b, f(3)]
+//│ = [false, null, 4]
+
+:expect false
+[0, 1, 3] is @compile Results
+//│ = false
+
+// A field matcher can return these values directly. The second field
+// selects an alternative after both first-field tests have succeeded.
+pattern Pair = [0 => false | 1 => null | _, 0] | [0 => null, 1]
+let increment = x => x + 1
+fun pair(xs) = if xs is @compile Pair as [x, _] then x else 'miss
+//│ increment = fun increment
+
+:expect [false, null, null, true, "miss", "miss"]
+[pair([0, 0]), pair([1, 0]), pair([0, 1]), pair([increment, 0]) === increment, pair([1, 1]), pair([0])]
+//│ = [false, null, null, true, "miss", "miss"]
+
+// Each step consumes the previous result, including false and null.
+pattern Step = 0 => false | false => null | null => 'done
+pattern Steps = Step >> Steps | _
+
+:expect "done"
+if 0 is @compile Steps as answer then answer
+//│ = "done"
+
+// The first arm commits before the caller checks its output.
+pattern First = 0 => 1 | 0 => 2
+
+:expect false
+0 is (@compile First) >> 2
+//│ = false
+
+// A single field can satisfy several predicates. Its sibling decides
+// which of their results the caller needs, in a different order in each arm.
+pattern Select =
+  | [1, 0]
+  | [Int, 1]
+  | [Num, 2]
+  | [Str, 3]
+
+fun accepts(xs) = xs is @compile Select
+
+:expect [true, true, true, false, false, true, false, false]
+[accepts([1, 0]), accepts([1, 1]), accepts([1, 2]), accepts([2, 0]),
+  accepts([2.5, 1]), accepts(["x", 3]), accepts([1, 3]), accepts([1])]
+//│ = [true, true, true, false, false, true, false, false]
+
+
+// The two matchers refer to each other before both bodies are available.
+// Lifting should keep their calls direct, with no captured function slots.
+pattern EvenDepth = 0 | [OddDepth]
+pattern OddDepth = [EvenDepth]
+
+:lift
+:ssjs
+fun evenDepth(t) = t is @compile EvenDepth
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
+//│ let evenDepth, matcher__EvenDepth$_matcher__OddDepth$;
+//│ matcher__EvenDepth$_matcher__OddDepth$ = function matcher__EvenDepth$_matcher__OddDepth$(id, param0) {
+//│   runtime.checkArgs("matcher__EvenDepth$_matcher__OddDepth$", 2, arguments.length);
+//│   switch (id) {
+//│     case 0:
+//│       {
+//│         let element3, element4, tmp32;
+//│         if (param0 === 0) {
+//│           if (runtime.Tuple.isArrayLike(param0) && param0.length === 1) {
+//│             element3 = runtime.Tuple.get(param0, 0);
+//│             matcher__EvenDepth$_matcher__OddDepth$(1, element3);
+//│             return true
+//│           }
+//│           return true;
+//│         } else if (runtime.Tuple.isArrayLike(param0) && param0.length === 1) {
+//│           element4 = runtime.Tuple.get(param0, 0);
+//│           tmp32 = matcher__EvenDepth$_matcher__OddDepth$(1, element4);
+//│           if (true === true) {
+//│             if (tmp32 === true) {
+//│               return true
+//│             }
+//│             return false;
+//│           }
+//│           return false;
+//│         }
+//│         return false;
+//│       }
+//│     case 1:
+//│       {
+//│         let element3, tmp32;
+//│         if (runtime.Tuple.isArrayLike(param0) && param0.length === 1) {
+//│           element3 = runtime.Tuple.get(param0, 0);
+//│           tmp32 = matcher__EvenDepth$_matcher__OddDepth$(0, element3);
+//│           if (true === true) {
+//│             if (tmp32 === true) {
+//│               return true
+//│             }
+//│             return false;
+//│           }
+//│           return false;
+//│         }
+//│         return false;
+//│       }
+//│   }
+//│   throw new Error("Reached 'unreachable' code (dispatch tag is always a merged member id)");
+//│ };
+//│ evenDepth = function evenDepth(t) {
+//│   runtime.checkArgs("evenDepth", 1, arguments.length);
+//│   let inlinedVal1;
+//│   inlinedVal1 = matcher__EvenDepth$_matcher__OddDepth$(0, t);
+//│   if (inlinedVal1 === true) { return true }
+//│   return false;
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [true, false, true, false]
+[evenDepth(0), evenDepth([0]), evenDepth([[0]]), evenDepth([[1]])]
+//│ = [true, false, true, false]
+
+// A value-producing matcher can consume Boolean field tests. A failed
+// second test must leave the first field's other results available.
+data class Tagged(value, tag)
+pattern Classify =
+  | (Tagged(0, _) & Tagged(Int, 1)) => false
+  | Tagged(Int, 2) => null
+  | Tagged(Str, _) => 'text
+  | _ => 'miss
+
+:expect [false, null, "text", "miss"]
+fun classify(t) = if t is @compile Classify as r then r
+[classify(Tagged(0, 1)), classify(Tagged(0, 2)), classify(Tagged("x", 1)), classify(Tagged(1, 1))]
+//│ = [false, null, "text", "miss"]
+
+// One alternative needs a transformed value. The whole field group
+// must keep its value representation even when another arm only tests.
+pattern Mixed = Tagged(Int, 1) => false | Tagged(0 => 2, _)
+
+:expect [false, Tagged(2, 0)]
+[Mixed.apply(Tagged(0, 1)), Mixed.apply(Tagged(0, 0))]
+//│ = [false, Tagged(2, 0)]
+
+// Public successes and failures stay frozen even when a worker supplies
+// the transformed value and a prefix match also returns the suffix.
+pattern Letter = "a" => 1
+
+:expect [true, true, true, true]
+[globalThis.Object.isFrozen(Letter.unapply("a")),
+  globalThis.Object.isFrozen(Letter.unapply("b")),
+  globalThis.Object.isFrozen(Letter.unapplyStringPrefix("ab")),
+  globalThis.Object.isFrozen(Letter.unapplyStringPrefix("ba"))]
+//│ = [true, true, true, true]
+
+// Check the public pair itself, both for a direct matcher and after a
+// pattern parameter has unpacked a worker's suspended output and suffix.
+pattern PlainLetter = "a"
+pattern Forward(pattern P) = P
+pattern Forwarded = Forward(Letter)
+
+:expect [["a", "b"], true, [1, "b"], true]
+let direct = PlainLetter.unapplyStringPrefix("ab").output
+let forwarded = Forwarded.unapplyStringPrefix("ab").output
+[direct, globalThis.Object.isFrozen(direct), forwarded, globalThis.Object.isFrozen(forwarded)]
+//│ = [["a", "b"], true, [1, "b"], true]
+//│ direct = ["a", "b"]
+//│ forwarded = [1, "b"]
+
+// Object.isFrozen also accepts primitives. Check that both public methods
+// construct a fresh failure object on each call.
+:expect [MatchFailure(null), MatchFailure(null), false, false]
+[Letter.unapply("b"), Letter.unapplyStringPrefix("ba"),
+  Letter.unapply("b") === Letter.unapply("b"),
+  Letter.unapplyStringPrefix("ba") === Letter.unapplyStringPrefix("ba")]
+//│ = [MatchFailure(null), MatchFailure(null), false, false]
+
+// The fixed-point worker produces a normal form. The caller then matches
+// the shorthand argument, whose own transformation supplies the result.
+pattern Drain = (2 => 1 | 1 => 0) >> Drain | _
+fun drain(t) = if t is @compile Drain(0 => 'empty) as result then result else 'other
+
+:expect ["empty", "empty", "other"]
+[drain(2), drain(0), drain(3)]
+//│ = ["empty", "empty", "other"]

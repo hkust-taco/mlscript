@@ -1,0 +1,32 @@
+:.
+
+import "../../js/LiveImportBindings.mjs" as current
+import "../../js/LiveImportBindings.mjs/*" as ns
+
+// A later worksheet block reads the default through the loaded namespace.
+// An explicit binding saves the old value even when the exporter reassigns it.
+:expect [1, 2]
+fun separateReads() = {
+  ns.start(1)
+  let before = current
+  ns.advance()
+  [before, current]
+}
+separateReads()
+//│ = [1, 2]
+
+// Worksheet blocks share a JavaScript scope but have no compilation unit recording
+// the imports of earlier blocks. LiveImportClient.mls exercises operand order with
+// the import information available to an ordinary compiled file.
+// FIXME: The first tuple operand reads the updated value, unlike the explicit binding.
+:fixme
+:expect [1, [1, 2, 2]]
+fun tupleReads() = {
+  ns.start(1)
+  let before = current
+  let values = [current, ns.advance(), current]
+  [before, values]
+}
+tupleReads()
+//│ ═══[RUNTIME ERROR] Expected: '[1, [1, 2, 2]]', got: '[1, [2, 2, 2]]'
+//│ = [1, [2, 2, 2]]

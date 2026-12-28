@@ -134,8 +134,7 @@ null ?? Number.MIN_VALUE
 Symbols
 //│ = Symbols {
 //│   prettyPrint: Symbol("mlscript.prettyPrint"),
-//│   definitionMetadata: Symbol("mlscript.definitionMetadata"),
-//│   class: object Symbols
+//│   definitionMetadata: Symbol("mlscript.definitionMetadata")
 //│ }
 
 
@@ -303,6 +302,14 @@ let y = B(1, 4)
 
 x == y
 //│ = false
+
+// A class without a parameter list has no constructor fields for structural comparison.
+:expect [true, false]
+class Bare
+let bare = new Bare
+[bare == bare, bare == new Bare]
+//│ = [true, false]
+//│ bare = Bare
 
 // data classes are equal from arguments
 

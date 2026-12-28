@@ -12,19 +12,29 @@ fun normIdx(i, len) =
   if i < 0 then len + i
   else i
 
+// A splice adds the length of each spread operand to its own length and reads
+// the operand by index when it materializes. Sets, maps and generators have no
+// `length` or `at`: the splice would record a NaN length and drop their elements.
+fun enforceIndexable[A](xs: Any): Indexable[A] = if xs is
+  (Array | IterableBase | String | Str | TypedArray) as a then a
+  ow then throw TypeError("Expected an indexable collection, got: " + String(ow))
+
 fun concatHelper[A](a: Array, l: Int, ...args: Array[Indexable[A]]): Splice[A] =
   let =l
   let idx = 0
   let init_len = a.length
   @unsafe set a.length = init_len + args.length * 2
   while (idx < args.length) do
-    let x = args.[idx]
+    let x = enforceIndexable(args.[idx])
 
     set a.[init_len + idx * 2] = SpliceMarker
     set a.[init_len + idx * 2 + 1] = x
     set l += x.length
     set idx += 1
-  Splice of a, l
+  // The marker array mixes elements and whole operands, so its type cannot
+  // determine the element type of the splice. Pass the caller's type through
+  // to avoid inferring it through the recursive LazyIterable interface.
+  Splice[A] of a, l
 
 // Follows the semantics of Array.prototype.slice indices:
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/slice
@@ -152,7 +162,23 @@ fun equals(xs: Indexable, ys: Indexable) =
         [] then false
     [] then ys.length === 0
 
-// The following functions are not meant for users; it's meant referred to by Runtime.mls
+// Runtime tuple patterns require a snapshot, including for mutable inputs.
+// A splice caches its finger tree. Rebuilding it through its iterator would
+// traverse the entire sequence even when the pattern drops only one element.
+// Other IterableBase instances snapshot their elements in `asArray`, which the
+// inherited `length` and `at` read, so the tuple pattern has usually filled it
+// while checking the length. Their iterator would run the source again: a
+// mapping callback would repeat its effects, and a single-pass iterator would
+// yield no elements.
+fun __slice[A](xs: Iterable[A], beg: Int, end: Int): IterableIndexable[A] =
+  let tree = if
+    xs is Splice as s then s.materialize()
+    FingerTreeList.isFingerTree(xs) then xs
+    xs is IterableBase as ib then FingerTreeList.toFingerTree(ib.asArray)
+    else FingerTreeList.toFingerTree(xs)
+  FingerTreeList.dropLeftRight(beg, end)(tree)
+
+// Runtime helpers for lazy tuple construction.
 // TODO: use `LazyFingerTree.internals.concat` when this is implemented
 
 fun __concat(...args): LazyIterable[Any] = 
@@ -160,11 +186,11 @@ fun __concat(...args): LazyIterable[Any] =
   let idx = 0
   while (idx < args.length) do
     if args.[idx] is SpliceMarker then
-      set len += (args.[idx + 1] as Indexable).length
+      set len += enforceIndexable(args.[idx + 1]).length
       set idx += 2
     else
       set len += 1
       set idx += 1
-  Splice of args, len
+  Splice[Any] of args, len
 
 val __split = SpliceMarker

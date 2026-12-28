@@ -176,7 +176,7 @@ class MutablePrefix {
 //│ ║  l.+2: 	  @jsSymbol(changing.key) fun read() = 0
 //│ ╙──      	            ^^^^^^^^^^^^
 
-// The annotation is a prelude declaration, usable through ordinary opens.
+// The annotation is a prelude declaration, usable through ordinary imports.
 :expect [50, 51]
 private fun opened() =
   open annotations.{ jsSymbol }
@@ -340,7 +340,7 @@ set localCell(0).value = 63
 //│ ╙──      	         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
-// Opened calls must use the same checked key lowering as explicit selections.
+// Calls of wildcard-imported names must use the same checked key lowering as explicit selections.
 :e
 private fun openedEscaped() =
   val instance = moduleKey(0)
@@ -593,3 +593,12 @@ private fun readEntry(r: KeyedEntry | (KeyedEntry & TaggedEntry)) =
   [r.entry, entry]
 readEntry({(Keys.second): 73, tag: 0})
 //│ = [73, 73]
+
+// The inherited method and the singleton's class use different JavaScript properties.
+:expect [48, 48, true]
+class KeyedParent { @jsSymbol(Keys.second) fun id"class"() = 48 }
+object KeyedChild extends KeyedParent
+let child = KeyedChild
+[child.class(), child.(Keys.second)(), KeyedChild.class === child!constructor]
+//│ = [48, 48, true]
+//│ child = KeyedChild

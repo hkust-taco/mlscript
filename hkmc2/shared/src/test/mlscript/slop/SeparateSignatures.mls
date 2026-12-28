@@ -195,7 +195,7 @@ fun openedLater(h) = h.y
 
 class Shadow(val x: Int)
 
-// The signature's `Shadow` is the outer class, which has `x`; the opened one has `y`.
+// The signature's `Shadow` is the outer class, which has `x`; the imported one has `y`.
 fun shadowed() =
   fun h: Shadow -> Int
   open Opened.{ Shadow }
@@ -551,7 +551,7 @@ fun forwardTypeAnnotation() =
 //│ ║        	              ^^^^^^^^^^^^^
 //│ ╙── An annotation's main symbol must be uniquely known when the annotation is elaborated.
 
-// Both paths resolve to the same user annotation, even through a wildcard open.
+// Both paths resolve to the same user annotation, even through a wildcard import.
 :w
 fun wildcardDuplicate() =
   open Markers.{ * }

@@ -31,10 +31,13 @@ object AccessPath:
     */
   private final case class Plan(base: Base, selections: Ls[DefinitionSymbol[?]])
 
-  private def accessFailure(target: DefinitionSymbol[?])(using state: State): Opt[Failure] =
-    if (target.getState isnt state) && codegen.MemberStorage.sourcePrivateDefinition(target).nonEmpty
-    then S(Failure.PrivateMember(target))
-    else N
+  /** Whether a reference to this member would cross a file boundary
+    * that its private runtime storage cannot cross. */
+  private[semantics] def inaccessible(target: DefinitionSymbol[?])(using state: State): Bool =
+    (target.getState isnt state) && codegen.MemberStorage.sourcePrivateDefinition(target).nonEmpty
+
+  private def accessFailure(target: DefinitionSymbol[?])(using State): Opt[Failure] =
+    Option.when(inaccessible(target))(Failure.PrivateMember(target))
 
   private def select(plan: Plan, target: DefinitionSymbol[?])(using State): Either[Failure, Plan] =
     accessFailure(target).toLeft(plan.copy(selections = plan.selections :+ target))
@@ -42,9 +45,39 @@ object AccessPath:
   private def member(target: DefinitionSymbol[?]): BlockMemberSymbol =
     target.bms.getOrElse(lastWords("An access path requires a block member"))
 
-  /** Plan a path to `target` from `src` by walking its enclosing module/object owners
-    * until reaching a binding available in `src`. For a member declared in [scp2] here,
-    * [scp1] is the outermost accessible base:
+  /** The code that a path is for, which decides what the path can be made of. */
+  private enum Use:
+    /** Code written in `scope`. Its path can start from a binding of `scope` or of a
+      * scope around `scope`, and can select a member of a module or of an object.
+      */
+    case Within(scope: SrcScope)
+    /** Code that the compiler can place in any scope of the compilation unit. Its path
+      * starts from a binding of the top level, which all these scopes have, and selects
+      * members of modules only. The program has one instance of each of these modules,
+      * so the path denotes the same definition in all these scopes. An object is not
+      * such an owner: the class of an object can have subclasses, and each of their
+      * instances has its own members.
+      */
+    case Anywhere
+
+    /** Whether a binding of `dst` can start the path. */
+    def binds(dst: SrcScope): Bool = this match
+      case Within(scope) =>
+        def loop(current: SrcScope): Bool = (current is dst) || current.parent.exists(loop)
+        loop(scope)
+      case Anywhere => dst.outer match
+        case scope: Elaborator.OuterCtx.LocalScope => scope.isTopLevel
+        case _ => false
+
+    /** Whether the path can select a member of `owner`. */
+    def selects(owner: ModuleOrObjectSymbol): Bool = this match
+      case Within(_) => true
+      case Anywhere => owner.tree.k is syntax.Mod
+
+  /** Plan a path to `target` by walking its enclosing module/object owners until reaching
+    * a binding available at the use of the path. `use` tells which bindings the path can
+    * start from and which owners the walk can go through. For a use in `src` and a member
+    * declared in [scp2] here, [scp1] is the outermost accessible base:
     * {{{
     *     [scp0]
     *     fun foo =
@@ -66,21 +99,18 @@ object AccessPath:
     *           [scp2]
     * }}}
     * This restriction prevents entering an inaccessible scope; it does not prevent
-    * nested functions from capturing bindings in their enclosing scopes. `encloses`
+    * nested functions from capturing bindings in their enclosing scopes. `Use.binds`
     * recognizes those bindings before the owner walk is needed. Imported file bindings
     * and global declarations can also provide the base of a path directly.
     */
-  private def plan(src: SrcScope, target: DefinitionSymbol[?])(using state: State): Either[Failure, Plan] =
-    def encloses(dst: SrcScope): Bool =
-      def loop(scope: SrcScope): Bool = (scope is dst) || scope.parent.exists(loop)
-      loop(src)
+  private def plan(use: Use, target: DefinitionSymbol[?])(using state: State): Either[Failure, Plan] =
     val scope = target.defn.flatMap:
       case td: TermDefinition => td.scope
       case md: ModuleOrObjectDef => S(md.path)
       case _ => N
     val imported = target.bms.exists: sym =>
       sym.getState.externalModuleImport(sym, state) match
-        case S(_: Elaborator.ExternalModuleImport.Default) => true
+        case S(_: Elaborator.ExternalModuleImport.Public) => true
         case S(_: Elaborator.ExternalModuleImport.Private) => sym.getState.compilationUnitPrivateName(sym).nonEmpty
         case N => false
     val global = scope.exists(_.outer.inner.isEmpty) && target.defn.exists(_.hasDeclareModifier.nonEmpty)
@@ -88,11 +118,11 @@ object AccessPath:
     else scope.toRight(Failure.OutOfScope).flatMap: dst =>
       // Different files may share a prelude scope, but only their exported
       // bindings are available to one another, not their lexical receivers.
-      if (target.getState is state) && encloses(dst) then dst.outer.inner match
+      if (target.getState is state) && use.binds(dst) then dst.outer.inner match
         case S(owner) => accessFailure(target).toLeft(Plan(Base.Receiver(owner, dst), target :: Nil))
         case N => accessFailure(target).toLeft(Plan(Base.Reference(target, S(dst)), Nil))
       else dst.outer.inner match
-        case S(owner: ModuleOrObjectSymbol) => plan(src, owner).flatMap(select(_, target))
+        case S(owner: ModuleOrObjectSymbol) if use.selects(owner) => plan(use, owner).flatMap(select(_, target))
         case _ => L(Failure.OutOfScope)
 
   /** A path whose targets are already known, for operands recovered after member
@@ -114,11 +144,27 @@ object AccessPath:
       sel
 
   def findAccessPath(src: SrcScope, target: DefinitionSymbol[?])(using State): Either[Failure, Term] =
-    plan(src, target).map(resolvedPath)
+    plan(Use.Within(src), target).map(resolvedPath)
 
   /** Whether a path to `target` is available from `src`, without building it (see Plan). */
   def reachable(src: SrcScope, target: DefinitionSymbol[?])(using State): Bool =
-    plan(src, target).isRight
+    plan(Use.Within(src), target).isRight
+
+  /** A path to `target` for an expression that has no scope of its own, because the compiler
+    * moves it out of the scope that it was written in, as when it copies the body of a
+    * definition into the users of the definition. Such a path exists when `target` is declared
+    * at the top level of its compilation unit, or in modules that are, or when it is imported
+    * or global. The path denotes the same definition in every scope of the compilation unit
+    * (see `Use.Anywhere`). A definition in a class, in an object or in a function has one
+    * instance per instance of the class or of the class of the object, or per call of the
+    * function. No such path can choose among them.
+    */
+  def findStaticPath(target: DefinitionSymbol[?])(using State): Either[Failure, Term] =
+    plan(Use.Anywhere, target).map(resolvedPath)
+
+  /** Whether `findStaticPath` finds a path to `target`, without building it (see Plan). */
+  def hasStaticPath(target: DefinitionSymbol[?])(using State): Bool =
+    plan(Use.Anywhere, target).isRight
 
   /** Like `findAccessPath`, but the recovered expression is resolved as if it had been
     * written in `src`, so that it can supply values to the inference graph. Elaboration
@@ -140,7 +186,7 @@ object AccessPath:
     def withBinders(term: NewResolvable): term.type =
       rctx.recordLexicalBinders(term, binders)
       term
-    plan(src, target).map: plan =>
+    plan(Use.Within(src), target).map: plan =>
       val base: Term = plan.base match
         case Base.Reference(target, binding) =>
           val bms = member(target)
@@ -164,7 +210,7 @@ object AccessPath:
       case sym: ModuleOrObjectSymbol => sym
       case _ => lastWords("Invalid symbol path root")
     key.path.tail.iterator.zipWithIndex
-      .foldLeft(plan(src, target(key.path.head, key.path.tail.nonEmpty))): (prefix, entry) =>
+      .foldLeft(plan(Use.Within(src), target(key.path.head, key.path.tail.nonEmpty))): (prefix, entry) =>
         val (sym, index) = entry
         prefix.flatMap(select(_, target(sym, index < key.path.length - 2)))
       .map(resolvedPath)

@@ -13,7 +13,7 @@ forwardValue()
 //│ = 23
 
 
-// Parentheses and locally opened blocks preserve a class target's interpretation.
+// Parentheses and local-import blocks preserve a class target's interpretation.
 module Choices {
   class Item { fun answer() = 24 }
   fun Item() = 25
@@ -82,7 +82,7 @@ fun invalidValue() = {
   Alias
 }
 invalidValue()
-//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-open reference
+//│ ╔══[COMPILATION ERROR] Resolution error in wildcard-import reference
 //│ ║  l.+3: 	  Alias
 //│ ║        	  ^^^^^
 //│ ╙── Expected a term; got type alias 'Alias'

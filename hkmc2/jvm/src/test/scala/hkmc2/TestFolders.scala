@@ -28,6 +28,10 @@ object TestFolders:
   def compileTestDir(wd: os.Path): os.Path =
     mainTestDir(wd)/"mlscript-compile"
   
+  /** The packages test directory: `hkmc2/shared/src/test/mlscript-packages`. */
+  def packagesTestDir(wd: os.Path): os.Path =
+    mainTestDir(wd)/"mlscript-packages"
+  
   /** The compiler paths of the test layout, which every test runner shares.
     * They are part of a `CompilerCtx`, so all the runners of one project must agree on them. */
   def compilerPaths(wd: os.Path): MLsCompiler.Paths =
@@ -37,6 +41,8 @@ object TestFolders:
       val runtimeFile: io.Path = compileTestDir(wd)/"Runtime.mjs"
       val runtimeSourceFile: io.Path = compileTestDir(wd)/"Runtime.mls"
       val termFile: io.Path = compileTestDir(wd)/"Term.mjs"
+      def moduleResolver(using io.FileSystem): ModuleResolver =
+        LocalModuleResolver(compileTestDir(wd), S(wd/"node_modules"))
 
   /** A fresh context for compile tests. Its root configuration is fixed because cached
     * compilation units are shared between tests and must not depend on test order. */
@@ -66,9 +72,9 @@ object TestFolders:
   def slopDiffDir(wd: os.Path): os.Path =
     diffTestDir(wd)/"slop"
 
-  /** Diff test directories that are always excluded (staging, mlscript-compile). */
+  /** Diff test directories that are always excluded (staging, mlscript-compile, mlscript-packages). */
   def alwaysExcludedDiffDirs(wd: os.Path): Ls[os.Path] =
-    (diffTestDir(wd)/"ucs"/"staging") :: compileTestDir(wd) :: Nil
+    (diffTestDir(wd)/"ucs"/"staging") :: compileTestDir(wd) :: packagesTestDir(wd) :: Nil
   
   /** All diff test directories excluded from the main DiffTestRunner. */
   def mainExcludedDiffDirs(wd: os.Path): Ls[os.Path] =

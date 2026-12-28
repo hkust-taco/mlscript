@@ -7,7 +7,7 @@ module M with {
   module N with { val n = 2 }
 }
 
-// Local opens accept the same multiline bodies as ordinary brace blocks.
+// Local imports accept the same multiline bodies as ordinary brace blocks.
 // The token snapshot also checks that the lexer retains the enclosing indentation.
 :p
 :expect 13
@@ -17,7 +17,7 @@ M.{
 }
 //│ ┊M┊`.`┊{⟨┊→⟨┊let┊ ┊y┊ ┊=┊ ┊x┊ ┊+┊ ┊1┊↵┊y┊ ┊+┊ ┊2┊⟩←┊↵┊⟩}┊
 //│ Parsed:
-//│ 	OpenIn(Ident(M),Block(List(LetLike(Keywrd(keyword 'let'),Ident(y),Some(OpApp(Ident(x),Ident(+),List(IntLit(1)))),None), OpApp(Ident(y),Ident(+),List(IntLit(2))))))
+//│ 	ImportIn(Ident(M),Block(List(LetLike(Keywrd(keyword 'let'),Ident(y),Some(OpApp(Ident(x),Ident(+),List(IntLit(1)))),None), OpApp(Ident(y),Ident(+),List(IntLit(2))))))
 //│ = 13
 
 :expect 13
@@ -67,14 +67,14 @@ M.{
 
 :expect {}
 M.{
-  // An empty record in the opened scope.
+  // An empty record in the scope of the local import.
 }
 //│ = {}
 
 :expect ()
 M.{ () }
 
-// Neither the opened members nor local bindings escape the braces.
+// Neither the imported members nor local bindings escape the braces.
 :e
 :re
 x

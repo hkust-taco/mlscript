@@ -1,15 +1,14 @@
 #lang(0.3.x)
 
-import "../../Predef.mls"
-import "../../Stack.mls"
-import "../../Option.mls"
-import "../../Iter.mls"
-import "../../StrOps.mls"
+import "std/Predef.mls"
+import "std/Stack.mls".{ Cons, Nil, :: }
+import "std/Option.mls"
+import "std/Iter.mls"
+import "std/StrOps.mls"
 import "./Lexer.mls"
 import "./Token.mls"
 import "./Expr.mls"
 
-open Stack.{ * }
 open Option.{ Some, None }
 open Token.{ Round, LiteralKind }
 

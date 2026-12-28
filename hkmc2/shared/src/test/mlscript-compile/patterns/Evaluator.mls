@@ -1,0 +1,75 @@
+#lang(0.3.x)
+
+open annotations.{ compile }
+
+module Evaluator {
+  data class Term with
+    constructor
+      Lit(value: Int)
+      Var(name: Str)
+      Add(lhs: Term, rhs: Term)
+      Abs(param: Str, body: Term)
+      App(lhs: Term, rhs: Term)
+
+  // All arguments in the benchmark are closed, so substitution cannot capture a variable.
+  fun subst(t, x, v) = if t is
+    Var(y) and y == x then v
+    Add(a, b) then Add(subst(a, x, v), subst(b, x, v))
+    App(f, a) then App(subst(f, x, v), subst(a, x, v))
+    Abs(y, b) and y != x then Abs(y, subst(b, x, v))
+    else t
+
+  // Reusing the abstraction keeps the substitution cost constant per application.
+  fun input(n) = {
+    let inc = Abs('x, Add(Var('x), Lit(1)))
+    let term = Lit(0)
+    let i = 0
+    while i < n do
+      set term = App(inc, term)
+      set i += 1
+    term
+  }
+
+  module Recursive {
+    // A closed application evaluates its argument before substitution in
+    // call-by-value and substitutes the unevaluated argument in call-by-name.
+    fun eval(t, byValue) = if t is
+      Lit | Abs then t
+      Add(a, b) and eval(a, byValue) is Lit(x) and eval(b, byValue) is Lit(y) then Lit(x + y)
+      App(f, a) and eval(f, byValue) is Abs(x, body) then
+        let arg = if byValue then eval(a, byValue) else a
+        eval(subst(body, x, arg), byValue)
+
+    fun cbv(t) = if eval(t, true) is Lit(v) then v
+    fun cbn(t) = if eval(t, false) is Lit(v) then v
+  }
+
+  pattern Value = Abs | Lit
+
+  pattern ValueCtx(pattern Hole) =
+    | Hole
+    | Add(ValueCtx(Hole), _) | Add(Value, ValueCtx(Hole))
+    | App(ValueCtx(Hole), _) | App(Value, ValueCtx(Hole))
+
+  pattern ValueRedex =
+    | App(Abs(x, body), Value as arg) => subst(body, x, arg)
+    | Add(Lit(a), Lit(b)) => Lit(a + b)
+
+  pattern ValueStep = ValueCtx(ValueRedex)
+  @annotations.refocus pattern ByValue = ValueStep >> ByValue | _
+
+  pattern NameCtx(pattern Hole) =
+    | Hole
+    | Add(NameCtx(Hole), _) | Add(Lit, NameCtx(Hole))
+    | App(NameCtx(Hole), _)
+
+  pattern NameRedex =
+    | App(Abs(x, body), arg) => subst(body, x, arg)
+    | Add(Lit(a), Lit(b)) => Lit(a + b)
+
+  pattern NameStep = NameCtx(NameRedex)
+  @annotations.refocus pattern ByName = NameStep >> ByName | _
+
+  fun cbv(t) = if t is @compile ByValue(Lit(v)) then v
+  fun cbn(t) = if t is @compile ByName(Lit(v)) then v
+}

@@ -173,7 +173,7 @@ new Box
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 
-// Entirely private names are omitted by wildcard opens, including generated constructors.
+// Entirely private names are omitted by wildcard imports, including generated constructors.
 :expect 5
 module Hidden with
   private class Alone

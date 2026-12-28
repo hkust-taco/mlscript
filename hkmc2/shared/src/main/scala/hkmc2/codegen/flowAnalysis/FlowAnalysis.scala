@@ -162,8 +162,9 @@ object TrackableFieldSelect:
 
   def unapply(s: Select): Opt[Path -> (field: TermSymbol, owner: ClassSymbol)] =
     s.symbol match
-    case S(sSym) if sSym.asTrm.exists(_.decl.exists(_.isInstanceOf[Param])) =>
-      val tSym = sSym.asTrm.get
+    // A mutable field can hold a later assignment, so its constructor argument
+    // alone cannot describe the values reaching this selection.
+    case S(tSym: TermSymbol) if tSym.k.isImmutable && tSym.decl.exists(_.isInstanceOf[Param]) =>
       for
         owner <- tSym.owner
         cls <- owner.asCls
@@ -1409,7 +1410,12 @@ class FlowConstraintsCollector(
       defn match
       case ValDefn(tsym, sym, rhs) =>
         val rhsStrat = processResult(rhs)
-        cc.constrain(rhsStrat, generatedVars(tsym))
+        val slot = generatedVars(tsym)
+        cc.constrain(rhsStrat, slot)
+        // AssignField treats writes as opaque. Reads must admit unknown values too,
+        // even for lifted capture fields that appear only as constructor ValDefns
+        // and have no entry in the class's public or private field lists.
+        if !tsym.k.isImmutable then cc.constrainOpaque(slot)
       case fun: FunDefn =>
         // The eta optimizer requires lifting.
         // Other definitions are deliberately opaque.

@@ -52,8 +52,8 @@ final class ResourceModifierChecker(using Ctx, State, Raise):
     cache(node) = result
     result
   })
-  private def membersOf(term: Term): Ls[Member] = resolver.typeInterpretations.get(term)(using resolver.context)
-    .orElse(term.typeInterpretation).fold(Nil)(members)
+  private def membersOf(term: Term): Ls[Member] =
+    term.typeInterpretation.orElse(resolver.foreignInterpretations.get(term)(using resolver.context)).fold(Nil)(members)
 
   private def supported(t: Term): Bool = !membersOf(t).exists(_.target == Target.Unsupported)
 

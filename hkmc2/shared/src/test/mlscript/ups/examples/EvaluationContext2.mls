@@ -70,7 +70,7 @@ module CBV with
   
   pattern Step = Ctx(Redex)
   
-  pattern Steps = Step as Steps | _
+  pattern Steps = Step >> Steps | _
 
 
 fun eval(term) =

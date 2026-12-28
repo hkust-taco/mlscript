@@ -32,7 +32,7 @@ x => if x is
 //│ ║  l.+2: 	  refined(None) then x
 //│ ╙──      	  ^^^^^^^
 //│ Normalized:
-//│ >  ‹if|while› x is Some‹open› then x⁰
+//│ >  ‹if|while› x is Some‹import› then x⁰
 
 x => if x is
   refined(None) then x

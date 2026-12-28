@@ -1,0 +1,18 @@
+#lang(0.3.x)
+
+import "../../hkmc2/shared/src/test/mlscript-compile/nofib/boyer.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/nofib/clausify.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/nofib/lambda.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/nofib/life.mls"
+import "../../hkmc2/shared/src/test/mlscript-compile/nofib/cse.mls"
+
+module NofibBench with ...
+
+/** Runs a few nofib programs once each and returns every answer for validation. */
+fun run() = [
+  boyer.main()
+  clausify.main()
+  lambda.main()
+  life.main()
+  cse.main()
+]

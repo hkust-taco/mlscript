@@ -78,7 +78,7 @@ fun (==) equals(a: rsc? Any, b: rsc? Any): Bool = if
     let ac = a!constructor
     ac !== unsafe.undefined and ac === b!constructor and
       let md = ac!(Symbols.definitionMetadata)
-      md !== unsafe.undefined and
+      md !== unsafe.undefined and md.2 !== unsafe.undefined and
         md.2.every(field => field !== null and a!(field) == b!(field))
 
 fun (!=) nequals(a: rsc? Any, b: rsc? Any): Bool = not a == b

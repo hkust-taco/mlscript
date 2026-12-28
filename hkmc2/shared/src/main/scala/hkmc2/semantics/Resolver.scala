@@ -10,7 +10,7 @@ import syntax.{Fun, Ins, Mod, ImmutVal, MutVal, SpreadKind}
 import syntax.Keyword.{`if`}
 import Elaborator.State
 import Resolvable.*
-import typing.Type
+import legacy.Type
 
 import semantics.ucs.FlatPattern
 

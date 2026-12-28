@@ -1,0 +1,4 @@
+.out.txt
+.err.txt
+results/
+__pycache__/

@@ -1,0 +1,79 @@
+:.
+:js
+
+import "std/Stack.mls"
+
+open Stack.{ * }
+
+1 :: 2 :: 3 :: Nil
+//│ = Cons(1, Cons(2, Cons(3, Nil)))
+
+:silent
+import "fs"
+
+fs.readdirSync
+//│ = fun readdirSync
+
+:silent
+import "node:url"
+
+// Note that the prefix `node:` is removed by the module resolver.
+url.pathToFileURL
+//│ = fun pathToFileURL
+
+// Importing packages in node_modules will be checked.
+
+:silent
+import "typescript"
+
+typescript.version is Str
+//│ = true
+
+:sjs
+:e
+import "hooray"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'hooray'
+//│ ║  l.+1: 	import "hooray"
+//│ ╙──      	       ^^^^^^^^
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ 
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// A package sub-path is a relative path: it is not empty and does not start with a separator.
+
+:e
+import "fs/"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'fs/'
+//│ ║  l.+1: 	import "fs/"
+//│ ╙──      	       ^^^^^
+
+:e
+import "fs//promises"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'fs//promises'
+//│ ║  l.+1: 	import "fs//promises"
+//│ ╙──      	       ^^^^^^^^^^^^^^
+
+:e
+import "std//Missing.mls"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std//Missing.mls'
+//│ ║  l.+1: 	import "std//Missing.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^
+
+// Normalization can also leave a package sub-path without a final component.
+:e
+import "fs/."
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'fs/.'
+//│ ║  l.+1: 	import "fs/."
+//│ ╙──      	       ^^^^^^
+
+:e
+import "node:fs/promises/.." as Empty
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'node:fs/promises/..'
+//│ ║  l.+1: 	import "node:fs/promises/.." as Empty
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^
+
+:e
+import "std/."
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path 'std/.'
+//│ ║  l.+1: 	import "std/."
+//│ ╙──      	       ^^^^^^^

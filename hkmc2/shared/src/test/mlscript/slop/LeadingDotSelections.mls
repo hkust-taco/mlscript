@@ -6,7 +6,7 @@ import "../../mlscript-compile/Option.mls"
 // A leading-dot selection `.name` names a member of the implicit namespace of the
 // type that flow requires of its value (see ImplicitNamespaces.mls). Unlike an
 // unbound capitalized name, it can be lowercase, and it never consults the scope
-// where it is written: neither explicit bindings nor wildcard opens supply it.
+// where it is written: neither explicit bindings nor wildcard imports supply it.
 class Color(val name: Str) with
   fun lighter = Color("light " + name)
   fun mix(that: Color) = Color(name + "-" + that.name)
@@ -36,7 +36,7 @@ fun id[A](x: A): A = x
 //│ = ["red", "blue"]
 //│ stored = Color("red")
 
-// Explicit bindings and wildcard opens do not supply leading-dot selections.
+// Explicit bindings and wildcard imports do not supply leading-dot selections.
 val red = 0
 module Reds with
   val red = Color("crimson")

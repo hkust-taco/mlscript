@@ -16,7 +16,7 @@ object A with
 //│ > 1 2
 
 print(A, "|", A.B)
-//│ > A { x: 1, B: B, y: 2, class: object A } | B
+//│ > A { x: 1, B: B, y: 2 } | B
 
 :w
 module A with

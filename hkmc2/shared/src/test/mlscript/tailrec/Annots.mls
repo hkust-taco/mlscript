@@ -1,5 +1,6 @@
+:.
 :js
-open annotations
+open annotations.{ tailrec, tailcall }
 
 
 :w
@@ -37,8 +38,22 @@ fun g = 2
 //│ ║  l.+1: 	@tailcall
 //│ ╙──      	^^^^^^^^^
 
-fun test =
+// Evaluating the bare reference calls the getter on each iteration.
+:expect 0
+let remaining = 100000
+fun test = if remaining == 0 then 0 else {
+  set remaining -= 1
   @tailcall test
+}
+test
+//│ = 0
+//│ remaining = 0
+
+:e
+fun nonTail = 1 + (@tailcall nonTail)
+//│ ╔══[COMPILATION ERROR] This call is not in tail position.
+//│ ║  l.+1: 	fun nonTail = 1 + (@tailcall nonTail)
+//│ ╙──      	                             ^^^^^^^
 
 :w
 let f = 0

@@ -36,7 +36,7 @@ fun projected(cell: Cell[in Input out Output]) =
 projected(Cell(Child(0)))
 //│ = 2
 
-// A wildcard-open assignment still constrains its value through the selected field.
+// A wildcard-import assignment still constrains its value through the selected field.
 :expect 2
 fun opened(cell: RecordCell[in Input out Output]) =
   open cell.{ * }

@@ -9,7 +9,7 @@ import hkmc2.utils.Scope
 import hkmc2.utils.Scope.scope
 import hkmc2.document.*
 
-import typing.*
+import legacy.Type
 import semantics.*
 import hkmc2.syntax.SpreadKind
 import hkmc2.syntax.Tree.{UnitLit, Ident}

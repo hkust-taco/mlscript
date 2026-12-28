@@ -4,7 +4,7 @@
 
 :e
 import 123
-//│ ╔══[COMPILATION ERROR] Expected string literal after 'import' keyword
+//│ ╔══[COMPILATION ERROR] Illegal 'import' statement shape.
 //│ ║  l.+1: 	import 123
 //│ ╙──      	       ^^^
 

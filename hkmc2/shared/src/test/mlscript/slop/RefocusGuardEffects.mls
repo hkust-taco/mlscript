@@ -1,0 +1,34 @@
+:.
+:checkIR
+
+open annotations.{ naiveMatching, refocus }
+
+data class Pair(left, right)
+
+// The left child cannot step on its first visit. Once the right child
+// changes, a search from the root visits the left child again. The
+// refocused search skips it. Count visits only to check the optimization.
+// The guard's answer must be independent of the count.
+let tests = 0
+fun ready(n) =
+  set tests += 1
+  n > 0
+//│ tests = 0
+
+pattern Step =
+  | (0 as n where ready(n)) => 1
+  | 2 => 3
+  | Pair([Step], _)
+  | Pair(_, Step)
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Fast = Step >> Fast | _
+
+:expect [Pair([0], 3), 2]
+set tests = 0
+[Ordinary.apply(Pair([0], 2)), tests]
+//│ = [Pair([0], 3), 2]
+
+:expect [Pair([0], 3), 1]
+set tests = 0
+[Fast.apply(Pair([0], 2)), tests]
+//│ = [Pair([0], 3), 1]

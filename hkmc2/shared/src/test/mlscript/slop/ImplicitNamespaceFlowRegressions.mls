@@ -38,7 +38,7 @@ fun takeFunc(x: Func[Int]) = x()
 .One |> takeFunc
 //│ = 3
 
-// A wildcard open supplying the same name does not take precedence over the required namespace.
+// A wildcard import supplying the same name does not take precedence over the required namespace.
 module OtherPacks with
   val One = [99]
 
@@ -126,7 +126,7 @@ earlierAlias(Red)
 module Records with
   val Fields = {a: 7}
 
-// Until Fields falls back to the wildcard open, it publishes a namespace probe.
+// Until Fields falls back to the wildcard import, it publishes a namespace probe.
 // A record spread waits for a value instead of treating that probe as an unknown record.
 :expect 7
 fun spreadWildcard() =

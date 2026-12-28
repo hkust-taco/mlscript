@@ -48,8 +48,9 @@ fun foo(x) = x is Cross
 fun isCompiledCross(x) = x is @compile Cross
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define isCompiledCross⁰ as fun isCompiledCross¹(x) {
-//│   let matcher__Cross$, matchSuccess, lambda;
-//│   define lambda as fun lambda⁰(input) {
+//│   let matcher__Cross$, matchSuccess;
+//│   @private @internalCall
+//│   define matcher__Cross$ as fun matcher__Cross$⁰(input) {
 //│     let p_0$, p_0$1, tmp, tmp1;
 //│     match input
 //│       "X" =>
@@ -62,8 +63,7 @@ fun isCompiledCross(x) = x is @compile Cross
 //│         return p_0$1
 //│     end
 //│   };
-//│   set matcher__Cross$ = lambda⁰;
-//│   set matchSuccess = (matcher__Cross$(x) as!! Bool⁰);
+//│   set matchSuccess = @internalCall matcher__Cross$⁰(x);
 //│   match matchSuccess
 //│     true =>
 //│       return true

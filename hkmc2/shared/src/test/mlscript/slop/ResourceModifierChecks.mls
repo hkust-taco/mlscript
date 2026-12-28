@@ -999,7 +999,7 @@ type AD5 = Mo.{ Sm(Wrap[rsc Int32]) | Nn }
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	type AD5 = Mo.{ Sm(Wrap[rsc Int32]) | Nn }
 //│ ║        	                ^^^^^^^^^^^^^^^^^^^
-//│ ╟── Wildcard-open reference 'Sm' cannot be used as a type
+//│ ╟── Wildcard-import reference 'Sm' cannot be used as a type
 //│ ║  l.+1: 	type AD5 = Mo.{ Sm(Wrap[rsc Int32]) | Nn }
 //│ ╙──      	                ^^
 //│ ╔══[COMPILATION ERROR] Primitive type 'Int32' cannot be a resource.
@@ -1017,7 +1017,7 @@ fun ad8(x: AD6) = x
 //│ ╔══[COMPILATION ERROR] Resolution error in application
 //│ ║  l.+1: 	type AD6 = Mo.{ Sm(Wrap[rsc C]) | Nn }
 //│ ║        	                ^^^^^^^^^^^^^^^
-//│ ╟── Wildcard-open reference 'Sm' cannot be used as a type
+//│ ╟── Wildcard-import reference 'Sm' cannot be used as a type
 //│ ║  l.+1: 	type AD6 = Mo.{ Sm(Wrap[rsc C]) | Nn }
 //│ ╙──      	                ^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————

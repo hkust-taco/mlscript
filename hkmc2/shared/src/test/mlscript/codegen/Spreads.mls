@@ -83,7 +83,7 @@ x.r
 //│ ╙──      	        ^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '[1, 2, 3]', got: 'undefined'
-//│ x = A()
+//│ x = undefined
 
 :todo
 :expect [1, 2, 3]
@@ -105,7 +105,7 @@ new A(1, 2, 3).getR
 //│ ╟── which references the symbol introduced here
 //│ ║  l.+1: 	data class A(...r) with
 //│ ╙──      	                ^
-//│ ═══[RUNTIME ERROR] ReferenceError: r is not defined
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 //│ ═══[RUNTIME ERROR] Expected: '[1, 2, 3]', got: 'undefined'
 
 fun (||>) pipeIntoMulti[A, B](...xs: Array[A], f: (...Array[A]) -> B): B = f(...xs)

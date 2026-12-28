@@ -1,0 +1,9 @@
+#lang(0.3.x)
+
+module FunctionParser {
+  fun reduce(tokens) = if tokens is
+    ["x", ...rest] then [1, ...rest]
+    [Int as a, "+", Int as b, ...rest] then [a + b, ...rest]
+    [Int as a, "+", ...rest] then [a, "+", ...reduce(rest)]
+  fun parse(tokens) = if tokens is [e] then e else parse(reduce(tokens))
+}

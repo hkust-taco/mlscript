@@ -38,8 +38,8 @@ fun singleton(x) = {
 //│ = [1, 0, 1, 0, 42, 0, 1, 0]
 
 
-// Lowercase `as` names bind even when an open contains the same name.
-// Uppercase `as` names match constructors, including deferred open candidates.
+// Lowercase `as` names bind even when a wildcard import supplies the same name.
+// Uppercase `as` names match constructors, including deferred wildcard-import candidates.
 :expect [1, 0, 43]
 fun chained(x) = {
   open Constructors.{ * }
@@ -78,7 +78,7 @@ fun explicit(x) = {
 
 
 // Calling these functions in the block that defines them would reveal the implicit namespace of
-// their argument, which takes precedence over wildcard opens (see slop/ImplicitNamespacePatterns.mls).
+// their argument, which takes precedence over wildcard imports (see slop/ImplicitNamespacePatterns.mls).
 :e
 fun ambiguous(x) = {
   open Constructors.{ * }

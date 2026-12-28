@@ -44,7 +44,7 @@ val Oops = "oops"
 
 :e
 open Oops
-//│ ╔══[COMPILATION ERROR] Wildcard 'open' not supported for this kind of symbol.
+//│ ╔══[COMPILATION ERROR] Wildcard import not supported for this kind of symbol.
 //│ ║  l.+1: 	open Oops
 //│ ╙──      	     ^^^^
 

@@ -1,0 +1,81 @@
+:.
+
+open annotations.{ compile, naiveMatching, refocus }
+
+data class Box(item)
+data class Child(extra) extends Box(extra)
+data class Wrap(inner)
+data class Pair(left, right)
+
+
+// The rules of a refocused step bind names to parts of their input: an object
+// of a class, the result of a pattern that the matcher calls, a tuple and a
+// string in a range. Ordinary matching, the loop of the definition and the
+// loop compiled at a use must agree on what each name holds.
+let calls = 0
+fun one() = {
+  set calls += 1
+  "one"
+}
+@naiveMatching pattern Replacement = 1 => one()
+pattern Rules =
+  | Wrap(Box(x) as b)            => [b, x]
+  | Pair(Replacement as r, 2)    => Box(r)
+  | Pair([1, y] as t, 4)         => Box([t, y])
+  | Pair(Pair(a, _) as p, 5)     => [p, a]
+  | Pair(("a" ..= "c") as c, 6)  => c
+  | Pair(Box(Replacement), 7)    => 0
+  | Pair(Replacement as r, 8)    => Wrap(r)
+  | Box(Rules)
+//│ calls = 0
+
+@naiveMatching pattern Ordinary = Rules >> Ordinary | _
+@refocus pattern Run = Rules >> Run | _
+
+fun same(x) = [Ordinary.apply(x), Run.apply(x), if x is @compile Run(y) then y]
+
+// The name of a class pattern holds the object itself, here an instance of a subclass.
+:expect [Box([Child(7), 7]), Box([Child(7), 7]), Box([Child(7), 7])]
+same(Box(Wrap(Child(7))))
+//│ = [Box([Child(7), 7]), Box([Child(7), 7]), Box([Child(7), 7])]
+
+:expect [Box([Pair(0, 0), 0]), Box([Pair(0, 0), 0]), Box([Pair(0, 0), 0])]
+same(Box(Pair(Pair(0, 0), 5)))
+//│ = [Box([Pair(0, 0), 0]), Box([Pair(0, 0), 0]), Box([Pair(0, 0), 0])]
+
+// The name of a called pattern holds its result.
+:expect [Box(Box("one")), Box(Box("one")), Box(Box("one"))]
+same(Box(Pair(1, 2)))
+//│ = [Box(Box("one")), Box(Box("one")), Box(Box("one"))]
+
+:expect [Box(0), Box(0), Box(0)]
+same(Box(Pair(Child(1), 7)))
+//│ = [Box(0), Box(0), Box(0)]
+
+:expect [Box(Box([[1, 8], 8])), Box(Box([[1, 8], 8])), Box(Box([[1, 8], 8]))]
+same(Box(Pair([1, 8], 4)))
+//│ = [Box(Box([[1, 8], 8])), Box(Box([[1, 8], 8])), Box(Box([[1, 8], 8]))]
+
+:expect [Box("b"), Box("b"), Box("b")]
+same(Box(Pair("b", 6)))
+//│ = [Box("b"), Box("b"), Box("b")]
+
+// These match no rule: the string is too long, and the other one is out of the range.
+:expect [Box(Pair("bb", 6)), Box(Pair("bb", 6)), Box(Pair("bb", 6))]
+same(Box(Pair("bb", 6)))
+//│ = [Box(Pair("bb", 6)), Box(Pair("bb", 6)), Box(Pair("bb", 6))]
+
+:expect [Child(Pair("d", 6)), Child(Pair("d", 6)), Child(Pair("d", 6))]
+same(Child(Pair("d", 6)))
+//│ = [Child(Pair("d", 6)), Child(Pair("d", 6)), Child(Pair("d", 6))]
+
+// A rule runs the transformation of the pattern that it calls once.
+:expect [Wrap("one"), 1]
+set calls = 0
+[Ordinary.apply(Pair(1, 8)), calls]
+//│ = [Wrap("one"), 1]
+
+:expect [Wrap("one"), 1]
+set calls = 0
+[Run.apply(Pair(1, 8)), calls]
+//│ = [Wrap("one"), 1]

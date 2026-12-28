@@ -1,0 +1,127 @@
+:.
+
+module Parts {
+  val left = 2
+  val right = 3
+}
+
+// A bare name after `import` is a wildcard, like the deprecated bare form of `open`.
+:w
+:expect 5
+import Parts
+left + right
+//│ ╔══[WARNING] Wildcard 'import' without an explicit '*' is deprecated; use 'import Parts.{ * }'.
+//│ ║  l.+1: 	import Parts
+//│ ╙──      	       ^^^^^
+//│ = 5
+
+// An alias of `_` loads the module without binding a name.
+:sjs
+:expect 1
+import "../../js/Test.mjs" as _
+1
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ import * as Test from "./../../js/Test.mjs"; return 1
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 1
+
+// A definition of the same scope takes precedence over a file import with its name.
+:w
+:expect 1
+module Local { val own = 1 }
+import "../../mlscript-compile/Example.mls" as Local
+Local.own
+//│ ╔══[WARNING] Imported name 'Local' is shadowed by a name already defined in the same scope
+//│ ║  l.+2: 	import "../../mlscript-compile/Example.mls" as Local
+//│ ╙──      	                                               ^^^^^
+//│ = 1
+
+// A selected class keeps its meaning in type annotations.
+:expect 1
+import "../../mlscript-compile/Option.mls".{ Some as Wrap }
+fun unwrap(x: Wrap[Int]) = x.value
+unwrap(Wrap(1))
+//│ = 1
+
+// The default export of an MLscript file is a member of its JavaScript namespace.
+:expect true
+import "../../mlscript-compile/Example.mls/*".{ id"default" as viaNamespace }
+import "../../mlscript-compile/Example.mls" as viaSource
+viaNamespace === viaSource
+//│ = true
+
+// The default export of this module has no member `ImportBindings`, while its namespace does.
+// The selection reads the default export only.
+:re
+import "../../js/ImportBindings.mjs".{ ImportBindings as fromDefault }
+fromDefault
+//│ ═══[RUNTIME ERROR] Error: Access to required field 'ImportBindings' yielded 'undefined'
+
+// An alias applies to one selected path and cannot follow a group.
+:e
+import "../../mlscript-compile/Example.mls".{ inc } as Grouped
+//│ ╔══[COMPILATION ERROR] Illegal 'import' statement base.
+//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls".{ inc } as Grouped
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// The diagnostic reports the path without its namespace marker.
+:e
+import "./Missing.mjs/*" as Missing
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path './Missing.mjs'
+//│ ║  l.+1: 	import "./Missing.mjs/*" as Missing
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^
+
+// The `import` keyword distributes over the lines of an indented block.
+:expect [42, Some(1), 3, fun greet]
+import
+  "../../mlscript-compile/Example.mls"
+  "../../mlscript-compile/Option.mls"
+  Parts.right as third
+  "../../js/Test.mjs".
+    greet as hello
+[Example.inc(41), Option.Some(1), third, hello]
+//│ = [42, Some(1), 3, fun greet]
+
+// The `open` keyword takes a single selector and does not distribute over a block.
+:e // TODO: allow?
+open
+  Parts.{ left as first }
+//│ ╔══[COMPILATION ERROR] Illegal 'open' statement shape.
+//│ ║  l.+2: 	  Parts.{ left as first }
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^
+
+// A wildcard at a file root imports the members of the default export of an MLscript file.
+:expect [42, "int"]
+import "../../mlscript-compile/Example.mls".{ * }
+[inc(41), test(1)]
+//│ = [42, "int"]
+
+// The members of a JavaScript module are unknown to the compiler. Its wildcard supplies
+// every name that has no other binding, so a misspelt name fails when it is read.
+:re
+import "../../js/Test.mjs".{ * }
+greeet
+//│ ═══[RUNTIME ERROR] Error: Access to required field 'greeet' yielded 'undefined'
+
+
+import "../../js/ImportBindings.mjs".{ * }
+import "../../js/Test.mjs".{ * }
+
+// Note: The repeated `import "../../js/Test.mjs".{ * }` location is from different lines.
+:e
+greet
+//│ ╔══[COMPILATION ERROR] Wildcard-import reference 'greet' is ambiguous
+//│ ║  l.+1: 	greet
+//│ ║        	^^^^^
+//│ ╟── The wildcard import here may import member 'greet' from a value of unknown shape
+//│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^
+//│ ╟── The wildcard import here may import member 'greet' from a value of unknown shape
+//│ ║  l.XX: 	import "../../js/ImportBindings.mjs".{ * }
+//│ ║        	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The wildcard import here may import member 'greet' from a value of unknown shape
+//│ ║  l.XX: 	import "../../js/Test.mjs".{ * }
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+

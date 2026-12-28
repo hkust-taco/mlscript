@@ -1,0 +1,24 @@
+:.
+
+// An explicit projection can name the class that declares a field or one of its subclasses.
+
+class Plain(val item: Int)
+class PlainChild() extends Plain(1)
+
+:expect [1, 1]
+fun viaParent(x: PlainChild) = x.Plain#item
+fun viaChild(x: PlainChild) = x.PlainChild#item
+[viaParent(new PlainChild()), viaChild(new PlainChild())]
+//│ = [1, 1]
+
+class Packet[A](val contents: A)
+class IntPacket() extends Packet[Int](1)
+
+:expect 1
+fun viaGenericParent(x: IntPacket) = x.Packet#contents
+viaGenericParent(new IntPacket())
+//│ = 1
+
+:fixme // The inherited field's type argument crosses the scope of the function that projects it.
+fun viaGenericChild(x: IntPacket) = x.IntPacket#contents
+//│ /!!!\ Uncaught error: java.lang.AssertionError: assertion failed: Entry and exit cross different lexical resolution scopes: class:IntPacket⁰ vs term:viaGenericChild⁰ for InstanceShape(A⁰)

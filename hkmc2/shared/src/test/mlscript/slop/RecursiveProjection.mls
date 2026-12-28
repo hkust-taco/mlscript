@@ -1,0 +1,9 @@
+:.
+
+// An external caller can supply a Box with an unknown type argument.
+// Feeding its field back into the same projection must reach a fixed point.
+:expect 42
+class Box[A](val value: A)
+fun unwrap(x) = if x is Box then unwrap(x.Box#value) else x
+unwrap(new Box(new Box(42)))
+//│ = 42

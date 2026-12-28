@@ -1,0 +1,41 @@
+:.
+
+
+:ge
+#config(noOpt: false)
+//│ ╔══[COMPILATION ERROR] Expected 'true' for 'noOpt'. Omit 'noOpt' to keep the current optimization settings.
+//│ ║  l.+1: 	#config(noOpt: false)
+//│ ╙──      	               ^^^^^
+
+// Rejecting the option must leave inlining enabled for the next call.
+:soir
+:expect 42
+Predef.id(42)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ return 42
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+:soir
+:expect 42
+#config(noOpt: true)
+Predef.id(42)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ return Predef⁰.id⁰(42)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+:ge
+#config(noOpt: false)
+//│ ╔══[COMPILATION ERROR] Expected 'true' for 'noOpt'. Omit 'noOpt' to keep the current optimization settings.
+//│ ║  l.+1: 	#config(noOpt: false)
+//│ ╙──      	               ^^^^^
+
+// Rejecting the option must also preserve an explicit noOpt setting.
+:soir
+:expect 42
+Predef.id(42)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ return Predef⁰.id⁰(42)
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42

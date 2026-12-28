@@ -1,0 +1,94 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+
+data class Box(value)
+data class Wrap(value)
+
+pattern Inc = 0 => 1 | 1 => 2
+pattern Other = 0 => 7
+
+// The rule tests a Wrap and the descent tests a Box for every possible P.
+pattern Step(pattern P) = Wrap(P as v) => v | Box(Step(P))
+@refocus pattern Run(pattern P) = Step(P) >> Run(P) | _
+@naiveMatching pattern Ordinary(pattern P) = Step(P) >> Ordinary(P) | _
+
+:expect [Box(1), Box(1), Box(1), Box(7)]
+let input = Box(Wrap(0))
+[Run.apply(Inc, input), Ordinary.apply(Inc, input), if input is @compile Run(Inc) as x then x, Run.apply(Other, input)]
+//│ = [Box(1), Box(1), Box(1), Box(7)]
+//│ input = Box(Wrap(0))
+
+// A specialized parameter can preserve its input even though the generic
+// constructor pattern must rebuild the value captured by the alias.
+data class Child(item) extends Box(item)
+pattern Unwrap(pattern P) = Wrap(Box(P) as b) => b | Box(Unwrap(P))
+@naiveMatching pattern Baseline = Unwrap(1) >> Baseline | _
+@refocus pattern Unwrapped = Unwrap(1) >> Unwrapped | _
+
+:expect [Box(1), Box(1), Box(1)]
+let wrapped = Wrap(Child(1))
+[Baseline.apply(wrapped), Unwrapped.apply(wrapped), if wrapped is @compile Unwrapped as x then x]
+//│ = [Box(1), Box(1), Box(1)]
+//│ wrapped = Wrap(Child(1))
+
+// In a final alternative, a parameter can provide the result of the loop.
+@refocus pattern Finish(pattern P) = Step(Inc) >> Finish(P) | P | _
+
+:expect [7, 1]
+[Finish.apply(Other, 0), Finish.apply(Inc, 0)]
+//│ = [7, 1]
+
+// An arbitrary rule may match a parent while a child can step. Its
+// specializations must not share that decision or each other's matchers.
+pattern Inside(pattern P) = P | Box(Inside(P))
+pattern Conflict = 0 => 1 | 1 => 2 | Box(1) => 'won
+
+:w
+pattern Normalize(pattern P) = Inside(P) >> Normalize(P) | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Normalize(pattern P) = Inside(P) >> Normalize(P) | _
+//│ ║        	                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
+//│ ╙── Annotate `Normalize` with `@unfocused` to accept restarting at the root.
+
+fun first(t) = if t is @compile Normalize(Inc) as x then x
+
+:w
+fun conflict(t) = if t is @compile Normalize(Conflict) as x then x
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun conflict(t) = if t is @compile Normalize(Conflict) as x then x
+//│ ║        	                                   ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Box` pattern.
+//│ ╙── Annotate `Normalize` with `@unfocused` to accept restarting at the root.
+
+fun last(t) = if t is @compile Normalize(Other) as x then x
+
+:expect [Box(2), "won", Box(7), "won"]
+[first(Box(0)), conflict(Box(0)), last(Box(0)), Normalize.apply(Conflict, Box(0))]
+//│ = [Box(2), "won", Box(7), "won"]
+
+fun deep(n) = {
+  let x = 0
+  let i = 0
+  while i < n do
+    set x = Box(x)
+    set i += 1
+  set x = first(x)
+  while x is Box(y) do set x = y
+  x
+}
+
+:expect 2
+deep(10000)
+//│ = 2
+
+// The caller changes the meaning of the next step on each iteration.
+:e
+@refocus pattern Swap(pattern P, pattern Q) = Step(P) >> Swap(Q, P) | _
+//│ ╔══[COMPILATION ERROR] `@refocus` requires a fixed-point pattern definition.
+//│ ║  l.+1: 	@refocus pattern Swap(pattern P, pattern Q) = Step(P) >> Swap(Q, P) | _
+//│ ╙──      	^^^^^^^^

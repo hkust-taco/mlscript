@@ -1,0 +1,67 @@
+name: Performance of PRs
+
+# After each run of the Performance workflow (perf.yml) on a PR, publishes the results as a
+# dashboard page at https://hkust-taco.github.io/mlscript-perf/pr/<PR>/<commit>/ and posts a new
+# comment on the PR that summarizes them and links that page (see perf/pr_page.py).
+#
+# This is a separate workflow, triggered by `workflow_run`, because a `pull_request` run of a fork
+# PR gets neither the secrets needed to push to mlscript-perf nor a token that can comment. A
+# `workflow_run` workflow always runs the version of this file and of perf/ on the default branch,
+# never the PR's, with this repository's credentials. The only thing it takes from the PR's run is
+# the results artifact, which perf/pr_page.py validates and handles as data.
+
+on:
+  workflow_run:
+    workflows: [ Performance ]
+    types: [ completed ]
+
+jobs:
+  report:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    # Reports from the same branch append to shared pages. Publish one at a time and keep up
+    # to 100 waiting reports; the default queue replaces its pending report on each arrival.
+    concurrency:
+      group: perf-pr-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+      queue: max
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # The perf job is skipped for fork PRs without the `perf` label, and then there are no results.
+      - name: Download the results
+        id: results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bash perf/download_pr_results.sh
+
+      - uses: actions/checkout@v5
+        if: steps.results.outputs.found
+        with:
+          repository: hkust-taco/mlscript-perf
+          ref: gh-pages
+          token: ${{ secrets.PERF_DASHBOARD_TOKEN }}
+          path: pages
+
+      - name: Publish the pages
+        if: steps.results.outputs.found
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -C pages config user.name "github-actions[bot]"
+          git -C pages config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 perf/pr_page.py --publish --pages pages --results "$RUNNER_TEMP/results" \
+            --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/report"
+          cat "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the PR
+        if: steps.results.outputs.found
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "$(cat "$RUNNER_TEMP/report/pr")" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report/comment.md"

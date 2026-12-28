@@ -1,0 +1,37 @@
+:.
+
+// A directory is not a module, and its import leaves no statement to run.
+:e
+import "../slop" as Directory
+Directory.value
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path '../slop'
+//│ ║  l.+1: 	import "../slop" as Directory
+//│ ╙──      	       ^^^^^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The root directory has no name for the import to bind.
+:e
+import "/"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path '/'
+//│ ║  l.+1: 	import "/"
+//│ ╙──      	       ^^^
+
+// A file that exists is found, whatever its extension, but only some extensions denote modules.
+:e
+import "../invalml/web-demos/README.md"
+//│ ╔══[COMPILATION ERROR] Unsupported file extension: md
+//│ ║  l.+1: 	import "../invalml/web-demos/README.md"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+// A path does not climb above the root: these imports denote `/Missing.mls`.
+:e
+import "/../Missing.mls"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path '/../Missing.mls'
+//│ ║  l.+1: 	import "/../Missing.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^
+
+:e
+import "../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../Missing.mls"
+//│ ╔══[COMPILATION ERROR] Cannot resolve the import path '../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../Missing.mls'
+//│ ║  l.+1: 	import "../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../../Missing.mls"
+//│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -18,7 +18,14 @@ final class TypeFormula[A] private (val clauses: Set[Set[A]])(val orderedAtoms: 
   // Observation order is not part of the semantic key. Preserve the
   // first source order for observation and diagnostics without distinguishing
   // equal formulas merely because their operands were written in another order.
-  def union(that: TypeFormula[A]): TypeFormula[A] = TypeFormula.normalized(clauses ++ that.clauses, orderedAtoms ++ that.orderedAtoms)
+  def union(that: TypeFormula[A]): TypeFormula[A] =
+    val combined = clauses ++ that.clauses
+    val order = orderedAtoms ++ that.orderedAtoms
+    // Distinct singleton clauses cannot absorb each other. For a union of
+    // atoms the size of the set also tells us whether the order has duplicates.
+    if combined.forall(_.size == 1) then
+      new TypeFormula(combined)(if order.size == combined.size then order else order.distinct)
+    else TypeFormula.normalized(combined, order)
   def intersection(that: TypeFormula[A]): TypeFormula[A] =
     TypeFormula.normalized(for left <- clauses; right <- that.clauses yield left ++ right, orderedAtoms ++ that.orderedAtoms)
   def map[B](f: A => B): TypeFormula[B] =

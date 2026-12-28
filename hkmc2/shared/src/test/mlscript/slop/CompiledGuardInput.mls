@@ -1,0 +1,50 @@
+:.
+:js
+:checkIR
+:lift
+
+open annotations.{ compile }
+
+// The lifted inner matcher must receive the tuple. When the matcher
+// was a captured function, dead constructor elimination dropped its input.
+:expect 1
+fun guarded(x) = if [x] is @compile ([v] where v > 0) then v else false
+guarded(1)
+//│ = 1
+
+// A lifted closure reads the replacement function from a mutable capture.
+:expect 1
+fun capturedGuard(x) = {
+  let test = t => false
+  let check = t => test(t)
+  set test = t => if t is [v] and v > 0 then v else false
+  check([x])
+}
+capturedGuard(1)
+//│ = 1
+
+// A mutable constructor field can hold a different function by the time it is read.
+:expect 2
+private class Guard(mut val test)
+fun replacedGuard(x) = {
+  let guard = new mut Guard(t => false)
+  set guard.test = t => if t is [v] then v else false
+  guard.test([x])
+}
+replacedGuard(2)
+//│ = 2
+
+// A predicate can read its whole input directly. An alias for a field or
+// a transformed value must see that value, even for a Boolean match.
+data class Box(value)
+pattern Increment = (Int as n) => n + 1
+
+fun predicates(x) = [
+  x is @compile (Int as n where n == 2)
+  Box(x) is @compile (Box(n) as box where n == 2 and box.value == n)
+  x is @compile (Increment as n where n == 2)
+]
+
+:expect [[true, true, false], [false, false, true], [false, false, false]]
+[predicates(2), predicates(1), predicates("two")]
+//│ = [[true, true, false], [false, false, true], [false, false, false]]

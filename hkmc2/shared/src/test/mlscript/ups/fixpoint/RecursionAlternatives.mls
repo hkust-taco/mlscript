@@ -3,7 +3,7 @@
 
 // A fixed-point pattern may have several recursive alternatives:
 //
-//   pattern P = (Q as P) | (R as P) | _
+//   pattern P = (Q >> P) | (R >> P) | _
 //
 // The steps are tried in order at every iteration: an `R` step is taken
 // only when no `Q` step applies, and after it, `Q` regains priority. Note
@@ -20,9 +20,9 @@ pattern UnBox = Box(x) => x
 pattern UnTag = Tag(x) => x
 
 // Peel boxes and tags in any interleaving.
-pattern PeelBoth =
-  | UnBox as PeelBoth
-  | UnTag as PeelBoth
+@annotations.naiveMatching pattern PeelBoth =
+  | UnBox >> PeelBoth
+  | UnTag >> PeelBoth
   | _
 
 let wrapped = Box(Tag(Box(42)))
@@ -68,14 +68,18 @@ pattern Ctx(pattern Hole) =
 pattern ProperStep = Ctx(Add(Lit(a), Lit(b)) => Lit(a + b))
 pattern SloppyStep = Ctx(Add(Lit(a), _) => Lit(a))
 
-pattern EvalSloppy =
-  | ProperStep as EvalSloppy
-  | SloppyStep as EvalSloppy
+@annotations.naiveMatching pattern EvalSloppy =
+  | ProperStep >> EvalSloppy
+  | SloppyStep >> EvalSloppy
   | _
 
 fun evalSloppySlow(x) = if x is EvalSloppy(y) then y
 
+:w
 fun evalSloppyFast(x) = if x is @compile EvalSloppy(y) then y
+//│ ╔══[WARNING] This loop cannot refocus. Each iteration searches from the root.
+//│ ║  l.+1: 	fun evalSloppyFast(x) = if x is @compile EvalSloppy(y) then y
+//│ ╙──      	                                         ^^^^^^^^^^^^^
 
 // Both operands are literals: the proper step must win.
 :expect Lit(3)
@@ -115,9 +119,9 @@ evalSloppyFast of Add(Add(Lit(1), Lit(2)), Tag(9))
 // nothing is lost and the machine is used.
 
 // Peel boxes and tags; the result must be a literal.
-pattern PeelToLit =
-  | UnBox as PeelToLit
-  | UnTag as PeelToLit
+@annotations.naiveMatching pattern PeelToLit =
+  | UnBox >> PeelToLit
+  | UnTag >> PeelToLit
   | Lit(_)
 
 fun peelToLitSlow(x) = if x is PeelToLit(Lit(y)) then y
@@ -167,9 +171,9 @@ peelToLitFast(input3)
 
 pattern Rewrap = Box(x) => Tag(x)
 
-pattern PeelOrRewrap =
-  | UnBox as PeelOrRewrap
-  | Rewrap as PeelOrRewrap
+@annotations.naiveMatching pattern PeelOrRewrap =
+  | UnBox >> PeelOrRewrap
+  | Rewrap >> PeelOrRewrap
   | Tag(_)
 
 fun peelOrRewrapSlow(x) = if x is PeelOrRewrap(r) then r else "<no match>"
@@ -180,10 +184,10 @@ fun peelOrRewrapFast(x) = if x is @compile PeelOrRewrap(r) then r else "<no matc
 //│ ║  l.+1: 	fun peelOrRewrapFast(x) = if x is @compile PeelOrRewrap(r) then r else "<no match>"
 //│ ║        	                                           ^^^^^^^^^^^^^^^
 //│ ╟── Some recursive alternatives can rewrite the same term in more than one way, including this one
-//│ ║  l.XX: 	  | UnBox as PeelOrRewrap
+//│ ║  l.XX: 	  | UnBox >> PeelOrRewrap
 //│ ║        	    ^^^^^
 //│ ╟── and this one.
-//│ ║  l.XX: 	  | Rewrap as PeelOrRewrap
+//│ ║  l.XX: 	  | Rewrap >> PeelOrRewrap
 //│ ║        	    ^^^^^^
 //│ ╙── Falling back to the naive translation.
 
@@ -199,7 +203,7 @@ peelOrRewrapFast of Box(5)
 
 // ————— Overlapping steps *within* one recursive alternative —————
 //
-// Writing the same two steps as one disjunction, `(P | Q) as S`, is a
+// Writing the same two steps as one disjunction, `(P | Q) >> S`, is a
 // different pattern: the chain hands its continuation to the disjunction as a
 // whole, which commits to the first of its alternatives that applies and does
 // not reconsider when the rest of the chain fails. The naive search is then a
@@ -209,7 +213,7 @@ peelOrRewrapFast of Box(5)
 // the search, which is why `unmatchedIntermediates` compares the steps group
 // by group rather than alternative by alternative.
 
-pattern PeelOrRewrapJoined = (UnBox | Rewrap) as PeelOrRewrapJoined | Tag(_)
+@annotations.naiveMatching pattern PeelOrRewrapJoined = (UnBox | Rewrap) >> PeelOrRewrapJoined | Tag(_)
 
 fun joinedSlow(x) = if x is PeelOrRewrapJoined(r) then r else "<no match>"
 
@@ -228,7 +232,7 @@ joinedFast of Box(5)
 
 // A later alternative is still reached when the earlier one does not apply,
 // and the choice is remade at every iteration.
-pattern PeelJoined = (UnBox | UnTag) as PeelJoined | 42
+@annotations.naiveMatching pattern PeelJoined = (UnBox | UnTag) >> PeelJoined | 42
 
 fun peelJoinedSlow(x) = if x is PeelJoined(r) then r else "<no match>"
 
@@ -246,9 +250,9 @@ peelJoinedFast of Box(Tag(42))
 // joined one commits to `UnBox`, and when that leads nowhere `Rewrap` is
 // retried on the same term — so the definition is still rejected.
 
-pattern MixedSteps =
-  | (UnTag | UnBox) as MixedSteps
-  | Rewrap as MixedSteps
+@annotations.naiveMatching pattern MixedSteps =
+  | (UnTag | UnBox) >> MixedSteps
+  | Rewrap >> MixedSteps
   | Tag(_)
 
 fun mixedSlow(x) = if x is MixedSteps(r) then r else "<no match>"
@@ -259,10 +263,10 @@ fun mixedFast(x) = if x is @compile MixedSteps(r) then r else "<no match>"
 //│ ║  l.+1: 	fun mixedFast(x) = if x is @compile MixedSteps(r) then r else "<no match>"
 //│ ║        	                                    ^^^^^^^^^^^^^
 //│ ╟── Some recursive alternatives can rewrite the same term in more than one way, including this one
-//│ ║  l.XX: 	  | (UnTag | UnBox) as MixedSteps
+//│ ║  l.XX: 	  | (UnTag | UnBox) >> MixedSteps
 //│ ║        	             ^^^^^
 //│ ╟── and this one.
-//│ ║  l.XX: 	  | Rewrap as MixedSteps
+//│ ║  l.XX: 	  | Rewrap >> MixedSteps
 //│ ║        	    ^^^^^^
 //│ ╙── Falling back to the naive translation.
 
@@ -283,9 +287,9 @@ mixedFast of Box(5)
 // overlap freely. Note the middle alternative: without one there is no post
 // pattern at all, and the wildcard's own totality never gets asked about.
 
-pattern PeelOrRewrapTotal =
-  | UnBox as PeelOrRewrapTotal
-  | Rewrap as PeelOrRewrapTotal
+@annotations.naiveMatching pattern PeelOrRewrapTotal =
+  | UnBox >> PeelOrRewrapTotal
+  | Rewrap >> PeelOrRewrapTotal
   | Tag(_)
   | _
 
@@ -306,7 +310,7 @@ peelOrRewrapTotalFast of Box(5)
 // only visible if the wildcard is read as matching everything rather than
 // nothing, which is the other half of the same distinction.
 
-pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
+pattern WildStep = _ >> WildStep | UnTag >> WildStep | Tag(_)
 
 :w
 fun wildStep(x) = if x is @compile WildStep(r) then r else "<no match>"
@@ -314,9 +318,9 @@ fun wildStep(x) = if x is @compile WildStep(r) then r else "<no match>"
 //│ ║  l.+1: 	fun wildStep(x) = if x is @compile WildStep(r) then r else "<no match>"
 //│ ║        	                                   ^^^^^^^^^^^
 //│ ╟── Some recursive alternatives can rewrite the same term in more than one way, including this one
-//│ ║  l.XX: 	pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
+//│ ║  l.XX: 	pattern WildStep = _ >> WildStep | UnTag >> WildStep | Tag(_)
 //│ ║        	                   ^
 //│ ╟── and this one.
-//│ ║  l.XX: 	pattern WildStep = _ as WildStep | UnTag as WildStep | Tag(_)
+//│ ║  l.XX: 	pattern WildStep = _ >> WildStep | UnTag >> WildStep | Tag(_)
 //│ ║        	                                   ^^^^^
 //│ ╙── Falling back to the naive translation.

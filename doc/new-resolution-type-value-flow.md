@@ -46,6 +46,20 @@ constraints. Matching positions stay precise. Uncertain middle positions receive
 the union of their possible inputs, including typed rest elements. Rest slicing
 may widen lengths, but retains the deferred types of every possible element.
 
+A call selects among the arrows of one intersection by argument layout
+(`NewResolver.applyIntersection`). Each argument tuple of the call reaches the
+parameters of the arrows whose parameter list accepts its layout
+(`TupleLayout.accepts`), and the call receives the results of these arrows only.
+A spread delivers one tuple per layout of its operand, and a tuple of unknown
+length selects every arrow that some length fits. Arrows that accept the same
+layout all apply: choosing among them by argument types belongs to type checking.
+A tuple that no arrow accepts is an arity error, after which the call receives the
+result of every arrow, as the call of a single arrow receives its result after an
+arity error. The alternatives of a union arrive as separate views, and each must
+accept the call. `slop/strictres/OverloadArity.mls` covers these calls.
+Constraints do not select arrows in this way (see
+[deferred work](new-resolution-future-work.md#intersections-of-function-types)).
+
 ## Instance wrappers and interface observations
 
 `InstanceShape(DeclaredType)` describes an instance of a type. Parameter/result
@@ -60,21 +74,21 @@ parameters, and inference holes. The type-view cache distinguishes these two
 observations so inferred arguments cannot change the interface of an annotation.
 
 Opaque declared types expose an empty member interface. An intersection can use
-members supplied by its other components, and an opaque wildcard-open contributes
+members supplied by its other components, and an opaque wildcard import contributes
 no candidates. Eager resolution requires each union alternative of a selected
 receiver to provide the member; loose resolution permits a known missing
-alternative when another supplies a target. For wildcard opens, this check
+alternative when another supplies a target. For wildcard imports, this check
 applies only to sources that supply a candidate. One missing-member witness per
-reference and opened source survives until block completion, so arrival order
+reference and imported source survives until block completion, so arrival order
 does not hide a partially matching source. Unknown inputs from exposed interfaces
-still require checking even when another alternative or open supplies a target.
+still require checking even when another alternative or import supplies a target.
 The `()` type exposes the same Unit shape as its literal, retaining that literal
 as the diagnostic witness through aliases and scope transport.
 
 An empty declared interface makes no claim about runtime fields. Record spreads
 of opaque values remain unknown overwrite barriers, and unresolved inferred values
 retain their uncertainty. Neither may silently reveal an earlier field or remove
-a potentially competing wildcard-open candidate.
+a potentially competing wildcard-import candidate.
 
 A `DeclaredType` contains:
 
@@ -267,9 +281,17 @@ marks filter both operations, so another activation cannot constrain the binding
 inferred values and explicit bindings independently of their exporters. Repeated
 bindings and constraints deduplicate in these hosts and in the relation graph.
 
-Tuple fields and separate parameter signatures likewise keep their bound pairs
-in their interface data. Reading a field or entering a callback publishes only
-its output type; constraining a field or parameter selects its input type.
+An immutable tuple exposes `Array[out E]`. Its output tracks the union of its
+fields as values arrive, and its input is `Nothing`. A mutable array literal
+has a separate invariant element parameter that also receives writes.
+
+A tuple type spread projects the source array's output bound before constructing
+the field. In `[...Array[in L out U]]` each copied position behaves like a fixed
+field of type `U`, both when read and when constraining a supplied element.
+Keeping `U` symbolic preserves later substitutions. For example, a spread of
+`Array[out (Child -> Int)]` gives a supplied callback a `Child` parameter even
+though the source array accepts no writes. A variadic parameter declared directly
+as an array retains both bounds of that array.
 
 ### Iteration and synthesized applications
 
@@ -290,9 +312,24 @@ number of incoming iterator or element alternatives. This prevents products of
 alternatives from multiplying through recursive spreads. Imported producers keep
 their canonical sites while publisher storage remains local to each consumer.
 
-Arrays use this same protocol through the prelude's symbol-keyed method. Direct
-Array element-bound observation remains useful for array patterns and rest
-constraints, where the operation describes Array storage rather than iteration.
+A pattern such as `[_, ..middle, _]` can produce a slice with known positions.
+Its `TupleShape` carries those positions alongside a deferred instance of the
+result of `Runtime.Tuple.lazySlice[A]`. In `[...middle, middle]`, the spread
+copies the positions directly. The last field carries the slice itself, so
+a caller can specialize its element type before reading it with `at(0)`.
+Both native arrays and finger trees support this operation on a captured slice.
+`listenInstanceFlow` observes the collection interface in the layout's scope
+and preserves the outer marks on the whole tuple. Keeping the written result
+signature until observation also lets an empty slice supply its methods
+without waiting for a first element. The [slice tests](../hkmc2/shared/src/test/mlscript/slop/CompiledTupleSpreads.mls)
+cover both uses.
+
+The iterator of the built-in `Array[T]` yields `T`, so a spread of an instance of
+this class reads the declared element bound into the operand's element host
+(`NewResolver.listenIterableElements`), without the selections and calls of the
+protocol. Instances of other classes use the protocol through their symbol-keyed
+method. Array patterns and rest constraints read the same bound, where the
+operation describes Array storage rather than iteration.
 The `appliedTypes` table interns synthesized applications by constructor symbol
 and contextual arguments, sharing the mechanism for `Array[T]` and `Awaited[T]`.
 It reifies symbolic argument references before observation; caching their current

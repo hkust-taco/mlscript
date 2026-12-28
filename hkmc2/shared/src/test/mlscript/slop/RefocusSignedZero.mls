@@ -1,0 +1,17 @@
+:.
+
+open annotations.{ naiveMatching, refocus }
+
+data class Box(value)
+
+// Changing the sign of zero is observable even when the original and
+// rewritten fields compare equal with ===.
+pattern Step =
+  | (Num as x where 1 / x > 0) => -0.0
+  | Box(Step)
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Fast = Step >> Fast | _
+
+:expect [true, true]
+[1 / Ordinary.apply(Box(0.0)).value < 0, 1 / Fast.apply(Box(0.0)).value < 0]
+//│ = [true, true]

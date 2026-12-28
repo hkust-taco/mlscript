@@ -19,7 +19,7 @@ if B(1,2,3,4,5) is
 //│ deforest > 	fields: scrut⁰.e⁰
 //│ deforest > <<< fusing <<<
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let e, a, b, c, d, arg$B$0$, arg$B$1$, arg$B$2$, arg$B$3$, arg$B$4$, $scrut_B, $scrut_rest, scrut, B_a, B_b, B_c, B_d, B_e;
+//│ let a, b, c, d, e, arg$B$0$, arg$B$1$, arg$B$2$, arg$B$3$, arg$B$4$, $scrut_B, $scrut_rest, scrut, B_a, B_b, B_c, B_d, B_e;
 //│ @affine(1) @private
 //│ define $scrut_B as fun $scrut_B⁰(B_a1, B_b1, B_c1, B_d1, B_e1)() {
 //│   set arg$B$0$ = B_a1;
@@ -178,17 +178,17 @@ c2 of A(A(A(A(A(A(1))))))
 //│   end
 //│ };
 //│ set A_a = 1;
-//│ set tmp5 = c2$arg$A$0$_A⁴(A_a);
-//│ set A_a1 = tmp5;
-//│ set tmp1 = c2$arg$A$0$_A³(A_a1);
-//│ set A_a2 = tmp1;
-//│ set tmp2 = c2$arg$A$0$_A²(A_a2);
-//│ set A_a3 = tmp2;
-//│ set tmp3 = c2$arg$A$0$_A¹(A_a3);
-//│ set A_a4 = tmp3;
-//│ set tmp4 = c2$arg$A$0$_A⁰(A_a4);
-//│ set A_a5 = tmp4;
-//│ set tmp = c2$x_A⁰(A_a5);
-//│ return c2$c2⁰(tmp)
+//│ set tmp3 = c2$arg$A$0$_A⁴(A_a);
+//│ set A_a1 = tmp3;
+//│ set tmp5 = c2$arg$A$0$_A³(A_a1);
+//│ set A_a2 = tmp5;
+//│ set tmp = c2$arg$A$0$_A²(A_a2);
+//│ set A_a3 = tmp;
+//│ set tmp1 = c2$arg$A$0$_A¹(A_a3);
+//│ set A_a4 = tmp1;
+//│ set tmp2 = c2$arg$A$0$_A⁰(A_a4);
+//│ set A_a5 = tmp2;
+//│ set tmp4 = c2$x_A⁰(A_a5);
+//│ return c2$c2⁰(tmp4)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 1
