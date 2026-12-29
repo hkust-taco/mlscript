@@ -887,7 +887,7 @@ abstract class Parser(
           yeetSpaces match
             case (IDENT("else", _), l1) :: _ =>
               consume
-              val ele = simpleExprImpl(prec, allowNewlines = false)
+              val ele = rightOperandOf(S(l1))(simpleExprImpl(prec, allowNewlines = false))
               term match
                 case InfixApp(lhs, kw @ Keywrd(Keyword.`then`), rhs) =>
                   Quoted(IfLike(new Keywrd(Keyword.`if`).withLoc(S(l0)), Block(

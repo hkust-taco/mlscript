@@ -1158,9 +1158,8 @@ fun conditionalParenthesized(a, b) =
 [alternativeIndented(true, true), conditionalParenthesized(true, true)]
 //│ = [1, false]
 
-// In a quoted conditional, the same-indentation `and` would continue only one
-// operand in either position. The parser diagnoses it after `then` but misses it
-// after `else`, where the parsed tree shows `c and d` inside the alternative.
+// In a quoted conditional, a same-indentation `and` cannot continue just the
+// consequent or just the alternative. Both positions need the same diagnostic.
 :parseOnly
 :pt
 :pe
@@ -1189,10 +1188,15 @@ and d else c
 
 :parseOnly
 :pt
-:breakme
 :pe
 `if a then b else c
 and d
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	and d
+//│ ║        	^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	`if a then b else c
+//│ ╙──      	             ^^^^
 //│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
 //│ Quoted of IfLike:
 //│   kw = Keywrd of keyword 'if'
