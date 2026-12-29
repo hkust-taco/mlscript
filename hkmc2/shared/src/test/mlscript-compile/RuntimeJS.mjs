@@ -4,14 +4,12 @@ const RuntimeJS = {
   Callable: class extends Function {
     constructor() {
       const callable = function anonymous(...args) { return callable.call(this, ...args) }
-      return Object.setPrototypeOf(callable, new.target.prototype)
-    }
-    // A native bound function inherits the prototype of its target, and with it the generated
-    // `call` method, which would then run on the bound function and ignore the bound receiver
-    // and arguments. Giving it the prototype of an ordinary function makes `call` enter the
-    // bound function. A bound function made by `Function.prototype.bind.call` is not covered.
-    bind(thisArg, ...args) {
-      return Object.setPrototypeOf(super.bind(thisArg, ...args), Function.prototype)
+      // Native bind gives its result the prototype of its target. Keep the generated
+      // method on the original function alone so even Function.prototype.bind.call
+      // returns a function whose call goes through its bound receiver and arguments.
+      return Object.defineProperty(callable, "call", {
+        value: new.target.prototype.call, writable: true, configurable: true
+      })
     }
   },
   bitand(lhs, rhs) {

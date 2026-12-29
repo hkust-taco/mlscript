@@ -132,11 +132,8 @@ fun unconvertedBindReceiver(f: Function[[Str], Str], t: Tagged) = [f.bind(t)("!"
 [unconvertedBindReceiver(suffixed('a), tagged), unconvertedBindReceiver(tagged.show, new Tagged('other))]
 //│ = [["a!", "a?"], ["other!", "other?"]]
 
-// FIXME: `Function.prototype.bind` applied to a converted function without going through the
-// function's own `bind` member gives a bound function that inherits the generated `call` method.
-// Converted code calls that method on the bound function, which runs the body of the converted
-// function without the bound receiver and arguments. JavaScript code calls the bound function
-// directly and gets the right result.
+// Calling `Function.prototype.bind` directly bypasses any custom `bind` member. Both native and
+// converted callers must enter the bound function with its saved arguments and receiver.
 
 :ftc
 :expect ["a1", "a2"]
@@ -146,29 +143,23 @@ fun nativeBind(f: Function[[Str, Str], Str]): Function[[Str], Str] =
 //│ = ["a1", "a2"]
 
 :ftc
-:fixme
 :expect "ab"
 nativeBind(convertedJoin)('b)
-//│ ═══[RUNTIME ERROR] Error: Function 'call' expected at least 3 arguments but got 2
-//│ ═══[RUNTIME ERROR] Expected: '"ab"', got: 'undefined'
+//│ = "ab"
 
 :ftc
-:fixme
 :expect "ab"
 fun nativeBindCapturing(f: Function[[Str], Str]): Function[[Str], Str] =
   globalThis.Function.prototype.bind.call(f, null)
 nativeBindCapturing(convertedSuffixed('a))('b)
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read private member #prefix from an object whose class did not declare it
-//│ ═══[RUNTIME ERROR] Expected: '"ab"', got: 'undefined'
+//│ = "ab"
 
 :ftc
-:fixme
 :expect "other!"
 fun nativeBindReceiver(f: Function[[Str], Str], t: Tagged): Function[[Str], Str] =
   globalThis.Function.prototype.bind.call(f, t)
 nativeBindReceiver(tagged.show, new Tagged('other))("!")
-//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'tag')
-//│ ═══[RUNTIME ERROR] Expected: '"other!"', got: 'undefined'
+//│ = "other!"
 
 :expect ["ab", "ab", "other!"]
 fun unconvertedNativeBind(f: Function[[Str, Str], Str]): Function[[Str], Str] =
