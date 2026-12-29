@@ -184,7 +184,7 @@ globalThis.Promise.resolve(1).then(x => x + 1)
 //│ = 2
 
 
-// FIXME: the arity check of a converted function counts the receiver and names the generated method.
+// Arity errors count source arguments. Only an ordinary method named call should mention that name.
 
 :re
 fun applyToOne(f: Function[[Str], Str]) = f('a)
@@ -195,7 +195,18 @@ applyToOne((x, y) => x + y)
 :re
 fun convertedApplyToOne(f: Function[[Str], Str]) = f('a)
 convertedApplyToOne((x, y) => x + y)
-//│ ═══[RUNTIME ERROR] Error: Function 'call' expected at least 3 arguments but got 2
+//│ ═══[RUNTIME ERROR] Error: Function expected at least 2 arguments but got 1
+
+
+:ftc
+:re
+class NamedCall {
+  fun call(x: Str, y: Str) = x + y
+}
+let named = new NamedCall
+named!call('a)
+//│ ═══[RUNTIME ERROR] Error: Function 'call' expected at least 2 arguments but got 1
+//│ named = NamedCall
 
 
 // FIXME: the lifter stores a captured variable that is reassigned in a capture object and calls
