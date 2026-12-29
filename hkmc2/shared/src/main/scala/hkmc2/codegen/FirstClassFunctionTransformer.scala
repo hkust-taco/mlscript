@@ -79,6 +79,9 @@ class FirstClassFunctionTransformer(handlerPaths: HandlerPaths)
     Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match
+    // A parameterized class exposes a callable constructor carrying the class in
+    // its `.class` property. A wrapper would lose that property on stored values.
+    case _ if p.targetSymbol.exists(_.isInstanceOf[ClassCtorSymbol]) => k(p)
     case ref @ Value.MemberRef(l, disamb) => disamb match
       case s: TermSymbol if s.k is syntax.Fun =>
         if isGetter(l) then k(p)
@@ -108,7 +111,7 @@ class FirstClassFunctionTransformer(handlerPaths: HandlerPaths)
       // later call can supply a receiver different from the one used for lookup.
       val saved = TempSymbol(N, initErasedType = p.erasedType, "method")
       Scoped(Set(saved), Assign(saved, p, etaExpandPath(saved.asSimpleRef, params, method = true)(k)))
-
+  
   /** Evaluate the qualifier once when a member call needs it for both lookup and `this`. */
   private def withReceiver(qual: Path)(k: Path => Block): Block = qual match
     case _: Value.This | _: Value.Lit => k(qual)

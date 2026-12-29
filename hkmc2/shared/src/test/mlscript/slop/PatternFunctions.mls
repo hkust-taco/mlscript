@@ -52,6 +52,23 @@ val method: Function[[Int], Int] = Half.apply
 //│ = [[1, 2, 3], 4]
 //│ method = class anonymous
 
+// Unconverted code such as `map` calls that closure as well.
+
+:ftc
+:expect [1, 2, 3]
+[2, 4, 6].map(Half.lift)
+//│ = [1, 2, 3]
+
+// A method of the pattern object taken as a value has no receiver, like the methods of every object
+// (see `slop/ConvertedFunctionReceivers.mls`).
+
+:ftc
+:re
+let detached = Half.apply
+detached(8)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'unapply')
+//│ detached = class anonymous
+
 // In patterns, the name denotes the pattern.
 
 :expect [true, false]

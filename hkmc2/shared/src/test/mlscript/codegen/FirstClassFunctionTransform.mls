@@ -553,3 +553,17 @@ let foo = Foo(1) in foo.Foo#x
 
 let foo = new Foo(1) in foo.Foo#x
 //│ = 1
+
+// A stored constructor supports both ordinary calls and construction through `new`.
+
+:expect [2, 3, 4, 5]
+class Point(val x: Int)
+module Shapes {
+  class Box(val size: Int)
+}
+let pointClass = Point
+let boxClass = Shapes.Box
+[new pointClass(2).x, pointClass(3).x, new boxClass(4).size, boxClass(5).size]
+//│ = [2, 3, 4, 5]
+//│ boxClass = fun Box { class: class Box }
+//│ pointClass = fun Point { class: class Point }

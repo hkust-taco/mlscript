@@ -132,6 +132,82 @@ fun unconvertedBindReceiver(f: Function[[Str], Str], t: Tagged) = [f.bind(t)("!"
 [unconvertedBindReceiver(suffixed('a), tagged), unconvertedBindReceiver(tagged.show, new Tagged('other))]
 //│ = [["a!", "a?"], ["other!", "other?"]]
 
+// Calling `Function.prototype.bind` directly bypasses any custom `bind` member. Both native and
+// converted callers must enter the bound function with its saved arguments and receiver.
+
+:ftc
+:expect ["a1", "a2"]
+fun nativeBind(f: Function[[Str, Str], Str]): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, null, 'a)
+["1", "2"].map(nativeBind(convertedJoin))
+//│ = ["a1", "a2"]
+
+:ftc
+:expect "ab"
+nativeBind(convertedJoin)('b)
+//│ = "ab"
+
+:ftc
+:expect "ab"
+fun nativeBindCapturing(f: Function[[Str], Str]): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, null)
+nativeBindCapturing(convertedSuffixed('a))('b)
+//│ = "ab"
+
+:ftc
+:expect "other!"
+fun nativeBindReceiver(f: Function[[Str], Str], t: Tagged): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, t)
+nativeBindReceiver(tagged.show, new Tagged('other))("!")
+//│ = "other!"
+
+:expect ["ab", "ab", "other!"]
+fun unconvertedNativeBind(f: Function[[Str, Str], Str]): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, null, 'a)
+fun unconvertedNativeBindReceiver(f: Function[[Str], Str], t: Tagged): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, t)
+[
+  unconvertedNativeBind((x, y) => x + y)('b)
+  unconvertedNativeBind(convertedJoin)('b)
+  unconvertedNativeBindReceiver(tagged.show, new Tagged('other))("!")
+]
+//│ = ["ab", "ab", "other!"]
+
+
+// A static method of a JavaScript class that reads its receiver gets the class.
+// `Promise.resolve` throws a TypeError for any other receiver.
+
+:ftc
+:await
+:expect 2
+globalThis.Promise.resolve(1).then(x => x + 1)
+//│ = 2
+
+
+// Arity errors count source arguments. Only an ordinary method named call should mention that name.
+
+:re
+fun applyToOne(f: Function[[Str], Str]) = f('a)
+applyToOne((x, y) => x + y)
+//│ ═══[RUNTIME ERROR] Error: Function expected at least 2 arguments but got 1
+
+:ftc
+:re
+fun convertedApplyToOne(f: Function[[Str], Str]) = f('a)
+convertedApplyToOne((x, y) => x + y)
+//│ ═══[RUNTIME ERROR] Error: Function expected at least 2 arguments but got 1
+
+
+:ftc
+:re
+class NamedCall {
+  fun call(x: Str, y: Str) = x + y
+}
+let named = new NamedCall
+named!call('a)
+//│ ═══[RUNTIME ERROR] Error: Function 'call' expected at least 2 arguments but got 1
+//│ named = NamedCall
+
 
 // FIXME: the lifter stores a captured variable that is reassigned in a capture object and calls
 // the function it holds as a method of that object, so the capture object becomes the receiver.
