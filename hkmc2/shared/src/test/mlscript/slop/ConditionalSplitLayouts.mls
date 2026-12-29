@@ -949,6 +949,181 @@ fun operatorBranches(n) = if n
 //│ ╙──      	    ^
 //│ = ["positive", "other"]
 
+// Each indentation level has its own boundary: the misplaced line of the inner conditional is reported,
+// and the statements that follow each conditional at its own indentation run in order.
+:pe
+fun twoLevels(a, b) =
+  if a then
+    if b then
+      print('one) else print('two)
+      print('inner)
+    print('outer)
+  print('end)
+twoLevels(true, true)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	      print('inner)
+//│ ╙──      	      ^^^^^
+//│ > one
+//│ > outer
+//│ > end
+
+// A comment line before the misplaced statement does not hide it.
+:pe
+fun commentThenStatement(a) =
+  if a then
+    print('yes) else print('no)
+    // comment
+    print('after)
+commentThenStatement(true)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	    print('after)
+//│ ╙──      	    ^^^^^
+//│ > yes
+
+// The check also applies to the lines below an operand that an indented operator line introduces.
+:pe
+:expect 2
+fun operatorLine(x, a) = x
+  + if a then
+    1 else 2
+    print('escaped)
+operatorLine(1, true)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    print('escaped)
+//│ ╙──      	    ^^^^^
+//│ = 2
+
+// The lines of an indented alternative are statements of that alternative.
+fun blockAlternative(a) =
+  if a then
+    print('one) else
+      print('two)
+      print('deep)
+  print('after)
+blockAlternative(false)
+//│ > two
+//│ > deep
+//│ > after
+
+// Lines at the indentation of the conditional are separate arguments and separate members.
+:expect [2, 3]
+pair(
+  if false
+    then 1
+    else 2
+  3
+)
+//│ = [2, 3]
+
+:expect [1, 3]
+class Fields(a) with
+  val x = if a
+    then 1
+    else 2
+  val y = 3
+[new Fields(true).x, new Fields(true).y]
+//│ = [1, 3]
+
+// An `else` line is the one line of an indented block that can start an item of the enclosing split:
+// the layout of a condition followed by indented `then` and `else` lines relies on it (see `alignedThen`).
+// A branch written at the indentation of that `else` is rejected.
+:pe
+:expect [1, 0, 0]
+fun elseThenBranch(a, b) = if a is
+  Some(av)
+    and b then 1
+    else 0
+    None then 3
+[elseThenBranch(Some(1), true), elseThenBranch(Some(1), false), elseThenBranch(None, true)]
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	    None then 3
+//│ ╙──      	    ^^^^
+//│ = [1, 0, 0]
+
+// In a block of statements, the parser accepts a second `else` line in the same way. It is reported as a statement.
+:e
+fun secondElse(a) =
+  if a then
+    1 else 2
+    else 3
+[secondElse(true), secondElse(false)]
+//│ ╔══[COMPILATION ERROR] Illegal position for prefix keyword 'else'.
+//│ ║  l.+4: 	    else 3
+//│ ╙──      	    ^^^^
+//│ = [3, 3]
+
+// A line that starts with an operator and follows an `else` handed to the enclosing conditional
+// applies to that whole conditional, although the line is indented in the consequent.
+:expect [11, 12]
+fun operatorAfterElse(a) =
+  if a then
+    1 else 2
+    + 10
+[operatorAfterElse(true), operatorAfterElse(false)]
+//│ = [11, 12]
+
+// Below a conditional written on one line, an indented operator line applies to the alternative alone.
+:expect [1, 12]
+fun operatorBelowElse(a) =
+  if a then 1 else 2
+    + 10
+[operatorBelowElse(true), operatorBelowElse(false)]
+//│ = [1, 12]
+
+// FIXME: a comma followed by a line break lets the next line of the indented block through.
+// The comma separates items of the enclosing block or split, and the line break after a comma is skipped
+// where the next item starts. `print('after)` should not run after the conditional,
+// and `None then 2` should not be a branch next to `Some(av)`.
+:breakme
+:pe
+fun commaThenLine(a) =
+  if a then
+    print('yes) else print('no),
+    print('after)
+commaThenLine(true)
+commaThenLine(false)
+//│ > yes
+//│ > after
+//│ > no
+//│ > after
+
+:breakme
+:pe
+fun commaThenLineNoElse(a) =
+  if a
+    then print('yes),
+    print('after)
+commaThenLineNoElse(true)
+//│ > yes
+//│ > after
+
+:breakme
+:pe
+fun commaThenBranch(a, b) = if a is
+  Some(av)
+    and b then 1,
+    None then 2
+  else 3
+[commaThenBranch(Some(1), true), commaThenBranch(None, true), commaThenBranch(Some(1), false)]
+//│ = [1, 2, 3]
+
+// In an argument list, the same layout is a parse error: the list accepts no line break after the comma.
+:pe
+:re
+pair(if true
+  then 1
+  else 2,
+  3)
+//│ ╔══[PARSE ERROR] Expected an expression; found new line instead
+//│ ║  l.+3: 	  else 2,
+//│ ║        	         ^
+//│ ║  l.+4: 	  3)
+//│ ╙──      	^^
+//│ ╔══[PARSE ERROR] Unexpected literal here
+//│ ║  l.+4: 	  3)
+//│ ╙──      	  ^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
 
 
 // Lines that would continue a right operand only
