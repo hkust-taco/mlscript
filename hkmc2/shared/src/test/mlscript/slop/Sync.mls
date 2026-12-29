@@ -52,6 +52,29 @@ sync fun signed(n) = set depth = n in depth
 [new Scope(10).at(2), new Scope(10).current, Scopes.at(3), curried(4)(5), declared(6), signed(7), depth]
 //│ = [12, 10, 3, 9, 6, 7, 1]
 
+// The optimizer can inline a sync function after handler lowering has skipped its frame.
+
+:soir
+:expect 42
+@annotations.inline
+private sync fun plusTwo(n: Int): Int = n + 2
+plusTwo(40)
+//│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
+//│ do runtime⁰.resetEffects﹖();
+//│ @inline @private @sync
+//│ define plusTwo⁰ as fun plusTwo¹(n) {
+//│   return +⁰(n, 2)
+//│ };
+//│ match runtime⁰.curEffect﹖
+//│   null =>
+//│     return 42
+//│   else
+//│     return (runtime⁰.topLevelEffect﹖(false) as! Int⁰)
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = 42
+
+
 // A lambda and a class in a sync function are instrumented like a nested function.
 
 :ge
