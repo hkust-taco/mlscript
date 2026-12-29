@@ -31,3 +31,245 @@ sync fun nested() = {
 //│ ╔══[COMPILATION ERROR] A 'sync' function cannot also be asynchronous
 //│ ║  l.+1: 	@annotations.async sync fun conflicting() = 1
 //│ ╙──      	                   ^^^^
+
+
+// The modifier applies to methods, getters and functions with several parameter lists. A function
+// with a separate signature takes it from the signature or from the definition.
+
+:expect [12, 10, 3, 9, 6, 7, 1]
+class Scope(val base: Int) {
+  sync fun at(n: Int) = set depth = n in depth + base
+  sync fun current = set depth = base in depth
+}
+module Scopes {
+  sync fun at(n: Int) = set depth = n in depth
+}
+sync fun curried(n: Int)(m: Int) = set depth = n in depth + m
+sync fun declared: Int -> Int
+fun declared(n) = set depth = n in depth
+fun signed: Int -> Int
+sync fun signed(n) = set depth = n in depth
+[new Scope(10).at(2), new Scope(10).current, Scopes.at(3), curried(4)(5), declared(6), signed(7), depth]
+//│ = [12, 10, 3, 9, 6, 7, 1]
+
+// A lambda and a class in a sync function are instrumented like a nested function.
+
+:ge
+sync fun withLambda() = (() => set depth = 0 in depth)()
+//│ ╔══[COMPILATION ERROR] Backtracking assignment is not supported with effect handlers enabled
+//│ ║  l.+1: 	sync fun withLambda() = (() => set depth = 0 in depth)()
+//│ ╙──      	                                   ^^^^^^^^^^^^^^^^^^
+
+:ge
+sync fun withClass() = {
+  class Local { fun get = set depth = 0 in depth }
+  new Local().get
+}
+//│ ╔══[COMPILATION ERROR] Backtracking assignment is not supported with effect handlers enabled
+//│ ║  l.+2: 	  class Local { fun get = set depth = 0 in depth }
+//│ ╙──      	                              ^^^^^^^^^^^^^^^^^^
+
+// A sync function can use `try`-`finally`, which handler lowering rejects in an instrumented function.
+
+:expect 4
+sync fun guarded(f: () -> Int) = try f() finally print('done)
+guarded(() => 4)
+//│ > done
+//│ = 4
+
+:ge
+fun unguarded(f: () -> Int) = try f() finally print('done)
+//│ ═══[COMPILATION ERROR] `try`-`finally` blocks are not currently supported with effect handlers enabled.
+
+// A sync function can install a handler; the handler block is instrumented.
+
+abstract class Ask { fun ask(arg: Int): Int }
+
+:expect 111
+sync fun handling() =
+  handle h = Ask with
+    fun ask(arg)(k) = k(arg + 10) + 100
+  h.ask(1)
+handling()
+//│ = 111
+
+
+// The modifier has no effect on other definitions. A signature without a definition accepts it.
+
+:w
+sync val notFunction = 1
+//│ ╔══[WARNING] Only functions may be marked 'sync'.
+//│ ║  l.+1: 	sync val notFunction = 1
+//│ ╙──      	^^^^
+//│ notFunction = 1
+
+:w
+sync class NotFunction
+//│ ╔══[WARNING] Only functions may be marked 'sync'.
+//│ ║  l.+1: 	sync class NotFunction
+//│ ╙──      	^^^^
+
+sync fun signatureOnly: Int -> Int
+
+// An asynchronous signature conflicts with a sync definition.
+
+:ge
+@annotations.async fun asyncSignature: Int -> Int
+sync fun asyncSignature(n) = n
+//│ ╔══[COMPILATION ERROR] A 'sync' function cannot also be asynchronous
+//│ ║  l.+2: 	sync fun asyncSignature(n) = n
+//│ ╙──      	^^^^
+
+
+// `sync` is a keyword: it cannot name a variable or a parameter, but it can name a field.
+
+:pe
+:e
+let sync = 1
+//│ ╔══[PARSE ERROR] Unexpected keyword '=' in this position
+//│ ║  l.+1: 	let sync = 1
+//│ ╙──      	         ^
+//│ ╔══[COMPILATION ERROR] Unsupported let binding shape
+//│ ║  l.+1: 	let sync = 1
+//│ ╙──      	         ^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:pe
+fun named(sync: Int) = sync
+//│ ╔══[PARSE ERROR] Expected expression after modifier keyword 'sync'; found end of input instead
+//│ ║  l.+1: 	fun named(sync: Int) = sync
+//│ ╙──      	                           ^
+
+:expect 1
+let record = { sync: 1 }
+record.sync
+//│ = 1
+//│ record = {sync: 1}
+
+
+// The frame of a sync function does not take part in the suspension protocol. A call that performs
+// an effect returns to it at once with a meaningless result, the rest of the frame runs before the
+// handler does, and resuming the continuation does not run that frame again.
+
+:expect 112
+fun ordinary(e: Ask) =
+  let x = e.ask(1)
+  print("after " + x)
+  x + 1
+handle h = Ask with
+  fun ask(arg)(k) =
+    print('asking)
+    k(arg + 10) + 100
+ordinary(h)
+//│ > asking
+//│ > after 11
+//│ = 112
+
+sync fun synchronous(e: Ask) =
+  let x = e.ask(1)
+  print("after " + x)
+  x + 1
+handle h = Ask with
+  fun ask(arg)(k) =
+    print('asking)
+    k(arg + 10) + 100
+synchronous(h)
+//│ > after ()
+//│ > asking
+//│ = 111
+
+// Stack safety suspends through the same protocol, so a sync frame below the depth limit loses
+// the rest of its body: `scoped(1000)` restores `depth` too early and returns the sum alone.
+
+:stackSafe 100
+:expect [500501, 65]
+private fun sum(n: Int): Int = if n == 0 then 0 else n + sum(n - 1)
+sync fun scoped(n: Int) = set depth = n in sum(n) + depth
+fun unscoped(n: Int) = sum(n) + depth
+[unscoped(1000), scoped(10)]
+//│ = [500501, 65]
+
+:stackSafe 100
+scoped(1000)
+//│ = 500500
+
+// A sync function is not stack safe itself.
+
+:stackSafe 100
+:re
+sync fun deep(n: Int): Int = if n == 0 then 0 else 1 + deep(n - 1)
+deep(100000)
+//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
+
+// A JavaScript function such as `forEach` is not instrumented either: it keeps iterating after the
+// non-local return of its callback, and the last return wins.
+
+fun firstAbove(xs: Array[Int], n: Int) =
+  xs.forEach(x => if x > n do return x)
+  0
+firstAbove([1, 2, 3], 1)
+//│ = 3
+
+
+// A non-local return turns the body of its function into a handler block, which handler lowering
+// instruments even in a sync function.
+
+private fun each(xs: Array[Int], f: Int -> ()) =
+  let i = 0
+  while i < xs.length do
+    f(xs.[i])
+    set i += 1
+
+:expect 2
+sync fun found(xs: Array[Int], n: Int) =
+  each(xs, x => if x > n do return x)
+  0
+found([1, 2, 3], 1)
+//│ = 2
+
+// FIXME: the elaborator treats that body as uninstrumented and accepts a backtracking assignment
+// in it, whose `try`-`finally` handler lowering then rejects without a location. The `return`
+// should be rejected, or the body should compile.
+
+:fixme
+sync fun foundScoped(xs: Array[Int], n: Int) =
+  set depth = n in
+    each(xs, x => if x > depth do return x)
+    0
+//│ ═══[COMPILATION ERROR] `try`-`finally` blocks are not currently supported with effect handlers enabled.
+
+// A labelled block that a lambda leaves is a handler block too.
+
+:expect 42
+sync fun leaving() =
+  do root:
+    let escape = () => root.break(42)
+    escape()
+leaving()
+//│ = 42
+
+// A sync local function is not instrumented, so it cannot leave a block of its enclosing function.
+
+:e
+fun leavingFromSync() =
+  do root:
+    sync fun escape() = root.break(42)
+    escape()
+//│ ╔══[COMPILATION ERROR] Non-local 'break' is not supported in a 'sync' function.
+//│ ║  l.+3: 	    sync fun escape() = root.break(42)
+//│ ╙──      	                        ^^^^
+
+:e
+fun repeatingFromSync() =
+  let i = 0 in do root:
+    sync fun next() =
+      if i >= 3 do root.break(i)
+      set i += 1
+      root.continue
+    next()
+//│ ╔══[COMPILATION ERROR] Non-local 'break' is not supported in a 'sync' function.
+//│ ║  l.+4: 	      if i >= 3 do root.break(i)
+//│ ╙──      	                   ^^^^
+//│ ╔══[COMPILATION ERROR] Non-local 'continue' is not supported in a 'sync' function.
+//│ ║  l.+6: 	      root.continue
+//│ ╙──      	      ^^^^
