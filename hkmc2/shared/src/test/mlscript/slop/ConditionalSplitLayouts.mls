@@ -1157,3 +1157,53 @@ fun conditionalParenthesized(a, b) =
   and b
 [alternativeIndented(true, true), conditionalParenthesized(true, true)]
 //│ = [1, false]
+
+// In a quoted conditional, the same-indentation `and` would continue only one
+// operand in either position. The parser diagnoses it after `then` but misses it
+// after `else`, where the parsed tree shows `c and d` inside the alternative.
+:parseOnly
+:pt
+:pe
+`if a then b
+and d else c
+//│ ╔══[PARSE ERROR] This keyword 'and' starts a line but does not continue the whole expression before it
+//│ ║  l.+2: 	and d else c
+//│ ║        	^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+1: 	`if a then b
+//│ ╙──      	      ^^^^
+//│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
+//│ Quoted of IfLike:
+//│   kw = Keywrd of keyword 'if'
+//│   split = Block of Ls of
+//│     InfixApp:
+//│       lhs = Unquoted of Ident of "a"
+//│       kw = Keywrd of keyword 'then'
+//│       rhs = Unquoted of InfixApp:
+//│         lhs = Ident of "b"
+//│         kw = Keywrd of keyword 'and'
+//│         rhs = Ident of "d"
+//│     PrefixApp:
+//│       kw = Keywrd of keyword 'else'
+//│       rhs = Unquoted of Ident of "c"
+
+:parseOnly
+:pt
+:breakme
+:pe
+`if a then b else c
+and d
+//│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
+//│ Quoted of IfLike:
+//│   kw = Keywrd of keyword 'if'
+//│   split = Block of Ls of
+//│     InfixApp:
+//│       lhs = Unquoted of Ident of "a"
+//│       kw = Keywrd of keyword 'then'
+//│       rhs = Unquoted of Ident of "b"
+//│     PrefixApp:
+//│       kw = Keywrd of keyword 'else'
+//│       rhs = Unquoted of InfixApp:
+//│         lhs = Ident of "c"
+//│         kw = Keywrd of keyword 'and'
+//│         rhs = Ident of "d"
