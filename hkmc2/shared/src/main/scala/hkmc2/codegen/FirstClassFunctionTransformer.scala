@@ -108,7 +108,7 @@ class FirstClassFunctionTransformer
       // later call can supply a receiver different from the one used for lookup.
       val saved = TempSymbol(N, initErasedType = p.erasedType, "method")
       Scoped(Set(saved), Assign(saved, p, etaExpandPath(saved.asSimpleRef, params, method = true)(k)))
-
+  
   /** Evaluate the qualifier once when a member call needs it for both lookup and `this`. */
   private def withReceiver(qual: Path)(k: Path => Block): Block = qual match
     case _: Value.This | _: Value.Lit => k(qual)
