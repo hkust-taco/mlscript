@@ -571,14 +571,16 @@ let foo = Foo(1) in foo.Foo#x
 let foo = new Foo(1) in foo.Foo#x
 //│ = 1
 
-// FIXME: a class taken as a value is converted like a function, and the converted value is not a
-// constructor.
+// A stored constructor supports both ordinary calls and construction through `new`.
 
-:fixme
-:expect 2
+:expect [2, 3, 4, 5]
 class Point(val x: Int)
+module Shapes {
+  class Box(val size: Int)
+}
 let pointClass = Point
-new pointClass(2).x
-//│ ═══[RUNTIME ERROR] TypeError: classValue is not a constructor
-//│ ═══[RUNTIME ERROR] Expected: '2', got: 'undefined'
-//│ pointClass = class anonymous
+let boxClass = Shapes.Box
+[new pointClass(2).x, pointClass(3).x, new boxClass(4).size, boxClass(5).size]
+//│ = [2, 3, 4, 5]
+//│ boxClass = fun Box { class: class Box }
+//│ pointClass = fun Point { class: class Point }

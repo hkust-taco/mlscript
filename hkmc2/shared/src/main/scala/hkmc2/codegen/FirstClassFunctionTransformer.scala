@@ -79,6 +79,9 @@ class FirstClassFunctionTransformer
     Scoped(Set(clsDef.sym, tmp), Define(clsDef, Assign(tmp, Instantiate(false, cls, Nil :: Nil)(InstantiateMetadata.empty, p.toLoc), k(tmp.asSimpleRef.withLoc(p.toLoc)))))
   
   override def applyPath(p: Path)(k: Path => Block): Block = p match
+    // A parameterized class exposes a callable constructor carrying the class in
+    // its `.class` property. A wrapper would lose that property on stored values.
+    case _ if p.targetSymbol.exists(_.isInstanceOf[ClassCtorSymbol]) => k(p)
     case ref @ Value.MemberRef(l, disamb) => disamb match
       case s: TermSymbol if s.k is syntax.Fun =>
         if isGetter(l) then k(p)
