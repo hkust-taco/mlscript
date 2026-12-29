@@ -25,5 +25,5 @@ fun ConvertedStackClient() = {
   let depth = StackClient().2
   let result = resumeOffset()
   let state = StackClient()
-  [result, state.0, state.1, state.2 == depth]
+  [result, state.0, state.1, state.2 == depth, state.3]
 }
