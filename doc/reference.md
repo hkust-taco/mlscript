@@ -2764,6 +2764,34 @@ fun permutations_foreach(l, f) =
 permutations_foreach([1, 2, 3], print)
 ```
 
+### Synchronous functions
+
+Write `sync fun` when a function must finish without suspending its caller.
+For example, a backtracking assignment can restore a binding when the
+function returns or throws.
+
+```mlscript
+let depth = 1
+sync fun withDepth: Int -> Int
+fun withDepth(n) = set depth = n in depth
+[withDepth(42), depth]  // [42, 1]
+```
+
+You can put `sync` on the function definition or its separate signature.
+A signature on its own also accepts `sync`. The modifier works on methods
+and getters. Nested functions and lambdas keep their own instrumentation.
+A function cannot be both `sync` and `@async`. The keyword `sync` can name a
+field, as in `r.sync`, but cannot name a local variable or parameter.
+
+The compiler skips the code that would save and resume a `sync` frame.
+The optimizer can inline the function. Make sure any effects that its
+callees perform have a handler inside that frame. The compiler does not
+check this obligation.
+
+With `:stackSafe`, stack depth checks cannot suspend through a `sync`
+call. Deep recursion during the call can exhaust the host stack. The
+caller regains stack protection when the function returns or throws.
+
 ### Non-Local Returns
 
 ```mlscript

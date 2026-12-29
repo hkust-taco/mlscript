@@ -5,14 +5,11 @@ import * as RuntimeJS from "./RuntimeJS.mjs";
 import * as Rendering from "./Rendering.mjs";
 import * as LazyFingerTree from "./LazyFingerTree.mjs";
 import * as Iter from "./Iter.mjs";
-let forceTo, continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7, lambda8, lambda9, lambda10, lambda11, lambda12, lambda13, output, lambda14, lambda15, lambda$, lambda$1, Capture$scope421, lambda$2, Capture$scope441, lambda$3, output$, lambda$4, lambda$5, Capture$scope541, lambda$6, lambda$7, lambda$8, lambda$9, lambda$10, lambda$11, Capture$scope901, lambda$12, Capture$scope921, lambda$13, lambda$14, continuation$, continuation$$worker;
+let forceTo, continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7, lambda8, lambda9, lambda10, lambda11, lambda12, lambda13, output, lambda14, lambda15, lambda$, lambda$1, Capture$scope421, lambda$2, Capture$scope441, lambda$3, output$, lambda$4, lambda$5, Capture$scope541, lambda$6, lambda$7, lambda$8, lambda$9, lambda$10, lambda$11, Capture$scope901, lambda$12, Capture$scope921, lambda$13, lambda$14, continuation$;
 continuation$ = function continuation$(Runtime2, resume) {
   return (value) => {
-    return continuation$$worker(Runtime2, resume, value)
+    return continuation(Runtime2, resume, value)
   }
-};
-continuation$$worker = function continuation$$worker(Runtime2, resume, value) {
-  return continuation(Runtime2, resume, value)
 };
 continuation = function continuation(Runtime2, resume, value) {
   let r, scrut;
@@ -2429,5 +2426,4 @@ export { Capture$scope921 as _$_modulePrivate_$_Capture$scope92 };
 export { lambda$13 as _$_modulePrivate_$_lambda$13 };
 export { lambda$14 as _$_modulePrivate_$_lambda$14 };
 export { continuation$ as _$_modulePrivate_$_continuation$ };
-export { continuation$$worker as _$_modulePrivate_$_continuation$$worker };
 export default Runtime1;

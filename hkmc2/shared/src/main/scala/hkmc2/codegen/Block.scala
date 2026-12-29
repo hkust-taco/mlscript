@@ -791,7 +791,8 @@ final case class FunDefn private(
   lazy val tailRec: Bool = annotations.exists(_.isInstanceOf[Annot.TailRec])
   lazy val inline: Bool = annotations.exists(_.isInstanceOf[Annot.Inline])
   def sync: Bool = Annot.syncModifierOf(annotations).isDefined
-  lazy val noInline: Bool = annotations.exists(_.isInstanceOf[Annot.NoInline]) || generator || async || sync
+  // Handler lowering skips sync frames before the inliner copies their bodies.
+  lazy val noInline: Bool = annotations.exists(_.isInstanceOf[Annot.NoInline]) || generator || async
   lazy val generator: Bool = annotations.exists(_.isInstanceOf[Annot.Generator])
   lazy val async: Bool = annotations.exists(_.isInstanceOf[Annot.Async])
   lazy val affineInfo: Ls[Int] =
