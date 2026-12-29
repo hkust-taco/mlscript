@@ -138,6 +138,9 @@ if x is
 //│ ║        	            ^
 //│ ║  l.+4: 	    B then z
 //│ ╙──      	^^^^
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    B then z
+//│ ╙──      	    ^
 //│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————
 //│ IfLike:
 //│   kw = Keywrd of keyword 'if'
@@ -157,10 +160,6 @@ if x is
 //│           lhs = Ident of "v"
 //│           kw = Keywrd of keyword 'is'
 //│           rhs = Error
-//│       InfixApp:
-//│         lhs = Ident of "B"
-//│         kw = Keywrd of keyword 'then'
-//│         rhs = Ident of "z"
 //│       InfixApp:
 //│         lhs = Ident of "B"
 //│         kw = Keywrd of keyword 'then'

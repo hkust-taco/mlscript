@@ -692,34 +692,27 @@ fun lastBranch(a, b) = if a is
 [lastBranch(Some(1), true), lastBranch(Some(1), false), lastBranch(None, true)]
 //│ = [1, 0, 0]
 
-// Another branch cannot follow such an `else`, whether the branch is written on one line or on several:
-// the `else` ends the conditional, and the branch after it is left as a statement of the enclosing block,
-// where its `then` is reported.
-:e
-:re
+// The `else` ends the conditional, whether the branch spans one line or several.
+// A further branch at this indentation cannot start a statement in the enclosing block.
+:pe
 fun oneLineBranch(a, b) = if a is
   Some(av) and b then 1 else 0
   None then 3
-//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
 //│ ║  l.+3: 	  None then 3
-//│ ╙──      	  ^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╙──      	  ^^^^
 
-:e
-:re
+:pe
 fun indentedBranch(a, b) = if a is
   Some(av)
     and b then 1 else 0
   None then 3
-//│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
 //│ ║  l.+4: 	  None then 3
-//│ ╙──      	  ^^^^^^^^^^^
-//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+//│ ╙──      	  ^^^^
 
-// A statement should not follow an `else` that ends a line of an indented block:
-// the `else` belongs to the enclosing conditional, which the statement leaves with it.
-// The statement is handed to the enclosing block, so `print('after)` runs after the conditional.
-:breakme
+// The `else` belongs to the enclosing conditional. The next statement is still
+// indented inside the block, so it cannot run after the conditional.
 :pe
 fun escaping(a) =
   if a then
@@ -727,15 +720,15 @@ fun escaping(a) =
     print('after)
 escaping(true)
 escaping(false)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    print('after)
+//│ ╙──      	    ^^^^^
 //│ > consequent
-//│ > after
 //│ > alternative
-//│ > after
 
-// A statement can even escape a function whose body starts with an inline conditional.
-// Nobody calls `unused`, yet its `return` exits `enclosing` and reads the outer `value`.
-:breakme
+// Nobody calls `unused`. Its `return` must never exit `enclosing` or read the outer `value`.
 :pe
+:expect "done"
 fun enclosing() = {
   let value = 'outside
   fun unused(value) = if value then
@@ -744,11 +737,14 @@ fun enclosing() = {
   'done
 }
 enclosing()
-//│ = "outside"
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	    return value
+//│ ╙──      	    ^^^^^^
+//│ = "done"
 
-// A binding in the same position can shadow a local in the enclosing function.
-:breakme
+// A binding in the same position must not shadow a local in the enclosing function.
 :pe
+:expect "local"
 fun escapingBinding() = {
   let value = 'local
   fun unused() = if true then
@@ -757,13 +753,55 @@ fun escapingBinding() = {
   value
 }
 escapingBinding()
-//│ = "escaped"
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	    let value = 'escaped
+//│ ╙──      	    ^^^
+//│ = "local"
+
+// Both conditionals hand their `else` to the same enclosing parser. Finishing
+// the inner one must not let the following `return` escape the outer indentation.
+:pe
+:expect [1, 2, 3]
+fun nestedContinuation(a, b) = {
+  let result = if a then
+    1 else if b then
+      2 else 3
+    return 4
+  result
+}
+[nestedContinuation(true, false), nestedContinuation(false, true), nestedContinuation(false, false)]
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	    return 4
+//│ ╙──      	    ^^^^^^
+//│ = [1, 2, 3]
+
+// A field named `else` starts a new item. It cannot continue the conditional.
+:pe
+:expect {first: 1, last: 4}
+{
+  first: if true then
+    1 else 2
+    else: 3
+  last: 4
+}
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    else: 3
+//│ ╙──      	    ^^^^
+//│ = {first: 1, last: 4}
+
+:expect {first: 2, else: 3}
+{
+  first: if false then
+    1 else 2
+  // A comment at the dedent must not hide the start of the next field.
+  else: 3
+}
+//│ = {first: 2, else: 3}
 
 
 
-// The same holds for a statement that follows the `else` of an indented continuation.
+// A statement cannot follow the `else` of an indented continuation at the same indentation.
 // The two calls exercise both alternatives. Neither should print 'after.
-:breakme
 :pe
 fun continuedElse(a, b) =
   if a
@@ -771,12 +809,12 @@ fun continuedElse(a, b) =
     print('after)
 continuedElse(true, true)
 continuedElse(true, false)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    print('after)
+//│ ╙──      	    ^^^^^
 //│ > yes
-//│ > after
 //│ > no
-//│ > after
 
-:breakme
 :pe
 fun separateElse(a) =
   if a
@@ -785,10 +823,11 @@ fun separateElse(a) =
     print('after)
 separateElse(true)
 separateElse(false)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+5: 	    print('after)
+//│ ╙──      	    ^^^^^
 //│ > yes
-//│ > after
 //│ > no
-//│ > after
 
 // A comma after the `else` clause ends the conditional: what follows it is the next statement
 // of the enclosing block, as it is the next argument of an enclosing call (see `conditionalArgument`).
@@ -870,17 +909,45 @@ fun conditionalItem(a) = [if a
 conditionalItem(false)
 //│ = [2, 3]
 
-// Without an `else`, a statement that follows an indented continuation is handed to the enclosing block as well:
-// `print('after)` runs after the conditional.
-:breakme
+// The indentation boundary applies even without an `else`.
 :pe
 fun trailingStatement(a) =
   if a
     then print('yes)
     print('after)
 trailingStatement(true)
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    print('after)
+//│ ╙──      	    ^^^^^
 //│ > yes
-//│ > after
+
+// A further indented line cannot introduce a sibling branch of an operand split
+// or an operator split. The correctly aligned fallback must remain available.
+:pe
+:expect ["one", "other"]
+fun operandBranches(n) = if n ===
+  1
+    then 'one
+    2 then 'two
+  else 'other
+[operandBranches(1), operandBranches(2)]
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    2 then 'two
+//│ ╙──      	    ^
+//│ = ["one", "other"]
+
+:pe
+:expect ["positive", "other"]
+fun operatorBranches(n) = if n
+  > 0
+    then 'positive
+    _ then 'nonpositive
+  else 'other
+[operatorBranches(1), operatorBranches(0)]
+//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ║  l.+4: 	    _ then 'nonpositive
+//│ ╙──      	    ^
+//│ = ["positive", "other"]
 
 
 

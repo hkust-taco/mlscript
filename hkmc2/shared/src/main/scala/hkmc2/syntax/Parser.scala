@@ -140,6 +140,10 @@ object Parser:
     !id.symbolic && rest.match
       case NOISE(IDENT(":", _) -> _ :: _) => true
       case _ => false
+
+  private def startsElseClause(tokens: LTL): Bool = tokens match
+    case (id @ KEYWORD(Keyword.`else`), _) :: rest => !isKey(id, rest)
+    case _ => false
   
   extension (loc: Loc)
     def showStart: String =
@@ -182,6 +186,21 @@ abstract class Parser(
   
   protected var indent = 0
   private var _cur: Ls[TokLoc] = preprocessTokens(tokens)
+
+  // Prepending an indented continuation shares the original list as a suffix.
+  // Remember its first significant token so skipping spaces and comments cannot
+  // jump past the boundary. Further prepends within the continuation share it too.
+  private var afterIndent: Opt[LTL] = N
+
+  /** Returns the unconsumed tokens of an indented expression to the enclosing grammar.
+    * Only that grammar knows where a clause ends. For example, `else if d then y` can
+    * take a following line `else z`, and `else f of y, z` takes both arguments.
+    * A comma can separate enclosing items, but a line break inside `rest` cannot. */
+  private def prependContinuation(rest: LTL): Unit =
+    if rest.nonEmpty then
+      val following = cur
+      if afterIndent.isEmpty then afterIndent = S(NOISE.get(following))
+      cur = rest ::: following
   
   // * The location of the innermost keyword whose right operand this parser is in the middle of parsing,
   // * or `N` when it is not parsing such an operand.
@@ -278,6 +297,9 @@ abstract class Parser(
   
   def resetCur(newCur: Ls[TokLoc]): Unit =
     _cur = newCur
+    afterIndent match
+      case S(rest) if rest is newCur => afterIndent = N
+      case _ =>
     // _modifiersCache = ModifierSet.empty
   
   private lazy val lastLoc =
@@ -297,15 +319,30 @@ abstract class Parser(
   
   private def cur_=(using l: Line, n: Name)(newCur: Ls[TokLoc]) =
     if dbg then printDbg(s"! ${n.value}\t\tresets ${Lexer.printTokens(newCur)}    [at syntax/Parser.scala:${l.value}]")
-    _cur = newCur
+    resetCur(newCur)
   
   final def consume(implicit l: Line, n: Name): Unit =
     if dbg then printDbg(s"! ${n.value}\t\tconsumes ${Lexer.printTokens(_cur.take(1))}    [at syntax/Parser.scala:${l.value}]")
     resetCur(_cur.tailOption.getOrElse(Nil)) // FIXME throw error if empty?
   
   private def yeetSpaces(using Line, Name): Ls[TokLoc] =
-    _cur = NOISE.get(_cur)
+    resetCur(NOISE.get(_cur))
     _cur
+
+  /** Checks the separator after a complete statement or split item. A line returned
+    * from a deeper indentation may continue a split with an `else` clause, but cannot
+    * start a sibling item here. Skip misplaced lines up to the original block boundary
+    * so that error recovery cannot move bindings or control flow into an outer scope. */
+  private def itemSeparator(using Line, Name): LTL =
+    val rest = yeetSpaces
+    afterIndent match
+      case S(outerTokens) => rest match
+        case (NEWLINE, _) :: (line @ ((_, loc) :: _)) if !startsElseClause(line) =>
+          err(msg"Unexpected statement in an indented continuation" -> S(loc) :: Nil)
+          resetCur(outerTokens)
+          outerTokens
+        case _ => rest
+      case N => rest
   
   
   // final def raise(mkDiag: => Diagnostic)(implicit fe: FoundErr = false): Unit =
@@ -374,14 +411,8 @@ abstract class Parser(
     val nested = rec(bracketContents(br), S(br.innerLoc), br.describe)
     if br.k is Curly then nested.concludeWith(_.block(allowNewlines = true)) else
       val (body, rest) = nested.continueWith(_.block(allowNewlines = true))
-      rest match
-        // * Only the enclosing rule can tell where its `else` clause ends: the clause can span lines,
-        // * as `else if d then y` followed by a line `else z` does, and can contain commas, as `else f of y, z` does.
-        // * All the remaining tokens of the block are therefore handed over. Lines and comma-separated items
-        // * that follow the clause are then parsed as statements or items of the enclosing block,
-        // * although they are indented in this one.
-        case (KEYWORD(Keyword.`else`), _) :: _ => cur = rest ::: cur
-        case _ => nested.concludeWith(_ => ())
+      if startsElseClause(rest) then prependContinuation(rest)
+      else nested.concludeWith(_ => ())
       body
   
   
@@ -446,7 +477,7 @@ abstract class Parser(
     wrap(rule.name, s"allowNewlines = $allowNewlines")(blockOfImpl(rule, annotations, allowNewlines))
   def blockOfImpl(rule: ParseRule[Tree], annotations: Ls[Tree], allowNewlines: Bool): Ls[Tree] =
     def blockContOf(rule: ParseRule[Tree], annotations: Ls[Tree] = Nil): Ls[Tree] =
-      yeetSpaces match
+      (if allowNewlines then itemSeparator else yeetSpaces) match
         case (COMMA, _) :: _ => consume; blockOf(rule, annotations, allowNewlines)
         case (NEWLINE, _) :: _ if allowNewlines => consume; blockOf(rule, annotations, allowNewlines)
         case _ => Nil
@@ -972,7 +1003,7 @@ abstract class Parser(
       case true => splitItem(acc) // continue
       case false => printDbg(s"! end of split"); acc // break
       case e: Tree => // needs further inspection
-        yeetSpaces match
+        itemSeparator match
         case (_: NEWLINE_COMMA, _) :: _ =>
           consume; splitItem(e :: acc)
         case _ => printDbg(s"! end of split"); e :: acc
@@ -1007,7 +1038,7 @@ abstract class Parser(
       case _ => exprCont(SplitPoint(), prec, allowNewlines = false) match
         case SplitPoint() => acc // * Note: nothing was parsed!
         case e => finishBranch(e) :: acc
-    yeetSpaces match
+    itemSeparator match
     case Nil => OpSplit(lhs, newAcc.reverse)
     case (_: NEWLINE_COMMA, l0) :: _ =>
       consume
@@ -1096,7 +1127,7 @@ abstract class Parser(
   private def indentedExprCont(br: BRACKETS, acc: Tree, prec: Int, allowNewlines: Bool): Tree =
     val (res, rest) = rec(br.contents, S(br.innerLoc), br.describe).continueWith:
       _.exprCont(acc, prec, allowNewlines = true)
-    cur = rest ::: cur
+    prependContinuation(rest)
     exprCont(res, prec, allowNewlines = allowNewlines)
   
   
@@ -1216,7 +1247,7 @@ abstract class Parser(
         else if !isSplit then
           // * If the indented block doesn't have any newlines or commas,
           // * this is not truly a split, and we can parse it as a normal expression continuation.
-          cur = toks ::: cur
+          prependContinuation(toks)
           continueWith(acc)
         else
           val r = rec(toks, S(loc), "operator block")
@@ -1225,7 +1256,7 @@ abstract class Parser(
           case Nil =>
             continueWith(res)
           case toks =>
-            cur = toks ::: cur
+            prependContinuation(toks)
             continueWith(res)
       
       // TODO
