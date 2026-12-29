@@ -732,6 +732,33 @@ escaping(false)
 //│ > alternative
 //│ > after
 
+// A statement can even escape a function whose body starts with an inline conditional.
+// Nobody calls `unused`, yet its `return` exits `enclosing` and reads the outer `value`.
+:breakme
+:pe
+fun enclosing() = {
+  let value = 'outside
+  fun unused(value) = if value then
+    1 else 2
+    return value
+  'done
+}
+enclosing()
+//│ = "outside"
+
+// A binding in the same position can shadow a local in the enclosing function.
+:breakme
+:pe
+fun escapingBinding() = {
+  let value = 'local
+  fun unused() = if true then
+    1 else 2
+    let value = 'escaped
+  value
+}
+escapingBinding()
+//│ = "escaped"
+
 
 
 // The same holds for a statement that follows the `else` of an indented continuation.
