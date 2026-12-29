@@ -201,8 +201,8 @@ synchronous(h)
 //│ > asking
 //│ = 111
 
-// Stack safety suspends through the same protocol, so a sync frame below the depth limit loses
-// the rest of its body: `scoped(1000)` restores `depth` too early and returns the sum alone.
+// A stack check in a callee must not suspend through a sync function. After the call,
+// the caller can use the trampoline again, including after an exceptional exit.
 
 :stackSafe 100
 :expect [500501, 65]
@@ -213,8 +213,24 @@ fun unscoped(n: Int) = sum(n) + depth
 //│ = [500501, 65]
 
 :stackSafe 100
+:expect 501500
 scoped(1000)
-//│ = 500500
+//│ = 501500
+
+:stackSafe 100
+:expect [501500, 500501, 50005000]
+@annotations.inline
+private sync fun plusDepth(n: Int) = sum(n) + depth
+fun afterSync() = [scoped(1000), plusDepth(1000), sum(10000)]
+afterSync()
+//│ = [501500, 500501, 50005000]
+
+:stackSafe 100
+:expect [42, 50005000]
+sync fun throwing() = throw Error("failed computation")
+fun afterThrow() = [js.try_catch(() => throwing(), _ => 42), sum(10000)]
+afterThrow()
+//│ = [42, 50005000]
 
 // A sync function is not stack safe itself.
 
