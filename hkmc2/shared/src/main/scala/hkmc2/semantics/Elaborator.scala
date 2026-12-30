@@ -1104,6 +1104,8 @@ extends Importer:
       raise(ErrorReport(msg -> kwLoc :: Nil))
       inst
     inst match
+    case _ if !newResolution =>
+      reject(msg"Resource instantiation is not supported under legacy resolution.")
     case Term.DynNew(_, _) | Term.Mut(_: Term.DynNew) =>
       reject(msg"Resource instantiation with 'new!' is not supported yet.")
     case _ if kw == Keyword.`rsc?` =>

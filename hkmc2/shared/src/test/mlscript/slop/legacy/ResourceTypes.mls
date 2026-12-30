@@ -119,104 +119,15 @@ fun s(x: rsc? C) = useRsc(x)
 //│ define s⁰ as fun s¹(x: rsc? C²): ? { return useRsc¹((x as! rsc C²)) }; end
 
 
-// `new rsc` creates a resource instance, also when written with `mut`.
+// Resource instantiation is not supported under legacy resolution.
 
+:e
 fun mkNew() = new rsc C()
+//│ ╔══[COMPILATION ERROR] Resource instantiation is not supported under legacy resolution.
+//│ ║  l.+1: 	fun mkNew() = new rsc C()
+//│ ╙──      	                  ^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define mkNew⁰ as fun mkNew¹(): ? { return new rsc C²() }; end
-
-fun newIntoRsc() = useRsc(new rsc C())
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newIntoRsc⁰ as fun newIntoRsc¹(): ? {
-//│   let tmp: rsc C²;
-//│   set tmp = new rsc C²();
-//│   return useRsc¹(tmp)
-//│ };
-//│ end
-
-fun newIntoMaybe() = useMaybe(new rsc C())
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newIntoMaybe⁰ as fun newIntoMaybe¹(): ? {
-//│   let tmp: rsc C²;
-//│   set tmp = new rsc C²();
-//│   return useMaybe¹(tmp)
-//│ };
-//│ end
-
-:ge
-fun newIntoPlain() = h(new rsc C())
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'rsc C' at an unrelated type 'C'
-//│ ║  l.+1: 	fun newIntoPlain() = h(new rsc C())
-//│ ╙──      	                       ^^^^^^^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newIntoPlain⁰ as fun newIntoPlain¹(): ? {
-//│   let tmp: rsc C²;
-//│   set tmp = new rsc C²();
-//│   throw "This code cannot be run as its compilation yielded an error."
-//│ };
-//│ end
-
-fun mkMutNew() = new mut rsc C()
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define mkMutNew⁰ as fun mkMutNew¹(): ? { return new mut rsc C²() }; end
-
-// The modifiers of an instantiation come in a fixed order: `mut`, then `rsc`.
-
-:e
-fun mkRscMutNew() = new rsc mut C()
-//│ ╔══[COMPILATION ERROR] Instantiation modifiers belong as part of 'new' or 'new!', each at most once, 'mut' before 'rsc' or 'rsc?'.
-//│ ║  l.+1: 	fun mkRscMutNew() = new rsc mut C()
-//│ ╙──      	                            ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define mkRscMutNew⁰ as fun mkRscMutNew¹(): ? { return new rsc C²() }; end
-
-:e
-fun newMaybe() = new rsc? C()
-//│ ╔══[COMPILATION ERROR] This value cannot be 'rsc?': it either is a resource or is not.
-//│ ║  l.+1: 	fun newMaybe() = new rsc? C()
-//│ ╙──      	                     ^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newMaybe⁰ as fun newMaybe¹(): ? { return new C²() }; end
-
-:e
-fun newDyn() = new! rsc C()
-//│ ╔══[COMPILATION ERROR] Resource instantiation with 'new!' is not supported yet.
-//│ ║  l.+1: 	fun newDyn() = new! rsc C()
-//│ ╙──      	                    ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newDyn⁰ as fun newDyn¹(): ? { return new C¹() }; end
-
-:e
-class Q
-fun newRefined() = new rsc Q with {}
-//│ ╔══[COMPILATION ERROR] Resource instantiation with a refinement is not supported yet.
-//│ ║  l.+2: 	fun newRefined() = new rsc Q with {}
-//│ ╙──      	                       ^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newRefined⁰ as fun newRefined¹(): ? {
-//│   let $anon;
-//│   define $anon as class $anon⁰ extends Q⁰ {};
-//│   return new $anon⁰()
-//│ };
-//│ define Q¹ as class Q⁰;
-//│ end
-
-:js
-class R()
-new rsc R()
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define R⁰ as class R² { constructor R¹ }; return new rsc R²()
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = R()
-
-:wasm
-:ge
-new rsc C()
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return new rsc C²()
-//│ ╔══[COMPILATION ERROR] WebAssembly does not support resource instantiation yet.
-//│ ║  l.+1: 	new rsc C()
-//│ ╙──      	^^^^^^^^^^^
+//│ define mkNew⁰ as fun mkNew¹(): ? { return new C²() }; end
 
 :wasm
 :ge
@@ -292,42 +203,22 @@ fun newDynOutside() = rsc (new! C())
 //│ define newDynOutside⁰ as fun newDynOutside¹(): ? { return new C¹() }; end
 
 :e
+class Q
 fun newRefinedOutside() = rsc (new Q with {})
 //│ ╔══[COMPILATION ERROR] This annotation has no effect.
-//│ ║  l.+1: 	fun newRefinedOutside() = rsc (new Q with {})
+//│ ║  l.+2: 	fun newRefinedOutside() = rsc (new Q with {})
 //│ ║        	                          ^^^
 //│ ╟── This annotation is not supported on object instantiation terms.
-//│ ║  l.+1: 	fun newRefinedOutside() = rsc (new Q with {})
+//│ ║  l.+2: 	fun newRefinedOutside() = rsc (new Q with {})
 //│ ╙──      	                               ^^^^^^^^^^^^^
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ define newRefinedOutside⁰ as fun newRefinedOutside¹(): ? {
 //│   let $anon;
-//│   define $anon as class $anon¹ extends Q⁰ {};
-//│   return new $anon¹()
+//│   define $anon as class $anon⁰ extends Q⁰ {};
+//│   return new $anon⁰()
 //│ };
+//│ define Q¹ as class Q⁰;
 //│ end
-
-:e
-fun newRscTwice() = rsc (new rsc C())
-//│ ╔══[COMPILATION ERROR] This annotation has no effect.
-//│ ║  l.+1: 	fun newRscTwice() = rsc (new rsc C())
-//│ ║        	                    ^^^
-//│ ╟── This annotation is not supported on object instantiation terms.
-//│ ║  l.+1: 	fun newRscTwice() = rsc (new rsc C())
-//│ ╙──      	                         ^^^^^^^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newRscTwice⁰ as fun newRscTwice¹(): ? { return new rsc C²() }; end
-
-:e
-fun newMaybeOverRsc() = rsc? (new rsc C())
-//│ ╔══[COMPILATION ERROR] This annotation has no effect.
-//│ ║  l.+1: 	fun newMaybeOverRsc() = rsc? (new rsc C())
-//│ ║        	                        ^^^^
-//│ ╟── This annotation is not supported on object instantiation terms.
-//│ ║  l.+1: 	fun newMaybeOverRsc() = rsc? (new rsc C())
-//│ ╙──      	                              ^^^^^^^^^^^
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ define newMaybeOverRsc⁰ as fun newMaybeOverRsc¹(): ? { return new rsc C²() }; end
 
 
 // Any class can be instantiated with `new rsc`, so `this` is `rsc?`: it takes a checked
@@ -770,7 +661,7 @@ abstract class RscEffect with
 fun handled() =
   handle h = RscEffect with
     fun op(x: rsc C)(k) = k(x)
-  h.op(new rsc C())
+  h.op(mkRsc)
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let handleBlock$, Handler$h$, handleBlock$$;
 //│ do runtime⁰.resetEffects﹖();
@@ -784,9 +675,7 @@ fun handled() =
 //│   }
 //│ };
 //│ define handleBlock$ as fun handleBlock$⁰(h: ?): ? {
-//│   let tmp: rsc C²;
-//│   set tmp = new rsc C²();
-//│   return h.op﹖(tmp)
+//│   return h.op﹖(globalThis⁰.mkRsc⁰)
 //│ };
 //│ define handled⁰ as fun handled¹(): ? {
 //│   let h: ?, tmp: ?, handleBlock$$here: Function⁰, pc: Int⁰;

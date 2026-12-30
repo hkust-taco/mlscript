@@ -5,66 +5,36 @@ class C() with
   val foo = 1
 
 
-// * The modifiers of an instantiation, `[mut] [rsc | rsc?]`, apply to the class alone, as `new` does.
+// * Resource instantiation is not supported under legacy resolution.
 
+:e
 new rsc C().foo
+//│ ╔══[COMPILATION ERROR] Resource instantiation is not supported under legacy resolution.
+//│ ║  l.+1: 	new rsc C().foo
+//│ ╙──      	    ^^^
 //│ = 1
 
+:e
 new mut rsc C().foo
+//│ ╔══[COMPILATION ERROR] Resource instantiation is not supported under legacy resolution.
+//│ ║  l.+1: 	new mut rsc C().foo
+//│ ╙──      	        ^^^
 //│ = 1
-
-:sir
-new mut rsc C()
-//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ return new mut rsc C⁰()
-//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
-//│ = C()
 
 :e
 new! rsc C().foo
-//│ ╔══[COMPILATION ERROR] Resource instantiation with 'new!' is not supported yet.
+//│ ╔══[COMPILATION ERROR] Resource instantiation is not supported under legacy resolution.
 //│ ║  l.+1: 	new! rsc C().foo
 //│ ╙──      	     ^^^
 //│ = 1
 
-// * Any other modifier is rejected: a repeated one, or one written out of order.
-
-:e
-new rsc mut C()
-//│ ╔══[COMPILATION ERROR] Instantiation modifiers belong as part of 'new' or 'new!', each at most once, 'mut' before 'rsc' or 'rsc?'.
-//│ ║  l.+1: 	new rsc mut C()
-//│ ╙──      	        ^^^
-//│ = C()
-
-:e
-new rsc rsc C()
-//│ ╔══[COMPILATION ERROR] Instantiation modifiers belong as part of 'new' or 'new!', each at most once, 'mut' before 'rsc' or 'rsc?'.
-//│ ║  l.+1: 	new rsc rsc C()
-//│ ╙──      	        ^^^
-//│ = C()
-
-:e
-new rsc rsc? C()
-//│ ╔══[COMPILATION ERROR] Instantiation modifiers belong as part of 'new' or 'new!', each at most once, 'mut' before 'rsc' or 'rsc?'.
-//│ ║  l.+1: 	new rsc rsc? C()
-//│ ╙──      	        ^^^^
-//│ = C()
+// * Repeated `mut` modifiers are rejected.
 
 :e
 new mut mut C()
 //│ ╔══[COMPILATION ERROR] Instantiation modifiers belong as part of 'new' or 'new!', each at most once, 'mut' before 'rsc' or 'rsc?'.
 //│ ║  l.+1: 	new mut mut C()
 //│ ╙──      	        ^^^
-//│ = C()
-
-:e
-new! rsc mut C()
-//│ ╔══[COMPILATION ERROR] Instantiation modifiers belong as part of 'new' or 'new!', each at most once, 'mut' before 'rsc' or 'rsc?'.
-//│ ║  l.+1: 	new! rsc mut C()
-//│ ╙──      	         ^^^
-//│ ╔══[COMPILATION ERROR] Resource instantiation with 'new!' is not supported yet.
-//│ ║  l.+1: 	new! rsc mut C()
-//│ ╙──      	     ^^^
 //│ = C()
 
 // * A modifier is followed by the class.
