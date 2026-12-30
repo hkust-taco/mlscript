@@ -80,7 +80,7 @@ sum(10000)
 //│           return runtime.Unit
 //│         }
 //│       case 1:
-//│         tmp3 = runtime.resumeValue;
+//│         tmp3 = runtime.resumeValue /* as! Unknown */;
 //│         return n + tmp3;
 //│     }
 //│   } else {
@@ -91,9 +91,11 @@ sum(10000)
 //│ $_stack$_safe$_body$_1 = (undefined, function () {
 //│   return sum(10000)
 //│ });
-//│ tmp1 = runtime.runStackSafe(1000, $_stack$_safe$_body$_1);
-//│ if (runtime.curEffect === null) { return tmp1 }
-//│ return runtime.topLevelEffect(false);
+//│ tmp1 = runtime.runStackSafe(1000, $_stack$_safe$_body$_1) /* as! Unknown */;
+//│ if (runtime.curEffect === null) {
+//│   return tmp1
+//│ }
+//│ return runtime.topLevelEffect(false) /* as! Unknown */;
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = 50005000
 

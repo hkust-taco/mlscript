@@ -16,9 +16,11 @@ g(null)
 //│ dead-param-elim > <<< dead-param-elim results <<<
 //│ ——————————————| Optimized IR |——————————————————————————————————————————————————————————————————————
 //│ @private
-//│ define f⁰ as fun f¹() { return 0 };
-//│ define g⁰ as fun g¹(o) { do o.x﹖; return f¹() };
-//│ return g¹(null)
+//│ define f⁰ as fun f¹() {
+//│   return 0
+//│ };
+//│ define g⁰ as fun g¹(o) { do (o.x﹖ as! Unknown); return f¹() };
+//│ return g¹((null as! Unknown))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'x')
 
@@ -38,11 +40,11 @@ g(null, null)
 //│ };
 //│ define g² as fun g³(o, p) {
 //│   let arg;
-//│   set arg = o.x﹖;
-//│   do p.y﹖;
+//│   set arg = (o.x﹖ as! Unknown);
+//│   do (p.y﹖ as! Unknown);
 //│   return f³(arg)
 //│ };
-//│ return g³(null, null)
+//│ return g³((null as! Unknown), (null as! Unknown))
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'x')
 

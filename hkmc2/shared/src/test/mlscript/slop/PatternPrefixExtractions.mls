@@ -126,13 +126,13 @@ pattern Bit = (0 | 1) where true
 //│     set matchSuccess = @internalCall matcher__Bit$⁰(input);
 //│     match matchSuccess
 //│       true =>
-//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│         return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end

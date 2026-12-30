@@ -364,11 +364,11 @@ fun lookup(t) = if t is @compile Find as value then [value, value] else 'missing
 //│ matchPattern53 = globalThis.Symbol.for("mlscript.matchPattern");
 //│ lookup = function lookup(t1) {
 //│   runtime.checkArgs("lookup", 1, arguments.length);
-//│   let value, unapplyResult35, output19;
+//│   let value, unapplyResult35, output31;
 //│   unapplyResult35 = Find1[matchPattern53](t1);
 //│   if (unapplyResult35 instanceof runtime.MatchSuccess.class) {
-//│     output19 = unapplyResult35.output;
-//│     value = output19() /* as! Int */;
+//│     output31 = unapplyResult35.output;
+//│     value = output31() /* as! Int */;
 //│     return globalThis.Object.freeze([ value, value ])
 //│   }
 //│   return "missing";

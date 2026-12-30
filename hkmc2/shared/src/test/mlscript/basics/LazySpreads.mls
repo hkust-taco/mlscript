@@ -52,7 +52,7 @@ fun sum2 = case
 //│ sum2 = function sum2() {
 //│   let lambda;
 //│   lambda = (undefined, function (caseScrut) {
-//│     let element0$, lastElement1$3, tmp5, tmp6, tmp7;
+//│     let x, y, element0$, lastElement1$3, tmp5, tmp6, tmp7;
 //│     if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length === 0) {
 //│       return 0
 //│     } else if (runtime.Tuple.isArrayLike(caseScrut) && caseScrut.length >= 2) {
@@ -65,13 +65,15 @@ fun sum2 = case
 //│           tmp8 = arr1.length - 1;
 //│           inlinedVal = runtime.safeCall(arr1.slice(1, tmp8));
 //│         } else {
-//│           inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(caseScrut, 1, 1));
+//│           inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(caseScrut, 1, 1)) /* as! Unknown */;
 //│         }
 //│       } else {
-//│         inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(caseScrut, 1, 1));
+//│         inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(caseScrut, 1, 1)) /* as! Unknown */;
 //│       }
 //│       lastElement1$3 = runtime.Tuple.get(caseScrut, -1);
-//│       tmp5 = element0$ + lastElement1$3;
+//│       y = lastElement1$3 /* as! Unknown */;
+//│       x = element0$ /* as! Unknown */;
+//│       tmp5 = x + y;
 //│       tmp6 = sum2();
 //│       tmp7 = runtime.safeCall(tmp6(inlinedVal));
 //│       return tmp5 + tmp7
@@ -125,7 +127,7 @@ map2(x => x * 2)(arr)
 private fun rest(xs) = if xs is [_, ..ys] then ys
 [Array.isArray(rest([0, ..[1, 2]])), Array.isArray(rest([0, ...[1, 2]]))]
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
-//│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: ?, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: ?;
+//│ let tmp: Array⁰, tmp1: Unknown, tmp2: Unknown, tmp3: Unknown, tmp4: Array⁰, tmp5: Array⁰, tmp6: Unknown, tmp7: Unknown;
 //│ @private
 //│ define rest⁰ as fun rest¹(xs: Unknown): Unknown {
 //│   let ys: Unknown, element0$: ?, middleElements: ?;
@@ -133,7 +135,7 @@ private fun rest(xs) = if xs is [_, ..ys] then ys
 //│     Array(1+) =>
 //│       set element0$ = @internalCall runtime⁰.Tuple⁰.get⁰(xs, 0);
 //│       set middleElements = @internalCall runtime⁰.Tuple⁰.lazySlice⁰(xs, 1, 0);
-//│       set ys = middleElements;
+//│       set ys = (middleElements as! Unknown);
 //│       return ys
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")

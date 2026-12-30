@@ -14,7 +14,7 @@ fun f(x, ...xs, y) = [x, xs, y]
 //│   runtime.checkArgs("f", 2, tmp1);
 //│   tmp = args.length - 1;
 //│   inlinedVal = runtime.safeCall(args.slice(0, tmp));
-//│   y = args.at(-1);
+//│   y = args.at(-1) /* as! Unknown */;
 //│   return globalThis.Object.freeze([ x, inlinedVal, y ])
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -57,18 +57,18 @@ fun h(x, y?, z?, ...xs, w) = [x, y, z, xs, w]
 //│   tmp15 = 1 + args7.length;
 //│   runtime.checkArgs("h", 2, tmp15);
 //│   if (runtime.Tuple.isArrayLike(args7) && args7.length >= 2) {
-//│     y7 = args7.at(0);
+//│     y7 = args7.at(0) /* as! Unknown */;
 //│   } else {
-//│     y7 = null;
+//│     y7 = null /* as! Unknown */;
 //│   }
 //│   if (runtime.Tuple.isArrayLike(args7) && args7.length >= 3) {
-//│     z2 = args7.at(1);
+//│     z2 = args7.at(1) /* as! Unknown */;
 //│   } else {
-//│     z2 = null;
+//│     z2 = null /* as! Unknown */;
 //│   }
 //│   tmp14 = args7.length - 1;
 //│   inlinedVal12 = runtime.safeCall(args7.slice(2, tmp14));
-//│   w = args7.at(-1);
+//│   w = args7.at(-1) /* as! Unknown */;
 //│   return globalThis.Object.freeze([ x, y7, z2, inlinedVal12, w ])
 //│ };
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————

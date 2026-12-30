@@ -92,7 +92,7 @@ map(map(id(1 :: 2 :: Nil), x => x + 1), x => x * 2)
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls²
-//│ deforest > Cons⁰(tmp², tmp³) ->
+//│ deforest > Cons⁰((tmp² as! Unknown), tmp³) ->
 //│ deforest > 	match: ls²
 //│ deforest > 	fields: ls².h⁰
 //│ deforest > 	fields: ls².t⁰
@@ -108,7 +108,7 @@ map(x => x + 1, map(x => x * 2, id(enum(3))))
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls³
-//│ deforest > Cons⁰(tmp⁴, tmp⁵) ->
+//│ deforest > Cons⁰((tmp⁴ as! Unknown), tmp⁵) ->
 //│ deforest > 	match: ls³
 //│ deforest > 	fields: ls³.h⁰
 //│ deforest > 	fields: ls³.t⁰
@@ -199,7 +199,7 @@ map(map(1 :: 2 :: Nil, succ), double)
 //│ deforest > 	match: ls⁴
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁴
-//│ deforest > Cons⁰(tmp¹⁰, tmp¹¹) ->
+//│ deforest > Cons⁰((tmp¹⁰ as! Unknown), tmp¹¹) ->
 //│ deforest > 	match: ls⁴
 //│ deforest > 	fields: ls⁴.h⁰
 //│ deforest > 	fields: ls⁴.t⁰
@@ -284,13 +284,13 @@ map(map(map(1 :: 2 :: Nil, succ), double), triple)
 //│ deforest > 	match: ls⁹
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁹
-//│ deforest > Cons⁰(tmp¹⁴, tmp¹⁵) ->
+//│ deforest > Cons⁰((tmp¹⁴ as! Unknown), tmp¹⁵) ->
 //│ deforest > 	match: ls⁹
 //│ deforest > 	fields: ls⁹.h⁰
 //│ deforest > 	fields: ls⁹.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls⁹
-//│ deforest > Cons⁰(tmp¹⁴, tmp¹⁵) ->
+//│ deforest > Cons⁰((tmp¹⁴ as! Unknown), tmp¹⁵) ->
 //│ deforest > 	match: ls⁹
 //│ deforest > 	fields: ls⁹.h⁰
 //│ deforest > 	fields: ls⁹.t⁰
@@ -312,7 +312,7 @@ fun incr(x) = x + 1
 fun double(x) = x * 2
 map1(incr, map(double, id(mk(5))))
 //│ deforest > >>> fusing >>>
-//│ deforest > Cons⁰(tmp¹⁶, tmp¹⁷) ->
+//│ deforest > Cons⁰((tmp¹⁶ as! Unknown), tmp¹⁷) ->
 //│ deforest > 	match: ls_map1⁰
 //│ deforest > 	fields: ls_map1⁰.h⁰
 //│ deforest > 	fields: ls_map1⁰.t⁰
@@ -445,7 +445,7 @@ rev(map(incr, id(mk(3))), Nil)
 //│ deforest > >>> fusing >>>
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: xs_rev⁰
-//│ deforest > Cons⁰(tmp²³, tmp²⁴) ->
+//│ deforest > Cons⁰((tmp²³ as! Unknown), tmp²⁴) ->
 //│ deforest > 	match: xs_rev⁰
 //│ deforest > 	fields: xs_rev⁰.h⁰
 //│ deforest > 	fields: xs_rev⁰.t⁰

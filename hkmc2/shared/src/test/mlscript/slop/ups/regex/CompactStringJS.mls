@@ -19,11 +19,13 @@ fun other(input) =
 //│     tmp = [];
 //│     parseResult = strRun0(tmp, input,false);
 //│     if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
-//│       let tmp1;
+//│       let tmp1, x1, inlinedVal;
 //│       runtime.Tuple.get(parseResult, 0) /* as!! Function */;
 //│       x = runtime.Tuple.get(parseResult, 1) /* as!! Function */;
 //│       tmp1 = x();
-//│       return strTable01 + tmp1
+//│       x1 = tmp1 /* as! Unknown */;
+//│       inlinedVal = strTable01 + x1;
+//│       return inlinedVal /* as! Unknown */
 //│     }
 //│     return "miss";
 //│   }
@@ -35,11 +37,12 @@ fun other(input) =
 //│     tmp = [];
 //│     parseResult = strRun0(tmp, input,false);
 //│     if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
-//│       let tmp1, inlinedVal;
+//│       let tmp1, x1, inlinedVal;
 //│       runtime.Tuple.get(parseResult, 0) /* as!! Function */;
 //│       x = runtime.Tuple.get(parseResult, 1) /* as!! Function */;
 //│       tmp1 = x();
-//│       inlinedVal = tmp1 + "!";
+//│       x1 = tmp1 /* as! Unknown */;
+//│       inlinedVal = x1 + "!";
 //│       return inlinedVal /* as! Str */
 //│     }
 //│     return "miss";

@@ -143,7 +143,7 @@ print(Int31)
 // A slot of unknown representation cannot hold an unboxed value.
 :ge
 [Int32(1)]
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	[Int32(1)]
 //│ ╙──      	 ^^^^^^^^
 //│ Wasm result:
@@ -154,7 +154,7 @@ print(Int31)
 
 :e
 Int32(1) + Int32(2)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	Int32(1) + Int32(2)
 //│ ╙──      	^^^^^^^^
 //│ Wasm result:
@@ -162,7 +162,7 @@ Int32(1) + Int32(2)
 
 :e
 - Int32(1)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	- Int32(1)
 //│ ╙──      	  ^^^^^^^^
 //│ Wasm result:

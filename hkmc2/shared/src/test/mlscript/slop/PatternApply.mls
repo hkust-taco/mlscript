@@ -42,9 +42,9 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│         });
 //│         transform = lambda;
 //│         lambda1 = (undefined, function () {
-//│           return transform(input)
+//│           return transform(input /* as! Unknown */)
 //│         });
-//│         return new runtime.MatchSuccess.class(lambda1, null)
+//│         return new runtime.MatchSuccess.class(lambda1, null /* as! Unknown */)
 //│       }
 //│       return false;
 //│     }
@@ -55,9 +55,9 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│     matched = this[matchPattern](input);
 //│     if (matched instanceof runtime.MatchSuccess.class) {
 //│       tmp = matched.output();
-//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp, null))
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp, null /* as! Unknown */))
 //│     }
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));
 //│   }
 //│   [matchPrefix](input) {
 //│     return false
@@ -74,9 +74,9 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│         tmp1,
 //│         tmp2
 //│       ]);
-//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp3, null))
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp3, null /* as! Unknown */))
 //│     }
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null /* as! Unknown */));
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Positive"];

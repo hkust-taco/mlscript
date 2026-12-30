@@ -253,7 +253,7 @@ id32(Int32(7))
 // A slot of unknown representation cannot hold them.
 :e
 [Int32(1)]
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	[Int32(1)]
 //│ ╙──      	 ^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -267,21 +267,21 @@ bit(Int32(1))
 
 :e
 Int32(1) + Int32(2)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int32' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	Int32(1) + Int32(2)
 //│ ╙──      	^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 - Float64(1)
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Float64' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Float64' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	- Float64(1)
 //│ ╙──      	  ^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :e
 Int64(1) && true
-//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int64' at an unrelated type 'Unknown'
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Int64' at an unrelated type 'rsc? Unknown'
 //│ ║  l.+1: 	Int64(1) && true
 //│ ╙──      	^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
@@ -529,3 +529,10 @@ isAnswerInt(42)
 //│ = 1
 
 
+// A resource object has a reference representation. Identity comparison accepts it on either side.
+class Cell()
+fun sameCell(x: rsc Cell, y: rsc Cell): Bool = x === y
+
+:expect false
+sameCell(new rsc Cell(), new rsc Cell())
+//│ = false

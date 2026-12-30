@@ -19,9 +19,9 @@ fun nonsense(xs) = if xs is
 //│         tmp = arr.length - 0;
 //│         return runtime.safeCall(arr.slice(0, tmp))
 //│       }
-//│       return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 0, 0));
+//│       return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 0, 0)) /* as! Unknown */;
 //│     }
-//│     return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 0, 0));
+//│     return runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 0, 0)) /* as! Unknown */;
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ };
@@ -40,11 +40,13 @@ fun lead_and_last(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let lead_and_last;
 //│ lead_and_last = function lead_and_last(xs) {
-//│   let element0$, lastElement1$;
+//│   let x, y, element0$, lastElement1$;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
 //│     element0$ = runtime.Tuple.get(xs, 0);
 //│     lastElement1$ = runtime.Tuple.get(xs, -1);
-//│     return element0$ + lastElement1$
+//│     y = lastElement1$ /* as! Unknown */;
+//│     x = element0$ /* as! Unknown */;
+//│     return x + y
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {
 //│     return 0
 //│   }
@@ -72,10 +74,10 @@ fun nested_tuple_patterns(xs) = if xs is
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
 //│ let nested_tuple_patterns;
 //│ nested_tuple_patterns = function nested_tuple_patterns(xs) {
-//│   let element0$4, lastElement1$4, element1$, element0$5, tmp6, tmp7;
+//│   let x, y, z, w, element0$, lastElement1$, element1$, element0$1, tmp6, tmp7;
 //│   if (runtime.Tuple.isArrayLike(xs) && xs.length >= 2) {
 //│     let inlinedVal, arr, scrut, tmp8;
-//│     element0$4 = runtime.Tuple.get(xs, 0);
+//│     element0$ = runtime.Tuple.get(xs, 0);
 //│     if (xs instanceof globalThis.Array) {
 //│       arr = xs /* as! Array */;
 //│       scrut = arr.length <= 8192;
@@ -83,18 +85,22 @@ fun nested_tuple_patterns(xs) = if xs is
 //│         tmp8 = arr.length - 1;
 //│         inlinedVal = runtime.safeCall(arr.slice(1, tmp8));
 //│       } else {
-//│         inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 1, 1));
+//│         inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 1, 1)) /* as! Unknown */;
 //│       }
 //│     } else {
-//│       inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 1, 1));
+//│       inlinedVal = runtime.safeCall(("default" in LazyFingerTree ? LazyFingerTree.default : LazyFingerTree).__slice(xs, 1, 1)) /* as! Unknown */;
 //│     }
-//│     lastElement1$4 = runtime.Tuple.get(xs, -1);
+//│     lastElement1$ = runtime.Tuple.get(xs, -1);
 //│     if (runtime.Tuple.isArrayLike(inlinedVal) && inlinedVal.length === 2) {
-//│       element0$5 = runtime.Tuple.get(inlinedVal, 0);
+//│       element0$1 = runtime.Tuple.get(inlinedVal, 0);
 //│       element1$ = runtime.Tuple.get(inlinedVal, 1);
-//│       tmp6 = element0$4 + element0$5;
-//│       tmp7 = tmp6 + element1$;
-//│       return tmp7 + lastElement1$4
+//│       w = lastElement1$ /* as! Unknown */;
+//│       z = element1$ /* as! Unknown */;
+//│       y = element0$1 /* as! Unknown */;
+//│       x = element0$ /* as! Unknown */;
+//│       tmp6 = x + y;
+//│       tmp7 = tmp6 + z;
+//│       return tmp7 + w
 //│     }
 //│     throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│   } else if (runtime.Tuple.isArrayLike(xs) && xs.length === 0) {

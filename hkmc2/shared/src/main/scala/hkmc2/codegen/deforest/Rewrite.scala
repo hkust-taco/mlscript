@@ -365,7 +365,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
     // the flow analysis proves the value has the slot's type, so the cast should never fail
     private def intoRetypedSlot(r: Result, slot: SlotType)(k: Result => Block): Block =
       if slot.retyped == slot.original then k(r)
-      else coerceIntoFlowTypedSlot(r, slot.retyped.getOrElse(ErasedType.Unknown))(k)
+      else coerceIntoFlowTypedSlot(r, slot.retyped.getOrElse(ErasedType.Unknown(N)))(k)
     
     // as the flow proves that a value reaching a slot typed from the flow has the slot's type, a value whose type is
     // unrelated to it is never produced (it is read in a dead branch, or is the result of a call that never
@@ -387,12 +387,12 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
       pre.res.funSymToFunDefn.get(f).filter(_.params.isEmpty).flatMap: original =>
         val planned = signatureInPlace(f)
         if planned is original.signature then N
-        else S(planned.result.callType.getOrElse(ErasedType.Unknown))
+        else S(planned.result.callType.getOrElse(ErasedType.Unknown(N)))
     
     // calls `fun` with possibly remapped `args`
     def mkCall(fun: Path, args: Ls[LocalVarSymbol])(k: Result => Block): Block =
       applyArgs(args.map(s => Arg(N, s.asPath))): args2 =>
-        k(Call(fun, args2 ne_:: Nil)(CallMetadata.defaultMlsFun, N))
+        k(Call(fun, args2 ne_:: Nil)(CallMetadata.defaultMlsFun, rsc = false, N))
     
     def callRest(id: RestFunId)(k: Result => Block): Block =
       mkCall(newRestFuns(id).force_!.asPath, restFnFvs(id))(k)
@@ -422,7 +422,7 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
           args.zip(fieldSyms).foldRight(after):
             case (Arg(N, a) -> fieldSym, rest) =>
               applyPath(a): fusedField =>
-                coerceIntoFlowTypedSlot(fusedField, fieldSym.erasedType.getOrElse(ErasedType.Unknown)): value =>
+                coerceIntoFlowTypedSlot(fusedField, fieldSym.erasedType.getOrElse(ErasedType.Unknown(N))): value =>
                   Scoped(Set.single(fieldSym), Assign(fieldSym, value, rest))
             case _ => TODO("spread args are not supported")
         
@@ -471,12 +471,12 @@ class DeforestRewriter(val solver: DeforestFusionSolver, additionalTopLevelSymbo
                     Scoped(Set.single(tmp), Assign(tmp, value, k2(Arg(N, tmp.asPath) -> N)))
                 case _ => k2(arg)
               )(_)): argss4 =>
-                val call = Call(fun2, argss4.map(_.map(_._1)).ne_!)(c.metadata, c.toLoc)
+                val call = Call(fun2, argss4.map(_.map(_._1)).ne_!)(c.metadata, c.rsc, c.toLoc)
                 // Bodies are rewritten before their definitions publish the new signatures.
                 // Record the planned result on a fresh call so slot coercions cannot cache
                 // the old result type through the retained definition symbol.
                 if (f2 is f) && originalSignature.ret != rewrittenSignature.ret && argss4.sizeCompare(rewrittenSignature.paramLists) == 0 then
-                  k(Cast(call, rewrittenSignature.ret.getOrElse(ErasedType.Unknown), check = false)(c.toLoc))
+                  k(Cast(call, rewrittenSignature.ret.getOrElse(ErasedType.Unknown(N)), check = false)(c.toLoc))
                 else k(call)
             case _ => k(call2)
         case c2 => k(c2)

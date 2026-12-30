@@ -156,22 +156,22 @@ pattern Compass = Box(Four)
 //│         set arg$Box$0$ = input.value⁰;
 //│         match arg$Box$0$
 //│           North⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           East⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           South⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           West⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end
@@ -188,22 +188,22 @@ pattern Paired = Box(Grouped)
 //│         set arg$Box$0$ = input.value⁰;
 //│         match arg$Box$0$
 //│           North⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           East⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           South⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           West⁰ =>
-//│             return new runtime⁰.MatchSuccess⁰(input, null)
+//│             return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix² = fun unapplyStringPrefix³(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end
@@ -309,22 +309,22 @@ pattern Segment = Triple(Start, Small, Anything)
 //│                     end
 //│                 match tmp1
 //│                   true =>
-//│                     return new runtime⁰.MatchSuccess⁰(input, null)
+//│                     return new runtime⁰.MatchSuccess⁰(input, (null as! Unknown))
 //│                   else
-//│                     return new runtime⁰.MatchFailure⁰(null)
+//│                     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│                 end
 //│               else
-//│                 return new runtime⁰.MatchFailure⁰(null)
+//│                 return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│             end
 //│           else
-//│             return new runtime⁰.MatchFailure⁰(null)
+//│             return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│         end
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix⁴ = fun unapplyStringPrefix⁵(input) {
-//│     return new runtime⁰.MatchFailure⁰(null)
+//│     return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│   }
 //│ };
 //│ end

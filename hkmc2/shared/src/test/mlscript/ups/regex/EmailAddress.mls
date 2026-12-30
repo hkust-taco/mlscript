@@ -102,10 +102,10 @@ fun parseEmails(input) =
 //│       match input
 //│         Str⁰ =>
 //│           define lambda as fun lambda⁰(head, tail) {
-//│             return Stack⁰.Cons⁰(head, (tail as! Base⁰))
+//│             return Stack⁰.Cons⁰((head as! Unknown), (tail as! Base⁰))
 //│           };
 //│           define lambda1 as fun lambda¹(head) {
-//│             return Stack⁰.Cons⁰(head, Stack⁰.Nil⁰)
+//│             return Stack⁰.Cons⁰((head as! Unknown), Stack⁰.Nil⁰)
 //│           };
 //│           define lambda2 as fun lambda²() {
 //│             return Stack⁰.Nil⁰

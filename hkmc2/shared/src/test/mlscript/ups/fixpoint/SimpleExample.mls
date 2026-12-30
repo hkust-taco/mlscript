@@ -25,14 +25,15 @@ pattern Step =
 //│ @annotations.refocus
 //│ define Steps⁰ as pattern Steps¹ extends runtime⁰.Pattern⁰ {
 //│   method unapply$match⁰ = fun unapply$match¹(input) {
-//│     let matched, matcher, mode, focus, stack, finalResult, lambda;
+//│     let matched, input1, matcher, mode, focus, stack, finalResult, lambda;
+//│     set input1 = (input as! Unknown);
 //│     @private @internalCall
-//│     define matcher as fun matcher⁰(input1) {
+//│     define matcher as fun matcher⁰(input2) {
 //│       let arg$Add$0$, arg$Add$1$, arg$Lit$0$, arg$Lit$0$1;
-//│       match input1
+//│       match input2
 //│         Add⁰ =>
-//│           set arg$Add$0$ = input1.lhs⁰;
-//│           set arg$Add$1$ = input1.rhs⁰;
+//│           set arg$Add$0$ = input2.lhs⁰;
+//│           set arg$Add$1$ = input2.rhs⁰;
 //│           match arg$Add$0$
 //│             Lit⁰ =>
 //│               set arg$Lit$0$ = arg$Add$0$.value⁰;
@@ -59,7 +60,7 @@ pattern Step =
 //│       end
 //│     };
 //│     set mode = 0;
-//│     set focus = input;
+//│     set focus = input1;
 //│     set stack = null;
 //│     set finalResult = null;
 //│     loop lbl:
@@ -102,13 +103,13 @@ pattern Step =
 //│               set frameHole = stack.h﹖;
 //│               match frameHole
 //│                 0 =>
-//│                   set unchanged1 = (@internalCall globalThis⁰.Object⁰.is﹖(focus, frameChild0) as!! Bool⁰);
+//│                   set unchanged1 = (@internalCall globalThis⁰.Object⁰.is﹖((focus as! Unknown), (frameChild0 as! Unknown)) as!! Bool⁰);
 //│                   match unchanged1
 //│                     true =>
 //│                       set tmp1 = frameNode;
 //│                       end
 //│                     else
-//│                       set tmp1 = new Add⁰(focus, frameChild1);
+//│                       set tmp1 = new Add⁰((focus as! Unknown), (frameChild1 as! Unknown));
 //│                       end
 //│                   set stepResult2 = @internalCall matcher⁰(tmp1);
 //│                   set matched3 = !==⁰(stepResult2, noStep);
@@ -138,13 +139,13 @@ pattern Step =
 //│                       continue lbl
 //│                   end
 //│                 else
-//│                   set unchanged = (@internalCall globalThis⁰.Object⁰.is﹖(focus, frameChild1) as!! Bool⁰);
+//│                   set unchanged = (@internalCall globalThis⁰.Object⁰.is﹖((focus as! Unknown), (frameChild1 as! Unknown)) as!! Bool⁰);
 //│                   match unchanged
 //│                     true =>
 //│                       set tmp3 = frameNode;
 //│                       end
 //│                     else
-//│                       set tmp3 = new Add⁰(frameChild0, focus);
+//│                       set tmp3 = new Add⁰((frameChild0 as! Unknown), (focus as! Unknown));
 //│                       end
 //│                   set stepResult1 = @internalCall matcher⁰(tmp3);
 //│                   set matched2 = !==⁰(stepResult1, noStep);
@@ -180,7 +181,7 @@ pattern Step =
 //│     set matched = !==⁰(lambda⁰, false);
 //│     match matched
 //│       true =>
-//│         return new mut runtime⁰.MatchSuccess⁰(lambda⁰, null)
+//│         return new mut runtime⁰.MatchSuccess⁰(lambda⁰, (null as! Unknown))
 //│       else
 //│         return false
 //│     end
@@ -191,9 +192,9 @@ pattern Step =
 //│     match matched
 //│       MatchSuccess⁰ =>
 //│         set tmp = @internalCall matched.output⁰();
-//│         return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│         return new runtime⁰.MatchSuccess⁰(tmp, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
@@ -212,20 +213,20 @@ pattern Step =
 //│               MatchSuccess⁰ =>
 //│                 set output1 = unapplyResult.output⁰;
 //│                 set tmp = mut [output1, remaining];
-//│                 return new mut runtime⁰.MatchSuccess⁰(tmp, null)
+//│                 return new mut runtime⁰.MatchSuccess⁰(tmp, (null as! Unknown))
 //│               else
 //│                 define lambda as fun lambda¹() {
 //│                   return input
 //│                 };
 //│                 set tmp1 = mut [lambda¹, ""];
-//│                 return new mut runtime⁰.MatchSuccess⁰(tmp1, null)
+//│                 return new mut runtime⁰.MatchSuccess⁰(tmp1, (null as! Unknown))
 //│             end
 //│           else
 //│             define lambda1 as fun lambda²() {
 //│               return input
 //│             };
 //│             set tmp2 = mut [lambda², ""];
-//│             return new mut runtime⁰.MatchSuccess⁰(tmp2, null)
+//│             return new mut runtime⁰.MatchSuccess⁰(tmp2, (null as! Unknown))
 //│         end
 //│       else
 //│         return false
@@ -241,9 +242,9 @@ pattern Step =
 //│         set tmp1 = @internalCall tmp();
 //│         set tmp2 = @internalCall runtime⁰.Tuple⁰.get⁰(output, 1);
 //│         set tmp3 = [tmp1, tmp2];
-//│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
+//│         return new runtime⁰.MatchSuccess⁰(tmp3, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│ };

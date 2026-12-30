@@ -41,7 +41,7 @@ new Rest().rest({only: 2})
 val i32: Int32 = unsafe.undefined
 private class Store extends Library.Base with
   override mut val item = i32
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+3: 	  override mut val item = i32
 //│ ║        	                   ^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.

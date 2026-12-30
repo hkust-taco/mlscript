@@ -207,6 +207,8 @@ private final class ParentArguments(prim: PrimCtx, bindings: Map[VarSymbol, Type
   private val cache = mutable.HashMap.empty[Term, TypeArg]
   private def value(term: Term): TypeArg = cache.getOrElseUpdate(term, term match
     case Capture(t, _) => value(t)
+    // Logic subtyping does not track resource qualifiers yet.
+    case Annotated(Annot.Resource(_), t) => value(t)
     case SimpleRef(v: VarSymbol) => bindings.getOrElse(v, Wildcard.empty)
     case Lit(lit) => InfCtx.mkTag(prim.litTag(lit))
     case UnitVal() => prim.unitTy

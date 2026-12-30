@@ -118,13 +118,13 @@ testZipMapBothUnzip(4)
 //│ deforest > 	match: ls_map⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_map⁰
-//│ deforest > Cons⁰(tmp², tmp³) ->
+//│ deforest > Cons⁰((tmp² as! Unknown), tmp³) ->
 //│ deforest > 	match: xs_zip¹
 //│ deforest > 	fields: xs_zip¹.h⁰
 //│ deforest > 	fields: xs_zip¹.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: xs_zip¹
-//│ deforest > Cons⁰(tmp², tmp³) ->
+//│ deforest > Cons⁰((tmp² as! Unknown), tmp³) ->
 //│ deforest > 	match: ys_zip¹
 //│ deforest > 	fields: ys_zip¹.h⁰
 //│ deforest > 	fields: ys_zip¹.t⁰
@@ -142,13 +142,13 @@ testZipMapBothUnzip(4)
 //│ deforest > 	match: ls_map⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: ls_map⁰
-//│ deforest > Cons⁰(tmp², tmp³) ->
+//│ deforest > Cons⁰((tmp² as! Unknown), tmp³) ->
 //│ deforest > 	match: xs_zip¹
 //│ deforest > 	fields: xs_zip¹.h⁰
 //│ deforest > 	fields: xs_zip¹.t⁰
 //│ deforest > Nil⁰ ->
 //│ deforest > 	match: xs_zip¹
-//│ deforest > Cons⁰(tmp², tmp³) ->
+//│ deforest > Cons⁰((tmp² as! Unknown), tmp³) ->
 //│ deforest > 	match: ys_zip¹
 //│ deforest > 	fields: ys_zip¹.h⁰
 //│ deforest > 	fields: ys_zip¹.t⁰

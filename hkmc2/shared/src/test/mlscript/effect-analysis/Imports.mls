@@ -63,13 +63,13 @@ fun pure_callback(x) = invoke(y => y, x)
 //│ flow-analysis > function indirect⁰#0 @ indirect¹ -> UnsafeEta
 //│ flow-analysis > function invoke⁰#0 @ indirect¹.invoke² -> UnsafeEta
 //│ flow-analysis > function invoke⁰#0 @ invoke¹ -> UnsafeEta
-//│ flow-analysis > function invoke⁰#0 @ pure_callback¹.invoke³ -> Pure
+//│ flow-analysis > function invoke⁰#0 @ pure_callback¹.invoke³ -> UnsafeEta
 //│ flow-analysis > function lambda⁰#0 @ lambda¹ -> Pure
 //│ flow-analysis > function lambda⁰#0 @ pure_callback¹.lambda² -> Pure
-//│ flow-analysis > function pure_callback⁰#0 @ pure_callback¹ -> Pure
+//│ flow-analysis > function pure_callback⁰#0 @ pure_callback¹ -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ indirect¹.invoke² -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ invoke¹ -> UnsafeEta
 //│ flow-analysis > call f⁰@result⁰#0 @ pure_callback¹.invoke³ -> Pure
-//│ flow-analysis > call invoke⁰@result²#0 @ pure_callback¹ -> Pure
+//│ flow-analysis > call invoke⁰@result²#0 @ pure_callback¹ -> UnsafeEta
 //│ flow-analysis > call invoke⁰@result¹#0 @ indirect¹ -> UnsafeEta
 //│ flow-analysis > <<< effect-analysis results <<<

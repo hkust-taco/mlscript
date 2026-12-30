@@ -184,11 +184,11 @@ mutate()
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ @private
 //│ define headOfAssigned⁰ as fun headOfAssigned¹(xs: Array⁰): Unknown {
-//│   return xs.0
+//│   return (xs.0 as! Unknown)
 //│ };
 //│ @private
 //│ define headOfShifted⁰ as fun headOfShifted¹(xs: Array⁰): Unknown {
-//│   return xs.0
+//│   return (xs.0 as! Unknown)
 //│ };
 //│ @private
 //│ define mutate⁰ as fun mutate¹(): Array⁰ {
@@ -346,7 +346,7 @@ dynamic(callback)
 //│   end
 //│ };
 //│ do callback¹(1);
-//│ set dynamic⁰ = globalThis⁰.eval﹖("(f => f('str'))");
+//│ set dynamic⁰ = (globalThis⁰.eval﹖("(f => f('str'))") as! Unknown);
 //│ return dynamic⁰(callback¹)
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ = "other"

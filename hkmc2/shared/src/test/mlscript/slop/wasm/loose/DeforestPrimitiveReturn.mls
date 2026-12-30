@@ -19,7 +19,7 @@ wasm.ref.i31(f(wasm.i32.const(42)))
 //│ deforest > Empty⁰() ->
 //│ deforest > 	match: b⁰
 //│ deforest > <<< fusing <<<
-//│ ═══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'Int32'
+//│ ═══[COMPILATION ERROR] Cannot use a value of type 'rsc? Unknown' at an unrelated type 'Int32'
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Int32, tmp1: Int32, $b_Empty, $b_rest;
 //│ @affine(1) @private
@@ -27,7 +27,7 @@ wasm.ref.i31(f(wasm.i32.const(42)))
 //│   return fv_n
 //│ };
 //│ @private
-//│ define $b_rest as fun $b_rest⁰(): Unknown {
+//│ define $b_rest as fun $b_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private
@@ -362,7 +362,7 @@ wasm.ref.i31(readWord(makeWord(wasm.i32.const(42))))
 //│ deforest > Unboxed⁰(tmp⁴) ->
 //│ deforest > 	select: p
 //│ deforest > <<< fusing <<<
-//│ ═══[COMPILATION ERROR] Cannot use a value of type 'Unknown' at an unrelated type 'Int32'
+//│ ═══[COMPILATION ERROR] Cannot use a value of type 'rsc? Unknown' at an unrelated type 'Int32'
 //│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
 //│ let tmp: Int32, tmp1: Int32, $flag_Empty, $flag_rest, tmp2: Int32;
 //│ @affine(1) @private
@@ -372,7 +372,7 @@ wasm.ref.i31(readWord(makeWord(wasm.i32.const(42))))
 //│   return Unboxed_p
 //│ };
 //│ @private
-//│ define $flag_rest as fun $flag_rest⁰(): Unknown {
+//│ define $flag_rest as fun $flag_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ @private

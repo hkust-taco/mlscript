@@ -240,7 +240,7 @@ pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
 //│               define lambda1 as fun lambda³() {
 //│                 let tmp;
 //│                 set tmp = @internalCall output();
-//│                 return @internalCall transform(tmp, arg$Cons$0$)
+//│                 return @internalCall transform((tmp as! Unknown), arg$Cons$0$)
 //│               };
 //│               return lambda³
 //│             else
@@ -254,7 +254,7 @@ pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
 //│     set matched = !==⁰(foldResult, false);
 //│     match matched
 //│       true =>
-//│         return new mut runtime⁰.MatchSuccess⁰(foldResult, null)
+//│         return new mut runtime⁰.MatchSuccess⁰(foldResult, (null as! Unknown))
 //│       else
 //│         return false
 //│     end
@@ -265,9 +265,9 @@ pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
 //│     match matched
 //│       MatchSuccess⁰ =>
 //│         set tmp = @internalCall matched.output⁰();
-//│         return new runtime⁰.MatchSuccess⁰(tmp, null)
+//│         return new runtime⁰.MatchSuccess⁰(tmp, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│   method unapplyStringPrefix$match⁰ = fun unapplyStringPrefix$match¹(input) {
@@ -283,9 +283,9 @@ pattern Sum = Nil => 0 | Cons(h, Sum as t) => note('cons, h + t)
 //│         set tmp1 = @internalCall tmp();
 //│         set tmp2 = @internalCall runtime⁰.Tuple⁰.get⁰(output, 1);
 //│         set tmp3 = [tmp1, tmp2];
-//│         return new runtime⁰.MatchSuccess⁰(tmp3, null)
+//│         return new runtime⁰.MatchSuccess⁰(tmp3, (null as! Unknown))
 //│       else
-//│         return new runtime⁰.MatchFailure⁰(null)
+//│         return new runtime⁰.MatchFailure⁰((null as! Unknown))
 //│     end
 //│   }
 //│ };

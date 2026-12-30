@@ -100,16 +100,18 @@ let xs = FingerTreeList.mk(1, 2, 3)
 if xs is
   [a, ...ls] then [a, ls]
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let element0$;
+//│ let a, ls, element0$;
 //│ if (runtime.Tuple.isArrayLike(xs2) && xs2.length >= 1) {
 //│   let xs3, inlinedVal15, tmp28;
 //│   element0$ = runtime.Tuple.get(xs2, 0);
 //│   xs3 = xs2;
 //│   tmp28 = xs3.length - 0;
 //│   inlinedVal15 = runtime.safeCall(xs3.slice(1, tmp28));
+//│   ls = inlinedVal15 /* as! Unknown */;
+//│   a = element0$ /* as! Unknown */;
 //│   return globalThis.Object.freeze([
-//│     element0$,
-//│     inlinedVal15
+//│     a,
+//│     ls
 //│   ])
 //│ }
 //│ throw globalThis.Object.freeze(new globalThis.Error("match error"));

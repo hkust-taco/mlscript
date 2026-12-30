@@ -37,7 +37,7 @@ if "ab" is (("a" as head) ~ "b") then head
 //│   if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
 //│     runtime.Tuple.get(parseResult, 0) /* as!! Function */;
 //│     head = runtime.Tuple.get(parseResult, 1) /* as!! Function */;
-//│     return head()
+//│     return head() /* as! Unknown */
 //│   }
 //│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
 //│ }

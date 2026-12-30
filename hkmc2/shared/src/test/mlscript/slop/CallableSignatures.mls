@@ -287,7 +287,7 @@ singleton(42)
 //│   return fv_value
 //│ };
 //│ @private
-//│ define $empty_rest as fun $empty_rest⁰(): Unknown {
+//│ define $empty_rest as fun $empty_rest⁰(): rsc? Unknown {
 //│   return null
 //│ };
 //│ define singleton⁰ as fun singleton¹(value: Int⁰): Int⁰ {

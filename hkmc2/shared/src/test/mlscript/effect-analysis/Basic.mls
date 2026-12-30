@@ -239,14 +239,14 @@ fun node() =
 //│ flow-analysis > function leaf_pure_private⁰#0 @ leaf_pure_private¹ -> UnsafeEta
 //│ flow-analysis > function leaf_pure_private⁰#0 @ node¹.leaf_pure_private² -> UnsafeEta
 //│ flow-analysis > function leaf_pure_public⁰#0 @ leaf_pure_public¹ -> UnsafeEta
-//│ flow-analysis > function leaf_pure_public⁰#0 @ node¹.leaf_pure_public² -> Pure
+//│ flow-analysis > function leaf_pure_public⁰#0 @ node¹.leaf_pure_public² -> UnsafeEta
 //│ flow-analysis > function leaf_unsafe_private⁰#0 @ leaf_unsafe_private¹ -> UnsafeEta
 //│ flow-analysis > function leaf_unsafe_private⁰#0 @ node¹.leaf_unsafe_private² -> UnsafeEta
 //│ flow-analysis > function leaf_unsafe_public⁰#0 @ leaf_unsafe_public¹ -> UnsafeEta
 //│ flow-analysis > function leaf_unsafe_public⁰#0 @ node¹.leaf_unsafe_public² -> UnsafeEta
 //│ flow-analysis > function node⁰#0 @ node¹ -> UnsafeEta
 //│ flow-analysis > call leaf_pure_private⁰@result⁵#0 @ node¹ -> UnsafeEta
-//│ flow-analysis > call leaf_pure_public⁰@result⁴#0 @ node¹ -> Pure
+//│ flow-analysis > call leaf_pure_public⁰@result⁴#0 @ node¹ -> UnsafeEta
 //│ flow-analysis > call leaf_unsafe_private⁰@result⁷#0 @ node¹ -> UnsafeEta
 //│ flow-analysis > call leaf_unsafe_public⁰@result⁶#0 @ node¹ -> UnsafeEta
 //│ flow-analysis > call x²@result²#0 @ leaf_unsafe_public¹ -> UnsafeEta

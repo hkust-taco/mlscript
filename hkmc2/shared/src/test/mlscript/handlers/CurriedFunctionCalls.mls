@@ -22,7 +22,7 @@ f(1)(2)
 //│   null =>
 //│     return tmp
 //│   else
-//│     set tmp = runtime⁰.topLevelEffect﹖(false);
+//│     set tmp = (runtime⁰.topLevelEffect﹖(false) as! Unknown);
 //│     return tmp
 //│ end
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
@@ -48,7 +48,7 @@ fun g(a)(b) = f(a)(b) + f(b)(a)
 //│       let saveOffset;
 //│       set pc = (runtime⁰.resumePc﹖ as! Int⁰);
 //│       set saveOffset = (runtime⁰.resumeIdx﹖ as! Int⁰);
-//│       set tmp = runtime⁰.resumeArr﹖.saveOffset;
+//│       set tmp = (runtime⁰.resumeArr﹖.saveOffset as! Unknown);
 //│       set runtime⁰.resumePc﹖ = -1;
 //│       end
 //│   match pc
@@ -67,7 +67,7 @@ fun g(a)(b) = f(a)(b) + f(b)(a)
 //│   match pc
 //│     2 =>
 //│       let inlinedVal;
-//│       set tmp = runtime⁰.resumeValue﹖;
+//│       set tmp = (runtime⁰.resumeValue﹖ as! Unknown);
 //│       set inlinedVal = +⁰(b, a);
 //│       set runtime⁰.resumeValue﹖ = inlinedVal;
 //│       match runtime⁰.curEffect﹖
@@ -80,7 +80,7 @@ fun g(a)(b) = f(a)(b) + f(b)(a)
 //│       end
 //│   match pc
 //│     1 =>
-//│       set tmp1 = runtime⁰.resumeValue﹖;
+//│       set tmp1 = (runtime⁰.resumeValue﹖ as! Unknown);
 //│       return +⁰(tmp, tmp1)
 //│     else
 //│       end

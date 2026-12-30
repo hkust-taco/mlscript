@@ -72,7 +72,7 @@ val exposedSize = {mut count: 0, size: input}
 
 :ge
 val exposedCount = {mut count: input, size: 0}
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+1: 	val exposedCount = {mut count: input, size: 0}
 //│ ║        	                        ^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.
@@ -94,7 +94,7 @@ val exportedCopy = {...privateSource, mut version: 0}
 :ge
 private val otherPrivateSource = {mut size: 0}
 val otherExportedCopy = {...otherPrivateSource, mut version: input}
-//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'Unknown' have no common representation
+//│ ╔══[COMPILATION ERROR] Types 'Int32' and 'rsc? Unknown' have no common representation
 //│ ║  l.+2: 	val otherExportedCopy = {...otherPrivateSource, mut version: input}
 //│ ║        	                                                    ^^^^^^^
 //│ ╟── The exposed interface admits values of unknown representation unless a type annotation restricts them.

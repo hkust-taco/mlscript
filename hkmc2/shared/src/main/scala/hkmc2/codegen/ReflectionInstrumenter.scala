@@ -62,7 +62,7 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
 
   // isMlsFun is probably always true?
   def call(fun: Path, args: Ls[ArgWrappable], isMlsFun: Bool = true, symName: Str = "tmp")(k: Path => Block): Block =
-    assign(Call(fun, args.map(asArg) ne_:: Nil)(CallMetadata(isMlsFun, false, Nil), N), symName)(k)
+    assign(Call(fun, args.map(asArg) ne_:: Nil)(CallMetadata(isMlsFun, false, Nil), rsc = false, N), symName)(k)
 
   // helpers for instrumenting Block
 
@@ -211,10 +211,13 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
       transformArgs(elems): xs =>
         tuple(xs.map(_._1)): codes =>
           blockCtor("Tuple", Ls(codes), "tup")(k)
-    case Instantiate(mut = true) =>
+    case inst: Instantiate if inst.mut =>
       raise(ErrorReport(msg"Mutable instantiation is not supported in staged modules." -> r.toLoc :: Nil))
       End()
-    case Instantiate(_, cls, argss) =>
+    case inst: Instantiate if inst.rsc =>
+      raise(ErrorReport(msg"Resource instantiation not supported in staged module." -> r.toLoc :: Nil))
+      Lowering.compError
+    case Instantiate(cls, argss) =>
       argss match
         case Nil =>
           raise(ErrorReport(msg"Instantiate with no argument lists not supported in staged module." -> r.toLoc :: Nil))
@@ -227,6 +230,9 @@ class ReflectionInstrumenter(using State, Raise, Ctx) extends BlockTransformer(n
         case args :: restArgss =>
           raise(ErrorReport(msg"Instantiate with multiple argument lists not supported in staged module." -> r.toLoc :: Nil))
           End()
+    case call: Call if call.rsc =>
+      raise(ErrorReport(msg"Resource partial applications are not supported in staged modules." -> call.toLoc :: Nil))
+      Lowering.compError
     // desugar Runtime.Tuple.get into Select
     case Call(fun, Ls(Arg(_, scrut), Arg(_, Value.Lit(Tree.IntLit(idx)))) :: _) if fun == Value.SimpleRef(State.runtimeSymbol)(N).selSN("Tuple").selSN("get") =>
       transformPath(Select(scrut, Tree.Ident(idx.toString()))(N, r.toLoc)(false))(k)

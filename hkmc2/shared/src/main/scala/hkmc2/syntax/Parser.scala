@@ -196,6 +196,8 @@ abstract class Parser(
         loop(rest, (IDENT("new!", false) -> (l1 ++ l2) :: Nil) :: prefixes)
       case (IDENT("yield", false), l1) :: (IDENT("*", true), l2) :: rest =>
         loop(rest, (IDENT("yield*", false) -> (l1 ++ l2) :: Nil) :: prefixes)
+      case (IDENT("rsc", false), l1) :: (IDENT("?", true), l2) :: rest =>
+        loop(rest, (IDENT("rsc?", false) -> (l1 ++ l2) :: Nil) :: prefixes)
       // * Remove empty indented sections
       case (BRACKETS(Indent, toks), _) :: rest
       if toks.forall:
@@ -424,7 +426,7 @@ abstract class Parser(
               errExpr
             blk.map(annotations.annotate) ::: blockContOf(rule)
           case _ =>
-            val p = kw.rightPrec.getOrElse(CommaPrecNext)
+            val p = rule.kwAltPrec(kw).getOrElse(CommaPrecNext)
             val res = parseRule(p, subRule, allowNewlines = allowNewlines).getOrElse(errExpr)
             blockEntry(exprCont(res, CommaPrecNext, allowNewlines = allowNewlines))
         case N =>
@@ -545,9 +547,9 @@ abstract class Parser(
           case (tok @ Bracketed(_: Indent_Curly, toks), loc) :: _ if subRule.blkAlt.isEmpty =>
             consume
             rec(toks, S(tok.innerLoc), tok.describe)
-              .concludeWith(_.parseRule(kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = true))
+              .concludeWith(_.parseRule(rule.kwAltPrec(kw).getOrElse(CommaPrecNext), subRule, allowNewlines = true))
           case _ =>
-            parseRule(kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = allowNewlines)
+            parseRule(rule.kwAltPrec(kw).getOrElse(CommaPrecNext), subRule, allowNewlines = allowNewlines)
         case N =>
           if verbose then printDbg(s"$$ cannot find a rule starting with: ${id.name}")
           rule.exprAlt match
@@ -1028,6 +1030,9 @@ abstract class Parser(
     // Qualified annotation names must retain the space separating them from their target.
     def continueWith(tree: Tree): Tree =
       exprCont(tree, prec, allowNewlines = allowNewlines, gobbleSpaces = gobbleSpaces)
+    // A resource prefix also admits the optional marker on its parameter name, as in
+    // `rsc x?` and `rsc? x?: T`. Keep the ordinary precedence rule for operator operands.
+    def admitsOptional = prec < Keyword.eqPrec.get || prec == Keyword.rscPrec.get && acc.isInstanceOf[Ident]
     cur match
       
       case (SPACE, l0) :: _ if gobbleSpaces =>
@@ -1183,22 +1188,22 @@ abstract class Parser(
       
       // * Postfix `?` marks an optional parameter, as in `fun f(x, y?)` or `(Int, Int?) -> Int`.
       // * The marker applies to the whole parameter (so `Int | Str?` means `(Int | Str)?`),
-      // * so it is only recognized below the precedence of `=` (i.e., not within operator operands),
-      // * and only when it ends the element. In `y?: Int`, the lexer merges `?` and `:` into a single
+      // * so an operator operand cannot consume it. It must end the element or precede its type
+      // * annotation. In `y?: Int`, the lexer merges `?` and `:` into a single
       // * `?:` operator token, which we split back into the marker followed by the `:` keyword.
       // * Other operators starting with `?`, such as `??` and `?>`, are distinct operator tokens.
       // * The marker must be attached to the parameter, without intervening whitespace: otherwise,
       // * `?` and `?:` are ordinary operators, so that `a ?: b` applies a user-defined `?:` operator,
       // * while `y ?` and `y ?: Int` are not optional parameters.
       case (OP("?"), l0) :: rest
-      if prec < Keyword.eqPrec.get && acc.toLoc.exists(_.spanEnd === l0.spanStart)
+      if admitsOptional && acc.toLoc.exists(_.spanEnd === l0.spanStart)
       && NOISE.get(rest).match
         case Nil | (_: NEWLINE_COMMA, _) :: _ => true
         case _ => false
       =>
         consume
         continueWith(Optional(acc).withLoc(acc.toLoc.fold(S(l0))(l => S(l ++ l0))))
-      case (OP("?:"), l0) :: _ if prec < Keyword.eqPrec.get && acc.toLoc.exists(_.spanEnd === l0.spanStart) =>
+      case (OP("?:"), l0) :: _ if admitsOptional && acc.toLoc.exists(_.spanEnd === l0.spanStart) =>
         consume
         val markerLoc = Loc(l0.spanStart, l0.spanStart + 1, l0.origin)
         cur = (IDENT(":", true), Loc(l0.spanStart + 1, l0.spanEnd, l0.origin)) :: cur

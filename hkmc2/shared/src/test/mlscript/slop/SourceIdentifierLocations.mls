@@ -63,7 +63,7 @@ if Box(42) is Box(x) then x else 0
 //│               name = Ident loc[none] of "value"
 //│             rest = Assign: \
 //│             lhs = x⁰
-//│             rhs = CastPath loc[none]:
+//│             rhs = CastPath loc[1:19-1:20]:
 //│               value = SimpleRef loc[none] of tmp:arg$Box$0$⁰
 //│               target = ValueLike(?)
 //│               check = true

@@ -3,7 +3,7 @@ package typing
 package logicsub
 
 import hkmc2.utils.*, shorthands.*
-import semantics.{Term, TypeAliasSymbol, VarSymbol}
+import semantics.{Annot, Term, TypeAliasSymbol, VarSymbol}
 import scala.collection.mutable
 import utils.*
 import Message.MessageContext
@@ -55,6 +55,8 @@ private[logicsub] final class WellFormed(prim: PrimCtx, facts: StructuralFacts):
   def compose[T >: Type <: TypeArg](root: Term)(leaf: Term => T, combine: (T, T, Bool) => T,
       report: (Term, Message) => Unit): T =
     def loop(term: Term): (T, Summary) = term.withoutCaptures match
+      // Logic subtyping does not track resource qualifiers yet.
+      case Term.Annotated(Annot.Resource(_), inner) => loop(inner)
       case Term.CompType(l, r, union) =>
         val (a, left) = loop(l)
         val (b, right) = loop(r)

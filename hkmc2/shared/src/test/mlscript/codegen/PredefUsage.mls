@@ -19,7 +19,7 @@ print(12)
 :sjs
 12 |> print
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ return runtime.safeCall(Predef.print(12))
+//│ let f; f = Predef.print; return runtime.safeCall(f(12)) /* as! Unknown */
 //│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
 //│ > 12
 

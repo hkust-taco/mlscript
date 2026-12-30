@@ -110,6 +110,8 @@ class Typer(using tl: TL)(using Elaborator.State, Raise, codegen.Erasure, Ctx, C
     trace[InfType](s"${ctx.lvl}. Typing type ${ty.showDbg}", r => s"~> ${r.showDbg}"):
       ty.withoutCaptures match
         case _ if failedResolution(ty) => ctx.prim.recovery
+        // Logic subtyping does not track resource qualifiers yet.
+        case Term.Annotated(Annot.Resource(_), inner) => typeAndSubstType(inner, pol)
         case SimpleRef(sym: LocalSymbol) => lookup(sym)
         case Term.TyApp(cls, targs) =>
           // log(s"Type application: ${cls.nme} with ${targs}")

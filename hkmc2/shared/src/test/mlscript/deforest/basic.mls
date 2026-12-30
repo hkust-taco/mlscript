@@ -84,12 +84,12 @@ f(p())
 //│ @private
 //│ define f$f as fun f$f⁰(x) {
 //│   let y, arg$Y$0$, arg$X$0$;
-//│   return x(arg$X$0$, arg$Y$0$, y)
+//│   return (x(arg$X$0$, arg$Y$0$, y) as! Unknown)
 //│ };
 //│ @affine(1) @private
 //│ define f$x_X as fun f$x_X⁰(X_a)(fv_arg$X$0$, fv_arg$Y$0$, fv_y) {
 //│   set fv_arg$X$0$ = X_a;
-//│   return fv_arg$X$0$(fv_arg$Y$0$, fv_y)
+//│   return (fv_arg$X$0$(fv_arg$Y$0$, fv_y) as! Unknown)
 //│ };
 //│ @affine(1) @private
 //│ define f$arg$X$0$_Y as fun f$arg$X$0$_Y⁰(Y_b)(fv_arg$Y$0$, fv_y) {
