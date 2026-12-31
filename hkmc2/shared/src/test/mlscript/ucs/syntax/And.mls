@@ -138,7 +138,7 @@ if x is
 //│ ║        	            ^
 //│ ║  l.+4: 	    B then z
 //│ ╙──      	^^^^
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    B then z
 //│ ╙──      	    ^
 //│ ———————————————| Parsed tree |——————————————————————————————————————————————————————————————————————

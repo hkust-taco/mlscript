@@ -345,13 +345,22 @@ abstract class Parser(
   /** Checks the separator after a complete statement or split item. A line returned
     * from a deeper indentation may continue a split with an `else` clause, but cannot
     * start a sibling item here. Skip misplaced lines up to the original block boundary
-    * so that error recovery cannot move bindings or control flow into an outer scope. */
-  private def itemSeparator(using Line, Name): LTL =
+    * so that error recovery cannot move bindings or control flow into an outer scope.
+    * `item` is the statement or split item that the caller parsed last, when there is one:
+    * the error for a misplaced line also shows where that item ends. */
+  private def itemSeparator(item: Opt[Tree])(using Line, Name): LTL =
     val rest = yeetSpaces
     afterIndent match
       case S(outerTokens) => rest match
         case (NEWLINE, _) :: (line @ ((_, loc) :: _)) if !startsElseClause(line) =>
-          err(msg"Unexpected statement in an indented continuation" -> S(loc) :: Nil)
+          // * The location of an item that ends with an error placeholder includes the token that
+          // * follows the error, which can be the line break before this line. Such an item ends
+          // * where this line starts, so its end would point at the line that the error shows.
+          val ending = item.flatMap(_.toLoc) match
+            case S(itemLoc) if itemLoc.spanEnd < loc.spanStart =>
+              msg"the expression ends here" -> S(itemLoc.right) :: Nil
+            case _ => Nil
+          err(msg"This line is indented inside an expression that has already ended" -> S(loc) :: ending)
           resetCur(outerTokens)
           outerTokens
         case _ => rest
@@ -489,8 +498,10 @@ abstract class Parser(
   def blockOf(rule: ParseRule[Tree], annotations: Ls[Tree], allowNewlines: Bool)(using Line): Ls[Tree] =
     wrap(rule.name, s"allowNewlines = $allowNewlines")(blockOfImpl(rule, annotations, allowNewlines))
   def blockOfImpl(rule: ParseRule[Tree], annotations: Ls[Tree], allowNewlines: Bool): Ls[Tree] =
-    def blockContOf(rule: ParseRule[Tree], annotations: Ls[Tree] = Nil): Ls[Tree] =
-      (if allowNewlines then itemSeparator else yeetSpaces) match
+    // * `last` is the statement that precedes the separator in this block. It is `N` when
+    // * no statement precedes it or when an error placeholder stands for that statement.
+    def blockContOf(rule: ParseRule[Tree], last: Opt[Tree], annotations: Ls[Tree] = Nil): Ls[Tree] =
+      (if allowNewlines then itemSeparator(last) else yeetSpaces) match
         case (COMMA, _) :: _ => consume; blockOf(rule, annotations, allowNewlines)
         case (NEWLINE, _) :: _ if allowNewlines => consume; blockOf(rule, annotations, allowNewlines)
         case _ => Nil
@@ -502,7 +513,7 @@ abstract class Parser(
           consume
           Def(lhs, expr(CommaPrecNext, allowNewlines = allowNewlines))
         case _ => lhs
-      annotations.annotate(entry) :: blockContOf(rule)
+      annotations.annotate(entry) :: blockContOf(rule, S(entry))
     cur match
     case Nil => Nil
     case (NEWLINE, _) :: _ if allowNewlines => consume; blockOf(rule, annotations, allowNewlines)
@@ -512,7 +523,8 @@ abstract class Parser(
       // * Handle indented blocks appearing after comma continuations
       // * (e.g., in multi-line function calls like `tuple(1,\n  2)`)
       consume
-      rec(toks, S(br.innerLoc), br.describe).concludeWith(_.blockOf(rule, annotations, true)) ++ blockContOf(rule)
+      val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.blockOf(rule, annotations, true))
+      stmts ++ blockContOf(rule, stmts.lastOption)
     case (IDENT("@", _), l0) :: (IDENT(id, false), l1) :: _ =>
       consume
       consume
@@ -540,7 +552,7 @@ abstract class Parser(
             if blk.isEmpty then
               err(msg"Expected ${subRule.whatComesAfter} ${subRule.mkAfterStr}; found end of block instead" -> S(loc) :: Nil)
               errExpr
-            blk.map(annotations.annotate) ::: blockContOf(rule)
+            blk.map(annotations.annotate) ::: blockContOf(rule, blk.lastOption)
           case _ =>
             val p = kw.rightPrec.getOrElse(CommaPrecNext)
             val res = keywordRule(kw, loc, p, subRule, allowNewlines = allowNewlines).getOrElse(errExpr)
@@ -556,13 +568,14 @@ abstract class Parser(
               consume
               prefixRules.getKwAlt(kw, S(loc)) match
               case S(subRule) if subRule.blkAlt.isEmpty =>
-                rec(toks, S(br.innerLoc), br.describe).concludeWith { p =>
+                val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith { p =>
                   p.blockOf(subRule.map(e => parseRule(CommaPrecNext, exprAlt.rest, allowNewlines = allowNewlines).map(res => exprAlt.k(e, res)).getOrElse(errExpr)), annotations, allowNewlines)
-                } ++ blockContOf(rule)
+                }
+                stmts ++ blockContOf(rule, stmts.lastOption)
               case _ =>
                 // * The keyword cannot start an expression, as in `\{ ... }` (`\` being an infix-only keyword)
                 err(msg"Expected ${rule.whatComesAfter} ${rule.mkAfterStr}; found '${kw.name}' keyword instead" -> S(loc) :: Nil)
-                annotations.annotate(errExpr) :: blockContOf(rule)
+                annotations.annotate(errExpr) :: blockContOf(rule, N)
             case _ =>
               prefixRules.getKwAlt(kw, S(loc)) match
               case S(subRule) =>
@@ -572,10 +585,10 @@ abstract class Parser(
               case N =>
                 // TODO dedup?
                 err(msg"Expected ${rule.whatComesAfter} ${rule.mkAfterStr}; found ${tok.describe} instead" -> S(loc) :: Nil)
-                annotations.annotate(errExpr) :: blockContOf(rule)
+                annotations.annotate(errExpr) :: blockContOf(rule, N)
           case N =>
             err(msg"Expected ${rule.whatComesAfter} ${rule.mkAfterStr}; found ${tok.describe} instead" -> S(loc) :: Nil)
-            annotations.annotate(errExpr) :: blockContOf(rule)
+            annotations.annotate(errExpr) :: blockContOf(rule, N)
       case N =>
         blockEntry(tryParseExp(CommaPrecNext, tok, loc, rule, allowNewlines = allowNewlines).getOrElse(errExpr))
     case (tok, loc) :: _ =>
@@ -1016,7 +1029,7 @@ abstract class Parser(
       case true => splitItem(acc) // continue
       case false => printDbg(s"! end of split"); acc // break
       case e: Tree => // needs further inspection
-        itemSeparator match
+        itemSeparator(S(e)) match
         case (_: NEWLINE_COMMA, _) :: _ =>
           consume; splitItem(e :: acc)
         case _ => printDbg(s"! end of split"); e :: acc
@@ -1051,7 +1064,7 @@ abstract class Parser(
       case _ => exprCont(SplitPoint(), prec, allowNewlines = false) match
         case SplitPoint() => acc // * Note: nothing was parsed!
         case e => finishBranch(e) :: acc
-    itemSeparator match
+    itemSeparator(newAcc.headOption) match
     case Nil => OpSplit(lhs, newAcc.reverse)
     case (_: NEWLINE_COMMA, l0) :: _ =>
       consume

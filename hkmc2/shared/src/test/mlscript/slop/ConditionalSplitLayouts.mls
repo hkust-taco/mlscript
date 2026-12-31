@@ -698,18 +698,24 @@ fun lastBranch(a, b) = if a is
 fun oneLineBranch(a, b) = if a is
   Some(av) and b then 1 else 0
   None then 3
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+3: 	  None then 3
-//│ ╙──      	  ^^^^
+//│ ║        	  ^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+2: 	  Some(av) and b then 1 else 0
+//│ ╙──      	                              ^
 
 :pe
 fun indentedBranch(a, b) = if a is
   Some(av)
     and b then 1 else 0
   None then 3
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	  None then 3
-//│ ╙──      	  ^^^^
+//│ ║        	  ^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    and b then 1 else 0
+//│ ╙──      	                       ^
 
 // The `else` belongs to the enclosing conditional. The next statement is still
 // indented inside the block, so it cannot run after the conditional.
@@ -720,9 +726,12 @@ fun escaping(a) =
     print('after)
 escaping(true)
 escaping(false)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    print('after)
-//│ ╙──      	    ^^^^^
+//│ ║        	    ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    print('consequent) else print('alternative)
+//│ ╙──      	                                               ^
 //│ > consequent
 //│ > alternative
 
@@ -737,9 +746,12 @@ fun enclosing() = {
   'done
 }
 enclosing()
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	    return value
-//│ ╙──      	    ^^^^^^
+//│ ║        	    ^^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+4: 	    1 else 2
+//│ ╙──      	            ^
 //│ = "done"
 
 // A binding in the same position must not shadow a local in the enclosing function.
@@ -753,9 +765,12 @@ fun escapingBinding() = {
   value
 }
 escapingBinding()
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	    let value = 'escaped
-//│ ╙──      	    ^^^
+//│ ║        	    ^^^
+//│ ╟── the expression ends here
+//│ ║  l.+4: 	    1 else 2
+//│ ╙──      	            ^
 //│ = "local"
 
 // Both conditionals hand their `else` to the same enclosing parser. Finishing
@@ -770,9 +785,12 @@ fun nestedContinuation(a, b) = {
   result
 }
 [nestedContinuation(true, false), nestedContinuation(false, true), nestedContinuation(false, false)]
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	    return 4
-//│ ╙──      	    ^^^^^^
+//│ ║        	    ^^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+4: 	      2 else 3
+//│ ╙──      	              ^
 //│ = [1, 2, 3]
 
 // A field named `else` starts a new item. It cannot continue the conditional.
@@ -784,9 +802,12 @@ fun nestedContinuation(a, b) = {
     else: 3
   last: 4
 }
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    else: 3
-//│ ╙──      	    ^^^^
+//│ ║        	    ^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    1 else 2
+//│ ╙──      	            ^
 //│ = {first: 1, last: 4}
 
 :expect {first: 2, else: 3}
@@ -809,9 +830,12 @@ fun continuedElse(a, b) =
     print('after)
 continuedElse(true, true)
 continuedElse(true, false)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    print('after)
-//│ ╙──      	    ^^^^^
+//│ ║        	    ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    and b then print('yes) else print('no)
+//│ ╙──      	                                          ^
 //│ > yes
 //│ > no
 
@@ -823,9 +847,12 @@ fun separateElse(a) =
     print('after)
 separateElse(true)
 separateElse(false)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	    print('after)
-//│ ╙──      	    ^^^^^
+//│ ║        	    ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+4: 	    else print('no)
+//│ ╙──      	                   ^
 //│ > yes
 //│ > no
 
@@ -916,9 +943,12 @@ fun trailingStatement(a) =
     then print('yes)
     print('after)
 trailingStatement(true)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    print('after)
-//│ ╙──      	    ^^^^^
+//│ ║        	    ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    then print('yes)
+//│ ╙──      	                    ^
 //│ > yes
 
 // A further indented line cannot introduce a sibling branch of an operand split
@@ -931,9 +961,12 @@ fun operandBranches(n) = if n ===
     2 then 'two
   else 'other
 [operandBranches(1), operandBranches(2)]
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    2 then 'two
-//│ ╙──      	    ^
+//│ ║        	    ^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    then 'one
+//│ ╙──      	             ^
 //│ = ["one", "other"]
 
 :pe
@@ -944,9 +977,12 @@ fun operatorBranches(n) = if n
     _ then 'nonpositive
   else 'other
 [operatorBranches(1), operatorBranches(0)]
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    _ then 'nonpositive
-//│ ╙──      	    ^
+//│ ║        	    ^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    then 'positive
+//│ ╙──      	                  ^
 //│ = ["positive", "other"]
 
 // Each indentation level has its own boundary: the misplaced line of the inner conditional is reported,
@@ -960,9 +996,12 @@ fun twoLevels(a, b) =
     print('outer)
   print('end)
 twoLevels(true, true)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	      print('inner)
-//│ ╙──      	      ^^^^^
+//│ ║        	      ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+4: 	      print('one) else print('two)
+//│ ╙──      	                                  ^
 //│ > one
 //│ > outer
 //│ > end
@@ -975,9 +1014,12 @@ fun commentThenStatement(a) =
     // comment
     print('after)
 commentThenStatement(true)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	    print('after)
-//│ ╙──      	    ^^^^^
+//│ ║        	    ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    print('yes) else print('no)
+//│ ╙──      	                               ^
 //│ > yes
 
 // The check also applies to the lines below an operand that an indented operator line introduces.
@@ -988,9 +1030,12 @@ fun operatorLine(x, a) = x
     1 else 2
     print('escaped)
 operatorLine(1, true)
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+4: 	    print('escaped)
-//│ ╙──      	    ^^^^^
+//│ ║        	    ^^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+3: 	    1 else 2
+//│ ╙──      	            ^
 //│ = 2
 
 // The lines of an indented alternative are statements of that alternative.
@@ -1035,9 +1080,12 @@ fun elseThenBranch(a, b) = if a is
     else 0
     None then 3
 [elseThenBranch(Some(1), true), elseThenBranch(Some(1), false), elseThenBranch(None, true)]
-//│ ╔══[PARSE ERROR] Unexpected statement in an indented continuation
+//│ ╔══[PARSE ERROR] This line is indented inside an expression that has already ended
 //│ ║  l.+5: 	    None then 3
-//│ ╙──      	    ^^^^
+//│ ║        	    ^^^^
+//│ ╟── the expression ends here
+//│ ║  l.+4: 	    else 0
+//│ ╙──      	          ^
 //│ = [1, 0, 0]
 
 // In a block of statements, the parser accepts a second `else` line in the same way. It is reported as a statement.
