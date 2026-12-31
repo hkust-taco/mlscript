@@ -297,6 +297,19 @@ abstract class Parser(
   
   def resetCur(newCur: Ls[TokLoc]): Unit =
     _cur = newCur
+    // * This reference comparison is the only place that detects the cursor leaving the tokens
+    // * returned by `prependContinuation`, so the cursor must land on the list cell that
+    // * `afterIndent` holds and must never step over it. Every cursor write goes through
+    // * this method and does one of three things: `consume` drops one token; `yeetSpaces`
+    // * drops leading noise with `NOISE.get`, which stops at that cell because
+    // * `prependContinuation` computes the cell with `NOISE.get` too; and the assignments
+    // * to `cur` that push tokens in front of the cursor keep the cell ahead of it.
+    // * A cursor write of another kind breaks the check in one of two ways:
+    // *  - Dropping several significant tokens at once can step over the cell and leave
+    // *    `afterIndent` set. `itemSeparator` then reports a line that follows the boundary
+    // *    and moves the cursor back to the boundary, which parses tokens a second time.
+    // *  - Restoring an earlier cursor after the cursor reached the cell re-enters the
+    // *    returned tokens with `afterIndent` cleared, so misplaced lines go unreported.
     afterIndent match
       case S(rest) if rest is newCur => afterIndent = N
       case _ =>
