@@ -299,7 +299,11 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
             case S(sig) if !pat.isPatternObject => params ++ Vector.double(sig.input, sig.output)
             case _ => params
           inputs ++ pat.pattern.subTerms
-        case _ => (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+        case _ =>
+          val params = (cls.paramsOpt.iterator ++ cls.auxParams.iterator).flatMap(_.subTerms)
+          cls match
+            case c: ClassDef => params ++ c.selfType.iterator
+            case _ => params
       (header ++ cls.ext.iterator ++ Iterator.single(cls.body.blk) ++ cls.annotations.iterator.flatMap(_.subTerms)).toVector
     case td: TypeDef =>
       td.rhs.toVector ++ td.annotations.flatMap(_.subTerms).toVector
@@ -433,6 +437,9 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
             case _ => doc"")
           :: cld.paramsOpt.map(_.show).toList.mkDocument()
           :: cld.auxParams.map(_.show).mkDocument()
+          :: (cld match
+            case cd: ClassDef => cd.selfType.fold(doc"")(t => doc": ${t.show}")
+            case _ => doc"")
           :: cld.ext.fold(doc"")(e => doc" extends ${e.show}")
           :: doc" ${cld.body.blk.show}"
       case imp: Import =>

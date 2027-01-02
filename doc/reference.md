@@ -3548,9 +3548,26 @@ implicit member chains, such a name can also be the root of a chain of selection
 and applications; the type required of the result of the chain determines the
 namespace. For instance, `Some` in `get(Some(1))`, `Red` in `paint(Red.lighter)`,
 and `Hex` in `paint(Hex("f00").lighter)` name members of the namespaces of the
-parameter types of `get` and `paint`. Types, their selection paths, and `extends`
-clauses only consult explicit bindings and wildcard imports.
-So do annotations, which are interpreted as soon as they are elaborated.
+parameter types of `get` and `paint`.
+
+In a class's public self-type, the class itself supplies the expected type.
+For example, the following declaration lets `Some` and `None` resolve through
+the implicit namespaces of `Choice`, even when its companion follows the class.
+
+```mlscript
+class Choice[out A]: Some[A] | None
+module Choice {
+  data class Some[out A](value: A) extends Choice[A]
+  object None extends Choice[Nothing]
+}
+```
+
+Explicit bindings take precedence. Each part of a union, intersection or negation
+uses the same expected type. In `Cases.Wrap[A]`, only the capitalized root `Cases`
+can use that expectation. The type argument `A` follows ordinary lexical lookup.
+Lowercase names, ordinary type annotations, and `extends` clauses use explicit
+bindings and wildcard imports. The same holds for annotations that the compiler
+interprets during elaboration.
 
 In a pattern, the values that reach the scrutinee determine the namespaces of the
 head of a constructor pattern, as the type required of a value does. A value of a

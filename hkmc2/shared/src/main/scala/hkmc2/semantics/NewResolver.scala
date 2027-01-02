@@ -177,7 +177,9 @@ final class NewResolver(prelude: Ctx, config: Config):
               shape.sym.asTpe.orElse(shape.sym.asModOrObj) match
                 case S(symbol) => selectReference(symbol, shape)
                 case N => reject(shape)
-            case shape: TermShape => reject(shape)
+            // A namespace probe can reach a type head before its companion
+            // supplies the declaration, including through a selection chain.
+            case shape: TermShape => ShapeObserver.dispatch(shape)(reject, _ => ())
 
   /** Wildcard syntax never enters the proper-type graph. Forward references within
     * either bound still use the ordinary type resolver.
@@ -4275,14 +4277,54 @@ final class NewResolver(prelude: Ctx, config: Config):
             // outside C's scope before a subsequent field read leaves it.
             def testedClass(using ResolutionContext): DeclaredType =
               TypeResolution.tested(ctor, cls, ctor.target)
-            def subclass(base: ClassLikeDef)(using ResolutionContext): Unit =
+            def subclass(base: ClassLikeDef, input: TermShape)(using ResolutionContext): Unit =
               // A base-class annotation or self reference can denote a subclass
-              // instance. The test exposes that subclass's declared fields even
-              // when no constructor call supplies a concrete receiver shape.
-              // Omitted subclass arguments remain abstract and share the cached
-              // type, rather than borrowing types from unrelated allocations.
-              atPattern(testedClass): candidate =>
-                if candidate.isInstanceOfClass(base) then check(candidate, N)
+              // instance. Infer the tested subclass's arguments from its parent
+              // interface and this input, never from unrelated allocations.
+              // One instantiation per static pattern bounds recursive tail matches;
+              // the ordinary site-binder substitution keeps generic callers apart.
+              val refined = cls.sym match
+                case symbol: ClassSymbol => cls.tparams match
+                  case first :: rest =>
+                    val instances = rctx.instantiateTypeParameters(symbol, resSym, cls.tparams.map(_.sym), lexicalBinders(ctor.target))
+                    def argument(parameter: TyParam): TypeArgument =
+                      TypeArgument.invariant(instanceType(instances(parameter.sym)))
+                    appliedType(symbol, new ::(argument(first), rest.map(argument)))
+                  case Nil => testedClass
+                case _ => testedClass
+              def constrainAncestor(candidate: TermShape)(using ResolutionContext): Unit =
+                val ShapeParts(source, instances, _) = shapeParts(candidate)
+                val (head, marks) = source.applicationHead
+                head match
+                  case nominal: NominalInstanceView if nominal.defn is base =>
+                    val ShapeParts(actual, actualInstances, _) = shapeParts(input)
+                    val (actualHead, actualMarks) = actual.applicationHead
+                    base.tparams.foreach: parameter =>
+                      val bound = actualHead match
+                        case nominal: NominalInstanceView => nominal.bindings.get(parameter.sym)
+                        case _: BaseShape =>
+                          val tpe = parameterType(rctx.typeParameter(parameter.sym))
+                          S(argumentType(TypeArgument.invariant(tpe), parameter, tpe.resolution.source))
+                        case _ => N
+                      for
+                        expected <- nominal.bindings.get(parameter.sym)
+                        supplied <- bound
+                      do
+                        // A test observes the input's output interface. Constraining the
+                        // reverse direction would also constrain the input's own binders.
+                        val lower = supplied.instantiate(actualInstances).output
+                        val upper = expected.instantiate(instances).output
+                        constrainTypes(ContextualType(lower, actualMarks), ContextualType(upper, marks), N)
+                  case nominal: NominalInstanceView =>
+                    nominalParent(nominal).foreach: parent =>
+                      transportShape(instantiateShape(parent, instances), marks) match
+                        case parent: TermShape => constrainAncestor(parent)
+                        case NoShape => ()
+                  case _ => ()
+              atPattern(refined.instantiate(rctx.instances)): candidate =>
+                if candidate.isInstanceOfClass(base) then
+                  constrainAncestor(candidate)
+                  check(candidate, N)
             def narrow(sh: TermShape)(using ResolutionContext): Unit = coreValue(sh) match
               case Marked(_: RecordTypeShape, _) =>
                 atPattern(testedClass)(check(_, N))
@@ -4303,9 +4345,9 @@ final class NewResolver(prelude: Ctx, config: Config):
                   case value: TermShape => narrow(value)
                   case NoShape => ()
               case Marked(nominal: NominalInstanceView, _) if !nominal.isInstanceOfClass(cls) =>
-                subclass(nominal.defn)
+                subclass(nominal.defn, sh)
               case Marked(base: BaseShape, _) if !base.isInstanceOfClass(cls) =>
-                subclass(base.defn)
+                subclass(base.defn, sh)
               case _ => check(sh, N)
             // Only a nominal test needs the member view. A named pattern can simply
             // pass a deferred type through to a caller that specializes it later.
@@ -4988,6 +5030,14 @@ final class NewResolver(prelude: Ctx, config: Config):
     val ref = ShapeObserver.reference(probe)
     typeNamespaces(ref, tpe, writtenWitness(tpe), refine = true, provided = false)
 
+  /** Give an unbound capitalized name in a self-type the namespaces of the expected
+    * class. The annotation is part of the class header, so its definition becomes
+    * available only after elaboration has finished the header and body. */
+  private[semantics] def selfTypeNamespaces(ref: UnresolvedRef, expected: ClassSymbol)(using ResolutionContext): Unit =
+    expected.whenDefined: cls =>
+      val namespaces = rctx.state.workspace.implicitNamespaces(ref)
+      classNamespaces(ref, namespaces, cls, NamespaceWitness.SelfType(cls), provided = false)
+
   /** `value` reaches the scrutinee of the constructor pattern whose head is `ref`. Like a value
     * required to have a type, a value of a declared type has the namespaces of that type, while
     * an instance of a class or object has those of its class (see classNamespaces). Namespaces
@@ -5183,12 +5233,13 @@ final class NewResolver(prelude: Ctx, config: Config):
 
   /** How what names a namespace relates to the reference. */
   private def relation(namespaces: ImplicitNamespaces, witness: NamespaceWitness): Message = witness match
+    case NamespaceWitness.SelfType(_) => msg"The class supplies the expected type here"
     case NamespaceWitness.Written(_) =>
       if namespaces.scrutinized then msg"Its scrutinee has this type" else msg"Its value is required to have this type"
     case NamespaceWitness.Instance(cls, _) => msg"Its scrutinee can be this instance of ${cls.describeRef}"
 
   private def witnessKind(witness: NamespaceWitness): Message = witness match
-    case NamespaceWitness.Written(_) => msg"type"
+    case NamespaceWitness.Written(_) | NamespaceWitness.SelfType(_) => msg"type"
     case NamespaceWitness.Instance(_, _) => msg"value"
 
   private def describeNamespace(module: ModuleOrObjectSymbol, namespace: Namespace): Message =

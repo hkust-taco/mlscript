@@ -426,8 +426,8 @@ can make generated patterns test a constructor function instead of its class.
 ## Implicit namespaces
 
 User-facing rules are in the [language reference](reference.md#implicit-namespaces).
-An unbound capitalized value is an `UnresolvedRef` with `NameLookup.NamespacesThenOpens`;
-a leading-dot selection is one with `NameLookup.LeadingDot` and no wildcard prefixes. It
+An unbound capitalized value is an `UnresolvedRef` with `NameLookup.NamespacesThenWildcards`.
+A leading-dot selection is one with `NameLookup.LeadingDot` and no wildcard prefixes. It
 initially publishes a `NamespaceProbe`; as flow reveals namespaces, it immediately
 looks up and publishes their candidates. Block settlement decides wildcard fallback
 and diagnoses the resulting candidates. The probe travels along ordinary value edges and
@@ -437,7 +437,15 @@ applications, type applications, and instantiations (with `new` or `new!`).
 Chained selection receivers (`Rcvr(chained = true)`) and the class operand of an ordinary
 `new` expression (`Clss(allowImplicitNamespaces = true)`) can use an implicit namespace.
 For `extends P(args)`, `Parent` marks the synthetic construction. Its operand `P` uses
-explicit bindings and wildcard imports, as do types and annotations.
+explicit bindings and wildcard imports, as do ordinary types and annotations.
+
+In a public self-type, `SelfType` carries the expected class through Boolean type
+combinations and the heads of applications and selections. An unbound capitalized
+identifier gets the usual namespace lookup. As soon as the class definition is
+available, `selfTypeNamespaces` supplies it directly to `classNamespaces`, the
+nominal case of expected-type lookup. This needs no synthetic instance or type
+application. The type interpreter ignores namespace probes and validates the
+declarations that the lookup supplies.
 
 The probe is not a value, wherever it arrives: as a value, or as the view of a type
 variable that it reached. `ShapeObserver` dispatches observed shapes to distinct value

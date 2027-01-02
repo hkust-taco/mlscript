@@ -69,7 +69,7 @@ class TypeResolutionTest extends AnyFunSuite:
       val id: Tree.Ident = Tree.Ident(name)
       val cls = ClassSymbol(Tree.TypeDef(Cls, id, N), id)
       cls.defn = S(ClassDef.Plain(N, Cls, cls, BlockMemberSymbol(name, Nil), Nil, N,
-        ObjBody(Term.Blk(Nil, Term.UnitVal())), N, Nil, Nil, N, Nil)(N, N, N))
+        ObjBody(Term.Blk(Nil, Term.UnitVal())), N, Nil, Nil, N, Nil, selfType = N)(N, N, N))
       cls
     def application() = new Term.App(Term.Missing, Term.UnitVal())(
       new Tree.App(Tree.Ident("+"), Tree.Tup(Nil)), N, FlowSymbol.app())
