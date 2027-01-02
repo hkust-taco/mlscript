@@ -604,6 +604,7 @@ object Lexer:
     "abstract",
     "constructor",
     "virtual",
+    "sync",
     "staged"
   )
   

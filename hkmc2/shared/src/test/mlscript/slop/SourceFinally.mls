@@ -61,3 +61,18 @@ let observed = RuntimeJS.try_catch(
 //│ = [true, "inner,outer,handler"]
 //│ events = ["inner", "outer", "handler"]
 //│ observed = Error: failed computation
+
+// An exception can leave no normal exit from the try block. The cleanup still
+// needs the value saved before entry.
+:expect [1, 2, 1]
+private fun failAfterAppend(xs: Array[Int]) =
+  let saved = xs.length
+  try
+    xs.push(2)
+    throw failure
+  finally xs.push(saved)
+let snapshots = mut [1]
+RuntimeJS.try_catch(() => failAfterAppend(snapshots), _ => ())
+snapshots
+//│ = [1, 2, 1]
+//│ snapshots = [1, 2, 1]

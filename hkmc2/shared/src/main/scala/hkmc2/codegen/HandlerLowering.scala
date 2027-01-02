@@ -53,14 +53,14 @@ object HandlerLowering:
       case Ctor => true
       case ModCtor(trulyNested) => trulyNested
       case TopLevel => false
-    def inAsync = this match
-      case FunctionLike(ctx) => ctx.inAsync
-      case _ => false
+    def instrument(enabled: Bool) = this match
+      case FunctionLike(ctx) => ctx.instrument
+      case _ => enabled
     
   
   // currentFun: path to the current function for resumption
   // thisPath: path to `this` binding if the function is a method, `this` will be rebinded on resumption
-  private case class FunctionCtx(currentFun: Path, thisPath: Option[Path], resumeInfo: ResumeInfo, debugInfo: DebugInfo, inGetter: Bool, inAsync: Bool):
+  private case class FunctionCtx(currentFun: Path, thisPath: Option[Path], resumeInfo: ResumeInfo, debugInfo: DebugInfo, inGetter: Bool, instrument: Bool):
     def doUnwind(loc: Value, state: Path, restoreList: List[LocalVarSymbol])(using paths: HandlerPaths): Block =
       // An active effect makes the caller ignore this return value. Discard the
       // bookkeeping call's Unit result and return undefined, which fits every
@@ -122,6 +122,7 @@ class HandlerPaths(using Elaborator.State):
   val topLevelEffectPath: Path = runtimePath.selSN("topLevelEffect")
   val illegalEffectPath: Path = runtimePath.selSN("illegalEffect")
   val enterHandleBlockPath: Path = runtimePath.selSN("enterHandleBlock")
+  val stackHandlerIdent = new Tree.Ident("stackHandler")
   val stackDepthIdent = new Tree.Ident("stackDepth")
   val stackDepthPath: Path = runtimePath.selN(stackDepthIdent)
   val checkDepthPath: Path = runtimePath.selN(Tree.Ident("checkDepth"))
@@ -584,8 +585,14 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
             S(length -> Call(State.builtinOpsMap("+").asSimpleRef,
               (intLit(pl.params.length).asArg :: restLength.asArg :: Nil) ne_:: Nil)(CallMetadata.defaultFun, N)))
       val newCtx = HandlerCtx.FunctionLike(FunctionCtx(funcPath, thisPath, ResumeInfo(rtArgLists, sortedVars, L(fun.sym)),
-        DebugInfo(debugNme, if debugEnabled then debugInfoSym.asSimpleRef else unit), thisPath.isDefined && fun.params.isEmpty, fun.async))
-      val bod2 = translateBlock(fun.body, newCtx, scopedVars)
+        DebugInfo(debugNme, if debugEnabled then debugInfoSym.asSimpleRef else unit), thisPath.isDefined && fun.params.isEmpty,
+        fun.async || (opt.isDefined && !fun.sync)))
+      val translated = translateBlock(fun.body, newCtx, scopedVars)
+      // The runtime's sync primitives implement the trampoline. In particular,
+      // checkDepth must see the caller's handler and runStackSafe installs its own.
+      val bod2 = if fun.sync && stackSafety.isDefined && (State.runtimeModuleSymbol.getState isnt State)
+        then withoutStackSuspension(translated)
+        else translated
       val fun2 = if fun.body is bod2 then fun else
         fun.withBody(bod2)
       (debugInfoSym, debugInfo, fun2)
@@ -646,7 +653,8 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
           else k(c2)
         case _ => super.applyDefn(defn)(k)
     val b = preTransform.applyBlock(blk)
-    if !opt.isDefined && !h.inAsync then
+    // Visit nested definitions even when the enclosing frame opts out.
+    if !h.instrument(opt.isDefined) then
       return b
     if !h.currentBlockIsTrulyNested then
       return postTranslateTopLevelCtx(b)
@@ -776,6 +784,24 @@ class HandlerLowering(paths: HandlerPaths, opt: Opt[EffectHandlers])(using TL, R
       scopedVars ++ extraVars,
       mainBody)
   
+  // Skipping a sync function's own depth check is insufficient. A checked callee
+  // can suspend through it, abandoning the caller's pending work. Mask the active
+  // stack handler for the dynamic extent of the body. Checked callees also write
+  // stackDepth, so restore both slots on every exit, including throws.
+  private def withoutStackSuspension(body: Block): Block =
+    val handler = freshTmp(N, "savedStackHandler")
+    val depth = freshTmp(S(ErasedType.Int), "savedStackDepth")
+    val restore = blockBuilder
+      .assignFieldN(paths.runtimePath, paths.stackDepthIdent, depth.asSimpleRef)
+      .assignFieldN(paths.runtimePath, paths.stackHandlerIdent, handler.asSimpleRef)
+      .end
+    blockBuilder
+      .scopedVars(Set(handler, depth))
+      .assign(handler, paths.runtimePath.selN(paths.stackHandlerIdent))
+      .assign(depth, paths.stackDepthPath.coerceTo(ErasedType.Int, N))
+      .assignFieldN(paths.runtimePath, paths.stackHandlerIdent, unit)
+      .rest(TryBlock(body, restore, End()))
+
   private def translateCtorLike(b: Block, thisPath: Path, isModCtor: Bool)(using h: HandlerCtx): Block =
     translateBlock(b, if isModCtor then HandlerCtx.ModCtor(h.currentBlockIsTrulyNested) else HandlerCtx.Ctor, Set.empty)
     

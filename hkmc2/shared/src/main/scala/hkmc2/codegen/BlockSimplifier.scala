@@ -965,19 +965,20 @@ class BlockSimplifier
           super.applyBlock(b)
         
       case TryBlock(sub, finallyDo, rest) =>
+        // A return or throw can discard every fact about normal fallthrough.
+        // Keep the incoming assignments live for the cleanup even on those paths.
+        if !changed then
+          assignedResults.valuesIterator.foreach(liveAssignInfosUntilChangeTriggered += _)
         val sub2 = applyBlock(sub)
         val finallyDo2 =
           // * This block might be executed from an unknown point in `sub` (where the first exception is thrown),
           // * so we have to be conservative and not propagate any information.
-          if !changed then
-            assignedResults.valuesIterator.foreach(liveAssignInfosUntilChangeTriggered += _)
-            // * ^ all assigned infos are still to be considered live, even though we reset `assignedResults`
           assignedResults = emptyAssignedResults
           // * Moreover, we have to special-case all assigned local variables, as the corresponding assignments
           // * might end up being live even though local flow analysis would think they are not.
           sub.definedVars.foreach:
             case sym: LocalVar =>
-              log(dbg"Variable ${sym.showDbg} is written in a `finally` block; marking it as imprecise tracked")
+              log(dbg"Variable ${sym.showDbg} is written in a `try` block; marking it as imprecisely tracked")
               impreciselyTrackedVars += sym
             case _ =>
           applyBlock(finallyDo)
