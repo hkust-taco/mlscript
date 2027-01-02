@@ -170,9 +170,10 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case NewSel(pre, nme, _) => "selection"
       case Sel(pre, nme) => "selection"
       case SynthSel(pre, nme) => "selection"
-      case DynSel(o, f, _, checked) => if checked then "array index" else "dynamic selection"
+      case DynSel(o, f, arrayIdx, checked) => if checked && arrayIdx then "array index" else "dynamic selection"
       case Tup(fields) => "tuple literal"
       case CtxTup(fields) => "contextual tuple literal"
+      case Mut(_: Tup) => "mutable array literal"
       case Mut(underlying) => s"mutable ${underlying.describe}"
       case IfLike(_, IfLikeForm.ReturningIf, body) => "`if` expression"
       case IfLike(_, IfLikeForm.ImperativeIf, body) => "`if` statement"
@@ -243,7 +244,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Capture(base, thru) => Vector.single(base)
     case Resolved(t, sym) => Vector.single(t)
     case App(lhs, rhs) => Vector.double(lhs, rhs)
-    case RcdField(lhs, rhs, _) => Vector.double(lhs, rhs)
+    case f @ RcdField(lhs, rhs, _) => Vector.double(lhs, rhs) ++ f.readEffect
     case RcdSpread(bod) => Vector.single(bod)
     case FunTy(lhs, rhs, eff) => Vector.double(lhs, rhs) ++ eff.toVector
     case TyApp(pre, tarsg) => pre +: tarsg.toVector
@@ -275,6 +276,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Continue(_) => Vector.empty
     case Forall(_, _, body) => Vector.single(body)
     case Constrained(constraints, body) => constraints.flatMap(_.subTerms).toVector :+ body
+    case ExactBounds(t) => Vector.single(t)
     case WildcardTy(in, out) => in.toVector ++ out.toVector
     case CompType(lhs, rhs, _) => Vector.double(lhs, rhs)
     case LetDecl(sym, annotations) => annotations.flatMap(_.subTerms).toVector
@@ -464,12 +466,13 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
       case Constrained(constraints, body) =>
         val bounds = constraints.map(c => doc"${c.lhs.show} ${c.dir.showDbg} ${c.rhs.show}")
         doc"[${bounds.mkDocument(", ")}] => ${body.show}"
+      case ExactBounds(t) => doc"in out ${t.show}"
       case WildcardTy(in, out) =>
         doc"in ${in.fold(doc"⊥")(_.show)} out ${out.fold(doc"⊤")(_.show)}"
       case Rcd(mut, stats) =>
         (if mut then doc"mut " else doc"") :: braced:
           doc" # " :: stats.map(_.show).mkDocument(doc", # ")
-      case f @ RcdField(field, rhs, _) => doc"${if f.mut then "mut " else ""}${field.show}: ${rhs.show}"
+      case f @ RcdField(field, rhs, _) => doc"${if f.mut then "mut " else ""}${field.show}: ${rhs.show}${f.readEffect.fold(doc"")(e => doc" ! ${e.show}")}"
       case RcdSpread(record) => doc"...${record.show}"
       case Quoted(body) => doc"""code"${body.show}""""
       case Unquoted(body) => doc"$${${body.show}}"
@@ -554,7 +557,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case r @ SelfRef(sym) => sym.showAsPlain
     case Capture(base, thru) => s"${base.showDbg}^${thru.showDbg}"
     case App(lhs, rhs) => s"${lhs.showDbg}${rhs.showDbgAsParams}"
-    case f @ RcdField(lhs, rhs, _) => s"${if f.mut then "mut " else ""}${lhs.showDbg}: ${rhs.showDbg}"
+    case f @ RcdField(lhs, rhs, _) => s"${if f.mut then "mut " else ""}${lhs.showDbg}: ${rhs.showDbg}${f.readEffect.fold("")(e => s" ! ${e.showDbg}")}"
     case RcdSpread(bod) => s"...${bod.showDbg}"
     case FunTy(lhs: Tup, rhs, eff) =>
       s"${lhs.fields.map(_.showDbg).mkString(", ")} ->${
@@ -565,6 +568,7 @@ trait StatementImpl extends Located, ProductWithExtraInfo, Describable:
     case Forall(tvs, outer, body) =>
       s"forall ${tvs.map(_.showAsPlain).mkString(", ")}${outer.map(v => s", outer ${v.showDbg}").mkString}: ${body.showDbg}"
     case Constrained(constraints, body) => s"[${constraints.map(_.showDbg).mkString(", ")}] => ${body.showDbg}"
+    case ExactBounds(t) => s"in out ${t.showDbg}"
     case WildcardTy(in, out) => s"in ${in.map(_.showDbg).getOrElse("⊥")} out ${out.map(_.showDbg).getOrElse("⊤")}"
     case Sel(pre, nme) => s"${pre.showDbg}.${nme.name}"
     case SynthSel(pre, nme) => s"(${pre.showDbg}.)${nme.name}"

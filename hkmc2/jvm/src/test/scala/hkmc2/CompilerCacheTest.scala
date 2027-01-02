@@ -277,6 +277,23 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
       messages.toList
     (cctx, compile)
   
+  // A worksheet cannot observe whether requesting an artifact directly
+  // changes the diagnostics replayed by later imports of that artifact.
+  test("logic typing diagnostics belong only to requests for the checked module"):
+    val dir = os.temp.dir(prefix = "compiler-root-type-check-")
+    try
+      val config = "#lang(0.3.x, typeCheck: TypeChecking())\n"
+      os.write(dir/"Leaf.mls", config + "module Leaf with ...\nfun wrong(): 1 = 2\n")
+      os.write(dir/"Main.mls", config + "import \"./Leaf.mls\"\nval Main: 1 = Leaf.wrong()\n")
+      for importFirst <- List(true, false) do
+        val (_, compile) = diagnosingCompiler(dir, io.FileSystem.default)
+        if importFirst then assert(compile("Main").isEmpty)
+        val errors = compile("Leaf")
+        assert(errors.size == 1 && errors.head.contains("Type error"), errors)
+        assert(compile("Main").isEmpty)
+        assert(compile("Leaf") == errors)
+    finally os.remove.all(dir)
+
   private def missingNames(messages: List[String]): List[String] =
     messages.filter(_.startsWith("Name not found: ")).map(_.stripPrefix("Name not found: "))
   

@@ -176,7 +176,7 @@ export default loaded.defaultExport;
           case N if failed(art) => N
           case N =>
             val result =
-              if art.hasErrors then N
+              if art.hasErrors || (art is artifact) && art.typeDiagnostics.exists(_.kind != Diagnostic.Kind.Warning) then N
               else
                 // Compile every import, even after one fails, so that each one reports why it cannot be compiled.
                 val failedImports = art.sourceImports.filter(dep => emit(dep.path, dep.artifact).isEmpty)

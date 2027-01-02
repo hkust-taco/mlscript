@@ -47,9 +47,12 @@ fun throughLocal(x) = {
   fun keep(y) = y
   keep(x)
 }
-//│ Signature of keep: ['y] -> ('y) -> 'y
 
 class Container[T](val value: T)
+//│ class Container: [T] -> (T) -> Container[T] with {
+//│   val value: T
+//│ }
+//│ fun Container: [T] -> (T) -> Container[T]
 
 // The type of a captured container cannot depend on the caller's choice of element type.
 fun capture(container) = (() => container) as [A] -> (() -> Container[A])
@@ -65,17 +68,13 @@ capture(intContainer)
 //│ ╟── because: cannot constrain  Container[Int]  <:  'container
 //│ ╟── because: cannot constrain  Container[Int]  <:  Container[in ⊤ out ⊥]
 //│ ╙── because: cannot constrain  Int  <:  ⊥
-//│ ╔══[COMPILATION ERROR] Type error in application
-//│ ║  l.+1: 	capture(intContainer)
-//│ ║        	^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Container[Int]  <:  'container
-//│ ╟── because: cannot constrain  Container[Int]  <:  Container[in ⊤ out ⊥]
-//│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Type: ['A] -> () -> Container['A]
 
 // Token has no fields, so Token[Nothing] can have ordinary values. Its read
 // bound suffices for every A the caller may choose for the returned function.
 class Token[T]()
+//│ class Token: [T] -> () -> Token[T]
+//│ fun Token: [T] -> () -> Token[T]
 
 fun captureReadOnly(x) = (() => x) as [A] -> (() -> Token[out A])
 //│ Signature of captureReadOnly: (Token[⊥]) -> [outer, 'A] -> () -> Token[out 'A]
@@ -159,7 +158,7 @@ lift((x: Int) => 'wrong)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  (Int) -> "wrong"  <:  'f
 //│ ╟── because: cannot constrain  (Int) -> "wrong"  <:  (Int) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╟── because: cannot constrain  "wrong"  <:  'app
 //│ ╙── because: cannot constrain  "wrong"  <:  Int
 //│ Type: (Int) -> Int
@@ -173,7 +172,7 @@ lift(effectful)
 //│ ║        	^^^^^^^^^^^^^^^
 //│ ╟── because: cannot constrain  (Int) ->{Bool} Int  <:  'f
 //│ ╟── because: cannot constrain  (Int) ->{Bool} Int  <:  (Int) ->{'eff} 'app
-//│ ╟── because: cannot constrain  Array & {0: Int}  <:  ⊥
+//│ ╟── because: cannot constrain  [Int]  <:  ⊥
 //│ ╟── because: cannot constrain  Bool  <:  'eff
 //│ ╙── because: cannot constrain  Bool  <:  ⊥
 //│ Type: (Int) -> Int
@@ -193,7 +192,7 @@ guarded(true, intToken)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	guarded(true, intToken)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: true, 1: Token[Int]}  <:  Array & {0: 'flag, 1: 'x}
+//│ ╟── because: cannot constrain  [true, Token[Int]]  <:  ['flag, 'x]
 //│ ╟── because: cannot constrain  Token[Int]  <:  'x
 //│ ╟── because: cannot constrain  Token[Int]  <:  Token[⊥]
 //│ ╙── because: cannot constrain  Int  <:  ⊥
@@ -214,10 +213,10 @@ compose((x: Int) => x, (y: Str) => y)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	compose((x: Int) => x, (y: Str) => y)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: (Int) -> Int, 1: (Str) -> Str}  <:  Array & {0: 'f, 1: 'g}
+//│ ╟── because: cannot constrain  [(Int) -> Int, (Str) -> Str]  <:  ['f, 'g]
 //│ ╟── because: cannot constrain  (Str) -> Str  <:  'g
 //│ ╟── because: cannot constrain  (Str) -> Str  <:  ('app) ->{'eff} 'app1
-//│ ╟── because: cannot constrain  Array & {0: 'app}  <:  Array & {0: Str}
+//│ ╟── because: cannot constrain  ['app]  <:  [Str]
 //│ ╟── because: cannot constrain  'app  <:  Str
 //│ ╙── because: cannot constrain  Int  <:  Str
 //│ Type: (Int) -> Str
@@ -235,3 +234,22 @@ nestedRead(intToken)
 //│ Where:
 //│   Int <: 'A
 //│   'A <: 'B
+
+// A local function can return its argument alongside a capture. The
+// ascription constrains only the capture, independently of the caller's A.
+fun attach(x) = {
+  fun pair(y) = [x, y]
+  pair as [A] -> A -> [1, A]
+}
+[attach(1)(true), attach(1)('s)]
+//│ Signature of attach: (1) -> [outer, 'A] -> ('A) -> [1, 'A]
+//│ Type: [[1, true], [1, "s"]]
+
+:e
+attach(2)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	attach(2)
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  2  <:  'x
+//│ ╙── because: cannot constrain  2  <:  1
+//│ Type: ['A] -> ('A) -> [1, 'A]

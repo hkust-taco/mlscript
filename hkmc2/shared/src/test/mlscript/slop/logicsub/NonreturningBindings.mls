@@ -61,6 +61,11 @@ fun tuple(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = [stop(), after()]
 //│ Signature of tuple: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
 class Two(val x: Int, val y: Int)
+//│ class Two: (Int, Int) -> Two with {
+//│   val x: Int
+//│   val y: Int
+//│ }
+//│ fun Two: (Int, Int) -> Two
 
 :w
 fun construct(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = new Two(stop(), after())
@@ -87,7 +92,6 @@ fun delayed(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
   let thunk = () => stop()
   after()
 }
-//│ Signature of getter: ⊥
 //│ Signature of delayed: (() ->{Bool} ⊥, () ->{Str} Int) ->{Str} Int
 
 fun oneArm(flag: Bool, stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
@@ -142,7 +146,6 @@ fun read(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
   let x = getter
   after()
 }
-//│ Signature of getter: ⊥
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+4: 	  after()
 //│ ╙──      	  ^^^^^^^
@@ -157,6 +160,10 @@ fun branch(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =
 //│ Signature of branch: (() ->{Bool} ⊥, () ->{Str} Int) ->{Bool} ⊥
 
 class Target(val applyTo: Int -> Int)
+//│ class Target: ((Int) -> Int) -> Target with {
+//│   val applyTo: (Int) -> Int
+//│ }
+//│ fun Target: ((Int) -> Int) -> Target
 
 :w
 fun receiver(stop: () ->{Bool} Nothing, after: () ->{Str} Int) =
@@ -172,7 +179,6 @@ fun testGetter(stop: () ->{Bool} Nothing, after: () ->{Str} Int) = {
   fun getter = stop()
   if getter is true then after() else 2 as 1
 }
-//│ Signature of getter: ⊥
 //│ ╔══[WARNING] This expression is unreachable.
 //│ ║  l.+3: 	  if getter is true then after() else 2 as 1
 //│ ╙──      	                         ^^^^^^^

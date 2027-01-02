@@ -1,0 +1,43 @@
+:.
+
+// The checker compiles a pattern definition again to type it, and the pattern compiler repeats its warning.
+:js
+:expect true
+:w // TODO: report the warning once
+object note
+pattern Marked = @note 0
+0 is Marked
+//│ ╔══[WARNING] This annotation is not supported here.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ║        	                 ^^^^^
+//│ ╟── Note: Patterns only support the `@compile` annotation.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ╙──      	                       ^
+//│ = true
+//│ ╔══[WARNING] This annotation is not supported here.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ║        	                 ^^^^^
+//│ ╟── Note: Patterns only support the `@compile` annotation.
+//│ ║  l.+2: 	pattern Marked = @note 0
+//│ ╙──      	                       ^
+//│ class note: () -> note
+//│ object note: note
+//│ Type: true
+
+// An error of the pattern compiler about a definition repeats in the same way.
+:e // TODO: report the error once
+pattern Loop = Loop ~ "a"
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Loop` is not in tail position.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ║        	               ^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ╙──      	               ^^^^
+//│ ╔══[COMPILATION ERROR] This recursive use of pattern `Loop` is not in tail position.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ║        	               ^^^^
+//│ ╟── Only self references at the end of a string sequence can be compiled to a finite string matcher.
+//│ ╟── The recursion involves this pattern.
+//│ ║  l.+1: 	pattern Loop = Loop ~ "a"
+//│ ╙──      	               ^^^^

@@ -2,6 +2,11 @@
 
 declare class Str(length: Int, val concat: Str -> Str)
 declare fun (+): (Int, Int) -> Int
+//│ class Str: (Int, (Str) -> Str) -> Str with {
+//│   val Str#length: Int
+//│   val concat: (Str) -> Str
+//│ }
+//│ fun Str: (Int, (Str) -> Str) -> Str
 
 fun addImpl(x, y) = if x is
   Int then x + y
@@ -100,6 +105,10 @@ fun cast(f) = f
 class
   A()
   B()
+//│ class A: () -> A
+//│ fun A: () -> A
+//│ class B: () -> B
+//│ fun B: () -> B
 
 // fun useTagged ( x : ([ kind : A , a : Int ] | [ kind : B , b : Str ])) =
 //   if x.kind is
@@ -118,6 +127,10 @@ test as (A | B, Int, Str) -> Int
 class
   Tru()
   Fls()
+//│ class Tru: () -> Tru
+//│ fun Tru: () -> Tru
+//│ class Fls: () -> Fls
+//│ fun Fls: () -> Fls
 
 let
   tru = new Tru()
@@ -163,6 +176,8 @@ fun both(x, y) = bothImpl(x,y)
 
 
 class Ls[A]()
+//│ class Ls: [A] -> () -> Ls[A]
+//│ fun Ls: [A] -> () -> Ls[A]
 
 fun foldLeft: [A,B] -> (Ls[A], B, (B, A) -> B) -> B
 
@@ -177,6 +192,13 @@ fun foldLeft: [A,B] -> (Ls[A], B, (B, A) -> B) -> B
 class
   Nil()
   Cons[out A, out B](val hd : A, val tl: B)
+//│ class Nil: () -> Nil
+//│ fun Nil: () -> Nil
+//│ class Cons: [A, B] -> (A, B) -> Cons[in out A, in out B] with {
+//│   val hd: A
+//│   val tl: B
+//│ }
+//│ fun Cons: [A, B] -> (A, B) -> Cons[in out A, in out B]
 
 fun all2(x) = if x is
   Nil then tru
@@ -199,13 +221,13 @@ fun all2(x) = if x is
 
 let nil = new Nil()
 fun cons(x,y) = new Cons(x,y)
-//│ Signature of cons: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
+//│ Signature of cons: ['A, 'B] -> ('A, 'B) -> Cons[in out 'A, in out 'B]
 
 nil
 //│ Type: Nil
 
 cons
-//│ Type: ['A, 'B] -> ('A, 'B) -> Cons['A, 'B]
+//│ Type: ['A, 'B] -> ('A, 'B) -> Cons[in out 'A, in out 'B]
 
 all2(nil)
 //│ Type: Tru
@@ -214,19 +236,15 @@ all2(cons(tru, nil))
 //│ Type: 'res
 //│ Where:
 //│   Tru <: 'res
-//│   'res <: 'app
-//│   Tru <: 'app
-//│   'app >:< Fls => Fls <: 'res
-//│   'app <: Tru | Fls
+//│   'res >:< Fls => Fls <: 'res
+//│   'res <: Tru | Fls
 
 all2(cons(tru, cons(tru, nil)))
 //│ Type: 'res
 //│ Where:
 //│   Tru <: 'res
-//│   'res <: 'app
-//│   Tru <: 'app
-//│   'app >:< Fls => Fls <: 'res
-//│   'app <: Tru | Fls
+//│   'res >:< Fls => Fls <: 'res
+//│   'res <: Tru | Fls
 
 all2(cons(tru, cons(fls, nil)))
 //│ Type: Fls | Tru
@@ -292,6 +310,12 @@ fun test(x) = all3(cons(tru, cons(x, nil)))
 class
   None()
   Some[out A](val x: A)
+//│ class None: () -> None
+//│ fun None: () -> None
+//│ class Some: [A] -> (A) -> Some[in out A] with {
+//│   val x: A
+//│ }
+//│ fun Some: [A] -> (A) -> Some[in out A]
 
 let none = new None()
 
@@ -302,7 +326,7 @@ fun headOption(x) = if x is
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A <: ⊥ ∨ Some['A1] <: 'res
+//│       'A <: ⊥ ∨ Some[in out 'A1] <: 'res
 //│       'A <: 'A1
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res
@@ -312,7 +336,7 @@ headOption
 //│ Where:
 //│   'x <: Nil | Cons
 //│   'x >:< Cons =>
-//│       'A <: ⊥ ∨ Some['A1] <: 'res
+//│       'A <: ⊥ ∨ Some[in out 'A1] <: 'res
 //│       'A <: 'A1
 //│       'x & Cons <: Cons[out 'A]
 //│   'x >:< Nil => None <: 'res

@@ -1,0 +1,553 @@
+:.
+
+// The getter is evaluated on every read. Its box is allocated once per
+// construction and all three members share the box's single argument.
+class Box[out A](mut val value: A)
+class C {
+  let b = Box(1)
+  fun get = b
+  fun read() = b.value
+  fun put(x) = set b.value = x
+}
+fun make() = new C
+let c = make()
+[c, c.get]
+//│ class Box: [A] -> (A) -> Box[in out A] with {
+//│   mut val value: A
+//│ }
+//│ fun Box: [A] -> (A) -> Box[in out A]
+//│ class C: ['A] -> () -> C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A} with {
+//│   fun get: Box[in out 'A]
+//│   fun read: () -> 'A
+//│   fun put: ('A) -> ()
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ Signature of make: ['A] -> () -> C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}
+//│ Where:
+//│   1 <: 'A
+//│ Type: [C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}, Box[in out 'A]]
+//│ Where:
+//│   1 <: 'A
+
+c.put('later)
+c
+//│ Type: C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A}
+//│ Where:
+//│   "later" <: 'A
+//│   1 <: 'A
+
+// Identically named parameters of independent boxes need distinct names,
+// including when a subclass inherits one of the boxes.
+class Pair {
+  let a = Box(1)
+  let b = Box('yes)
+  fun left = a
+  fun right = b
+}
+new Pair
+//│ class Pair: ['A, 'A1] -> () -> Pair {left: Box[in out 'A], right: Box[in out 'A1]} with {
+//│   fun left: Box[in out 'A]
+//│   fun right: Box[in out 'A1]
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│   "yes" <: 'A1
+//│ Type: Pair {left: Box[in out 'A], right: Box[in out 'A1]}
+//│ Where:
+//│   1 <: 'A
+//│   "yes" <: 'A1
+
+class Sub extends C {
+  let other = Box('yes)
+  fun second = other
+}
+new Sub
+//│ class Sub: ['A, 'A1] -> () -> Sub {
+//│   second: Box[in out 'A],
+//│   get: Box[in out 'A1],
+//│   put: ('A1) -> (),
+//│   read: () -> 'A1
+//│ } with {
+//│   fun second: Box[in out 'A]
+//│ }
+//│ Where:
+//│   "yes" <: 'A
+//│   1 <: 'A1
+//│ Type: Sub {
+//│   second: Box[in out 'A],
+//│   get: Box[in out 'A1],
+//│   put: ('A1) -> (),
+//│   read: () -> 'A1
+//│ }
+//│ Where:
+//│   "yes" <: 'A
+//│   1 <: 'A1
+
+// The public field also exposes the variable of the captured box.
+class Exposed {
+  val item = Box(1)
+  fun get = item
+}
+new Exposed
+//│ class Exposed: ['A] -> () -> Exposed {get: Box[in out 'A], item: Box[in out 'A]} with {
+//│   val item: Box[in out 'A]
+//│   fun get: Box[in out 'A]
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ Type: Exposed {get: Box[in out 'A], item: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+
+// An anonymous subclass captures both its own parameter and its parent's box.
+fun extra(x) = new C { fun echo = x }
+extra(false)
+//│ Signature of extra: ['x, 'A] -> ('x) -> new C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A, echo: 'x}
+//│ Where:
+//│   1 <: 'A
+//│ Type: new C {get: Box[in out 'A], put: ('A) -> (), read: () -> 'A, echo: 'x}
+//│ Where:
+//│   false <: 'x
+//│   1 <: 'A
+
+// The storage bound belongs to the instance. Only the alternatives of
+// pick belong to the method, including its reference to the input field.
+class Cache(val fallback) {
+  let b = Box(1)
+  fun pick(flag) = if flag is true then b else fallback
+}
+new Cache('none)
+//│ class Cache: ['fallback, 'A] -> ('fallback) -> Cache {
+//│   pick: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ 'fallback <: 'res
+//│     'flag >:< true => Box[in out 'A] <: 'res
+//│   },
+//│   fallback: 'fallback
+//│ } with {
+//│   val fallback: 'fallback
+//│   fun pick: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ 'fallback <: 'res
+//│     'flag >:< true => Box[in out 'A] <: 'res
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ fun Cache: ['fallback, 'A] -> ('fallback) -> Cache {
+//│   pick: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ 'fallback <: 'res
+//│     'flag >:< true => Box[in out 'A] <: 'res
+//│   },
+//│   fallback: 'fallback
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ Type: Cache {
+//│   pick: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ "none" <: 'res
+//│     'flag >:< true => Box[in out 'A] <: 'res
+//│   },
+//│   fallback: "none"
+//│ }
+//│ Where:
+//│   1 <: 'A
+
+// A getter can depend on a captured function through its call constraint.
+// Keep the result and effect of that call together.
+private fun delayed(thunk) = new Object() {
+  fun get = thunk()
+}
+delayed(() => 1)
+//│ Signature of delayed: ['thunk] -> ('thunk) -> new Object {
+//│   get: ['app, 'eff] -> 'app ! 'eff where {
+//│     'thunk <: () ->{'eff} 'app
+//│   }
+//│ }
+//│ Type: new Object {
+//│   get: ['app, 'eff] -> 'app ! 'eff where {
+//│     'thunk <: () ->{'eff} 'app
+//│   }
+//│ }
+//│ Where:
+//│   () -> 1 <: 'thunk
+
+// The method parameter and the captured parameter have the same spelling.
+// Each instance has its own value of the captured parameter.
+fun choose(x) = {
+  let saved = x
+  new Object() {
+    fun pick(x) = if x is true then saved else false
+  }
+}
+[choose(1), choose('two)]
+//│ Signature of choose: ['x] -> ('x) -> new Object {
+//│   pick: ['x1, 'res] -> ('x1) -> 'res where {
+//│     'x1 <: true ∨ false <: 'res
+//│     'x1 >:< true => 'x <: 'res
+//│   }
+//│ }
+//│ Type: [new Object {
+//│   pick: ['x2, 'res] -> ('x2) -> 'res where {
+//│     'x2 <: true ∨ false <: 'res
+//│     'x2 >:< true => 'x <: 'res
+//│   }
+//│ }, new Object {
+//│   pick: ['x2, 'res] -> ('x2) -> 'res where {
+//│     'x2 <: true ∨ false <: 'res
+//│     'x2 >:< true => 'x1 <: 'res
+//│   }
+//│ }]
+//│ Where:
+//│   1 <: 'x
+//│   "two" <: 'x1
+
+// The recursive call precedes the allocation that determines the
+// result's private storage. Its getter exposes the fresh box argument.
+:ns
+class Reload() {
+  fun next() = new Reload()
+  let box = Box(1)
+  fun get = box
+}
+new Reload().next()
+//│ class Reload: ['A] -> () -> Reload {get: Box[in out 'A]} with {
+//│   fun next: ['A1] -> () -> Reload {get: Box[in out 'A1]} where {
+//│     1 <: 'A1
+//│   }
+//│   fun get: Box[in out 'A]
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ fun Reload: ['A] -> () -> Reload {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+//│ Raw class Reload: ['A] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})} with {
+//│   fun next: [outer, 'Reload, 'Reload1, 'A1, 'eff] -> () ->{'eff} Reload {val @Reload: (() -> 'Reload)} where {
+//│     'Reload1 <: 'Reload
+//│     Object & {mut @A: (() -> 'A1)} <: 'Reload1
+//│     1 <: 'A1
+//│   }
+//│   fun get: [outer] -> () -> Box[in out 'A]
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ Simplified class Reload: ['A] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})} with {
+//│   fun next: ['A1] -> () -> Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A1)})} where {
+//│     1 <: 'A1
+//│   }
+//│   fun get: () -> Box[in out 'A]
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ Type: Reload {get: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+//│ Raw type: Reload {val @Reload: (() -> 'Reload)}
+//│ Where:
+//│   Object & {mut @A: (() -> 'A)} <: 'Reload
+//│   1 <: 'A
+//│ Simplified type: Reload {val @Reload: (() -> Object & {mut @A: (() -> 'A)})}
+//│ Where:
+//│   1 <: 'A
+
+// A method returning this keeps the written argument and the private
+// box parameter of the same construction, including through a getter.
+class Mirror[T](val key: T) {
+  let box = Box(1)
+  fun get = box
+  fun self = this
+}
+fun mirror(x) = new Mirror(x)
+mirror(true)
+//│ class Mirror: [T, 'A] -> (T) -> Mirror[T] {
+//│   get: Box[in out 'A],
+//│   self: 'Mirror where {
+//│     Mirror[T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+//│   }
+//│ } with {
+//│   val key: T
+//│   fun get: Box[in out 'A]
+//│   fun self: 'Mirror1 where {
+//│     Mirror[T] {get: Box[in out 'A], self: 'Mirror1} <: 'Mirror1
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ fun Mirror: [T, 'A] -> (T) -> Mirror[T] {
+//│   get: Box[in out 'A],
+//│   self: 'Mirror where {
+//│     Mirror[T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ Signature of mirror: ['T, 'A, 'Mirror] -> ('T) -> 'Mirror
+//│ Where:
+//│   1 <: 'A
+//│   Mirror['T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+//│ Type: 'Mirror
+//│ Where:
+//│   true <: 'T
+//│   1 <: 'A
+//│   Mirror['T] {get: Box[in out 'A], self: 'Mirror} <: 'Mirror
+
+// A recursive receiver in an argument requires an upper bound.
+fun readMirror(m) = m.Mirror#get
+//│ Signature of readMirror: ['A, 'A1, 'Mirror] -> ('Mirror) -> Box[in 'A out 'A1]
+//│ Where:
+//│   'Mirror <: Mirror {get: Box[in 'A out 'A1], self: 'Mirror}
+
+fun returnMirror(m) = m.Mirror#self
+//│ Signature of returnMirror: ['T, 'T1, 'A, 'A1, 'Mirror] -> ('Mirror) -> 'Mirror
+//│ Where:
+//│   Mirror[in 'T out 'T1] {get: Box[in 'A out 'A1], self: 'Mirror} <: 'Mirror
+//│   'Mirror <: Mirror[in 'T out 'T1] {get: Box[in 'A out 'A1], self: 'Mirror}
+
+// When only a private method exposes a location, qualify that declaration
+// so the instance refinement cannot be mistaken for a public getter.
+class HiddenBox() {
+  let saved = Box(1)
+  private fun get() = saved
+}
+new HiddenBox()
+//│ class HiddenBox: ['A] -> () -> HiddenBox {HiddenBox#get: () -> Box[in out 'A]} with {
+//│   fun HiddenBox#get: () -> Box[in out 'A]
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│ fun HiddenBox: ['A] -> () -> HiddenBox {HiddenBox#get: () -> Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+//│ Type: HiddenBox {HiddenBox#get: () -> Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A
+
+// A read can require just one of several slots. Both boxes use A as the
+// parameter name. Only the location behind second can flow to pick.
+:ns
+class TwoBoxes() {
+  let left = Box(1)
+  let right = Box('right)
+  fun first = left
+  fun second = right
+  fun pick() = new TwoBoxes().second
+}
+new TwoBoxes().pick()
+//│ class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {first: Box[in out 'A1], second: Box[in out 'A]} with {
+//│   fun first: Box[in out 'A1]
+//│   fun second: Box[in out 'A]
+//│   fun pick: ['A2] -> () -> Box[in 'A2 out "right" | 'A2]
+//│ }
+//│ Where:
+//│   1 <: 'A1
+//│   "right" <: 'A
+//│ fun TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {first: Box[in out 'A1], second: Box[in out 'A]}
+//│ Where:
+//│   1 <: 'A1
+//│   "right" <: 'A
+//│ Raw class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {val @TwoBoxes: (() -> Object & {mut @A: (() -> 'A), mut @A1: (() -> 'A1)})} with {
+//│   fun first: [outer] -> () -> Box[in out 'A1]
+//│   fun second: [outer] -> () -> Box[in out 'A]
+//│   fun pick: [outer, 'A2, 'A3, 'eff, 'TwoBoxes, 'A4, 'A5] -> () ->{'eff} Box[in 'A2 out 'A3] where {
+//│     Object & {mut @A: (() -> 'A4), mut @A1: (() -> 'A5)} <: 'TwoBoxes
+//│     "right" <: 'A4
+//│     1 <: 'A5
+//│     'TwoBoxes <: Object & {mut @A: in () -> 'A2 out () -> 'A3}
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'A1
+//│   "right" <: 'A
+//│ Simplified class TwoBoxes: ['A, 'A1] -> () -> TwoBoxes {val @TwoBoxes: (() -> Object & {mut @A: (() -> 'A), mut @A1: (() -> 'A1)})} with {
+//│   fun first: () -> Box[in out 'A1]
+//│   fun second: () -> Box[in out 'A]
+//│   fun pick: ['A2, 'A3, 'A4, 'A5] -> () -> Box[in 'A2 out 'A3] where {
+//│     "right" <: 'A4
+//│     1 <: 'A5
+//│     Object & {mut @A: (() -> 'A4), mut @A1: (() -> 'A5)} <: Object & {mut @A: in () -> 'A2 out () -> 'A3}
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'A1
+//│   "right" <: 'A
+//│ Type: Box[in 'A out 'A | "right"]
+//│ Raw type: Box[in 'A out 'A1]
+//│ Where:
+//│   'A <: 'A2
+//│   "right" <: 'A2
+//│   'A2 <: 'A1
+//│   "right" <: 'A1
+//│ Simplified type: Box[in 'A out 'A | "right"]
+
+// The next receiver contains the current box as its input and allocates
+// a different box of its own. The two self results must stay distinct.
+class Step(val previous) {
+  let box = Box(1)
+  fun get = box
+  fun self() = this
+  fun next() = new Step(box)
+}
+new Step(false)
+//│ class Step: ['previous, 'A, 'Step1] -> ('previous) -> 'Step1 with {
+//│   val previous: 'previous
+//│   fun get: Box[in out 'A]
+//│   fun self: () -> 'Step3 where {
+//│     Step {
+//│       get: Box[in out 'A],
+//│       next: ['A1, 'Step2] -> () -> 'Step2 where {
+//│         1 <: 'A1
+//│         Step {
+//│           get: Box[in out 'A1],
+//│           self: () -> 'Step2,
+//│           previous: Box[in out 'A]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step2
+//│       },
+//│       self: () -> 'Step3,
+//│       previous: 'previous
+//│     } <: 'Step3
+//│   }
+//│   fun next: ['A1, 'Step3] -> () -> 'Step3 where {
+//│     1 <: 'A1
+//│     Step {
+//│       get: Box[in out 'A1],
+//│       next: ['A2, 'Step2] -> () -> 'Step2 where {
+//│         1 <: 'A2
+//│         Step {
+//│           get: Box[in out 'A2],
+//│           self: () -> 'Step2,
+//│           previous: Box[in out 'A1]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step2
+//│       },
+//│       self: () -> 'Step3,
+//│       previous: Box[in out 'A]
+//│     } <: 'Step3
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'A
+//│   Step {
+//│     get: Box[in out 'A],
+//│     next: ['A1, 'Step] -> () -> 'Step where {
+//│       1 <: 'A1
+//│       Step {
+//│         get: Box[in out 'A1],
+//│         self: () -> 'Step,
+//│         previous: Box[in out 'A]
+//│         /* omitted recursive expansion of next */
+//│       } <: 'Step
+//│     },
+//│     self: () -> 'Step1,
+//│     previous: 'previous
+//│   } <: 'Step1
+//│ fun Step: ['previous, 'A, 'Step1] -> ('previous) -> 'Step1
+//│ Where:
+//│   1 <: 'A
+//│   Step {
+//│     get: Box[in out 'A],
+//│     next: ['A1, 'Step] -> () -> 'Step where {
+//│       1 <: 'A1
+//│       Step {
+//│         get: Box[in out 'A1],
+//│         self: () -> 'Step,
+//│         previous: Box[in out 'A]
+//│         /* omitted recursive expansion of next */
+//│       } <: 'Step
+//│     },
+//│     self: () -> 'Step1,
+//│     previous: 'previous
+//│   } <: 'Step1
+//│ Type: 'Step1
+//│ Where:
+//│   1 <: 'A
+//│   Step {
+//│     get: Box[in out 'A],
+//│     next: ['A1, 'Step] -> () -> 'Step where {
+//│       1 <: 'A1
+//│       Step {
+//│         get: Box[in out 'A1],
+//│         self: () -> 'Step,
+//│         previous: Box[in out 'A]
+//│         /* omitted recursive expansion of next */
+//│       } <: 'Step
+//│     },
+//│     self: () -> 'Step1,
+//│     previous: false
+//│   } <: 'Step1
+
+// The second structural read of next needs the new Step's private
+// storage. Its row appears as a variable at this point in the proof.
+type Steps = { next: () -> Steps }
+
+:fixme
+new Step(false) as Steps
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation with expected type Steps
+//│ ║  l.+1: 	new Step(false) as Steps
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Step {
+//│   get: Box[in out 'A],
+//│   next: ['A1, 'Step1] -> () -> 'Step1 where {
+//│     1 <: 'A1
+//│     Step {
+//│       get: Box[in out 'A1],
+//│       next: ['A2, 'Step] -> () -> 'Step where {
+//│         1 <: 'A2
+//│         Step {
+//│           get: Box[in out 'A2],
+//│           self: () -> 'Step,
+//│           previous: Box[in out 'A1]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step
+//│       },
+//│       self: () -> 'Step1,
+//│       previous: Box[in out 'A]
+//│     } <: 'Step1
+//│   },
+//│   self: () -> 'Step1 where {
+//│     Step {
+//│       get: Box[in out 'A],
+//│       next: ['A1, 'Step] -> () -> 'Step where {
+//│         1 <: 'A1
+//│         Step {
+//│           get: Box[in out 'A1],
+//│           self: () -> 'Step,
+//│           previous: Box[in out 'A]
+//│           /* omitted recursive expansion of next */
+//│         } <: 'Step
+//│       },
+//│       self: () -> 'Step1,
+//│       previous: 'previous
+//│     } <: 'Step1
+//│   },
+//│   previous: 'previous
+//│ }  <:  Object & {next: () -> Steps}
+//│ ╟── because: cannot constrain  'previous  <:  ⊥
+//│ ╟── because: cannot constrain  false  <:  ⊥
+//│ ╟── because: cannot constrain  () ->{'eff} Step {previous: 'previous1}  <:  () -> Steps
+//│ ╟── because: cannot constrain  []  <:  ⊥
+//│ ╟── because: cannot constrain  Step {previous: 'previous1}  <:  Object & {next: () -> Steps}
+//│ ╟── because: cannot constrain  'previous1  <:  ⊥
+//│ ╙── because: cannot constrain  Box[in out 'A]  <:  ⊥
+//│ Type: Steps
+
+// A method can return a second anonymous instance. Its signature must
+// keep the first instance's parameter in the guarded result.
+fun nested(x) = new Object() {
+  fun choose(flag) = if flag is true then new Object() { fun get = x } else false
+}
+nested(1)
+//│ Signature of nested: ['x] -> ('x) -> new Object {
+//│   choose: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ false <: 'res
+//│     'flag >:< true => new Object {get: 'x} <: 'res
+//│   }
+//│ }
+//│ Type: new Object {
+//│   choose: ['flag, 'res] -> ('flag) -> 'res where {
+//│     'flag <: true ∨ false <: 'res
+//│     'flag >:< true => new Object {get: 'x} <: 'res
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'x

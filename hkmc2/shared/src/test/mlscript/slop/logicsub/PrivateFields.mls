@@ -1,0 +1,120 @@
+:.
+
+// An instance stores a private field under the label of its declaration.
+// A selection through `this` reads and writes that field.
+:js
+class Counter {
+  private mut val count = 0
+  fun increment() = set this.count = this.count + 1
+  fun current() = count
+}
+let counter = new Counter()
+counter.increment()
+counter.current()
+//│ = 1
+//│ counter = Counter
+//│ class Counter: ['count] -> () -> Counter {mut Counter#count: 'count} with {
+//│   mut val Counter#count: 'count
+//│   fun increment: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│     'count <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│         () <: 'app
+//│         Counter {mut Counter#count: 'count} <: Object & {mut Counter#count: in 'app1 out ⊤}
+//│     'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
+//│   }
+//│   fun current: () -> 'count
+//│ }
+//│ Where:
+//│   0 <: 'count
+//│ Type: Int
+
+// A write through `this` reaches the reads of the field.
+:js
+:e
+class Keeper {
+  private mut val kept = 1
+  fun keep(value) = set this.kept = value
+  fun current() = kept
+}
+let keeper = new Keeper()
+keeper.keep('text)
+keeper.current() as Int
+//│ = "text"
+//│ keeper = Keeper
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	keeper.current() as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'kept  <:  Int
+//│ ╙── because: cannot constrain  "text"  <:  Int
+//│ class Keeper: ['kept] -> () -> Keeper {mut Keeper#kept: 'kept} with {
+//│   mut val Keeper#kept: 'kept
+//│   fun keep: ['value, 'app] -> ('value) -> 'app where {
+//│     'kept <: ⊥ ∨
+//│         Keeper {mut Keeper#kept: 'kept} <: Object & {mut Keeper#kept: in 'value out ⊤}
+//│         () <: 'app
+//│   }
+//│   fun current: () -> 'kept
+//│ }
+//│ Where:
+//│   1 <: 'kept
+//│ Type: Int
+
+// A subclass can declare a public field with the name of a private field of its parent.
+// Each of the two fields keeps the values written to it.
+:js
+class Base {
+  private mut val state = 1
+  fun advance() = set this.state = this.state + 1
+  fun baseState() = state
+}
+class Derived extends Base {
+  mut val state = 'initial
+}
+let derived = new Derived()
+derived.advance()
+set derived.state = 'changed
+[derived.state, derived.baseState()]
+//│ = ["changed", 2]
+//│ derived = Derived
+//│ class Base: ['state] -> () -> Base {mut Base#state: 'state} with {
+//│   mut val Base#state: 'state
+//│   fun advance: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│     'state <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│         () <: 'app
+//│         Base {mut Base#state: 'state} <: Object & {mut Base#state: in 'app1 out ⊤}
+//│     'state <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('state, 1) ->{'eff} 'app1
+//│   }
+//│   fun baseState: () -> 'state
+//│ }
+//│ Where:
+//│   1 <: 'state
+//│ class Derived: ['state, 'state1] -> () -> Derived {mut Base#state: 'state, mut state: 'state1} with {
+//│   mut val state: 'state1
+//│ }
+//│ Where:
+//│   "initial" <: 'state1
+//│   1 <: 'state
+//│ Type: ["initial" | "changed", Int]
+
+:js
+:e
+derived.state as Int
+//│ = "changed"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	derived.state as Int
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'state  <:  Int
+//│ ╙── because: cannot constrain  "initial"  <:  Int
+//│ Type: Int
+
+:js
+:e
+derived.baseState() as Str
+//│ = 2
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	derived.baseState() as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'state  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str

@@ -100,7 +100,7 @@ class Receiver { fun reset() = set this = 0 }
 
 :ge
 set (mut [1, 2]) = 3
-//│ ╔══[COMPILATION ERROR] Unexpected left-hand side in assignment (mutable tuple literal)
+//│ ╔══[COMPILATION ERROR] Unexpected left-hand side in assignment (mutable array literal)
 //│ ║  l.+1: 	set (mut [1, 2]) = 3
 //│ ╙──      	     ^^^^^^^^^^
 

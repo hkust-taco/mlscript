@@ -1,0 +1,253 @@
+:.
+
+fun updated(x) = {
+  let v = x
+  set v = 'later
+  v
+}
+updated(0)
+//│ Signature of updated: ['x] -> ('x) -> 'x | "later"
+//│ Type: 0 | "later"
+
+fun delayed() = {
+  let result
+  result = 42
+  result
+}
+delayed()
+//│ Signature of delayed: () -> 42
+//│ Type: 42
+
+:e
+fun captured() = {
+  let v = 0
+  fun read(): Int = v
+  set v = 'wrong
+  read()
+}
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'v
+//│ ║  l.+4: 	  set v = 'wrong
+//│ ║        	          ^^^^^^
+//│ ╟── because: cannot constrain  "wrong"  <:  'v
+//│ ╙── because: cannot constrain  "wrong"  <:  Int
+//│ Signature of captured: () -> Int
+
+:e
+fun changed(x: Int | Str) = {
+  let v = x
+  if v is Int then {
+    set v = 'later
+    v as Int
+  } else 1
+}
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+5: 	    v as Int
+//│ ║        	    ^
+//│ ╟── because: cannot constrain  'v  <:  ¬Int
+//│ ╟── because: cannot constrain  Int  <:  ¬Int
+//│ ╟── because: cannot constrain  'v  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Signature of changed: (Int | Str) -> Int
+
+
+// A variable declared without a value receives the value of each branch that defines it.
+:js
+fun pick(first) = {
+  let chosen
+  if first then {
+    chosen = 1
+  } else {
+    chosen = 'other
+  }
+  chosen
+}
+[pick(true), pick(false)]
+//│ = [1, "other"]
+//│ Signature of pick: ['first, 'chosen] -> ('first) -> 'chosen
+//│ Where:
+//│   'first <: true ∨ "other" <: 'chosen
+//│   'first >:< true => 1 <: 'chosen
+//│ Type: [1, "other"]
+
+:js
+:e
+pick(false) + 1
+//│ = "other1"
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	pick(false) + 1
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('chosen, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['chosen, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'chosen | Int & ¬Int & 'chosen  <:  ⊥
+//│ ╟── because: cannot constrain  'chosen  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "other"  <:  Int | Num | BigInt
+//│ Type: ⊥
+
+// A definition that follows other statements writes the location that earlier closures read.
+:js
+:e
+fun overwritten() = {
+  let value = 0
+  let read = () => value
+  value = 'text
+  read() + 1
+}
+overwritten()
+//│ = "text1"
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+5: 	  read() + 1
+//│ ║        	  ^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('value, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['value, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'value | Int & ¬Int & 'value  <:  ⊥
+//│ ╟── because: cannot constrain  'value  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "text"  <:  Int | Num | BigInt
+//│ Signature of overwritten: () -> Int
+//│ Type: Int
+
+// A function can define a variable of an enclosing function, a module or a class.
+:js
+fun summed() = {
+  let total = 0
+  fun add(amount) = { total = total + amount }
+  add(1)
+  add(2)
+  total
+}
+summed()
+//│ = 3
+//│ Signature of summed: () -> Int
+//│ Type: Int
+
+:js
+:e
+module Registry {
+  let latest = 0
+  fun record(value) = { latest = value }
+  fun read() = latest
+}
+Registry.record('text)
+Registry.read() + 1
+//│ = "text1"
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+7: 	Registry.read() + 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ((Str, Str) -> Str) & ((BigInt, BigInt) -> BigInt) & ((Int, Num & ¬Int) -> Num) & ((Num & ¬Int, Num) -> Num) & ((Int, Int) -> Int)  <:  ('latest, 1) ->{'eff} 'app
+//│ ╟── because: cannot constrain  ['latest, 1]  <:  [Str, Str] | [BigInt, BigInt] | [Int, Num & ¬Int] | [Num & ¬Int, Num] | [Int, Int]
+//│ ╟── because: cannot constrain  ¬Int & ¬Num & ¬BigInt & 'latest | Int & ¬Int & 'latest  <:  ⊥
+//│ ╟── because: cannot constrain  'latest  <:  Int | Num | BigInt
+//│ ╙── because: cannot constrain  "text"  <:  Int | Num | BigInt
+//│ Signature of record: ('latest) -> ()
+//│ Where:
+//│   "text" <: 'latest
+//│   0 <: 'latest
+//│   'latest <: Num
+//│   'latest <: Num | BigInt
+//│   'latest <: Num | Str
+//│   'latest <: Num | BigInt | Str
+//│ Signature of read: () -> 'latest
+//│ Where:
+//│   "text" <: 'latest
+//│   0 <: 'latest
+//│   'latest <: Num
+//│   'latest <: Num | BigInt
+//│   'latest <: Num | Str
+//│   'latest <: Num | BigInt | Str
+//│ Type: Int
+
+:js
+class Tally {
+  let count = 0
+  fun bump() = {
+    count = count + 1
+    count
+  }
+}
+let tally = new Tally()
+tally.bump()
+tally.bump()
+//│ = 2
+//│ tally = Tally
+//│ class Tally: ['count] -> () -> Tally {
+//│   bump: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ 'count <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ } with {
+//│   fun bump: ['app, 'app1] -> () -> 'app where {
+//│     'app1 <: ⊥ ∨ 'count <: 'app
+//│     'app1 <: 'count
+//│     'count <: ¬Num | Int ∨ Num <: 'app1
+//│     'count >:< Int => Int <: 'app1
+//│   }
+//│ }
+//│ Where:
+//│   0 <: 'count
+//│   'count <: Num
+//│   'count <: Num | BigInt
+//│   'count <: Num | Str
+//│   'count <: Num | BigInt | Str
+//│ Type: Int
+
+// One definition site can run twice inside a closure.
+:js
+:expect "later"
+:e
+fun repeatWrite() = {
+  let value
+  fun put(x) = { value = x }
+  put(1)
+  if value is Int then {
+    put('later)
+    value as Int
+  } else 0
+}
+repeatWrite()
+//│ = "later"
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Int
+//│ ║  l.+7: 	    value as Int
+//│ ║        	    ^^^^^
+//│ ╟── because: cannot constrain  'value  <:  ¬Int
+//│ ╟── because: cannot constrain  1  <:  ¬Int
+//│ ╟── because: cannot constrain  'value  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ Signature of repeatWrite: () -> Int
+//│ Type: Int
+
+// A declaration alone allocates the location shared by the methods.
+// There is no initializer in the class body.
+:js
+:expect "later"
+:e
+class Deferred() {
+  let value
+  fun put(x) = { value = x }
+  fun read() = value
+}
+let deferred = new Deferred()
+deferred.put('later)
+deferred.read() as Int
+//│ = "later"
+//│ deferred = Deferred()
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+8: 	deferred.read() as Int
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'value  <:  Int
+//│ ╙── because: cannot constrain  "later"  <:  Int
+//│ class Deferred: ['value] -> () -> Deferred {put: ('value) -> (), read: () -> 'value} with {
+//│   fun put: ('value) -> ()
+//│   fun read: () -> 'value
+//│ }
+//│ fun Deferred: ['value] -> () -> Deferred {put: ('value) -> (), read: () -> 'value}
+//│ Type: Int
+
+:js
+:expect 42
+let other = new Deferred()
+other.put(42)
+other.read() as Int
+//│ = 42
+//│ other = Deferred()
+//│ Type: Int

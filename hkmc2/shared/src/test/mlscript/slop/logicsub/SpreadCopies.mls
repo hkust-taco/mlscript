@@ -1,0 +1,150 @@
+:.
+
+// A record spread copies the properties that its operand holds itself: the fields of a record and
+// the `val` fields of an instance of a class. A getter and a method belong to the class, so the copy
+// of an instance has neither.
+// The checker gives the copy the fields that the type of the operand declares as stored, with `val`
+// or `mut`. A field that a record type declares without either keyword can be a getter.
+
+:js
+class Acc(val base: Int) {
+  fun size() = base + 1
+  fun twice = base * 2
+}
+let acc = new Acc(1)
+//│ acc = Acc(1)
+//│ class Acc: (Int) -> Acc with {
+//│   val base: Int
+//│   fun size: () -> Int
+//│   fun twice: Int
+//│ }
+//│ fun Acc: (Int) -> Acc
+
+// The copy has the field that the instance stores.
+:js
+:expect 2
+fun copyStored(x: { val base: Int }): { val base: Int } = { ...x }
+copyStored(acc).base + 1
+//│ = 2
+//│ Signature of copyStored: (Object & {val base: Int}) -> Object & {val base: Int}
+//│ Type: Int
+
+:js
+:e
+fun copyGetter(x: { twice: Int }): { val twice: Int } = { ...x }
+copyGetter(acc).twice + 1
+//│ = NaN
+//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {val twice: Int}
+//│ ║  l.+1: 	fun copyGetter(x: { twice: Int }): { val twice: Int } = { ...x }
+//│ ║        	                                                             ^
+//│ ╙── because: cannot constrain  Object  <:  Object & {val twice: Int}
+//│ Signature of copyGetter: (Object & {twice: Int}) -> Object & {val twice: Int}
+//│ Type: Int
+
+:js
+:e
+:re
+fun copyMethod(x: { size: () -> Int }): { size: (() -> Int) } = { ...x }
+copyMethod(acc).size()
+//│ ═══[RUNTIME ERROR] TypeError: inlinedVal2.size is not a function
+//│ ╔══[COMPILATION ERROR] Type error in record literal with expected type Object & {size: (() -> Int)}
+//│ ║  l.+1: 	fun copyMethod(x: { size: () -> Int }): { size: (() -> Int) } = { ...x }
+//│ ║        	                                                                     ^
+//│ ╙── because: cannot constrain  Object  <:  Object & {size: (() -> Int)}
+//│ Signature of copyMethod: (Object & {size: () -> Int}) -> Object & {size: (() -> Int)}
+//│ Type: Int
+
+// The copy of a record has the function that its field holds.
+:js
+:expect 3
+copyMethod({ size: () => 3 }).size()
+//│ = 3
+//│ Type: Int
+
+// A type that declares the function as a stored field describes such records and no instance of `Acc`.
+:js
+:expect 3
+fun copyFunction(x: { val size: (() -> Int) }): { size: (() -> Int) } = { ...x }
+copyFunction({ size: () => 3 }).size()
+//│ = 3
+//│ Signature of copyFunction: (Object & {val size: (() -> Int)}) -> Object & {size: (() -> Int)}
+//│ Type: Int
+
+:e
+copyFunction(acc)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	copyFunction(acc)
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Acc  <:  Object & {val size: (() -> Int)}
+//│ Type: Object & {size: (() -> Int)}
+
+// The copy has the stored fields of a type that declares other properties too.
+:js
+fun copyBoth(x: { val base: Int, twice: Int }) = { ...x }
+copyBoth(acc)
+//│ = {base: 1}
+//│ Signature of copyBoth: (Object & {val base: Int, twice: Int}) -> Object & {val base: Int}
+//│ Type: Object & {val base: Int}
+
+// A property that is no stored field replaces an earlier field of the same name when the operand
+// holds it, as a record does, and leaves that field as it is when the operand is an instance with
+// such a getter. The copy has a field of neither type.
+:js
+fun replace(x: { twice: Int }) = { twice: 'earlier, ...x }
+[replace(acc), replace({ twice: 2 })]
+//│ = [{twice: "earlier", base: 1}, {twice: 2}]
+//│ Signature of replace: (Object & {twice: Int}) -> Object
+//│ Type: [Object, Object]
+
+// An object that JavaScript code creates can hold a getter, which the spread calls. The spread
+// therefore has the effect of reading each property of its operand.
+fun effectful(x: { twice: Int ! Str }) = { ...x }
+//│ Signature of effectful: (Object & {twice: Int ! Str}) ->{Str} Object
+
+// The copy has the mutable fields of a record, as immutable fields of its own.
+:js
+:expect 2
+fun copyMutable(x: { mut count: Int }): { val count: Int } = { ...x }
+copyMutable(mut { count: 1 }).count + 1
+//│ = 2
+//│ Signature of copyMutable: (Object & {mut count: Int}) -> Object & {val count: Int}
+//│ Type: Int
+
+// A class keeps a public `mut val` in a private field behind a getter and a setter, which belong to
+// the class. Its instances supply a stored field of a record type without holding that property, so
+// the copy misses a field that its type has.
+:js
+class Cell(mut val count: Int)
+let cell = new Cell(1)
+//│ cell = Cell(1)
+//│ class Cell: (Int) -> Cell with {
+//│   mut val count: Int
+//│ }
+//│ fun Cell: (Int) -> Cell
+
+:js
+:breakme // TODO: a spread does not copy a `mut val` of an instance
+:e
+copyMutable(cell).count + 1
+//│ = NaN
+//│ Type: Int
+
+:js
+:breakme // TODO: a spread does not copy a `mut val` of an instance
+:e
+fun copyReadOnly(x: { val count: Int }): { val count: Int } = { ...x }
+copyReadOnly(cell).count + 1
+//│ = NaN
+//│ Signature of copyReadOnly: (Object & {val count: Int}) -> Object & {val count: Int}
+//│ Type: Int
+
+// A declaration of a JavaScript class can give as a `val` a property that a spread does not copy,
+// such as the message of an error.
+:js
+:breakme // TODO: declare such a property with `fun`?
+:e
+fun copyMessage(x: { val message: Str }): { val message: Str } = { ...x }
+copyMessage(new Error("abc")).message + "!"
+//│ = "undefined!"
+//│ Signature of copyMessage: (Object & {val message: Str}) -> Object & {val message: Str}
+//│ Type: Str

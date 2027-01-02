@@ -1,0 +1,20 @@
+:.
+
+fun stop(x) = throw x
+fun fail(f: () ->{Str} Int): Bool = throw f()
+fun clean(f: () ->{Str} Int) = try 42 finally f()
+fun both(f: () ->{Str} Int, g: () ->{Bool} Int) = try throw f() finally g()
+fun abort(f: () ->{Str} Int) = try f() finally throw 1
+//│ Signature of stop: (⊤) -> ⊥
+//│ Signature of fail: (() ->{Str} Int) ->{Str} Bool
+//│ Signature of clean: (() ->{Str} Int) ->{Str} 42
+//│ Signature of both: (() ->{Str} Int, () ->{Bool} Int) ->{Str | Bool} ⊥
+//│ Signature of abort: (() ->{Str} Int) ->{Str} ⊥
+
+:e
+fun wrong() = try throw 1 finally print('bad as Int)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	fun wrong() = try throw 1 finally print('bad as Int)
+//│ ║        	                                        ^^^^
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of wrong: () -> ⊥

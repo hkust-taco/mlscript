@@ -1,0 +1,42 @@
+:.
+
+class Base {
+  fun value() = 1
+}
+
+:expect 2
+(new Base { fun added() = 2 }).added()
+//│ = 2
+
+:expect [1, 2]
+class Pair(val a)(val b)
+let p = new Pair(1)(2) {
+  fun pair() = [this.a, this.b]
+}
+p.pair()
+//│ = [1, 2]
+//│ p = $anon { a: 1, b: 2 }
+
+:expect 3
+new Base { val foo = 3 }.foo
+//│ = 3
+
+:expect [4, 5]
+class Generic[A](val item: A)
+let before = (new Generic[Int](4) with { fun read() = this.item })
+let after = new Generic[Int](5) { fun read() = this.item }
+[before.read(), after.read()]
+//│ = [4, 5]
+//│ after = $anon { item: 5 }
+//│ before = $anon { item: 4 }
+
+:expect 6
+abstract class Abstract {
+  fun value(): Int
+}
+new Abstract { fun value() = 6 }.value()
+//│ = 6
+
+:expect 1
+new Base {}.value()
+//│ = 1

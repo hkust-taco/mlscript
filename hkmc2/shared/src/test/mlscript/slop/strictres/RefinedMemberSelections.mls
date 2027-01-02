@@ -1,0 +1,50 @@
+:.
+
+// A record type intersected with a class type narrows a member of the class, and so does a refinement.
+// Strict resolution finds two targets for a selection of that member, the class member and the field of the record,
+// and reports the selection as ambiguous.
+
+class Store(val field: Int | Str)
+
+:fixme
+private fun intersected(store: Store & {field: Int}) = store.field
+intersected(new Store(1))
+//│ ╔══[COMPILATION ERROR] This selection of member 'field' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+1: 	private fun intersected(store: Store & {field: Int}) = store.field
+//│ ║        	                                                       ^^^^^^^^^^^
+//│ ╟── target: value 'field' in overloaded function and class 'Store'
+//│ ║  l.XX: 	class Store(val field: Int | Str)
+//│ ║        	                ^^^^^
+//│ ╟── target: record field 'field'
+//│ ║  l.+1: 	private fun intersected(store: Store & {field: Int}) = store.field
+//│ ╙──      	                                        ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+:fixme
+private fun refined(store: Store { field: Int }) = store.field
+refined(new Store(1))
+//│ ╔══[COMPILATION ERROR] This selection of member 'field' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+1: 	private fun refined(store: Store { field: Int }) = store.field
+//│ ║        	                                                   ^^^^^^^^^^^
+//│ ╟── target: value 'field' in overloaded function and class 'Store'
+//│ ║  l.XX: 	class Store(val field: Int | Str)
+//│ ║        	                ^^^^^
+//│ ╟── target: record field 'field'
+//│ ║  l.+1: 	private fun refined(store: Store { field: Int }) = store.field
+//│ ╙──      	                                   ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// The class in a projection names the member.
+:fixme
+private fun projected(store: Store { field: Int }) = store.Store#field
+projected(new Store(1))
+//│ ╔══[COMPILATION ERROR] This selection of member 'field' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+1: 	private fun projected(store: Store { field: Int }) = store.Store#field
+//│ ║        	                                                     ^^^^^^^^^^^^^^^^^
+//│ ╟── target: record field 'field'
+//│ ║  l.+1: 	private fun projected(store: Store { field: Int }) = store.Store#field
+//│ ║        	                                     ^^^^^
+//│ ╟── target: value 'field' in overloaded function and class 'Store'
+//│ ║  l.XX: 	class Store(val field: Int | Str)
+//│ ╙──      	                ^^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.

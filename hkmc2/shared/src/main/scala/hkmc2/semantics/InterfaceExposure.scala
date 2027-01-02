@@ -114,6 +114,7 @@ final class InterfaceExposure(resolver: NewResolver)(using ResolutionContext, TL
           case TypeShape.Record(_, fields) => fields.foreach: (field, arg) =>
             val at = path.via(msg"Field '${field.sym.nme}' is accessible here." -> field.toLoc)
             arg.foreachType(exposeType(_, at))
+            field.readEffect.foreach(annotation(_, at))
           case _ => resolver.foreachTypeComponent(shape)(exposeType(_, path))
 
   private def annotation(sign: Term, path: Path)(using ResolutionContext): Unit =

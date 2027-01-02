@@ -43,7 +43,7 @@ class TypeRelationTest extends AnyFunSuite:
       val module = ModuleOrObjectSymbol(Tree.TypeDef(syntax.Mod, moduleName, N), moduleName)
       val symbol = TypeAliasSymbol(Tree.Ident(name))
       symbol.defn = S(TypeDef(S(module), symbol, BlockMemberSymbol(name, Nil),
-        List(TyParam(FldFlags.empty, N, formal)(N)), S(body.resolution.source), N, Nil)(N, N))
+        List(TyParam(FldFlags.empty, N, formal)(N, N, N)), S(body.resolution.source), N, Nil)(N, N))
       val alias = tpe(TypeShape.Alias(symbol, S(body.resolution)))
       tpe(TypeShape.Applied(alias.resolution, List(TypeArgumentResolution.Type(argument.resolution))))
     def observe(reference: ContextualType): ArrayBuffer[TermShape] =
@@ -244,7 +244,7 @@ class TypeRelationTest extends AnyFunSuite:
     val (formal, ft) = h.parameter("X")
     val symbol = TypeAliasSymbol(Tree.Ident("Identity"))
     val member = BlockMemberSymbol("Identity", Nil)
-    symbol.defn = S(TypeDef(N, symbol, member, List(TyParam(FldFlags.empty, N, formal)(N)),
+    symbol.defn = S(TypeDef(N, symbol, member, List(TyParam(FldFlags.empty, N, formal)(N, N, N)),
       S(ft.resolution.source), N, Nil)(N, N))
     val alias = h.tpe(TypeShape.Alias(symbol, S(ft.resolution)))
     val (argument, at) = h.parameter("A")
@@ -278,7 +278,7 @@ class TypeRelationTest extends AnyFunSuite:
     val (unused, _) = h.parameter("Unused")
     val symbol = TypeAliasSymbol(Tree.Ident("Identity"))
     val member = BlockMemberSymbol("Identity", Nil)
-    symbol.defn = S(TypeDef(N, symbol, member, List(TyParam(FldFlags.empty, N, formal)(N), TyParam(FldFlags.empty, N, unused)(N)),
+    symbol.defn = S(TypeDef(N, symbol, member, List(TyParam(FldFlags.empty, N, formal)(N, N, N), TyParam(FldFlags.empty, N, unused)(N, N, N)),
       S(ft.resolution.source), N, Nil)(N, N))
     val alias = h.tpe(TypeShape.Alias(symbol, S(ft.resolution)))
     val scope = TermSymbol(Fun, N, Tree.Ident("owner"))
@@ -371,7 +371,8 @@ class TypeRelationTest extends AnyFunSuite:
       import h.given
       val (argument, at) = h.parameter("Argument")
       val (element, et) = h.parameter("Element")
-      val field = RcdField.signature(Term.Lit(Tree.StrLit("value")), Term.UnitVal(), signatureParams = Nil, mut = false, mutableRecord = false, symbol = N)
+      val field = RcdField.signature(Term.Lit(Tree.StrLit("value")), Term.UnitVal(), signatureParams = Nil,
+        mut = false, mutableRecord = false, symbol = N, access = RcdField.Access.Read(N, refine = false))
       val source: Term.Rcd = Term.Rcd(false, List(field))
       val record = RecordTypeShape(Map("value" -> TypeArgument(h.tpe(TypeShape.Bottom), et)),
         Set.empty, Map.empty)(source, Vector(RecordTypeShape.Declaration(source, Map("value" -> field))))
@@ -448,8 +449,10 @@ class TypeRelationTest extends AnyFunSuite:
       value.typeInterpretation = S(element.resolution)
       val next = Term.UnitVal()
       next.typeInterpretation = S(resolution)
-      val valueField = RcdField.signature(Term.Lit(Tree.StrLit("value")), value, signatureParams = Nil, mut = false, mutableRecord = false, symbol = N)
-      val nextField = RcdField.signature(Term.Lit(Tree.StrLit("next")), next, signatureParams = Nil, mut = false, mutableRecord = false, symbol = N)
+      val valueField = RcdField.signature(Term.Lit(Tree.StrLit("value")), value, signatureParams = Nil,
+        mut = false, mutableRecord = false, symbol = N, access = RcdField.Access.Read(N, refine = false))
+      val nextField = RcdField.signature(Term.Lit(Tree.StrLit("next")), next, signatureParams = Nil,
+        mut = false, mutableRecord = false, symbol = N, access = RcdField.Access.Read(N, refine = false))
       val source: Term.Rcd = Term.Rcd(false, List(valueField, nextField))
       resolution.publish(TypeShape.Record(source, List(valueField -> TypeArgumentResolution.Type(element.resolution),
         nextField -> TypeArgumentResolution.Type(resolution))))
@@ -667,7 +670,7 @@ class TypeRelationTest extends AnyFunSuite:
       val evidence = ShapeProvenance.empty.withTypeOrigin(Term.UnitVal())
       val unknown = UnknownValueShape(source, fromPublicInterface = true)(evidence)
       val field = RcdField.signature(Term.Lit(Tree.StrLit("value")), source, signatureParams = Nil,
-        mut = false, mutableRecord = false, symbol = N)
+        mut = false, mutableRecord = false, symbol = N, access = RcdField.Access.Read(N, refine = false))
       val record: Term.Rcd = Term.Rcd(false, field :: Nil)
       val declared = RecordTypeShape(Map("value" -> fieldType), Set.empty, Map.empty)(
         record, Vector(RecordTypeShape.Declaration(record, Map("value" -> field))))
@@ -959,7 +962,8 @@ class TypeRelationTest extends AnyFunSuite:
     val left = testResolution(Term.UnitVal())
     val right = testResolution(Term.UnitVal())
     def recursive(resolution: TypeResolution): Unit =
-      val next = RcdField.signature(Term.Lit(Tree.StrLit("next")), Term.UnitVal(), signatureParams = Nil, mut = false, mutableRecord = false, symbol = N)
+      val next = RcdField.signature(Term.Lit(Tree.StrLit("next")), Term.UnitVal(), signatureParams = Nil,
+        mut = false, mutableRecord = false, symbol = N, access = RcdField.Access.Read(N, refine = false))
       val source: Term.Rcd = Term.Rcd(false, List(next))
       resolution.publish(TypeShape.Record(source, List(next -> TypeArgumentResolution.Type(resolution))))
     recursive(left)

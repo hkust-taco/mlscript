@@ -1,0 +1,126 @@
+:.
+
+// Elaboration reports a member that several definitions give a body.
+// Checking uses the last of them, to which the uses of the member resolve.
+
+:e
+fun local() = {
+  fun count = 1
+  fun count = 'two
+  count
+}
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'count'
+//│ ╟── defined here
+//│ ║  l.+2: 	  fun count = 1
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+3: 	  fun count = 'two
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+//│ Signature of local: () -> "two"
+
+:e
+fun shape = 1
+fun shape() = 'two
+shape
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'shape'
+//│ ╟── defined here
+//│ ║  l.+1: 	fun shape = 1
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+2: 	fun shape() = 'two
+//│ ╙──      	^^^^^^^^^^^^^^^^^^
+//│ Signature of shape: () -> "two"
+//│ Type: () -> "two"
+
+:e
+fun annotated: Int = 1
+fun annotated: Str = 'two
+annotated
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'annotated'
+//│ ╟── defined here
+//│ ║  l.+1: 	fun annotated: Int = 1
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+2: 	fun annotated: Str = 'two
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Type: Str
+
+:e
+class Doubled {
+  val field = 1
+  val field = 'two
+  fun method = 1
+  fun method = 'two
+}
+[new Doubled().field, new Doubled().method]
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'field'
+//│ ╟── defined here
+//│ ║  l.+2: 	  val field = 1
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+3: 	  val field = 'two
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'method'
+//│ ╟── defined here
+//│ ║  l.+4: 	  fun method = 1
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+5: 	  fun method = 'two
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^
+//│ class Doubled: () -> Doubled {field: "two", field: "two"} with {
+//│   val field: "two"
+//│   fun method: "two"
+//│ }
+//│ Type: ["two", "two"]
+
+:e
+module Twice {
+  fun method = 1
+  fun method = 'two
+  val field = 1
+  val field = 'two
+}
+[Twice.method, Twice.field]
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'field'
+//│ ╟── defined here
+//│ ║  l.+4: 	  val field = 1
+//│ ║        	  ^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+5: 	  val field = 'two
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Multiple definitions of symbol 'method'
+//│ ╟── defined here
+//│ ║  l.+2: 	  fun method = 1
+//│ ║        	  ^^^^^^^^^^^^^^
+//│ ╟── defined here
+//│ ║  l.+3: 	  fun method = 'two
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^
+//│ Signature of method: "two"
+//│ Type: ["two", "two"]
+
+// The last resolved definition also determines the binding when a
+// parameterless function and a value reuse the same name.
+:e
+fun mixed = 1
+val mixed = 'two
+mixed
+//│ ╔══[COMPILATION ERROR] Illegal overloading of value 'mixed'
+//│ ║  l.+2: 	val mixed = 'two
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── with function of the same name
+//│ ║  l.+1: 	fun mixed = 1
+//│ ╙──      	^^^^^^^^^^^^^
+//│ Type: "two"
+
+:e
+val again = 1
+fun again = 'two
+again
+//│ ╔══[COMPILATION ERROR] Illegal overloading of value 'again'
+//│ ║  l.+1: 	val again = 1
+//│ ║        	^^^^^^^^^^^^^
+//│ ╟── with function of the same name
+//│ ║  l.+2: 	fun again = 'two
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Signature of again: "two"
+//│ Type: "two"

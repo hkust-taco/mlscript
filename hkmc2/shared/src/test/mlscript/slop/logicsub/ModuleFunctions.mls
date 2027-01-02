@@ -5,7 +5,7 @@
 :expect [true, false, false, true]
 [[1] == [1], [1] != [1], 1 == 'x, Predef.nequals(1, 'x)]
 //│ = [true, false, false, true]
-//│ Type: Object & {0: Bool, 1: Bool, 2: Bool, 3: Bool}
+//│ Type: [Bool, Bool, Bool, Bool]
 
 fun equal(a, b) = a == b
 fun different(a, b) = a != b
@@ -26,7 +26,10 @@ declare module Operations {
   fun incomplete(x): Bool
   fun partial(x: Int, y): Bool
   fun noResult(x: Int)
+  fun explicit(x: Int): Any
+  fun generic[A](x: A)
   fun untyped(x)
+  fun zero()
   fun optional(x?: Int): Bool
   fun required(x: Int | null): Bool
   fun optionalSuffix[A](first: A, n?: Int, flag?: Bool): A
@@ -58,7 +61,7 @@ Operations.accepts(2.5)
 
 // Bind the header's type parameter afresh at each call.
 [Operations.identity(1), Operations.identity("ok")]
-//│ Type: Object & {0: 1, 1: "ok"}
+//│ Type: [1, "ok"]
 
 // The arrow in the result annotation describes the returned function.
 fun lookup(x: Int) = Operations.lookup(x)
@@ -78,7 +81,7 @@ Operations.partial(2.5, "ok")
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Operations.partial(2.5, "ok")
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 2.5, 1: "ok"}  <:  Array & {0: Int, 1: ⊤}
+//│ ╟── because: cannot constrain  [2.5, "ok"]  <:  [Int, ⊤]
 //│ ╙── because: cannot constrain  2.5  <:  Int
 //│ Type: Bool
 
@@ -87,15 +90,105 @@ Operations.noResult(1) as Int
 //│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
 //│ ║  l.+1: 	Operations.noResult(1) as Int
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Int
+
+// Inference and instantiation preserve the declaration that omitted a result.
+:e
+noResult(1) as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	noResult(1) as Str
+//│ ║        	^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Str
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Str
+
+:e
+Operations.identity(Operations.noResult(1)) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.identity(Operations.noResult(1)) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'A  <:  Int
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Int
+
+:e
+Operations.generic("ok") as Bool
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Bool
+//│ ║  l.+1: 	Operations.generic("ok") as Bool
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Bool
+//│ ╟── Function 'generic' has no result type annotation.
+//│ ║  l.XX: 	  fun generic[A](x: A)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Bool
+
+// An explicit Any makes exactly the same promise and needs no annotation note.
+:e
+Operations.explicit(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.explicit(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
 //│ ╙── because: cannot constrain  ⊤  <:  Int
 //│ Type: Int
 
-// Neither a parameter nor a result type is available.
+// Only the argument that fails its check can explain an error.
 :e
-Operations.untyped(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'untyped' of module 'Operations'.
-//│ ║  l.+1: 	Operations.untyped(1)
-//│ ╙──      	^^^^^^^^^^^^^^^^^^
+Operations.partial(Operations.explicit(1), Operations.noResult(1))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.partial(Operations.explicit(1), Operations.noResult(1))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [⊤, ⊤]  <:  [Int, ⊤]
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Type: Bool
+
+:e
+Operations.partial(Operations.noResult(1), Operations.explicit(1))
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	Operations.partial(Operations.noResult(1), Operations.explicit(1))
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [⊤, ⊤]  <:  [Int, ⊤]
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'noResult' has no result type annotation.
+//│ ║  l.XX: 	  fun noResult(x: Int)
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^
+//│ Type: Bool
+
+// The parameter lists determine arity even if the header has no annotations.
+[Operations.untyped(1), Operations.untyped("ok"), Operations.zero()]
+//│ Type: [⊤, ⊤, ⊤]
+
+:e
+Operations.untyped(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Operations.untyped(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'untyped' has no result type annotation.
+//│ ║  l.XX: 	  fun untyped(x)
+//│ ╙──      	  ^^^^^^^^^^^^^^
+//│ Type: Int
+
+declare fun foreign(x, y)
+foreign("ok", 1)
+//│ Type: ⊤
+
+:e
+foreign(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	foreign(1)
+//│ ║        	^^^^^^^^^^
+//│ ╟── Function 'foreign' expected 2 arguments, but got 1
+//│ ║  l.XX: 	declare fun foreign(x, y)
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
 // A standalone foreign declaration can also leave its result unannotated.
@@ -108,7 +201,7 @@ Operations.optional
 //│ Type: (Int?) -> Bool
 
 [Operations.optional(), Operations.optional(null), Operations.optional(1)]
-//│ Type: Object & {0: Bool, 1: Bool, 2: Bool}
+//│ Type: [Bool, Bool, Bool]
 
 :e
 Operations.optional(2.5)
@@ -132,14 +225,14 @@ Operations.required()
 // A generic function value retains the whole range of accepted arities.
 let f = Operations.optionalSuffix
 [f(1), f(2, 0), f("three", null, true)]
-//│ Type: Object & {0: 1, 1: 2, 2: "three"}
+//│ Type: [1, 2, "three"]
 
 :e
 Operations.optionalSuffix(0, 2.5)
 //│ ╔══[COMPILATION ERROR] Type error in application
 //│ ║  l.+1: 	Operations.optionalSuffix(0, 2.5)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-//│ ╟── because: cannot constrain  Array & {0: 0, 1: 2.5}  <:  Array & {0: 'A, 1: Int | null}
+//│ ╟── because: cannot constrain  [0, 2.5]  <:  ['A, Int | null]
 //│ ╙── because: cannot constrain  2.5  <:  Int | null
 //│ Type: 0
 
@@ -154,17 +247,25 @@ fun invoke(f: (Int?) -> (Int | null)) = [f(), f(1)]
 fun get(x?: Int) = x
 invoke(get)
 //│ = [null, 1]
-//│ Signature of invoke: ((Int?) -> Int | null) -> Object & {0: Int | null, 1: Int | null}
+//│ Signature of invoke: ((Int?) -> Int | null) -> [Int | null, Int | null]
 //│ Signature of get: (Int?) -> Int | null
-//│ Type: Object & {0: Int | null, 1: Int | null}
+//│ Type: [Int | null, Int | null]
 
-// A caller can use either arity of the same optional function.
+// The unary view exposes every optional position.
 fun zero(f: () -> Bool) = f()
 fun one(f: Int -> Bool) = f(1)
-[zero(Operations.optional), one(Operations.optional)]
+one(Operations.optional)
 //│ Signature of zero: (() -> Bool) -> Bool
 //│ Signature of one: ((Int) -> Bool) -> Bool
-//│ Type: Object & {0: Bool, 1: Bool}
+//│ Type: Bool
+
+// The nullary view would hide the optional parameter from later callers.
+:e
+zero(Operations.optional)
+//│ ╔══[COMPILATION ERROR] Cannot use (Int?) -> Bool as () -> Bool. An optional parameter would receive a surplus argument.
+//│ ║  l.+1: 	zero(Operations.optional)
+//│ ╙──      	     ^^^^^^^^^^^^^^^^^^^
+//│ Type: Bool
 
 // An unannotated optional parameter must also account for null.
 :js
@@ -177,50 +278,65 @@ inferred()
 //│   null <: 'x
 //│ Type: null
 
-// A fixed callback receives no value for the lambda's extra optional parameter.
+// A later caller could supply an argument the optional parameter observes.
+:e
 :js
 :expect null
 let empty = ((x?: Int) => x) as (() -> null)
 empty()
 //│ = null
 //│ empty = fun empty
-//│ Type: null
-
-// A variadic parameter has no maximum arity.
-:e
-Predef.foldr
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'foldr' of module 'Predef'.
-//│ ║  l.+1: 	Predef.foldr
-//│ ╙──      	^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot type this function literal as () -> null
+//│ ║  l.+1: 	let empty = ((x?: Int) => x) as (() -> null)
+//│ ╙──      	             ^^^^^^^^^^^^^^
 //│ Type: ‹error›
 
-// A member without a signature has no type to read. The diagnostic
-// locates the selection, including when Predef is its implicit receiver.
-:e
-print("unchecked")
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'print' of module 'Predef'.
-//│ ║  l.+1: 	print("unchecked")
-//│ ╙──      	^^^^^
-//│ Type: ‹error›
+// The first argument list binds the element type of the rest in the second.
+:js
+:expect 6
+Predef.foldr((a: Int, b: Int) => a + b)(1, 2, 3)
+//│ = 6
+//│ Type: 'A
+//│ Where:
+//│   3 <: 'A
+//│   2 <: 'A
+//│   Int <: 'A
+//│   1 <: 'A
+//│   'A <: Int
 
-// The argument of the unchecked call keeps its effect.
-:e
+// Predef.print has an unannotated rest parameter and no result annotation.
+:js
+print("hello", 42)
+//│ > hello 42
+//│ Type: ⊤
+
+Predef.print()
+//│ Type: ⊤
+
+// A call with a missing result type keeps the effects of its arguments.
 fun show(f: () ->{Str} Int) = Predef.print(f())
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'print' of module 'Predef'.
-//│ ║  l.+1: 	fun show(f: () ->{Str} Int) = Predef.print(f())
-//│ ╙──      	                              ^^^^^^^^^^^^
-//│ Signature of show: (() ->{Str} Int) ->{Str} ‹error›
-
-// The checker types no member of a module declared in the checked block.
-module Local with
-  fun twice(x: Int): Int = x + x
+//│ Signature of show: (() ->{Str} Int) ->{Str} ⊤
 
 :e
+Predef.print(1) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	Predef.print(1) as Int
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ⊤  <:  Int
+//│ ╟── Function 'print' has no result type annotation.
+//│ ║  in ../../../mlscript-compile/Predef.mls
+//│ ║  l.XX: 	fun print(...xs) =
+//│ ╙──      	^^^^^^^^^^^^^^^^
+//│ Type: Int
+
+// Local module members use the signatures inferred from their bodies.
+module Local {
+  fun twice(x: Int): Int = x + x
+}
+//│ Signature of twice: (Int) -> Int
+
 Local.twice(1)
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker has no type for member 'twice' of module 'Local'.
-//│ ║  l.+1: 	Local.twice(1)
-//│ ╙──      	^^^^^^^^^^^
-//│ Type: ‹error›
+//│ Type: Int
 
 // A failed selection from a module reports only the resolution error.
 :e
@@ -229,6 +345,6 @@ Local.missing(1)
 //│ ║  l.+1: 	Local.missing(1)
 //│ ║        	^^^^^^^^^^^^^
 //│ ╟── Module 'Local' does not contain member 'missing'
-//│ ║  l.XX: 	module Local with
+//│ ║  l.XX: 	module Local {
 //│ ╙──      	^^^^^^^^^^^^
 //│ Type: ‹error›

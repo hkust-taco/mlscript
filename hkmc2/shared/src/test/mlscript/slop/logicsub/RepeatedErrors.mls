@@ -1,0 +1,30 @@
+:.
+
+// The solver can refute one comparison in several ways: through each overload of a callee
+// (see BuiltinOperators.mls), through each value that reaches a variable (see PrivateFields.mls),
+// or through each component of a type. The checker reports the first failure of a comparison.
+// A report of each following failure would repeat its header, its location and that comparison.
+
+// Both components of the tuple have the wrong type. The report shows the comparison of the two
+// tuple types, followed by the first component that fails.
+:e
+[1, 'a] as [Str, Int]
+//│ ╔══[COMPILATION ERROR] Type error in tuple literal with expected type [Str, Int]
+//│ ║  l.+1: 	[1, 'a] as [Str, Int]
+//│ ║        	^^^^^^^
+//│ ╟── because: cannot constrain  [1, "a"]  <:  [Str, Int]
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: [Str, Int]
+
+// Different comparisons keep their own reports, including at two places of one expression.
+:e
+fun separate(x: Int) = [x as Str, x as Bool]
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Str
+//│ ║  l.+1: 	fun separate(x: Int) = [x as Str, x as Bool]
+//│ ║        	                        ^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ ╔══[COMPILATION ERROR] Type error in reference with expected type Bool
+//│ ║  l.+1: 	fun separate(x: Int) = [x as Str, x as Bool]
+//│ ║        	                                  ^
+//│ ╙── because: cannot constrain  Int  <:  Bool
+//│ Signature of separate: (Int) -> [Str, Bool]

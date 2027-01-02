@@ -59,9 +59,13 @@ fun nestedOverlap: (((Int | Str) & ~Int) -> 1) & ((Str | Bool) -> 2)
 //│ ╙──      	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 class Parent[X]()
+//│ class Parent: [X] -> () -> Parent[X]
+//│ fun Parent: [X] -> () -> Parent[X]
 
 // The inherited view and the direct view meet at Parent's slot.
 class Child[X]() extends Parent[X]()
+//│ class Child: [X] -> () -> Child[X]
+//│ fun Child: [X] -> () -> Child[X]
 
 :e
 fun throughBase: [A, B] -> (Child[A] & Parent[B]) -> ()
@@ -90,6 +94,10 @@ class Carrier[A, B](val b: B) extends Parent[A | B]()
 //│ ╔══[COMPILATION ERROR] In a negative union, a type variable can only be combined with a runtime pattern.
 //│ ║  l.+1: 	class Carrier[A, B](val b: B) extends Parent[A | B]()
 //│ ╙──      	                                             ^^^^^
+//│ class Carrier: [A, B] -> (B) -> Carrier[A, B] with {
+//│   val b: B
+//│ }
+//│ fun Carrier: [A, B] -> (B) -> Carrier[A, B]
 
 fun make[A]() = {
   fun unknown: [B] -> () -> Carrier[A, B]
@@ -108,12 +116,18 @@ fun check(y) = {
 // A recursive appearance of the subclass in a parent argument must not
 // recursively expand that same header while checking the intersection.
 class Recursive[A]() extends Parent[Recursive[A] & Parent[Int]]()
+//│ class Recursive: [A] -> () -> Recursive[A]
+//│ fun Recursive: [A] -> () -> Recursive[A]
 
 class View[out T]()
+//│ class View: [T] -> () -> View[in out T]
+//│ fun View: [T] -> () -> View[in out T]
 
 // These parent views meet at the same pair of arguments after two steps.
 class Loop[A]() extends View[View[Loop[A]]]()
 fun recursiveView: (Loop[Int] & View[Loop[Int]]) -> ()
+//│ class Loop: [A] -> () -> Loop[A]
+//│ fun Loop: [A] -> () -> Loop[A]
 
 // A second visit with smaller arguments is ordinary nesting.
 fun nestedView: (Child[Child[Int]] & Parent[out Parent[Int]]) -> ()
@@ -127,6 +141,8 @@ class Growing[A]() extends View[View[Growing[View[A]]]]()
 //│ ╟── Following the parent arguments would repeatedly grow this type parameter.
 //│ ║  l.+1: 	class Growing[A]() extends View[View[Growing[View[A]]]]()
 //│ ╙──      	              ^
+//│ class Growing: [A] -> () -> Growing[A]
+//│ fun Growing: [A] -> () -> Growing[A]
 
 // An invalid parent must not expand during later comparisons.
 fun growingView: (Growing[Int] & View[Growing[Int]]) -> ()
@@ -150,10 +166,14 @@ fun checkedBinder[A, B]() = ((x: A | B) => 1) as (Int -> Int)
 // A permutation can revisit the same pair of classes with different arguments.
 class Swap[A, B]() extends View[View[Swap[B, A]]]()
 fun swapView: (Swap[Int, Str] & View[Swap[Int, Str]]) -> ()
+//│ class Swap: [A, B] -> () -> Swap[A, B]
+//│ fun Swap: [A, B] -> () -> Swap[A, B]
 
 // Wrapping one parameter is safe when the next step replaces it with a constant.
 class Reset[A, B]() extends View[View[Reset[View[B], Int]]]()
 fun resetView: (Reset[Str, Bool] & View[Reset[Str, Bool]]) -> ()
+//│ class Reset: [A, B] -> () -> Reset[A, B]
+//│ fun Reset: [A, B] -> () -> Reset[A, B]
 
 // A cycle can cross class declarations, including a forward reference.
 :e
@@ -168,6 +188,10 @@ class Right[B]() extends View[Left[B]]()
 //│ ╟── The cycle goes through parameter 'B' of 'Right'.
 //│ ║  l.+2: 	class Right[B]() extends View[Left[B]]()
 //│ ╙──      	            ^
+//│ class Left: [A] -> () -> Left[A]
+//│ fun Left: [A] -> () -> Left[A]
+//│ class Right: [B] -> () -> Right[B]
+//│ fun Right: [B] -> () -> Right[B]
 
 // Different parameters of one class can form a cycle too.
 :e
@@ -181,6 +205,8 @@ class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
 //│ ╟── The cycle goes through parameter 'B' of 'Rotate'.
 //│ ║  l.+1: 	class Rotate[A, B]() extends View[Rotate[B, View[A]]]()
 //│ ╙──      	                ^
+//│ class Rotate: [A, B] -> () -> Rotate[A, B]
+//│ fun Rotate: [A, B] -> () -> Rotate[A, B]
 
 // The expansive step can be the parameter passed to a direct parent.
 :e
@@ -195,6 +221,10 @@ class Lower[B]() extends Middle[View[B]]()
 //│ ╟── The cycle goes through parameter 'A' of 'Middle'.
 //│ ║  l.+1: 	class Middle[A]() extends View[Lower[A]]()
 //│ ╙──      	             ^
+//│ class Middle: [A] -> () -> Middle[A]
+//│ fun Middle: [A] -> () -> Middle[A]
+//│ class Lower: [B] -> () -> Lower[B]
+//│ fun Lower: [B] -> () -> Lower[B]
 
 // A signature can request the inherited view before the class body is checked.
 :e
@@ -206,10 +236,14 @@ class Later[A]() extends View[View[Later[A -> Int]]]()
 //│ ╟── Following the parent arguments would repeatedly grow this type parameter.
 //│ ║  l.+2: 	class Later[A]() extends View[View[Later[A -> Int]]]()
 //│ ╙──      	            ^
+//│ class Later: [A] -> () -> Later[A]
+//│ fun Later: [A] -> () -> Later[A]
 
 // Projecting an endpoint can pass a parameter through unchanged.
 class Project[A]() extends View[View[Project[out A]]]()
 fun projectView: (Project[Int] & View[Project[Int]]) -> ()
+//│ class Project: [A] -> () -> Project[A]
+//│ fun Project: [A] -> () -> Project[A]
 
 // A growing argument under a projection still creates a dependency.
 :e
@@ -220,11 +254,15 @@ class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
 //│ ╟── Following the parent arguments would repeatedly grow this type parameter.
 //│ ║  l.+1: 	class ProjectGrowth[A]() extends View[ProjectGrowth[out View[A]]]()
 //│ ╙──      	                    ^
+//│ class ProjectGrowth: [A] -> () -> ProjectGrowth[A]
+//│ fun ProjectGrowth: [A] -> () -> ProjectGrowth[A]
 
 // A qualified class reference can wrap a parameter too.
 module Types {
   class Box[A]()
 }
+//│ class Box: [A] -> () -> Box[A]
+//│ fun Box: [A] -> () -> Box[A]
 
 :e
 class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
@@ -234,7 +272,11 @@ class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
 //│ ╟── Following the parent arguments would repeatedly grow this type parameter.
 //│ ║  l.+1: 	class Qualified[A]() extends View[Qualified[Types.Box[A]]]()
 //│ ╙──      	                ^
+//│ class Qualified: [A] -> () -> Qualified[A]
+//│ fun Qualified: [A] -> () -> Qualified[A]
 
 // The overload domains are disjoint by tag. Reading the parent's argument
 // to prove that fact would start checking this same overload again.
 class Tagged() extends View[(Tagged -> Int) & (~View[out Any] -> Str)]()
+//│ class Tagged: () -> Tagged
+//│ fun Tagged: () -> Tagged

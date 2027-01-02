@@ -1,69 +1,62 @@
 :.
 
-// A selection that the checker cannot type states the unsupported property of
-// the selected member and cites its declaration.
+// A nominal annotation forgets the constructor's inferred argument.
+// The class body guarantees Int for both the method and the value.
 
 class Entry(val plain, val typed: Int) with
   fun double() = typed + typed
   val twice = typed + typed
-//│ Signature of double: () -> Int
+//│ class Entry: ['plain] -> ('plain, Int) -> Entry {plain: 'plain, twice: Int} with {
+//│   val plain: 'plain
+//│   val typed: Int
+//│   fun double: () -> Int
+//│   val twice: Int
+//│ }
+//│ fun Entry: ['plain] -> ('plain, Int) -> Entry {plain: 'plain, twice: Int}
 
-:e
 fun readPlain(e: Entry) = e.plain
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a field without a type annotation.
-//│ ║  l.+1: 	fun readPlain(e: Entry) = e.plain
-//│ ║        	                          ^^^^^^^
-//│ ╟── Field 'plain' is declared here.
-//│ ║  l.XX: 	class Entry(val plain, val typed: Int) with
-//│ ╙──      	                ^^^^^
-//│ Signature of readPlain: (Entry) -> ‹error›
+//│ Signature of readPlain: (Entry) -> ⊤
 
-:e
 fun callMethod(e: Entry) = e.double()
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a method.
-//│ ║  l.+1: 	fun callMethod(e: Entry) = e.double()
-//│ ║        	                           ^^^^^^^^
-//│ ╟── Method 'double' is declared here.
-//│ ║  l.XX: 	  fun double() = typed + typed
-//│ ╙──      	      ^^^^^^
-//│ Signature of callMethod: (Entry) -> ‹error›
+//│ Signature of callMethod: (Entry) -> Int
 
-:e
 fun readBodyField(e: Entry) = e.twice
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a field declared in a class body.
-//│ ║  l.+1: 	fun readBodyField(e: Entry) = e.twice
-//│ ║        	                              ^^^^^^^
-//│ ╟── Field 'twice' is declared here.
-//│ ║  l.XX: 	  val twice = typed + typed
-//│ ╙──      	      ^^^^^
-//│ Signature of readBodyField: (Entry) -> ‹error›
+//│ Signature of readBodyField: (Entry) -> Int
 
 // Every class of the receiver must declare a field that the checker can project.
 class Left(val shared: Int)
 class Right(val item: Int) with
   fun shared = item
-//│ Signature of shared: Int
+//│ class Left: (Int) -> Left with {
+//│   val shared: Int
+//│ }
+//│ fun Left: (Int) -> Left
+//│ class Right: (Int) -> Right with {
+//│   val item: Int
+//│   fun shared: Int
+//│ }
+//│ fun Right: (Int) -> Right
 
-:e
 fun readShared(v: Left | Right) = v.shared
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support selecting a method.
-//│ ║  l.+1: 	fun readShared(v: Left | Right) = v.shared
-//│ ║        	                                  ^^^^^^^^
-//│ ╟── Method 'shared' is declared here.
-//│ ║  l.XX: 	  fun shared = item
-//│ ╙──      	      ^^^^^^
-//│ Signature of readShared: (Left | Right) -> ‹error›
+//│ Signature of readShared: (Left | Right) -> Int
 
-// The checker could soundly read the field through the class that declares it.
+// A qualified read uses the declaring class for the field's type and the qualifier for its receiver.
 class Parent(val item: Int)
 class Child() extends Parent(1)
+//│ class Parent: (Int) -> Parent with {
+//│   val item: Int
+//│ }
+//│ fun Parent: (Int) -> Parent
+//│ class Child: () -> Child
+//│ fun Child: () -> Child
 
-:todo
 fun viaChild(c: Child) = c.Child#item
-//│ ╔══[COMPILATION ERROR] The logic-subtyping checker does not support projecting a field through a class that inherits it.
-//│ ║  l.+1: 	fun viaChild(c: Child) = c.Child#item
-//│ ║        	                         ^^^^^^^^^^^^
-//│ ╟── Field 'item' is declared in class 'Parent'.
-//│ ║  l.XX: 	class Parent(val item: Int)
-//│ ╙──      	                 ^^^^
-//│ Signature of viaChild: (Child) -> ‹error›
+//│ Signature of viaChild: (Child) -> Int
+
+:e
+fun invalidParent(p: Parent) = p.Child#item
+//│ ╔══[COMPILATION ERROR] Type error in selection
+//│ ║  l.+1: 	fun invalidParent(p: Parent) = p.Child#item
+//│ ║        	                               ^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Parent  <:  Child
+//│ Signature of invalidParent: (Parent) -> Int

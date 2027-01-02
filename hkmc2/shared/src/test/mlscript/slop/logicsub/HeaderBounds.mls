@@ -1,0 +1,148 @@
+:.
+
+class OnlyNums[A extends Num](val value: A) {
+  fun read(): Num = value
+}
+new OnlyNums(1).read()
+//│ class OnlyNums: [A] -> (A) -> OnlyNums[A] with {
+//│   val value: A
+//│   fun read: () -> Num
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun OnlyNums: [A] -> (A) -> OnlyNums[A]
+//│ Where:
+//│   A <: Num
+//│ Type: Num
+
+:e
+new OnlyNums('bad)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'A
+//│ ║  l.+1: 	new OnlyNums('bad)
+//│ ║        	             ^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Num
+//│ Type: OnlyNums['A]
+//│ Where:
+//│   "bad" <: 'A
+//│   'A <: Num
+
+:e
+OnlyNums[Str]('bad)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	OnlyNums[Str]('bad)
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Type: OnlyNums[Str]
+
+:e
+fun invalid(x: OnlyNums[Str]) = x
+//│ ╔══[COMPILATION ERROR] Type error in type application
+//│ ║  l.+1: 	fun invalid(x: OnlyNums[Str]) = x
+//│ ║        	               ^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Str  <:  Num
+//│ Signature of invalid: (OnlyNums[Str]) -> OnlyNums[Str]
+
+fun keep[A extends Int](x: A): A = x
+keep(1)
+//│ Signature of keep: [A] -> (A) -> A
+//│ Where:
+//│   A <: Int
+//│ Type: 1
+
+:e
+keep('no)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	keep('no)
+//│ ║        	^^^^^^^^^
+//│ ╟── because: cannot constrain  "no"  <:  'A
+//│ ╙── because: cannot constrain  "no"  <:  Int
+//│ Type: 'A
+//│ Where:
+//│   "no" <: 'A
+//│   'A <: Int
+
+class Related[A extends B, B extends Num](val left: A, val right: B)
+new Related[Int, Num](1, 1.5)
+//│ class Related: [A, B] -> (A, B) -> Related[A, B] with {
+//│   val left: A
+//│   val right: B
+//│ }
+//│ Where:
+//│   A <: B
+//│   B <: Num
+//│ fun Related: [A, B] -> (A, B) -> Related[A, B]
+//│ Where:
+//│   A <: B
+//│   B <: Num
+//│ Type: Related[Int, Num]
+
+:e
+new Related[Num, Int](2.5, 1)
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation
+//│ ║  l.+1: 	new Related[Num, Int](2.5, 1)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Num  <:  Int
+//│ Type: Related[Num, Int]
+
+class Lower[A restricts Int]() {
+  fun number(): A = 1
+}
+new Lower[Num]().number()
+//│ class Lower: [A] -> () -> Lower[A] with {
+//│   fun number: () -> A
+//│ }
+//│ Where:
+//│   Int <: A
+//│ fun Lower: [A] -> () -> Lower[A]
+//│ Where:
+//│   Int <: A
+//│ Type: Num
+
+:e
+new Lower[Str]()
+//│ ╔══[COMPILATION ERROR] Type error in object instantiation
+//│ ║  l.+1: 	new Lower[Str]()
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Lower[Str]
+
+// An explicit input and output replace the shorthand, even on a bounded parameter.
+class Meter[out A extends Num](mut val value: A)
+fun update(m: Meter[in Int out Num]) = set m.value = 2
+fun observe(m: Meter[in Int out Num]) = m.value as Num
+//│ class Meter: [A] -> (A) -> Meter[in out A] with {
+//│   mut val value: A
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun Meter: [A] -> (A) -> Meter[in out A]
+//│ Where:
+//│   A <: Num
+//│ Signature of update: (Meter[in Int out Num]) -> ()
+//│ Signature of observe: (Meter[in Int out Num]) -> Num
+
+:e
+fun readOnly(m: Meter[Int]) = set m.value = 2
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+1: 	fun readOnly(m: Meter[Int]) = set m.value = 2
+//│ ║        	                                  ^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Meter[out Int & Num]  <:  Object & {mut value: in 2 out ⊤}
+//│ ╙── because: cannot constrain  2  <:  ⊥
+//│ Signature of readOnly: (Meter[out Int]) -> ()
+
+class Sink[in A extends Num](mut val value: A)
+fun exactRead(s: Sink[in Int out Int]) = s.value as Int
+fun shorthand(s: Sink[Int]) = s.value as Num
+fun explicit(s: Sink[in Int]) = s.value as Num
+//│ class Sink: [A] -> (A) -> Sink[in out A] with {
+//│   mut val value: A
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun Sink: [A] -> (A) -> Sink[in out A]
+//│ Where:
+//│   A <: Num
+//│ Signature of exactRead: (Sink[in out Int]) -> Int
+//│ Signature of shorthand: (Sink[in Int out Num]) -> Num
+//│ Signature of explicit: (Sink[in Int out Num]) -> Num

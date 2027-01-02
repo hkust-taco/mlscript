@@ -1,0 +1,53 @@
+:.
+
+// A record type declares a mutable field with `mut` and a stored immutable field with `val`.
+:js
+:expect [1, 2]
+class Cell(mut val content: Int)
+fun read(cell: { val content: Int }) = cell.content
+fun write(cell: { mut content: Int }) = set cell.content = 2
+let cell = new Cell(1)
+let before = read(cell)
+write(cell)
+[before, read(cell)]
+//│ = [1, 2]
+//│ before = 1
+//│ cell = Cell(2)
+//│ class Cell: (Int) -> Cell with {
+//│   mut val content: Int
+//│ }
+//│ fun Cell: (Int) -> Cell
+//│ Signature of read: (Object & {val content: Int}) -> Int
+//│ Signature of write: (Object & {mut content: Int}) -> ()
+//│ Type: [Int, Int]
+
+// The two keywords cannot be combined, although a class declares such a field with `mut val`.
+:e // TODO: allow?
+fun both(cell: { mut val content: Int }) = cell.content
+//│ ╔══[COMPILATION ERROR] Mutable 'val' definitions are only valid as members of a module, object, or class definition
+//│ ║  l.+1: 	fun both(cell: { mut val content: Int }) = cell.content
+//│ ╙──      	                     ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun both(cell: { mut val content: Int }) = cell.content
+//│ ║        	                                           ^^^^^^^^^^^^
+//│ ╙── Unit value does not contain member 'content'
+//│ Signature of both: (()) -> ‹error›
+
+:e // TODO: allow?
+fun refined(cell: Cell { mut val content: Int }) = cell.content
+//│ ╔══[COMPILATION ERROR] Mutable 'val' definitions are only valid as members of a module, object, or class definition
+//│ ║  l.+1: 	fun refined(cell: Cell { mut val content: Int }) = cell.content
+//│ ╙──      	                             ^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] A type refinement requires record fields.
+//│ ║  l.+1: 	fun refined(cell: Cell { mut val content: Int }) = cell.content
+//│ ╙──      	                       ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun refined(cell: Cell { mut val content: Int }) = cell.content
+//│ ║        	                                                   ^^^^^^^^^^^^
+//│ ╟── Value with an empty interface does not contain member 'content'
+//│ ║  l.+1: 	fun refined(cell: Cell { mut val content: Int }) = cell.content
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── No member interface is known for this type.
+//│ ║  l.+1: 	fun refined(cell: Cell { mut val content: Int }) = cell.content
+//│ ╙──      	                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ Signature of refined: (‹error›) -> ‹error›

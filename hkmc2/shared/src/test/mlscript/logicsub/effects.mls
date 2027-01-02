@@ -1,0 +1,33 @@
+:.
+:js
+
+
+fun thro: () ->{Str} Nothing
+
+fun foo(x) = if x is
+  Int then thro()
+  else 0
+//│ Signature of foo: ['x, 'eff, 'res] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Int ∨ 0 <: 'res
+//│   'x >:< Int => Str <: 'eff
+
+fun (|/) d: (Num, Num & ~0) -> Num = => _ / _
+
+x => 1 |/ foo(1)
+//│ = fun
+//│ Type: (⊤) ->{Str} ⊥
+
+:e
+x => 1|/ foo(1.1)
+//│ = fun
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	x => 1|/ foo(1.1)
+//│ ║        	     ^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [1, 'res]  <:  [Num, Num & ¬0]
+//│ ╟── because: cannot constrain  'res  <:  Num & ¬0
+//│ ╟── because: cannot constrain  'res  <:  ¬0
+//│ ╙── because: cannot constrain  0  <:  ¬0
+//│ Type: (⊤) -> Num
+
+

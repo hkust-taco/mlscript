@@ -1,0 +1,506 @@
+:.
+
+// All three reads share the value supplied to this constructor only.
+:js
+class Box(val x) {
+  val copy = x
+  fun read() = copy
+  fun pair(y) = [x, y]
+}
+//│ class Box: ['x] -> ('x) -> Box {x: 'x, copy: 'x} with {
+//│   val x: 'x
+//│   val copy: 'x
+//│   fun read: () -> 'x
+//│   fun pair: ['y] -> ('y) -> ['x, 'y]
+//│ }
+//│ fun Box: ['x] -> ('x) -> Box {x: 'x, copy: 'x}
+
+:js
+:expect [1, "ok", 1, "ok"]
+let a = new Box(1)
+let b = new Box('ok)
+[a.x, b.copy, a.read(), b.read()]
+//│ = [1, "ok", 1, "ok"]
+//│ a = Box(1)
+//│ b = Box("ok")
+//│ Type: [1, "ok", 1, "ok"]
+
+:js
+:expect [[1, false], [1, "yes"]]
+[a.pair(false), a.pair('yes)]
+//│ = [[1, false], [1, "yes"]]
+//│ Type: [[1, false], [1, "yes"]]
+
+:e
+new Box(1).read() as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	new Box(1).read() as Str
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str
+
+:e
+new Box('bad).copy as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Box('bad).copy as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:e
+fun forget(box: Box) = box.x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	fun forget(box: Box) = box.x as Int
+//│ ║        	                       ^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  ⊤  <:  Int
+//│ Signature of forget: (Box) -> Int
+
+fun indirect(x) = new Box(x)
+[indirect(2).x as Int, indirect('s).read() as Str]
+//│ Signature of indirect: ['x] -> ('x) -> Box {x: 'x, copy: 'x}
+//│ Type: [Int, Str]
+
+:e
+indirect('bad).x as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	indirect('bad).x as Int
+//│ ║        	^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+:js
+class Mixed[A](val typed: A, val other) {
+  val pair = [typed, other]
+  fun take(x: A, y) = [x, y, other]
+  fun keep[B](x: B): B = x
+}
+//│ class Mixed: [A, 'other] -> (A, 'other) -> Mixed[A] {other: 'other, pair: [A, 'other]} with {
+//│   val typed: A
+//│   val other: 'other
+//│   val pair: [A, 'other]
+//│   fun take: ['y] -> (A, 'y) -> [A, 'y, 'other]
+//│   fun keep: [B] -> (B) -> B
+//│ }
+//│ fun Mixed: [A, 'other] -> (A, 'other) -> Mixed[A] {other: 'other, pair: [A, 'other]}
+
+:js
+:expect [[1, "s"], [1, false, "s"], 1, "x"]
+let m = new Mixed(1, 's)
+[m.pair, m.take(1, false), m.keep(1), m.keep('x)]
+//│ = [[1, "s"], [1, false, "s"], 1, "x"]
+//│ m = Mixed(1, "s")
+//│ Type: [[1, "s"], [1, false, "s"], 1, "x"]
+
+:e
+fun write(m: Mixed[Int]) = m.take('bad, true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun write(m: Mixed[Int]) = m.take('bad, true)
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  ["bad", true]  <:  ['A, 'y]
+//│ ╟── because: cannot constrain  "bad"  <:  'A
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Signature of write: (Mixed[Int]) -> [Int, true, ⊤]
+
+:e
+fun use(m: Mixed[out Int]) = m.take(1, true)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	fun use(m: Mixed[out Int]) = m.take(1, true)
+//│ ║        	                             ^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  [1, true]  <:  ['A, 'y]
+//│ ╟── because: cannot constrain  1  <:  'A
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Signature of use: (Mixed[out Int]) -> [Int, true, ⊤]
+
+class Check(val x) {
+  val value: Int = x
+  fun plus(y) = value + (y as Int)
+}
+//│ class Check: ['x] -> ('x) -> Check {x: 'x} with {
+//│   val x: 'x
+//│   val value: Int
+//│   fun plus: (Int) -> Int
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ fun Check: ['x] -> ('x) -> Check {x: 'x}
+//│ Where:
+//│   'x <: Int
+
+:e
+new Check('bad)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'x
+//│ ║  l.+1: 	new Check('bad)
+//│ ║        	          ^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'x
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Check {x: 'x}
+//│ Where:
+//│   "bad" <: 'x
+//│   'x <: Int
+
+:e
+new Check(1).plus(false)
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ║  l.+1: 	new Check(1).plus(false)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╙── because: cannot constrain  false  <:  Int
+//│ Type: Int
+
+:js
+class Siblings(val x) {
+  fun left(y, done: Bool) = if done then [x, y] else right(y, true)
+  fun right(y, done: Bool) = if done then [x, y] else left(y, true)
+}
+//│ class Siblings: ['x] -> ('x) -> Siblings {x: 'x} with {
+//│   val x: 'x
+//│   fun left: ['y] -> ('y, Bool) -> ['x, 'y]
+//│   fun right: ['y] -> ('y, Bool) -> ['x, 'y]
+//│ }
+//│ fun Siblings: ['x] -> ('x) -> Siblings {x: 'x}
+
+:js
+:expect [[1, "yes"], ["ok", 2]]
+[new Siblings(1).left('yes, false), new Siblings('ok).right(2, false)]
+//│ = [[1, "yes"], ["ok", 2]]
+//│ Type: [[1, "yes"], ["ok", 2]]
+
+:e
+new Siblings('bad).left(1, false) as [Int, Int]
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type [Int, Int]
+//│ ║  l.+1: 	new Siblings('bad).left(1, false) as [Int, Int]
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  ['x1, 'y]  <:  [Int, Int]
+//│ ╟── because: cannot constrain  'x1  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'y  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'x1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: [Int, Int]
+
+class Counter(val read: () ->{Str} Int) {
+  fun current = read()
+  fun next() = read()
+}
+fun getter(c: Counter) = c.current
+fun method(c: Counter) = c.next()
+//│ class Counter: (() ->{Str} Int) -> Counter with {
+//│   val read: () ->{Str} Int
+//│   fun current: Int ! Str
+//│   fun next: () ->{Str} Int
+//│ }
+//│ fun Counter: (() ->{Str} Int) -> Counter
+//│ Signature of getter: (Counter) ->{Str} Int
+//│ Signature of method: (Counter) ->{Str} Int
+
+:js
+object Values {
+  val one = 1
+  fun pair(x) = [one, x]
+}
+//│ class Values: () -> Values {one: 1} with {
+//│   val one: 1
+//│   fun pair: ['x] -> ('x) -> [1, 'x]
+//│ }
+//│ object Values: Values {one: 1}
+
+:js
+:expect [[1, 2], [1, "s"]]
+[Values.pair(2), Values.pair('s)]
+//│ = [[1, 2], [1, "s"]]
+//│ Type: [[1, 2], [1, "s"]]
+
+// A constraint between two variables can store its only edge on the input.
+fun id(x) = x
+class Store(val x) {
+  val kept = id(x)
+  fun read() = kept
+}
+[new Store(1).kept, new Store('s).read()]
+//│ Signature of id: ['x] -> ('x) -> 'x
+//│ class Store: ['x] -> ('x) -> Store {x: 'x, kept: 'x} with {
+//│   val x: 'x
+//│   val kept: 'x
+//│   fun read: () -> 'x
+//│ }
+//│ fun Store: ['x] -> ('x) -> Store {x: 'x, kept: 'x}
+//│ Type: [1, "s"]
+
+:e
+new Store('bad).read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Store('bad).read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+class Applied(val f: Int -> Int, val x) {
+  val y = f(x)
+  fun read() = y
+}
+new Applied((n: Int) => n, 1).read()
+//│ class Applied: ['x] -> ((Int) -> Int, 'x) -> Applied {x: 'x, y: Int} with {
+//│   val f: (Int) -> Int
+//│   val x: 'x
+//│   val y: Int
+//│   fun read: ['app] -> () -> 'app where {
+//│     'x <: ⊥ ∨ Int <: 'app
+//│   }
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ fun Applied: ['x] -> ((Int) -> Int, 'x) -> Applied {x: 'x, y: Int}
+//│ Where:
+//│   'x <: Int
+//│ Type: Int
+
+:e
+new Applied((n: Int) => n, 'bad)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type 'x
+//│ ║  l.+1: 	new Applied((n: Int) => n, 'bad)
+//│ ║        	                           ^^^^
+//│ ╟── because: cannot constrain  "bad"  <:  'x
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Applied {x: 'x, y: Int}
+//│ Where:
+//│   "bad" <: 'x
+//│   'x <: Int
+
+:e
+new Applied((n: Int) => n, 1).read() as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	new Applied((n: Int) => n, 1).read() as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Str
+
+// A nominal receiver promises the checked member types even when its
+// constructor required a more precise input than an unconstrained Box.
+fun checked(c: Check) = [c.value, c.plus(1)]
+fun checkedField(c: Check) = c.x as Int
+//│ Signature of checked: (Check) -> [Int, Int]
+//│ Signature of checkedField: (Check) -> Int
+
+class Parent(val input) {
+  fun read() = input
+}
+class Child(val n) extends Parent(n)
+[new Child(1).input, new Child('s).read()]
+//│ class Parent: ['input] -> ('input) -> Parent {input: 'input} with {
+//│   val input: 'input
+//│   fun read: () -> 'input
+//│ }
+//│ fun Parent: ['input] -> ('input) -> Parent {input: 'input}
+//│ class Child: ['n] -> ('n) -> Child {input: 'n, n: 'n} with {
+//│   val n: 'n
+//│ }
+//│ fun Child: ['n] -> ('n) -> Child {input: 'n, n: 'n}
+//│ Type: [1, "s"]
+
+:e
+new Child('s).read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Child('s).read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'input  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+class Forward(val seed) {
+  fun read() = copy
+  val copy = keep(seed)
+  fun keep(x) = x
+}
+new Forward(1).read()
+//│ class Forward: ['seed] -> ('seed) -> Forward {seed: 'seed, copy: 'seed} with {
+//│   val seed: 'seed
+//│   fun read: () -> 'seed
+//│   val copy: 'seed
+//│   fun keep: ['x] -> ('x) -> 'x
+//│ }
+//│ fun Forward: ['seed] -> ('seed) -> Forward {seed: 'seed, copy: 'seed}
+//│ Type: 1
+
+:e
+new Forward('bad).read() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Forward('bad).read() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'seed  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+class Identity() {
+  val id = x => x
+}
+let inst = new Identity()
+[inst.id(1) as Int, inst.id('ok) as Str]
+//│ class Identity: () -> Identity with {
+//│   val id: ['x] -> ('x) -> 'x
+//│ }
+//│ fun Identity: () -> Identity
+//│ Type: [Int, Str]
+
+open object Root {
+  val value = 1
+  fun get() = value
+}
+class Derived() extends Root
+[Root.get(), new Root().get(), new Derived().get()]
+//│ class Root: () -> Root {value: 1} with {
+//│   val value: 1
+//│   fun get: () -> 1
+//│ }
+//│ object Root: Root {value: 1}
+//│ class Derived: () -> Derived {value: 1}
+//│ fun Derived: () -> Derived {value: 1}
+//│ Type: [1, 1, 1]
+
+// The class has a fresh location per construction. The initialized
+// singleton shares one location with every use in this block.
+:ns
+object Current {
+  mut val item = 1
+}
+set Current.item = 'next
+Current.item
+//│ class Current: ['item] -> () -> Current {mut item: 'item} with {
+//│   mut val item: 'item
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ Raw class Current: ['item] -> () -> Current {mut item: 'item} with {
+//│   mut val item: 'item
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ Simplified class Current: ['item] -> () -> Current {mut item: 'item} with {
+//│   mut val item: 'item
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ object Current: Current {mut item: 'item}
+//│ Where:
+//│   "next" <: 'item
+//│   1 <: 'item
+//│ Raw object Current: Current {mut item: 'item}
+//│ Where:
+//│   "next" <: 'item
+//│   1 <: 'item
+//│   'item <: 'item1
+//│   1 <: 'item1
+//│   "next" <: 'item1
+//│   'item1 <: 'app
+//│   "next" <: 'app
+//│   1 <: 'app
+//│ Simplified object Current: Current {mut item: 'item}
+//│ Where:
+//│   "next" <: 'item
+//│   1 <: 'item
+//│ Type: "next" | 1
+//│ Raw type: 'app
+//│ Where:
+//│   "next" <: 'app
+//│   1 <: 'app
+//│ Simplified type: "next" | 1
+
+// A method's own parameter may shadow a constructor parameter. Both
+// types occur in its result, and the outer constraint belongs to the class.
+:ns
+class Shadow(val x) {
+  val copy = x
+  fun pair(x) = [copy, x]
+  object Inner {
+    fun read() = copy as Int
+  }
+}
+//│ class Shadow: ['x] -> ('x) -> Shadow {x: 'x, copy: 'x} with {
+//│   val x: 'x
+//│   val copy: 'x
+//│   fun pair: ['x1] -> ('x1) -> ['x, 'x1]
+//│   class Inner: () -> Inner with {
+//│     fun read: () -> Int
+//│   }
+//│   object Inner: Inner
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ fun Shadow: ['x] -> ('x) -> Shadow {x: 'x, copy: 'x}
+//│ Where:
+//│   'x <: Int
+//│ Raw class Shadow: ['x] -> ('x) -> Shadow {val x: 'x, val copy: 'x} with {
+//│   val x: 'x
+//│   val copy: 'x
+//│   fun pair: [outer, 'x1] -> ('x1) -> ['x, 'x1]
+//│   class Inner: [] -> () -> Inner with {
+//│     fun read: [outer] -> () -> Int
+//│   }
+//│   object Inner: Inner
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ Simplified class Shadow: ['x] -> ('x) -> Shadow {val x: 'x, val copy: 'x} with {
+//│   val x: 'x
+//│   val copy: 'x
+//│   fun pair: ['x1] -> ('x1) -> ['x, 'x1]
+//│   class Inner: () -> Inner with {
+//│     fun read: () -> Int
+//│   }
+//│   object Inner: Inner
+//│ }
+//│ Where:
+//│   'x <: Int
+//│ Type: ()
+//│ Raw type: ()
+//│ Simplified type: ()
+
+// Print the named members in source order. The alias shares the scheme
+// of identity, and the local helper belongs to the body of read.
+module Library {
+  class Outer(val seed) {
+    object Nested {
+      fun read() = {
+        fun local(x) = x
+        local(seed)
+      }
+    }
+    fun keep(x) = x
+    val alias = Tools.identity
+    module Tools {
+      fun identity(x) = x
+    }
+  }
+}
+//│ class Outer: ['seed] -> ('seed) -> Outer {seed: 'seed} with {
+//│   val seed: 'seed
+//│   class Nested: () -> Nested with {
+//│     fun read: () -> 'seed
+//│   }
+//│   object Nested: Nested
+//│   fun keep: ['x] -> ('x) -> 'x
+//│   val alias: ['x] -> ('x) -> 'x
+//│   fun Tools.identity: ['x] -> ('x) -> 'x
+//│ }
+//│ fun Outer: ['seed] -> ('seed) -> Outer {seed: 'seed}

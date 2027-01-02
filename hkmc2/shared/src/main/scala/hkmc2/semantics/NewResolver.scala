@@ -31,7 +31,7 @@ final class NewResolver(prelude: Ctx, config: Config):
   import ResolutionContext.Listener
   import ResolutionWorkspace.DependencyMode
   import ShapeListener.{direct, Direct}
-  import TupleLayout.Arity
+  import hkmc2.semantics.{TupleArity as Arity}
   import ShapeObserver.{ValueListener, ProbeListener}
   
   private def appShapes(using rs: ResolutionContext) = rs.state.appShapes
@@ -127,6 +127,9 @@ final class NewResolver(prelude: Ctx, config: Config):
           case TyApp(base, args) =>
             rctx.recordAppliedTypeArguments(base.withoutCaptures, args.length)
             result.publish(TypeShape.Applied(typeResolution(base), args.map(typeArgumentResolution)))
+          case Constrained(constraints, body) =>
+            constraints.foreach(_.subTerms.foreach(typeResolution))
+            typeResolution(body).listen(result.publish)
           case Forall(params, outer, body) =>
             result.publish(TypeShape.Polymorphic(params.map: param =>
               TypeQuantifier(rctx.typeParameter(param.sym),
@@ -136,9 +139,26 @@ final class NewResolver(prelude: Ctx, config: Config):
             val l = typeResolution(left)
             val r = typeResolution(right)
             result.publish(if union then TypeShape.Union(l, r) else TypeShape.Intersection(l, r))
+            // Bare refinement keys select the public interface of the base.
+            // Resolve before adding the new row to avoid self-justifying names.
+            right match
+              case Rcd(_, stats) if !union =>
+                val references = stats.collect:
+                  case field: RcdField if field.refinesMember && field.key.isDefined => field
+                if references.nonEmpty then listenTypeViews(declaredType(l, Map.empty)): base =>
+                  references.foreach: field =>
+                    def reject(reason: Message) = result.fail(
+                      msg"Cannot refine '${field.sym.nme}' because ${reason}." -> field.field.toLoc ::
+                        msg"The base type is here." -> left.toLoc :: Nil)
+                    base.getMember(field.key.get).visibleFrom(_ => false, reportInaccessible = false) match
+                      case MemberLookup.Missing => reject(msg"the base type has no such public member")
+                      // A type parameter, for example, stands for types whose members are not known here.
+                      case _: MemberLookup.Unknown => reject(msg"the members of the base type are unknown")
+                      case _ => ()
+              case _ => ()
           case Neg(base) => result.publish(TypeShape.Negation(typeResolution(base)))
           case DynTy() => result.publish(TypeShape.Dynamic)
-          case FunTy(params, ret, _) => result.publish(TypeShape.Function(params, typeResolution(ret)))
+          case FunTy(params, ret, eff) => result.publish(TypeShape.Function(params, typeResolution(ret), eff.map(typeResolution)))
           case UnitVal() => result.publish(TypeShape.Unit)
           case _: WildcardTy => lastWords("Input and output bounds must be resolved separately")
           case SimpleRef(sym: VarSymbol) if sym.decl.exists(_.isInstanceOf[TyParam]) =>
@@ -156,8 +176,10 @@ final class NewResolver(prelude: Ctx, config: Config):
             then
               result.fail(msg"A record type requires statically named fields." -> record.toLoc :: Nil)
               result.publish(TypeShape.Abstract)
-            else result.publish(TypeShape.Record(record,
-              fields.reverse.distinctBy(_.key).reverse.map(field => field -> typeArgumentResolution(field.rhs))))
+            else
+              fields.foreach(_.readEffect.foreach(typeResolution))
+              result.publish(TypeShape.Record(record,
+                fields.reverse.distinctBy(_.key).reverse.map(field => field -> typeArgumentResolution(field.rhs))))
           // Signed numeric literals use operator applications in the syntax tree.
           // Their primitive interface is not recovered from these applications yet.
           case App(op: AnyRef_, Tup(Fld(_, Lit(_: Tree.IntLit | _: Tree.DecLit), _) :: Nil))
@@ -211,6 +233,7 @@ final class NewResolver(prelude: Ctx, config: Config):
   def registerSignature(sign: Term)(using ResolutionContext): Unit =
     typeResolution(sign).requireType()
     sign match
+      case Constrained(_, body) => registerSignature(body)
       case Forall(params, _, body) =>
         params.foreach: param =>
           param.lb.foreach(registerSignature)
@@ -222,6 +245,15 @@ final class NewResolver(prelude: Ctx, config: Config):
           case single => registerSignature(single)
         registerSignature(rhs)
       case _ => ()
+
+  /** Retain the root of an alias body even if no expression observes its
+    * interface. Later consumers need the completed dependency projection and
+    * regularity result for this root, including for a forward declaration. */
+  def registerAlias(body: Term)(using ResolutionContext): Unit =
+    val resolution = typeResolution(body)
+    resolution.requireType()
+    withTypeDependencies(resolution): binders =>
+      if regularType(resolution) then resolution.recordAliasDependencies(binders)
 
   // Guard and dependency analysis inspect the declaration behind a capture;
   // its value-scope marks do not change whether it supplies a type constructor.
@@ -368,8 +400,15 @@ final class NewResolver(prelude: Ctx, config: Config):
                   case _ => args.foreach(_.foreachType(child))
               case TypeShape.Tuple(fields) => fields.foreach: field =>
                 if field.spread then child(field.tpe) else guardedChild(field.tpe)
-              case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(guardedChild))
-              case TypeShape.Function(params, result) => guardedChild(typeResolution(params)); guardedChild(result)
+              case TypeShape.Record(_, fields) => fields.foreach: (field, arg) =>
+                arg.foreachType(guardedChild)
+                field.readEffect.foreach(e => guardedChild(typeResolution(e)))
+              case TypeShape.Function(params, result, effect) =>
+                guardedChild(typeResolution(params))
+                guardedChild(result)
+                // An alias parameter used only in the effect must survive
+                // projection even though it has no member lookup interface.
+                effect.foreach(guardedChild)
               case TypeShape.Polymorphic(params, _, body) =>
                 val bound = params.map(_.parameter.symbol).toSet
                 params.foreach: param =>
@@ -415,8 +454,13 @@ final class NewResolver(prelude: Ctx, config: Config):
     case TypeShape.Reference(base, _, _, _) => visit(base)
     case TypeShape.Applied(base, args) => visit(base); args.foreach(_.foreachType(visit))
     case TypeShape.Tuple(fields) => fields.foreach(field => visit(field.tpe))
-    case TypeShape.Record(_, fields) => fields.foreach((_, field) => field.foreachType(visit))
-    case TypeShape.Function(params, result) => visit(typeResolution(params)); visit(result)
+    case TypeShape.Record(_, fields) => fields.foreach: (field, arg) =>
+      arg.foreachType(visit)
+      field.readEffect.foreach(e => visit(typeResolution(e)))
+    case TypeShape.Function(params, result, effect) =>
+      visit(typeResolution(params))
+      visit(result)
+      effect.foreach(visit)
     case TypeShape.Polymorphic(params, _, body) =>
       params.foreach: param =>
         param.lower.foreach(visit)
@@ -1583,7 +1627,7 @@ final class NewResolver(prelude: Ctx, config: Config):
                 // Applications still bind arguments at the template's endpoint.
                 if args.arguments.isEmpty then listenTypeViews(base, view)(deliver)
                 else follow(base, args.move(inverseMarks(reference.marks)), aliases, source, deliver)
-              case TypeShape.Function(params, ret) =>
+              case TypeShape.Function(params, ret, _) =>
                 val ps = params match
                   case Tup(fields) =>
                     def parameter(fld: Fld) =
@@ -1963,7 +2007,8 @@ final class NewResolver(prelude: Ctx, config: Config):
             val Marked(interface, context) = shape
             val generic = interface match
               case callable: CallableTypeShape if !isByName(td) =>
-                val parameters = td.signatureHeader.tparams.toList.flatten.map(p => declaredParameter(p.sym)) ::: callable.tparams
+                val parameters = td.signatureHeader.tparams.toList.flatten.map(p => declaredParameter(p.sym, capturedBindings)) :::
+                  callable.tparams
                 CallableTypeShape(callable.source, callable.paramLists, callable.result,
                   if parameters.isEmpty then N else S(TypeScheme(td.tsym, parameters)), callable.supplied,
                   S(CallableDeclaration(td, td.publicParams, TypeSubstitution.empty)),
@@ -2047,8 +2092,16 @@ final class NewResolver(prelude: Ctx, config: Config):
     case value: TermShape => host.publish(value)
     case _ => ()
 
-  private def declaredParameter(symbol: VarSymbol)(using ResolutionContext): DeclaredTypeParameter =
-    DeclaredTypeParameter(rctx.typeParameter(symbol), N, N)
+  /** The type parameter `symbol` of a selected member, with the bounds that its header declares.
+    * `bindings` gives the type arguments of the receiver: a bound can name a parameter of the
+    * class that declares the member, as the types of the member's parameters and result can. */
+  private def declaredParameter(symbol: VarSymbol, bindings: Map[VarSymbol, TypeArgument])
+      (using ResolutionContext): DeclaredTypeParameter =
+    symbol.decl match
+      case S(p: TyParam) =>
+        DeclaredTypeParameter(rctx.typeParameter(symbol), p.lower.map(t => declaredType(typeResolution(t), bindings)),
+          p.upper.map(t => declaredType(typeResolution(t), bindings)))
+      case _ => DeclaredTypeParameter(rctx.typeParameter(symbol), N, N)
 
   private[semantics] def bindTypeArguments(parameters: Ls[TypeShape.Parameter], marks: Ls[Marks], arguments: Ls[TypeArgument])
       (using ResolutionContext): Unit =
@@ -2217,7 +2270,7 @@ final class NewResolver(prelude: Ctx, config: Config):
           formula.orderedAtoms.foreach(atom => follow(atom.instantiate(tpe.instances), noTypeArguments, captures, next))
         case TypeShape.Record(_, fields) => observe((actual, context) => constrainRecord(fields.map((field, sign) =>
           (field, declaredField(sign, tpe, field.tsym.mutable), field.tsym.mutable)), actual, context, site))
-        case TypeShape.Function(_, _) => observe((actual, context) => constrainFunction(tpe, actual, context, site))
+        case _: TypeShape.Function => observe((actual, context) => constrainFunction(tpe, actual, context, site))
         case TypeShape.Polymorphic(_, _, body) =>
           follow(declaredType(body, tpe), args, captures, next)
         case TypeShape.Nominal(cls) if fulfilled && (cls.sym is prelude.builtins.Promise) =>
@@ -2762,7 +2815,7 @@ final class NewResolver(prelude: Ctx, config: Config):
       if seen(tpe.resolution) then false else
         val next = seen + tpe.resolution
         tpe.shapes match
-          case TypeShape.Function(_, _) :: Nil => true
+          case (_: TypeShape.Function) :: Nil => true
           case TypeShape.Polymorphic(params, _, body) :: Nil =>
             singleArrow(declaredType(body, tpe.withoutBinders(params.map(_.parameter.symbol))), args, next)
           case TypeShape.CapturedArgument(arg) :: Nil => singleArrow(arg.input.instantiate(tpe.instances), args, next)
@@ -5484,6 +5537,16 @@ final class NewResolver(prelude: Ctx, config: Config):
       case Marked(nominal: NominalInstanceView, context) =>
         nominal.ancestor(cd).fold(signature(nominal.annotation)): view =>
           visible(view.getMember(sel.id.name)).withAnnotation(nominal.annotation).withMarks(context :: Nil)
+      case Marked(view: IntersectionView, context) if view.isInstanceOfClass(cd) && bms.asTrm.exists(!_.isPrivate) =>
+        // The qualifier fixes the declaration. A structural conjunct can
+        // narrow that same public property, even when the declaration has
+        // no written result. A private name denotes a different location.
+        val rows = view.values.collect:
+          case row @ Marked(r: RecordTypeShape, _) if r.fields.contains(sel.id.name) => row.getMember(sel.id.name)
+        MemberLookup.all(rows) match
+          case MemberLookup.Missing => view.values.find(_.isInstanceOfClass(cd)).fold(signature(N)): nominal =>
+            projectedLookup(sel, cls, bms, declarationMarks, nominal, visible).withMarks(context :: Nil)
+          case refined => refined.withMarks(context :: Nil)
       case _ =>
         // A constructed receiver locates the implementation in its own class ancestry.
         projectedMember(receiver, cd, sel.id.name).map(visible).getOrElse(signature(N))

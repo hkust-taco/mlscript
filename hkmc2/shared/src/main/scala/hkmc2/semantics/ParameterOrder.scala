@@ -3,6 +3,7 @@ package semantics
 
 import hkmc2.utils.*, shorthands.*
 import hkmc2.Message.MessageContext
+import syntax.SpreadKind
 
 /** Ordering rules shared by value parameters and function type parameters.
   * Callers keep their own binding and recovery logic: even an invalid parameter
@@ -17,9 +18,11 @@ private[semantics] final case class ParameterOrder(seenOptional: Bool, seenVaria
     else if !optional && seenOptional && !seenVariadic then
       raise(ErrorReport(msg"A required parameter cannot follow an optional parameter." -> loc :: Nil))
 
-  def checkVariadic(loc: Opt[Loc])(using Raise): Unit =
+  def checkVariadic(kind: SpreadKind, loc: Opt[Loc])(using Raise): Unit =
     if seenVariadic then
       raise(ErrorReport(msg"A parameter list cannot have more than one variadic parameter." -> loc :: Nil))
+    else if kind is SpreadKind.Lazy then
+      raise(ErrorReport(msg"Lazy spread parameters not allowed." -> loc :: Nil))
 
   def next(optional: Bool, variadic: Bool): ParameterOrder =
     ParameterOrder(seenOptional || optional, seenVariadic || variadic)

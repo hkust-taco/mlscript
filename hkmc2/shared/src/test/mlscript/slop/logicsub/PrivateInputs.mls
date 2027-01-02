@@ -1,0 +1,35 @@
+:.
+
+// Distinct private fields can have the same source name.
+:js
+:expect [1, "s"]
+class Parent(x) {
+  fun get() = x
+}
+class Child(x) extends Parent(1) {
+  fun own() = x
+}
+[new Child('s).get() as Int, new Child('s).own() as Str]
+//│ = [1, "s"]
+//│ class Parent: ['x] -> ('x) -> Parent {val Parent#x: 'x} with {
+//│   val Parent#x: 'x
+//│   fun get: () -> 'x
+//│ }
+//│ fun Parent: ['x] -> ('x) -> Parent {val Parent#x: 'x}
+//│ class Child: ['x] -> ('x) -> Child {val Parent#x: 1, val Child#x: 'x} with {
+//│   val Child#x: 'x
+//│   fun own: () -> 'x
+//│ }
+//│ fun Child: ['x] -> ('x) -> Child {val Parent#x: 1, val Child#x: 'x}
+//│ Type: [Int, Str]
+
+:e
+new Child('s).get() as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	new Child('s).get() as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'x  <:  Str
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Type: Str

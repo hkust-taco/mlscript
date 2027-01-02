@@ -171,6 +171,24 @@ class ResolverRetentionTest extends AnyFunSuite:
         |  fun both() = [paint(Red), paint(Green)]
         |}""".stripMargin)
     inspect(pattern, pattern.state.newResolverState)
+    // An import can populate the cache before a direct request asks for
+    // diagnostics. Neither state may retain the compiler that built it.
+    val checkedFile = dir / "Checked.mls"
+    os.write(checkedFile,
+      """#lang(0.3.x, strictResolution: true, typeCheck: TypeChecking())
+        |module Checked {
+        |  pattern One = 1
+        |  fun pick(x) = if x is One then 1 else 0
+        |  fun wrong(): 1 = 2
+        |}""".stripMargin)
+    val client = build("Client",
+      """import "./Checked.mls"
+        |module Client { fun use() = Checked.pick(1) }""".stripMargin)
+    val checked = cctx.getElaboratedBlock(checkedFile, prelude)(using trace, summon[Raise])
+    inspect(checked, checked.state.newResolverState, client.state)
+    val diagnostics = checked.typeDiagnostics.map(_.theMsg)
+    assert(diagnostics.size == 1 && diagnostics.head.contains("Type error"), diagnostics)
+    inspect(checked, checked.state.newResolverState, client.state)
     val bad = build("Bad", "module Bad { fun missing(x: Nonexistent) = x }")
     inspect(bad, bad.state.newResolverState)
     inspect(first, first.state.newResolverState, second.state)

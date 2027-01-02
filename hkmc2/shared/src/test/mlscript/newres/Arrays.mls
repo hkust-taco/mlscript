@@ -134,8 +134,8 @@ new Array[Int](1, 2)
 //│ ║        	^^^^^^^^^^^^^^^^^^^^
 //│ ╟── Constructor of class 'Array' expected 1 argument, but got 2
 //│ ║  in ../decls/Prelude.mls
-//│ ║  l.XX: 	declare class Array[T](val length: Int) {
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	declare class Array[T](mut val length: Int) {
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 :ge
@@ -145,8 +145,8 @@ new Array[Int]()
 //│ ║        	^^^^^^^^^^^^^^^^
 //│ ╟── Constructor of class 'Array' expected 1 argument, but got 0
 //│ ║  in ../decls/Prelude.mls
-//│ ║  l.XX: 	declare class Array[T](val length: Int) {
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.XX: 	declare class Array[T](mut val length: Int) {
+//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 //│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
 
 // Calls select the callable overload even when the class has a companion module.

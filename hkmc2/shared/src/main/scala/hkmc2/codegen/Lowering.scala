@@ -764,14 +764,8 @@ class Lowering()(using Config, TL, Raise, State, Ctx, SymbolPrinter)(using Erasu
   
   def lowerArgs(arg: Term, expectedTypes: Ls[Opt[ErasedValueType]])(k: Ls[Arg] => Block)(using LoweringCtx): Block =
     arg match
-    case Tup(fs) =>
-      if fs.exists(e => e match
-        case Spd(SpreadKind.Lazy, _, _) => true // is lazy spread
-        case _ => false)
-      then
-        raise(ErrorReport(
-          msg"Lazy spreads are not supported in call arguments" -> arg.toLoc :: Nil, S(arg),
-          source = Diagnostic.Source.Compilation))
+    case tuple @ Tup(fs) =>
+      softAssert(!tuple.hasLazySpread, "Call arguments must use eager spreads")
       args(fs, expectedTypes)(as => k(as))
     case _ =>
       // Application arguments that are not tuples represent spreads, as in `f(...arg)`

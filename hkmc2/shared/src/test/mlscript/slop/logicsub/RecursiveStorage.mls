@@ -1,0 +1,186 @@
+:.
+
+// A recursive result must carry the lower bound from its initializer.
+// Even the empty type is accepted if the location has no lower bound.
+:js
+:expect 1
+:e
+class Cell() {
+  mut val item = 1
+  fun next() = new Cell()
+}
+new Cell().next().item as Nothing
+//│ = 1
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type ⊥
+//│ ║  l.+5: 	new Cell().next().item as Nothing
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'item  <:  ⊥
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ class Cell: ['item] -> () -> Cell {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun next: ['item1] -> () -> Cell {mut item: 'item1} where {
+//│     1 <: 'item1
+//│   }
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ fun Cell: ['item] -> () -> Cell {mut item: 'item}
+//│ Where:
+//│   1 <: 'item
+//│ Type: ⊥
+
+:e
+new Cell().item as Nothing
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type ⊥
+//│ ║  l.+1: 	new Cell().item as Nothing
+//│ ║        	^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'item1  <:  ⊥
+//│ ╙── because: cannot constrain  1  <:  ⊥
+//│ Type: ⊥
+
+// A constructor body can also overwrite a parameter before returning.
+:js
+:expect "bad"
+:e
+class Reset(mut val item) {
+  set this.item = 'bad
+  fun next() = new Reset(1)
+}
+new Reset(0).next().item as Int
+//│ = "bad"
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+5: 	new Reset(0).next().item as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'item  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ class Reset: ['item] -> ('item) -> Reset {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun next: ['item1] -> () -> Reset {mut item: 'item1} where {
+//│     1 <: 'item1
+//│     "bad" <: 'item1
+//│   }
+//│ }
+//│ Where:
+//│   'item <: ⊥ ∨ "bad" <: 'item
+//│ fun Reset: ['item] -> ('item) -> Reset {mut item: 'item}
+//│ Where:
+//│   'item <: ⊥ ∨ "bad" <: 'item
+//│ Type: Int
+
+:e
+new Reset(1).item as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Reset(1).item as Int
+//│ ║        	^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  ⊥
+//│ ╟── because: cannot constrain  "bad"  <:  ⊥
+//│ ╟── because: cannot constrain  'item1  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The returned location is fresh on each invocation.
+:js
+:expect 1
+let root = new Cell()
+let first = root.next()
+let second = root.next()
+set first.item = 'bad
+second.item as 1
+//│ = 1
+//│ first = Cell()
+//│ root = Cell()
+//│ second = Cell()
+//│ Type: 1
+
+:e
+first.item as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	first.item as Int
+//│ ║        	^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  Int
+//│ ╙── because: cannot constrain  "bad"  <:  Int
+//│ Type: Int
+
+// The recursive call's own result must satisfy structural reads, too.
+:e
+class Unsound() {
+  mut val item = 1
+  fun next() = new Unsound() as { item: Str }
+}
+//│ ╔══[COMPILATION ERROR] Type error in block
+//│ ║  l.+2: 	  mut val item = 1
+//│ ║        	                 ^
+//│ ║  l.+3: 	  fun next() = new Unsound() as { item: Str }
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'item  <:  'item1
+//│ ╟── because: cannot constrain  1  <:  'item1
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ class Unsound: ['item] -> () -> Unsound {mut item: 'item} with {
+//│   mut val item: 'item
+//│   fun next: () -> Object & {item: Str}
+//│ }
+//│ Where:
+//│   1 <: 'item
+//│ fun Unsound: ['item] -> () -> Unsound {mut item: 'item}
+//│ Where:
+//│   1 <: 'item
+
+// Parameters can refer to a written argument of the new instance.
+:js
+:expect 1
+class Filled[A](seed: A) {
+  mut val item = seed
+  fun next() = new Filled[Int](1)
+}
+new Filled[Str]('ok).next().item as Int
+//│ = 1
+//│ class Filled: [A, 'item] -> (A) -> Filled[A] {mut item: 'item} with {
+//│   val Filled#seed: A
+//│   mut val item: 'item
+//│   fun next: ['item1] -> () -> Filled[Int] {mut item: 'item1} where {
+//│     Int <: 'item1
+//│   }
+//│ }
+//│ Where:
+//│   A <: 'item
+//│ fun Filled: [A, 'item] -> (A) -> Filled[A] {mut item: 'item}
+//│ Where:
+//│   A <: 'item
+//│ Type: Int
+
+:e
+new Filled[Str]('ok).next().item as Str
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Str
+//│ ║  l.+1: 	new Filled[Str]('ok).next().item as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'item  <:  Str
+//│ ╙── because: cannot constrain  Int  <:  Str
+//│ Type: Str
+
+// A recursive structural check can reuse the comparison when next
+// returns a new instance with the same field type.
+type Steps = { next: () -> Steps }
+class Copy(val x) {
+  fun next() = new Copy(x)
+}
+new Copy(1) as Steps
+//│ class Copy: ['x] -> ('x) -> Copy {x: 'x} with {
+//│   val x: 'x
+//│   fun next: () -> Copy {x: 'x}
+//│ }
+//│ fun Copy: ['x] -> ('x) -> Copy {x: 'x}
+//│ Type: Steps
+
+// Each structural read of Cell.next opens a fresh item variable. The
+// receiver changes at every step, so the solver misses the cycle.
+:fixme
+new Cell() as Steps
+//│ /!!!\ Uncaught error: java.lang.StackOverflowError

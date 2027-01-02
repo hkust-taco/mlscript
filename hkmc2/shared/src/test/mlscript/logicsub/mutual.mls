@@ -1,0 +1,55 @@
+:.
+:js
+
+
+fun bar(x) = baz(x - 2)
+fun baz(x) = if x > 0 then bar(x) else x
+//│ Signature of bar: ['x, 'app, 'res, 'app1, 'eff, 'eff1, 'app2] -> ('x) ->{'eff1} 'app1
+//│ Where:
+//│   'x >:< Int => Int <: 'app
+//│   'app <: ⊥ ∨
+//│       'res <: 'app1
+//│       'eff <: 'eff1
+//│   'x <: ¬Num | Int ∨ Num <: 'app
+//│   'x <: Num
+//│   'app2 <: true ∨ 'app <: 'res
+//│   'app2 >:< true =>
+//│       'app <: 'x
+//│       'app <: ⊥ ∨
+//│           'app1 <: 'res
+//│           'eff1 <: 'eff
+//│   'app >:< Num => Bool <: 'app2
+//│   'app <: Num
+//│   'app <: Num | Str
+//│   'app <: Num | BigInt
+//│   'app <: Num | Str | BigInt
+//│ Signature of baz: ['x, 'app, 'eff, 'res, 'x1, 'app1, 'app2, 'eff1] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x >:< Num => Bool <: 'app
+//│   'app <: true ∨ 'x <: 'res
+//│   'app >:< true =>
+//│       'x <: 'x1
+//│       'x <: ⊥ ∨
+//│           'app2 <: 'res
+//│           'eff1 <: 'eff
+//│   'x1 >:< Int => Int <: 'app1
+//│   'app1 <: ⊥ ∨
+//│       'res <: 'app2
+//│       'eff <: 'eff1
+//│   'app1 <: 'x
+//│   'x1 <: ¬Num | Int ∨ Num <: 'app1
+//│   'x1 <: Num
+//│   'x <: Num
+//│   'x <: Num | Str
+//│   'x <: Num | BigInt
+//│   'x <: Num | Str | BigInt
+
+bar(12)
+//│ = 0
+//│ Type: Int
+
+bar(2.5)
+//│ = -1.5
+//│ Type: Num
+
+

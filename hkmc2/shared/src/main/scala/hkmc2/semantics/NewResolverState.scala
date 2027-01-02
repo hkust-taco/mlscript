@@ -712,6 +712,11 @@ final class ResolutionContext private[semantics] (
         split(tail)
       case SimpleSplit.Cons(_, tail) => split(tail)
       case _ => ()
+    // The bounds that a header gives its type parameters belong to the declarations of the
+    // parameters, which are no sub-statements of the definition.
+    def bounds(parameter: TyParam): Unit =
+      parameter.lower.foreach(visit)
+      parameter.upper.foreach(visit)
     def visit(statement: Statement): Unit = if visited.add(new Identity(statement)) then
       statement match
         // Bind even unused syntax to this unit. Otherwise its first consumer
@@ -721,11 +726,16 @@ final class ResolutionContext private[semantics] (
       statement match
         case application: App => bind(application.callableTargets)
         case cls: ClassLikeDef =>
+          cls.tparams.foreach(bounds)
           cls.ext.foreach(visit)
           cls.auxParams.foreach(_.subTerms.foreach(visit))
           cls match
             case pat: PatternDef => pattern(pat.pattern)
             case _ => ()
+        case alias: TypeDef => alias.tparams.foreach(bounds)
+        case td: TermDefinition => td.typeParamSymbols.foreach(_.decl.foreach:
+          case parameter: TyParam => bounds(parameter)
+          case _ => ())
         case IfLike(_, _, branches) => split(branches)
         case Rcd(_, stats) => stats.foreach(visit)
         case Forall(params, _, _) =>

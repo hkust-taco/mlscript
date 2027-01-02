@@ -1,0 +1,33 @@
+:.
+
+// Each level pairs the value of the previous level with itself, so the type of the last level has
+// one distinct component for each level and twice as many occurrences of it as the level above.
+// Simplification rewrites each occurrence (`TypeSimplifier.Rewrite` keeps no record of the types
+// that it has rewritten), so its work doubles with each level: about 100 thousand rewriting steps
+// for the 14 levels below, and 6 million steps, which take 3 seconds, for 20 levels.
+// The enclosing function returns a number, which keeps this type out of the printed signature.
+:js
+:expect 14
+private fun levels(y) =
+  fun nested(x) =
+    let p1 = [x, x]
+    let p2 = [p1, p1]
+    let p3 = [p2, p2]
+    let p4 = [p3, p3]
+    let p5 = [p4, p4]
+    let p6 = [p5, p5]
+    let p7 = [p6, p6]
+    let p8 = [p7, p7]
+    let p9 = [p8, p8]
+    let p10 = [p9, p9]
+    let p11 = [p10, p10]
+    let p12 = [p11, p11]
+    let p13 = [p12, p12]
+    let p14 = [p13, p13]
+    p14
+  nested(y)
+  14
+levels(0)
+//│ = 14
+//│ Signature of levels: (⊤) -> 14
+//│ Type: 14

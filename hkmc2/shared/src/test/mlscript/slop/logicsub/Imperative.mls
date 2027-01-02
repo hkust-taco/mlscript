@@ -1,0 +1,32 @@
+:.
+
+fun emit(test: Bool) = if test do print(42)
+emit(false)
+//│ Signature of emit: (Bool) -> ()
+
+fun repeat(test: Bool) = while test do print(0)
+repeat(false)
+//│ Signature of repeat: (Bool) -> ()
+
+:e
+fun bad(test: Bool) = while test do print('oops as Int)
+//│ ╔══[COMPILATION ERROR] Type error in string literal with expected type Int
+//│ ║  l.+1: 	fun bad(test: Bool) = while test do print('oops as Int)
+//│ ║        	                                          ^^^^^
+//│ ╟── because: cannot constrain  Bool  <:  ¬true
+//│ ╙── because: cannot constrain  "oops"  <:  Int
+//│ Signature of bad: (Bool) -> ()
+
+:e
+fun discard(test: Bool): Int = if test do print(0)
+//│ ═══[COMPILATION ERROR] Cannot use a value of type '()' at an unrelated type 'Int'
+//│ ╔══[COMPILATION ERROR] Type error in `if` statement with expected type Int
+//│ ║  l.+1: 	fun discard(test: Bool): Int = if test do print(0)
+//│ ║        	                                  ^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ()  <:  Int
+//│ Signature of discard: (Bool) -> Int
+
+fun guarded(test: Bool, step: () ->{Str} Int) = if test do step()
+fun looping(test: Bool, step: () ->{Str} Int) = while test do step()
+//│ Signature of guarded: (Bool, () ->{Str} Int) ->{Str} ()
+//│ Signature of looping: (Bool, () ->{Str} Int) ->{Str} ()

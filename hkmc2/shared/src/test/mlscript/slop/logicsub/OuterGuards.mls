@@ -10,7 +10,6 @@ fun wrap[A](x) = {
   fun inner[B]() = envId()
   inner()([x])
 }
-//│ Signature of inner: [outer] -> () -> (outer1 | outer) -> outer1 | outer
 //│ ╔══[WARNING] No value can satisfy the inferred type of parameter x.
 //│ ║  l.+1: 	fun wrap[A](x) = {
 //│ ║        	            ^
@@ -37,7 +36,6 @@ fun preserve(x) = {
   fun inner[B]() = envId()
   inner()(x)
 }
-//│ Signature of inner: [outer] -> () -> (P | outer) -> P | outer
 
 :e
 envId()(1)

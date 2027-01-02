@@ -1,0 +1,83 @@
+:.
+
+// The same recursive site swaps its arguments in each opening.
+// Only one recursive call runs. Keep the second field precise.
+:js
+:expect false
+class Flip(x, y) {
+  val first = x
+  val second = if x is true then new Flip(y, x).first else y
+}
+new Flip(true, false).second as false
+//│ = false
+//│ class Flip: ['x, 'y, 'res, 'x1, 'y1, 'x2] -> ('x, 'y) -> Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res} with {
+//│   val Flip#x: 'x
+//│   val Flip#y: 'y
+//│   val first: 'x
+//│   val second: 'res
+//│ }
+//│ Where:
+//│   'x <: true ∨ 'y <: 'res
+//│   'x >:< true =>
+//│       'y <: ⊥ ∨
+//│           'x1 <: 'res
+//│           'y <: 'x1
+//│       'x <: 'y1
+//│       'y <: 'x2
+//│   'x2 >:< true =>
+//│       'x2 <: 'y1
+//│       'y1 <: 'x2
+//│ fun Flip: ['x, 'y, 'res, 'x1, 'y1, 'x2] -> ('x, 'y) -> Flip {val Flip#x: 'x, val Flip#y: 'y, first: 'x, second: 'res}
+//│ Where:
+//│   'x <: true ∨ 'y <: 'res
+//│   'x >:< true =>
+//│       'y <: ⊥ ∨
+//│           'x1 <: 'res
+//│           'y <: 'x1
+//│       'x <: 'y1
+//│       'y <: 'x2
+//│   'x2 >:< true =>
+//│       'x2 <: 'y1
+//│       'y1 <: 'x2
+//│ Type: false
+
+:e
+new Flip(true, false).second as true
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type true
+//│ ║  l.+1: 	new Flip(true, false).second as true
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  true
+//│ ╙── because: cannot constrain  false  <:  true
+//│ Type: true
+
+// Test a separate flag so the conditional cannot narrow x or y.
+:js
+:expect "s"
+class Swap(x, y, run: Bool) {
+  val first = x
+  val second = if run then new Swap(y, x, false).first else y
+}
+new Swap(1, 's, true).second as Str
+//│ = "s"
+//│ class Swap: ['x, 'y] -> ('x, 'y, Bool) -> Swap {val Swap#x: 'x, val Swap#y: 'y, first: 'x, second: 'y} with {
+//│   val Swap#x: 'x
+//│   val Swap#y: 'y
+//│   val Swap#run: Bool
+//│   val first: 'x
+//│   val second: 'y
+//│ }
+//│ fun Swap: ['x, 'y] -> ('x, 'y, Bool) -> Swap {val Swap#x: 'x, val Swap#y: 'y, first: 'x, second: 'y}
+//│ Type: Str
+
+:e
+new Swap(1, 's, true).second as Int
+//│ ╔══[COMPILATION ERROR] Type error in selection with expected type Int
+//│ ║  l.+1: 	new Swap(1, 's, true).second as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int

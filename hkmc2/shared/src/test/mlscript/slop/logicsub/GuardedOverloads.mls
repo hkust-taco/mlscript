@@ -10,9 +10,6 @@ fun delayed[A]() = {
   }
   helper(() => 1)
 }
-//│ Signature of helper: ['app, 'eff, 'app1, 'B, 'eff1] -> (() ->{'eff1} 'app) ->{'eff1 | 'eff} 'app1
-//│ Where:
-//│   'app <: ⊥ ∨ ((A & Str) -> Str) & (('B & Int) -> 'B) <: (1) ->{'eff} 'app1
 //│ Signature of delayed: () -> 1
 
 fun useDelayed(y) = {

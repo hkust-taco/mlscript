@@ -51,6 +51,15 @@ type First = Second
 type Second = Third
 type Third = First
 //│ ╔══[COMPILATION ERROR] Resolution error in member reference
+//│ ║  l.+3: 	type Third = First
+//│ ║        	             ^^^^^
+//│ ╟── Unguarded recursive type alias 'Third'.
+//│ ║  l.+2: 	type Second = Third
+//│ ║        	              ^^^^^
+//│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
+//│ ║  l.+3: 	type Third = First
+//│ ╙──      	     ^^^^^
+//│ ╔══[COMPILATION ERROR] Resolution error in member reference
 //│ ║  l.+2: 	type Second = Third
 //│ ║        	              ^^^^^
 //│ ╟── Unguarded recursive type alias 'Second'.
@@ -67,15 +76,6 @@ type Third = First
 //│ ║        	             ^^^^^
 //│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
 //│ ║  l.+1: 	type First = Second
-//│ ╙──      	     ^^^^^
-//│ ╔══[COMPILATION ERROR] Resolution error in member reference
-//│ ║  l.+3: 	type Third = First
-//│ ║        	             ^^^^^
-//│ ╟── Unguarded recursive type alias 'Third'.
-//│ ║  l.+2: 	type Second = Third
-//│ ║        	              ^^^^^
-//│ ╟── Recursive references must pass through a record, tuple, function, or nominal type.
-//│ ║  l.+3: 	type Third = First
 //│ ╙──      	     ^^^^^
 
 // A guarded branch does not guard a separate recursive alternative.

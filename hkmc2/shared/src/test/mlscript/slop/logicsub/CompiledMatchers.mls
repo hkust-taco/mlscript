@@ -1,0 +1,86 @@
+:.
+
+open annotations.{ compile }
+
+// The checker types a match from the split that the pattern compiler makes for it and that lowering
+// translates. A match annotated with `@compile` can have the code of a compiled matcher in that split.
+// This code calls functions that the pattern compiler generates, such as `memoizeTransform`, and tells
+// a failure by comparing a result with `false`. The checker has no types for these functions and learns
+// nothing from the comparison.
+
+:js
+data class Box[A](val value: A)
+pattern Count = (null => 0) | (Box(Count as n) => n + 1)
+pattern Maybe(pattern P) = null | P
+fun nat(n: Int): Box[Any] | null = if n is 0 then null else Box(nat(n - 1))
+//│ class Box: [A] -> (A) -> Box[A] with {
+//│   val value: A
+//│ }
+//│ fun Box: [A] -> (A) -> Box[A]
+//│ Signature of nat: (Int) -> Box[⊤] | null
+
+// The compiled match of a definition without pattern arguments calls the matcher of that definition,
+// as a match without `@compile` does.
+:js
+:expect 3
+fun compiledCount(x: Box[Any] | null): Int = if x is @compile Count as n then n else -1
+compiledCount(nat(3))
+//│ = 3
+//│ Signature of compiledCount: (Box[⊤] | null) -> Int
+//│ Type: Int
+
+// The compiled match of a definition with a pattern argument has a matcher of its own.
+:js
+:fixme
+:expect 1
+fun compiledArgument(x: Box[Any] | null): Int | null = if x is @compile Maybe(Count) as n then n else -1
+compiledArgument(nat(1))
+//│ = 1
+//│ ═══[COMPILATION ERROR] The logic-subtyping checker has no type for variable 'memoizeTransform'.
+//│ ═══[COMPILATION ERROR] The logic-subtyping checker has no type for variable 'suspendPatternInput'.
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ╟── because: cannot constrain  Box[⊤] | null  <:  'input
+//│ ╟── because: cannot constrain  Box[⊤]  <:  'input
+//│ ╟── because: cannot constrain  Box[⊤]  <:  ¬Box | null
+//│ ╟── because: cannot constrain  Box & 'input  <:  Object & {val value: 'value} | null
+//│ ╟── because: cannot constrain  'input  <:  ¬Box | null | Object & {val value: 'value}
+//│ ╟── because: cannot constrain  Box[⊤]  <:  ¬Box | null | Object & {val value: 'value}
+//│ ╟── because: cannot constrain  ⊤  <:  'value
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  ⊥
+//│ ╟── because: cannot constrain  () -> 0  <:  ⊥
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  'reach1
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'value  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  ⊥
+//│ ╟── because: cannot constrain  () -> 0  <:  ⊥
+//│ ╟── because: cannot constrain  Bool  <:  'app
+//│ ╟── because: cannot constrain  Bool  <:  ¬true
+//│ ╟── because: cannot constrain  'value  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'res  <:  () ->{'eff} 'app1
+//│ ╙── because: cannot constrain  false  <:  () ->{'eff} 'app1
+//│ ╔══[COMPILATION ERROR] Type error in application
+//│ ╟── because: cannot constrain  'app2  <:  ¬true
+//│ ╟── because: cannot constrain  Bool  <:  ¬true
+//│ ╟── because: cannot constrain  'res1  <:  ⊥
+//│ ╟── because: cannot constrain  ‹error›  <:  ⊥
+//│ ╟── because: cannot constrain  Box[⊤] | null  <:  ⊥
+//│ ╟── because: cannot constrain  'res1  <:  () ->{'eff1} 'app3
+//│ ╙── because: cannot constrain  false  <:  () ->{'eff1} 'app3
+//│ Signature of compiledArgument: (Box[⊤] | null) -> Int | null
+//│ Type: null | Int
+
+// The checker types a pattern definition from a split of its own (see PatternWarnings.mls), which has
+// no compiled matcher, so it accepts the same pattern in a definition.
+:js
+:expect 1
+pattern MaybeCount = Maybe(Count)
+fun viaDefinition(x: Box[Any] | null): Int | null = if x is MaybeCount as n then n else -1
+viaDefinition(nat(1))
+//│ = 1
+//│ Signature of viaDefinition: (Box[⊤] | null) -> Int | null
+//│ Type: null | Int

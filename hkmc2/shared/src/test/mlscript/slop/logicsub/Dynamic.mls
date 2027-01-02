@@ -1,0 +1,42 @@
+:.
+
+fun unchecked(x) = x!a
+fun uncheckedKey(x, key) = x!(key)
+fun computed(x, key) = x.(key)
+fun invoke(x: dyn) = x.foo(0)
+fun construct(x: dyn) = new! x(1)
+fun write(x, v) = set x!a = v
+fun accept(x: dyn): Int = x
+fun escape(x: Int): dyn = x
+//│ Signature of unchecked: (⊤) -> dyn
+//│ Signature of uncheckedKey: (⊤, ⊤) -> dyn
+//│ Signature of computed: (⊤, ⊤) -> ⊤
+//│ Signature of invoke: (dyn) -> dyn
+//│ Signature of construct: (dyn) -> dyn
+//│ Signature of write: (⊤, ⊤) -> ()
+//│ Signature of accept: (dyn) -> Int
+//│ Signature of escape: (Int) -> dyn
+
+unchecked({a: 1}) as Str
+uncheckedKey({a: 1}, 'a) as Str
+invoke({}) as Int
+//│ Type: Int
+
+:e
+computed({a: 1}, 'a) as Str
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Str
+//│ ║  l.+1: 	computed({a: 1}, 'a) as Str
+//│ ║        	^^^^^^^^^^^^^^^^^^^^
+//│ ╙── because: cannot constrain  ⊤  <:  Str
+//│ Type: Str
+
+fun effectful(x: () ->{Int} dyn, key: () ->{Str} Str) = x()!(key())
+//│ Signature of effectful: (() ->{Int} dyn, () ->{Str} Str) ->{Int | Str} dyn
+
+:e
+fun bad(x) = x!f(1 as Str)
+//│ ╔══[COMPILATION ERROR] Type error in integer literal with expected type Str
+//│ ║  l.+1: 	fun bad(x) = x!f(1 as Str)
+//│ ║        	                 ^
+//│ ╙── because: cannot constrain  1  <:  Str
+//│ Signature of bad: (⊤) -> dyn

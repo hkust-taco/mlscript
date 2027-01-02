@@ -14,12 +14,18 @@ fun polymorphicIdentity(x) = x
 class Packet[A](val contents: A)
 fun read(packet: Packet[Int]) = packet.contents
 fun project(packet: Packet[Int]) = packet.Packet#contents
+//│ class Packet: [A] -> (A) -> Packet[A] with {
+//│   val contents: A
+//│ }
+//│ fun Packet: [A] -> (A) -> Packet[A]
 //│ Signature of read: (Packet[Int]) -> Int
 //│ Signature of project: (Packet[Int]) -> Int
 
 // An inherited field takes its type from the parent arguments of the receiver's class.
 class IntPacket() extends Packet[Int](1)
 fun inherited(packet: IntPacket) = packet.contents
+//│ class IntPacket: () -> IntPacket
+//│ fun IntPacket: () -> IntPacket
 //│ Signature of inherited: (IntPacket) -> Int
 
 // The literal key selects the same field at runtime and in the inferred type.
@@ -28,7 +34,7 @@ fun inherited(packet: IntPacket) = packet.contents
 fun first(pair) = pair."0"
 first([42, 'other])
 //│ = 42
-//│ Signature of first: ['tmp] -> (Object & {0: 'tmp}) -> 'tmp
+//│ Signature of first: ['tmp, 'eff] -> (Object & {0: 'tmp ! 'eff}) ->{'eff} 'tmp
 //│ Type: 42
 
 // A quoted lookup bypasses member resolution. The checker must detect
@@ -38,7 +44,7 @@ fun missingField(f: () ->{Str} Int) = [f()].'a
 //│ ╔══[COMPILATION ERROR] Type error in dynamic selection
 //│ ║  l.+1: 	fun missingField(f: () ->{Str} Int) = [f()].'a
 //│ ║        	                                      ^^^^^^^^
-//│ ╙── because: cannot constrain  Object & {0: Int}  <:  Object & {a: 'tmp}
+//│ ╙── because: cannot constrain  [Int]  <:  Object & {a: 'tmp ! 'eff}
 //│ Signature of missingField: (() ->{Str} Int) ->{Str} ⊥
 
 // A failed tuple projection evaluates its receiver before recovering.
@@ -56,4 +62,8 @@ fun missing(f: () ->{Str} Int) = [f()].1
 class Any()
 class Nothing()
 fun shadow(a: Any, b: Nothing) = [a, b]
-//│ Signature of shadow: (Any, Nothing) -> Object & {0: Any, 1: Nothing}
+//│ class Any: () -> Any
+//│ fun Any: () -> Any
+//│ class Nothing: () -> Nothing
+//│ fun Nothing: () -> Nothing
+//│ Signature of shadow: (Any, Nothing) -> [Any, Nothing]

@@ -1,0 +1,37 @@
+:.
+
+class Base(val x) {
+  fun read() = x
+}
+class Child(val n) extends Base(n) {
+  fun see() = this.read()
+  fun retrieve() = this.x
+}
+[new Child(1).see() as Int, new Child('s).retrieve() as Str]
+//│ class Base: ['x] -> ('x) -> Base {x: 'x} with {
+//│   val x: 'x
+//│   fun read: () -> 'x
+//│ }
+//│ fun Base: ['x] -> ('x) -> Base {x: 'x}
+//│ class Child: ['n] -> ('n) -> Child {x: 'n, n: 'n} with {
+//│   val n: 'n
+//│   fun see: ['app] -> () -> 'app where {
+//│     'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
+//│   }
+//│   fun retrieve: ['app] -> () -> 'app where {
+//│     'n <: ⊥ ∨ Child {x: 'n, n: 'n} <: Base {x: 'app}
+//│   }
+//│ }
+//│ fun Child: ['n] -> ('n) -> Child {x: 'n, n: 'n}
+//│ Type: [Int, Str]
+
+:e
+new Child('s).see() as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Child('s).see() as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'reach  <:  ⊥
+//│ ╟── because: cannot constrain  ⊤  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int

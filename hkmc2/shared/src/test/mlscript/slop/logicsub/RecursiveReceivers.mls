@@ -1,0 +1,61 @@
+:.
+
+class Swap(val x) {
+  fun other(y) = new Swap(y).x
+  fun read() = x
+  fun from(y) = new Swap(y).read()
+}
+[new Swap(1).other('s) as Str, new Swap('s).from(1) as Int]
+//│ class Swap: ['x] -> ('x) -> Swap {x: 'x} with {
+//│   val x: 'x
+//│   fun other: ['y, 'app] -> ('y) -> 'app where {
+//│     'y <: ⊥ ∨ 'y <: 'app
+//│   }
+//│   fun read: () -> 'x
+//│   fun from: ['y, 'app] -> ('y) -> 'app where {
+//│     'y <: ⊥ ∨ 'y <: 'app
+//│   }
+//│ }
+//│ fun Swap: ['x] -> ('x) -> Swap {x: 'x}
+//│ Type: [Str, Int]
+
+:e
+new Swap(1).other('s) as Int
+//│ ╔══[COMPILATION ERROR] Type error in application with expected type Int
+//│ ║  l.+1: 	new Swap(1).other('s) as Int
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'x  <:  ⊥
+//│ ╟── because: cannot constrain  1  <:  ⊥
+//│ ╟── because: cannot constrain  'app  <:  Int
+//│ ╙── because: cannot constrain  "s"  <:  Int
+//│ Type: Int
+
+class ValCycle() {
+  val cell = new Cell(() => get())
+  fun get() = cell.value
+}
+class Cell(val thunk) {
+  val value = 42
+}
+new ValCycle().get() as Int
+//│ class ValCycle: ['thunk, 'cell, 'res] -> () -> 'res with {
+//│   val cell: 'cell
+//│   fun get: () -> 42
+//│ }
+//│ Where:
+//│   Cell {thunk: 'thunk, value: 42} <: 'cell
+//│   () -> 42 <: 'thunk
+//│   'cell <: Cell
+//│   'thunk <: ⊥ ∨ (ValCycle {cell: 'cell}) <: 'res
+//│ fun ValCycle: ['thunk, 'cell, 'res] -> () -> 'res
+//│ Where:
+//│   Cell {thunk: 'thunk, value: 42} <: 'cell
+//│   () -> 42 <: 'thunk
+//│   'cell <: Cell
+//│   'thunk <: ⊥ ∨ (ValCycle {cell: 'cell}) <: 'res
+//│ class Cell: ['thunk] -> ('thunk) -> Cell {thunk: 'thunk, value: 42} with {
+//│   val thunk: 'thunk
+//│   val value: 42
+//│ }
+//│ fun Cell: ['thunk] -> ('thunk) -> Cell {thunk: 'thunk, value: 42}
+//│ Type: Int

@@ -1,0 +1,209 @@
+:.
+
+// The written type of a private field holds for every instance. The methods of the class assign
+// the field by its name, through `this`, and through another instance of the class.
+:js
+:expect [3, 5]
+class Hidden() {
+  private mut val count: Int = 0
+  fun incr() = set count = count + 1
+  fun twice() = set this.count = this.count * 2
+  fun copyTo(other: Hidden) = set other.count = count + 3
+  fun get() = count
+}
+let hidden = new Hidden()
+let other = new Hidden()
+hidden.incr()
+hidden.twice()
+hidden.copyTo(other)
+hidden.incr()
+[hidden.get(), other.get()]
+//│ = [3, 5]
+//│ hidden = Hidden()
+//│ other = Hidden()
+//│ class Hidden: () -> Hidden with {
+//│   mut val Hidden#count: Int
+//│   fun incr: () -> ()
+//│   fun twice: () -> ()
+//│   fun copyTo: (Hidden) -> ()
+//│   fun get: () -> Int
+//│ }
+//│ fun Hidden: () -> Hidden
+//│ Type: [Int, Int]
+
+:e
+class Mistyped() {
+  private mut val count: Int = 0
+  fun rename() = set count = 'zero
+}
+//│ ╔══[COMPILATION ERROR] Cannot use a value of type 'Str' at an unrelated type 'Int'
+//│ ║  l.+3: 	  fun rename() = set count = 'zero
+//│ ╙──      	                     ^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+3: 	  fun rename() = set count = 'zero
+//│ ║        	                     ^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  Mistyped  <:  Object & {mut Mistyped#count: in "zero" out ⊤}
+//│ ╙── because: cannot constrain  "zero"  <:  Int
+//│ class Mistyped: () -> Mistyped with {
+//│   mut val Mistyped#count: Int
+//│   fun rename: () -> ()
+//│ }
+//│ fun Mistyped: () -> Mistyped
+
+// The written type can mention the type parameters of the class.
+:js
+:expect [1, "one"]
+class Bag[A](seed: A) {
+  private mut val item: A = seed
+  fun put(x: A) = set item = x
+  fun get() = item
+}
+fun refill(bag: Bag[Int]) = bag.put(1)
+let numbers = new Bag(0)
+let words = new Bag('zero)
+refill(numbers)
+words.put('one)
+[numbers.get(), words.get()]
+//│ = [1, "one"]
+//│ numbers = Bag(_)
+//│ words = Bag(_)
+//│ class Bag: [A] -> (A) -> Bag[A] with {
+//│   val Bag#seed: A
+//│   mut val Bag#item: A
+//│   fun put: (A) -> ()
+//│   fun get: () -> A
+//│ }
+//│ fun Bag: [A] -> (A) -> Bag[A]
+//│ Signature of refill: (Bag[Int]) -> ()
+//│ Type: [Int, "zero" | "one"]
+
+:e
+class Mixed[A](seed: A) {
+  private mut val item: A = seed
+  fun put(x: Str) = set item = x
+}
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+3: 	  fun put(x: Str) = set item = x
+//│ ║        	                        ^^^^^^^^
+//│ ╟── because: cannot constrain  Mixed[A]  <:  Object & {mut Mixed#item: in Str out ⊤}
+//│ ╙── because: cannot constrain  Str  <:  A
+//│ class Mixed: [A] -> (A) -> Mixed[A] with {
+//│   val Mixed#seed: A
+//│   mut val Mixed#item: A
+//│   fun put: (Str) -> ()
+//│ }
+//│ fun Mixed: [A] -> (A) -> Mixed[A]
+
+// An immutable private field takes no assignment.
+:e
+class Fixed() {
+  private val count: Int = 0
+  fun incr() = set count = count + 1
+}
+//│ ╔══[COMPILATION ERROR] Cannot assign to immutable field 'count'
+//│ ║  l.+3: 	  fun incr() = set count = count + 1
+//│ ║        	                   ^^^^^
+//│ ╟── Defined here:
+//│ ║  l.+2: 	  private val count: Int = 0
+//│ ╙──      	              ^^^^^
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+3: 	  fun incr() = set count = count + 1
+//│ ║        	                   ^^^^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  'app  <:  ⊥
+//│ ╟── because: cannot constrain  Int  <:  ⊥
+//│ ╙── because: cannot constrain  Fixed  <:  Object & {mut Fixed#count: in 'app out ⊤}
+//│ class Fixed: () -> Fixed with {
+//│   val Fixed#count: Int
+//│   fun incr: () -> ()
+//│ }
+//│ fun Fixed: () -> Fixed
+
+// The same assignments to a public field, and to a private field without a written type.
+:js
+:expect [1, 1]
+class Shown() {
+  mut val count: Int = 0
+  fun incr() = set count = count + 1
+}
+class Inferred() {
+  private mut val count = 0
+  fun incr() = set count = count + 1
+  fun get() = count
+}
+let shown = new Shown()
+let inferred = new Inferred()
+shown.incr()
+inferred.incr()
+[shown.count, inferred.get()]
+//│ = [1, 1]
+//│ inferred = Inferred()
+//│ shown = Shown()
+//│ class Shown: () -> Shown with {
+//│   mut val count: Int
+//│   fun incr: () -> ()
+//│ }
+//│ fun Shown: () -> Shown
+//│ class Inferred: ['count] -> () -> Inferred {mut Inferred#count: 'count} with {
+//│   mut val Inferred#count: 'count
+//│   fun incr: ['app, 'eff, 'app1] -> () ->{'eff} 'app where {
+//│     'count <: ⊥ ∨ 'app1 <: ⊥ ∨
+//│         () <: 'app
+//│         Inferred {mut Inferred#count: 'count} <: Object & {mut Inferred#count: in 'app1 out ⊤}
+//│     'count <: ⊥ ∨ ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('count, 1) ->{'eff} 'app1
+//│   }
+//│   fun get: () -> 'count
+//│ }
+//│ Where:
+//│   0 <: 'count
+//│ fun Inferred: ['count] -> () -> Inferred {mut Inferred#count: 'count}
+//│ Where:
+//│   0 <: 'count
+//│ Type: [Int, Int]
+
+// A method of the declaring class assigns the private field of an instance of a subclass.
+:js
+:expect 7
+class Base() {
+  private mut val count: Int = 0
+  fun reset(other: Derived) = set other.count = 7
+  fun read() = count
+}
+class Derived() extends Base()
+let derived = new Derived()
+new Base().reset(derived)
+derived.read()
+//│ = 7
+//│ derived = Derived()
+//│ class Base: () -> Base with {
+//│   mut val Base#count: Int
+//│   fun reset: (Derived) -> ()
+//│   fun read: () -> Int
+//│ }
+//│ fun Base: () -> Base
+//│ class Derived: () -> Derived
+//│ fun Derived: () -> Derived
+//│ Type: Int
+
+// A subclass fixes the type argument of its parent, and with it the type of the private field.
+:js
+:e
+class Store[A](seed: A) {
+  private mut val item: A = seed
+  fun fill(other: IntStore, x: A) = set other.item = x
+  fun get() = item
+}
+class IntStore() extends Store[Int](0)
+//│ ╔══[COMPILATION ERROR] Type error in assignment
+//│ ║  l.+3: 	  fun fill(other: IntStore, x: A) = set other.item = x
+//│ ║        	                                        ^^^^^^^^^^^^^^
+//│ ╟── because: cannot constrain  IntStore  <:  Object & {mut Store#item: in A out ⊤}
+//│ ╙── because: cannot constrain  A  <:  Int
+//│ class Store: [A] -> (A) -> Store[A] with {
+//│   val Store#seed: A
+//│   mut val Store#item: A
+//│   fun fill: (IntStore, A) -> ()
+//│   fun get: () -> A
+//│ }
+//│ fun Store: [A] -> (A) -> Store[A]
+//│ class IntStore: () -> IntStore
+//│ fun IntStore: () -> IntStore

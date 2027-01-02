@@ -1,0 +1,63 @@
+:..
+:js
+
+// A variable declared without a value receives it from a later definition.
+
+:expect "text"
+fun direct() = {
+  let held
+  held = 'text
+  held
+}
+direct()
+//│ = "text"
+
+:expect "text"
+fun stored() = {
+  let held
+  fun put(value) = { held = value }
+  put('text)
+  held
+}
+stored()
+//│ = "text"
+
+:expect "text"
+class Holder {
+  let held = 0
+  fun put(value) = { held = value }
+  fun get() = held
+}
+let holder = new Holder()
+holder.put('text)
+holder.get()
+//│ = "text"
+//│ holder = Holder
+
+// An assignment of the same variable resolves.
+:expect "text"
+class Kept {
+  let held = 0
+  fun put(value) = { set held = value }
+  fun get() = held
+}
+let kept = new Kept()
+kept.put('text)
+kept.get()
+//│ = "text"
+//│ kept = Kept
+
+// The value crosses two calls before the outer function reads its member.
+:expect 42
+class Entry(val n: Int)
+fun storedEntry() = {
+  let held
+  fun save(item) = {
+    fun put(value) = { held = value }
+    put(item)
+  }
+  save(new Entry(42))
+  held.n
+}
+storedEntry()
+//│ = 42

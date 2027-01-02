@@ -151,9 +151,9 @@ object Pattern:
     // in the order of the slots of a rebuilt tuple.
     private[semantics] lazy val elements: Vector[Pattern] = leading.toVector ++ spread.fold(Vector.empty):
       case (_, middle, trailing) => middle +: trailing.toVector
-    private[semantics] lazy val arity: TupleLayout.Arity =
+    private[semantics] lazy val arity: TupleArity =
       val count = leading.length
-      TupleLayout.Arity(count, count, spread.nonEmpty, spread.fold(0)(_._3.length))
+      TupleArity(count, count, spread.nonEmpty, spread.fold(0)(_._3.length))
 
   trait CompositionImpl:
     self: Pattern.Composition =>

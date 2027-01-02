@@ -1,0 +1,66 @@
+:.
+
+// The forms of class refinement patterns that doc/reference.md shows.
+
+// A test without branches.
+:js
+:expect [true, false, false]
+class Item(val count: Int | Str)
+fun test(x) = x is Item { count: Int }
+[test(new Item(1)), test(new Item('a)), test(0)]
+//│ = [true, false, false]
+//│ class Item: (Int | Str) -> Item with {
+//│   val count: Int | Str
+//│ }
+//│ fun Item: (Int | Str) -> Item
+//│ Signature of test: ['x, 'res, 'field_count$, 'eff] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ false <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ false <: 'res
+//│       'field_count$ >:< Int => true <: 'res
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff}
+//│ Type: [false | true, false | true, false]
+
+// The refinement has the meaning of a chain of the class pattern and the record pattern.
+:js
+:expect [1, 0, 0]
+fun chained(x) = if x is Item >> { count: Int } then 1 else 0
+[chained(new Item(1)), chained(new Item('a)), chained(0)]
+//│ = [1, 0, 0]
+//│ Signature of chained: ['x, 'res, 'field_count$, 'eff] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ 0 <: 'res
+//│       'field_count$ >:< Int => 1 <: 'res
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff}
+//│ Type: [0 | 1, 0 | 1, 0]
+
+// Only the pattern to the right of a field name introduces a binding.
+:js
+:expect [2, "a", 2]
+fun number(x) = if x is Item { count: Int as count } then count + 1 else 0
+fun field(x) = if x is Item { count: count } then count else 0
+fun pun(x) = if x is Item { :count } then count else 0
+[number(new Item(1)), field(new Item('a)), pun(new Item(2))]
+//│ = [2, "a", 2]
+//│ Signature of number: ['x, 'eff, 'res, 'field_count$, 'eff1, 'app, 'eff2] -> ('x) ->{'eff2 | 'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item =>
+//│       'field_count$ <: Int ∨ 0 <: 'res
+//│       'field_count$ >:< Int =>
+//│           'eff1 <: 'eff
+//│           'app <: 'res
+//│           ((Int, Int) -> Int) & ((Num & ¬Int, Num) -> Num) & ((Int, Num & ¬Int) -> Num) & ((BigInt, BigInt) -> BigInt) & ((Str, Str) -> Str) <: ('field_count$ & Int, 1) ->{'eff1} 'app
+//│       'x & Item <: Object & {count: 'field_count$ ! 'eff2}
+//│ Signature of field: ['x, 'res, 'eff] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res ! 'eff}
+//│ Signature of pun: ['x, 'res, 'eff] -> ('x) ->{'eff} 'res
+//│ Where:
+//│   'x <: Item ∨ 0 <: 'res
+//│   'x >:< Item => 'x & Item <: Object & {count: 'res ! 'eff}
+//│ Type: [Int, Str | Int, Str | Int]

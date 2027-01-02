@@ -47,6 +47,7 @@ private[logicsub] object CallDomain:
   def foreachFactor(types: Iterator[Type])(f: Type => Unit): Unit =
     val seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Type, java.lang.Boolean])
     def visit(t: Type): Unit = if seen.add(t) then t.toBasic match
+      case AliasName(name) => visit(name.body)
       case c: ClassLikeType => c.strictComponents.foreach(visit)
       case Top => ()
       case leaf => f(leaf)

@@ -391,9 +391,9 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
     (val tree: Tree.App, val typ: Opt[Type], val resSym: FlowSymbol) extends Term, ResolvableImpl, AppImpl
   case TyApp(lhs: Term, targs: Ls[Term])
     (val typ: Opt[Type]) extends Term, ResolvableImpl
-  /** `checked` asks resolution to validate the receiver and determine the element
-    * interface (`obj.[idx]`); it does not require a compile-time index value.
-    * `arrayIdx` independently selects array indexing in the generated code. */
+  /** Dot access requests checking. The ! operator opts out, even for a literal key.
+    * For `obj.[idx]`, resolution determines the element interface without requiring
+    * a compile-time index. `arrayIdx` independently selects array indexing in the generated code. */
   case DynSel(prefix: Term, fld: Term, arrayIdx: Bool, checked: Bool) extends Term, PossiblyErroneous
   case Tup(fields: Ls[Elem])(val tree: Tree.Tup) extends Term, TupleLiteral
   case Mut(underlying: Tup | Rcd | New | DynNew)
@@ -623,6 +623,15 @@ enum Term extends Statement, AutoLocated, ShapePublisher:
 end Term
 
 object Term:
+  /** The single written bound in `in out T`. Keep one source occurrence
+    * for resolution, cloning and traversal. Its input and output can
+    * nevertheless differ after substituting projected type parameters. */
+  object ExactBounds:
+    def apply(bound: Term): WildcardTy = WildcardTy(S(bound), S(bound))
+    def unapply(term: Term): Opt[Term] = term match
+      case WildcardTy(S(input), S(output)) if input is output => S(input)
+      case _ => N
+
   /** Builds a lambda after source erasure with the representation of its body's result.
     * Pass `N` when the generated body has no known result representation.
     */
@@ -715,7 +724,15 @@ final case class LetDecl(sym: LocalVarSymbol | TermSymbol, annotations: Ls[Annot
   * Resolution also creates the fields that a record or a record type derives from others
   * (see RecordFieldSymbol). Such a field is no statement of any record literal.
   */
-final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(val mut: Bool, val key: Opt[MemberKey]) extends Statement, AutoLocated:
+final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(
+  val mut: Bool, val key: Opt[MemberKey], val access: RcdField.Access
+) extends Statement, AutoLocated:
+  def readEffect: Opt[Term] = access match
+    case RcdField.Access.Read(effect, _) => effect
+    case RcdField.Access.Stored => N
+  def refinesMember: Bool = access match
+    case RcdField.Access.Read(_, refine) => refine
+    case RcdField.Access.Stored => false
   // Fresh fields have a completed member definition. Lowering clones reuse its symbols.
   val tsym: RecordFieldSymbol = sym.tsym match
     case S(tsym: RecordFieldSymbol) => tsym
@@ -726,27 +743,33 @@ final case class RcdField(field: Term, rhs: Term, sym: BlockMemberSymbol)(val mu
     case _ => ()
 
 object RcdField:
+  /** Stored fields contain a value before selection. A read requirement promises a result only
+    * when selection returns, and can have an effect. In a refinement, a bare name must refer
+    * to a member of the base, which can itself supply a stronger storage guarantee. */
+  enum Access:
+    case Stored
+    case Read(effect: Opt[Term], refine: Bool)
   /** Construct a generated value field of an immutable record, whose symbol does not participate in source erasure. */
   def apply(field: Term, rhs: Term)(using State): RcdField =
     make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = false, mut = false,
-      mutable = false, symbol = N)
+      mutable = false, symbol = N, access = Access.Stored)
   /** Construct a field that a record literal declares with the value `rhs`. It is written with `mut` if `mut`,
     * and its record is written with `mut` if `mutableRecord`. */
   def source(field: Term, rhs: Term, mut: Bool, mutableRecord: Bool)(using State): RcdField =
     make(field, rhs, signature = N, signatureParams = Nil, initializer = S(rhs), source = true, mut = mut,
-      mutable = mut || mutableRecord, symbol = N)
+      mutable = mut || mutableRecord, symbol = N, access = Access.Stored)
   /** Declare a structural field with the given type or bounds. Its term symbol carries the
     * read type for erasure. The field retains the written bounds for reads and assignments.
     * A method field has the parameter lists `signatureParams`, which its type spells out
     * (see TermDefinition). `mut` and `mutableRecord` are those of `source`. */
   def signature(field: Term, bounds: Term, signatureParams: Ls[ParamList], mut: Bool, mutableRecord: Bool,
-      symbol: Opt[SymbolKey])(using State, Ctx): RcdField =
+      symbol: Opt[SymbolKey], access: Access)(using State, Ctx): RcdField =
     val readType = bounds match
       case Term.WildcardTy(_, output) =>
         output.getOrElse(ctx.builtins.Any.ref(new Tree.Ident("Any").withLocOf(bounds)))
       case tpe => tpe
     make(field, bounds, signature = S(readType), signatureParams = signatureParams, initializer = N, source = true,
-      mut = mut, mutable = mut || mutableRecord, symbol = symbol)
+      mut = mut, mutable = mut || mutableRecord, symbol = symbol, access = access)
   /** Create the field that `spread` copies from `origin`. The field name retains its declaration site.
     * The spread identifies the copy in the receiving record, whose mutability determines whether it can be assigned.
     * Resolution reads its initial value through the field's `root`, so its definition has no body. */
@@ -754,7 +777,7 @@ object RcdField:
     val definition = origin.tsym.defn.get
     val tsym = derivedSymbol(origin.sym.nme, RecordFieldSymbol.Origin.Copied(origin.tsym)(spread.toLoc), mutableRecord,
       definition.sign, definition.annotations, origin.tsym.toLoc)
-    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key)
+    RcdField(origin.field, origin.rhs, tsym.member)(false, origin.key, Access.Stored)
   /** Create the shared property of record types that declare the same runtime key. Its bounds come from
     * all the declarations. A symbol key retains its runtime access path even if the source names differ. */
   def mergedSymbol(key: MemberKey, declarations: Ls[RecordFieldSymbol], source: Term)(using State): RecordFieldSymbol =
@@ -784,10 +807,14 @@ object RcdField:
     * `symbol` supplies the property key for an `@jsSymbol` field.
     */
   private def make(field: Term, rhs: Term, signature: Opt[Term], signatureParams: Ls[ParamList], initializer: Opt[Term],
-      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey])(using State): RcdField =
-    val name = field match
-      case Term.Lit(Tree.StrLit(name)) => name
-      case _ => "computed field"
+      source: Bool, mut: Bool, mutable: Bool, symbol: Opt[SymbolKey], access: Access)(using State): RcdField =
+    // JavaScript converts integer property names to strings. Outside the
+    // safe range rounding may change the key before conversion.
+    val staticName = field match
+      case Term.Lit(Tree.StrLit(name)) => S(name)
+      case Term.Lit(Tree.IntLit(n)) if Literal.isSafeInteger(n) => S(n.toString)
+      case _ => N
+    val name = staticName.getOrElse("computed field")
     val id = new Tree.Ident(name)
     id.withLocOf(field)
     val sym = new BlockMemberSymbol(name, Nil)
@@ -801,9 +828,7 @@ object RcdField:
     tsym.defn = S(TermDefinition(RecordField, sym, tsym, Nil, signatureParams, N, signature, body, TermDefFlags.empty,
       Modulefulness.none, symbol.toList.map(Annot.JsSymbol(_)(field.toLoc)), N)(field.toLoc, field.toLoc, N))
     sym.complete()
-    RcdField(field, rhs, sym)(mut, symbol.orElse(field match
-      case Term.Lit(Tree.StrLit(name)) => S(name)
-      case _ => N))
+    RcdField(field, rhs, sym)(mut, symbol.orElse(staticName), access)
 final case class RcdSpread(rcd: Term) extends Statement, AutoLocated
 
 final case class DefineVar(sym: LocalSymbol | TermSymbol, rhs: Term)(val toLoc: Opt[Loc]) extends Statement
@@ -1466,7 +1491,9 @@ final case class Spd(k: SpreadKind, term: Term, droppable: Bool) extends Elem:
   def showDbg(using DebugPrinter): Str = dropStr + k.str + term.showDbg
   def children: Vector[Located] = Vector.single(term)
 
-final case class TyParam(flags: FldFlags, vce: Opt[Bool], sym: VarSymbol)(val toLoc: Opt[Loc]) extends Declaration:
+final case class TyParam(flags: FldFlags, vce: Opt[Bool], sym: VarSymbol)(
+    val toLoc: Opt[Loc], val upper: Opt[Term], val lower: Opt[Term]) extends Declaration:
+  def quantified: QuantVar = QuantVar(sym, upper, lower)
   
   def showDbg(using DebugPrinter): Str =
     vce.fold("")(if _ then "out " else "in ") + "‹" + flags.show + "›" + sym.showDbg

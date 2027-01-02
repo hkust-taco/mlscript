@@ -1,0 +1,87 @@
+:.
+:js
+
+
+[1, 2, 3].length as (2 | 3)
+//│ = 3
+//│ Type: 2 | 3
+
+[1, 2, 3] as { length: 2 | 3 }
+//│ = [1, 2, 3]
+//│ Type: Object & {length: 2 | 3}
+
+[1, 2, 3] as { 0: Int, 1: Int, 2: Int }
+//│ = [1, 2, 3]
+//│ Type: Object & {0: Int, 1: Int, 2: Int}
+
+[1, 2, 3] as (Object & { 0: Int, 1: Int, 2: Int })
+//│ = [1, 2, 3]
+//│ Type: Object & {0: Int, 1: Int, 2: Int}
+
+[1, 2, 3] as Object { val 0: Int, val 1: Int, val 2: Int }
+//│ = [1, 2, 3]
+//│ Type: Object & {val 0: Int, val 1: Int, val 2: Int}
+
+:e
+[1, 2, 3] as Object { 0: Int }
+//│ ╔══[COMPILATION ERROR] Resolution error in composition
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int }
+//│ ║        	             ^^^^^^^^^^^^^^^
+//│ ╟── Cannot refine '0' because the base type has no such public member.
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int }
+//│ ║        	                      ^
+//│ ╟── The base type is here.
+//│ ║  l.+1: 	[1, 2, 3] as Object { 0: Int }
+//│ ╙──      	             ^^^^^^
+//│ = [1, 2, 3]
+//│ Type: Object & {0: Int}
+
+[1, 2, 3].length
+//│ = 3
+//│ Type: 3
+
+
+type Ty = [Int, Int]
+
+type Ty = [1, 2] | [Int]
+
+
+class C[A extends Num](val y: A) {
+  fun foo(x) = x + y
+}
+//│ class C: [A] -> (A) -> C[A] with {
+//│   val y: A
+//│   fun foo: ['x, 'app] -> ('x) -> 'app where {
+//│     'x >:< Int =>
+//│         Int & A <: ⊥ ∨ Int <: 'app
+//│         Num & A <: Int ∨ Num <: 'app
+//│     'x <: ¬Num | Int ∨ Num & A <: ⊥ ∨ Num <: 'app
+//│     'x <: Int ∨
+//│         (¬Num | Int) & A <: Num | BigInt | Str
+//│         A <: Num | BigInt | Str
+//│     'x <: Num
+//│     'x <: Int | BigInt ∨
+//│         (¬Num | Int) & A <: Num | Str
+//│         A <: Num | Str
+//│     'x <: Num | BigInt
+//│     'x <: Int | Str ∨
+//│         (¬Num | Int) & A <: Num | BigInt
+//│         A <: Num | BigInt
+//│     'x <: Num | Str
+//│     'x <: Int | BigInt | Str ∨
+//│         (¬Num | Int) & A <: Num
+//│         A <: Num
+//│     'x <: Num | BigInt | Str
+//│   }
+//│ }
+//│ Where:
+//│   A <: Num
+//│ fun C: [A] -> (A) -> C[A]
+//│ Where:
+//│   A <: Num
+
+
+if true do print(1)
+//│ > 1
+
+

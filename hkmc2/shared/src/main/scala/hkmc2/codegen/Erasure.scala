@@ -9,6 +9,13 @@ import semantics.Elaborator.{Ctx, State}
 import semantics.Term.*
 import hkmc2.Message.MessageContext
 
+object Erasure:
+  /** Evidence that the source symbols of one program have their erased
+    * signatures. A later type check can read those signatures with fresh
+    * pattern analysis caches, after the compilation workspace has closed. */
+  private[hkmc2] final class Completed private[Erasure] (root: Statement, failed: Bool):
+    def open(using Ctx, State): Erasure = new Erasure(root, (_: Erasure) ?=> failed)
+
 /** Computes the runtime representations and nominal class hierarchy that lowering needs from
   * resolved source declarations. Each instance processes one program or prelude, initializes its
   * symbols' erased signatures, and checks override compatibility during construction. Lowering
@@ -17,9 +24,40 @@ import hkmc2.Message.MessageContext
   * Inferred representations bind their slots as declared ones do: lowering rejects unrelated
   * values and slots whose observed values have no common representation.
   */
-final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
+final class Erasure private (root: Statement, initialize: Erasure ?=> Bool)(using Ctx, State):
+  def this(root: Statement, report: Raise)(using Config, Ctx, State) =
+    this(root, (_: Erasure) ?=> new ErasurePass(root, report).hasErrors)
+
   private given Erasure = this
+
+  /** Whether erasure encountered errors, including ones diagnosed in inherited signatures.
+    * Signatures are initialized even on failure for later diagnostics, but the program must not
+    * be lowered with those recovery representations.
+    */
+  val hasErrors: Bool = initialize
+
+  private[hkmc2] def completed: Erasure.Completed = new Erasure.Completed(root, hasErrors)
+
+  /** Checks that lowering uses the same source root whose signatures this instance initialized. */
+  def requireCompleted(statement: Statement): Unit =
+    assert(root is statement, "Lowering requires completed erasure of this program")
+
+  /** Read a delayed type in the context that completed erasure. Cloning can then
+    * rename its symbol without retaining the entire cloning substitution in a thunk.
+    */
+  def typeSymbol(tpe: ErasedType.ValueLike): TypeSymbol = tpe.sym
+
+  /** Which pattern definitions need an internal matcher returning a suspended output.
+    * Lowering uses the same decision at their definitions and their call sites.
+    */
+  private[hkmc2] lazy val deferredOutputs = ups.PatternAnalysis.deferredOutputs
+  private[hkmc2] lazy val requiresDirectMatch = ups.PatternAnalysis.requiresDirectMatch
+
+// Only the initial pass can use the resolver's observations. Its reporter
+// also refers to the build request, which must not escape into the cache.
+private final class ErasurePass(root: Statement, report: Raise)(using Config, Ctx, State)(using erasure: Erasure):
   private given reporter: Diagnostic.Reporter = new Diagnostic.Reporter(report)
+  def hasErrors: Bool = reporter.hasErrors
 
   private val declarations = new SourceDeclarations(root)
   // A spread copies the stored value without conversion. The declaration and its writable copies
@@ -27,16 +65,6 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
   private lazy val copiesByDeclaration = declarations.copiedFields.toList.groupBy(_.root)
   private lazy val sourceDefinitions = declarations.statements.collect { case td: TermDefinition => td }.toList.distinctBy(_.tsym)
   private lazy val overrideChecks = new OverrideChecks(sourceDefinitions)
-
-  /** Whether erasure encountered errors, including ones diagnosed in inherited signatures.
-    * Signatures are initialized even on failure for later diagnostics, but the program must not
-    * be lowered with those recovery representations.
-    */
-  def hasErrors: Bool = reporter.hasErrors
-
-  /** Checks that lowering uses the same source root whose signatures this instance initialized. */
-  def requireCompleted(statement: Statement): Unit =
-    assert(root is statement, "Lowering requires completed erasure of this program")
 
   /** The representation an observation contributes to its slot, or `N` when it places no constraint.
     * A fixed override contributes the result representation its callers receive.
@@ -129,11 +157,6 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
     // combining it with an unboxed primitive must preserve incompatibility.
     case _ => S(ErasedType.Union.mk(types))
 
-  /** Read a delayed type in the context that completed erasure. Cloning can then
-    * rename its symbol without retaining the entire cloning substitution in a thunk.
-    */
-  def typeSymbol(tpe: ErasedType.ValueLike): TypeSymbol = tpe.sym
-
   /** Erase an interpretation registered during elaboration, without installing new listeners. */
   private def erase(resolution: TypeResolution, seen: Set[TypeResolution]): ErasedValueType =
     import TypeShape.*
@@ -149,7 +172,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         case Intersection(left, right) :: Nil => ErasedType.Intersection(erase(left, next) :: erase(right, next) :: Nil)
         case Reference(base, _, _, _) :: Nil => erase(base, next)
         case Applied(base, _) :: Nil => erase(base, next)
-        case Function(_, _) :: Nil => ErasedType.Function(S(false))
+        case (_: Function) :: Nil => ErasedType.Function(S(false))
         case Polymorphic(_, _, body) :: Nil => erase(body, next)
         case Unit :: Nil => ErasedType.Unit
         case Bottom :: Nil => ErasedType.Nothing
@@ -292,12 +315,6 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
         else S(ErasedFuncSignature.Signature(td.signatureParams.map(LoweredParamList.fixedPrefix(_).map(_.sym.erasedType)), result))
       case _ => N
 
-  /** Which pattern definitions need an internal matcher returning a suspended output.
-    * Lowering uses the same decision at their definitions and their call sites.
-    */
-  private[hkmc2] lazy val deferredOutputs = ups.PatternAnalysis.deferredOutputs
-  private[hkmc2] lazy val requiresDirectMatch = ups.PatternAnalysis.requiresDirectMatch
-
   /** Assign signatures to the methods that lowering generates for a pattern definition.
     * Both take the pattern parameters, whose representations must already be available, followed by
     * the value to match. Only the prefix matcher requires a string.
@@ -308,7 +325,7 @@ final class Erasure(root: Statement, report: Raise)(using Config, Ctx, State):
       if method.term.needsErasure then
         val signature = S(ErasedFuncSignature.patternMatcher(arguments, input))
         method.term.initializeErasure(signature)
-        if deferredOutputs(pattern.sym) then method.deferred.term.initializeErasure(signature)
+        if erasure.deferredOutputs(pattern.sym) then method.deferred.term.initializeErasure(signature)
     initialize(pattern.sym.unapply, N)
     initialize(pattern.sym.unapplyStringPrefix, S(ErasedType.Str))
 
