@@ -1,0 +1,21 @@
+:.
+
+open annotations.{ compile }
+
+// Supported string sequences should be compiled jointly without requiring
+// `@compile`, including when a named pattern takes pattern arguments.
+pattern Choice = "a" | "ab"
+pattern FollowedByC(pattern P) = P ~ "c"
+
+:expect true
+"abc" is Choice ~ "c"
+//│ = true
+
+:expect true
+"abc" is FollowedByC(Choice)
+//│ = true
+
+// Explicit compilation already specializes the same pattern successfully.
+:expect true
+"abc" is @compile FollowedByC(Choice)
+//│ = true

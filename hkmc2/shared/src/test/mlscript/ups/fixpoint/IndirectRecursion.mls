@@ -13,8 +13,8 @@ data class Tag(val value)
 pattern UnBox = Box(x) => x
 pattern UnTag = Tag(x) => x
 
-pattern StepsA = UnBox as StepsB | _
-pattern StepsB = UnTag as StepsA | _
+pattern StepsA = UnBox >> StepsB | _
+pattern StepsB = UnTag >> StepsA | _
 
 fun makeStepsA(x) = if x is @compile StepsA(y) then y
 fun makeStepsB(x) = if x is @compile StepsB(y) then y
@@ -68,8 +68,8 @@ makeStepsB of tagged
 // `PeelA` is non-catch-all: after unboxing, a tag must follow (via `PeelB`),
 // or — when the value is not a box and so cannot be unboxed — it must be the
 // literal `42`. `PeelB` ends in `_`, so after untagging anything goes.
-pattern PeelA = UnBox as PeelB | 42
-pattern PeelB = UnTag as PeelA | _
+pattern PeelA = UnBox >> PeelB | 42
+pattern PeelB = UnTag >> PeelA | _
 
 // This cycle mixes a link whose alternatives are partial (`42`) with one whose
 // alternatives are total (`_`): the machine can fail at `PeelA` on the final
@@ -82,10 +82,10 @@ fun runPeelA(x) = if x is @compile PeelA(y) then y
 //│ ║  l.+1: 	fun runPeelA(x) = if x is @compile PeelA(y) then y
 //│ ║        	                                   ^^^^^^^^
 //│ ╟── One of its recursive parts accepts any term
-//│ ║  l.XX: 	pattern PeelB = UnTag as PeelA | _
+//│ ║  l.XX: 	pattern PeelB = UnTag >> PeelA | _
 //│ ║        	                ^^^^^^^^^^^^^^^^^^
 //│ ╟── while another can fail.
-//│ ║  l.XX: 	pattern PeelA = UnBox as PeelB | 42
+//│ ║  l.XX: 	pattern PeelA = UnBox >> PeelB | 42
 //│ ║        	                ^^^^^^^^^^^^^^^^^^^
 //│ ╙── Falling back to the naive translation.
 
@@ -119,9 +119,9 @@ data class Bin(content)
 
 pattern UnBin = Bin(x) => x
 
-pattern Cycle1 = UnBox as Cycle2 | _
-pattern Cycle2 = UnTag as Cycle3 | _
-pattern Cycle3 = UnBin as Cycle1 | _
+pattern Cycle1 = UnBox >> Cycle2 | _
+pattern Cycle2 = UnTag >> Cycle3 | _
+pattern Cycle3 = UnBin >> Cycle1 | _
 
 let chained = Box(Tag(Bin(Box(Tag(Bin(1))))))
 //│ chained = Box(Tag(Bin(Box(Tag(Bin(1))))))
@@ -148,13 +148,13 @@ unwrapCycle1 of Box(Bin(0)) // Stops at `Bin`.
 
 // ————— One-or-more links —————
 //
-// `step as (Next | _)` requires its step to fire — a run with zero steps is a
+// `step >> (Next | _)` requires its step to fire — a run with zero steps is a
 // match failure — whereas the cycle machine tracks no progress and would let
 // the failing link's alternatives process the scrutinee anyway. Such cycles
 // are therefore compiled naively.
 
-pattern AtLeastOneA = UnBox as (AtLeastOneB | _)
-pattern AtLeastOneB = UnTag as (AtLeastOneA | _)
+pattern AtLeastOneA = UnBox >> (AtLeastOneB | _)
+pattern AtLeastOneB = UnTag >> (AtLeastOneA | _)
 
 fun atLeastOneSlow(x) = if x is AtLeastOneA(r) then r else "<no match>"
 

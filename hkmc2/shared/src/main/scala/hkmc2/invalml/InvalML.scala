@@ -521,6 +521,33 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
         (res, eff)
       else typeSplit(split, sign)
 
+  /** Compares an ascription's written type with the surrounding expectation.
+    * Under higher-rank arrows each expected quantifier introduces its own
+    * rigid scope before the supplied type can be instantiated there. */
+  private def subsume(supplied: GeneralType, expected: GeneralType)
+      (using ctx: InvalCtx, cc: CCtx, scope: Scope): Unit =
+    def arrow(t: GeneralType): Opt[PolyFunType] = t match
+      case fn: PolyFunType => S(fn)
+      case FunType(args, result, effect) => S(PolyFunType(args, result, effect))
+      case _ => N
+    (supplied, expected) match
+      case (_, p: PolyType) =>
+        p.outer.fold(ctx.nextLevel)(ctx.nestWithOuter).givenIn:
+          subsume(supplied, skolemize(p))
+      case (p: PolyType, _) => subsume(instantiate(p), expected)
+      case (Bot, _) | (_, Top) => ()
+      case _ if !supplied.isPoly && !expected.isPoly =>
+        constrain(monoOrErr(supplied, cc.origin), monoOrErr(expected, cc.origin))
+      case _ => (arrow(supplied), arrow(expected)) match
+        case (S(x), S(y)) if x.args.length === y.args.length =>
+          x.args.lazyZip(y.args).foreach((a, b) => subsume(b, a))
+          subsume(x.ret, y.ret)
+          constrain(x.eff, y.eff)
+        case _ =>
+          error(msg"Cannot use a value of type ${supplied.show} where ${expected.show} is expected."
+            -> cc.origin.toLoc :: Nil)
+          ()
+
   // * Note: currently, the returned type is not used or useful, but it could be in the future
   private def ascribe(lhs: Term, rhs: GeneralType)(using ctx: InvalCtx, scope: Scope): (GeneralType, Type) =
   trace[(GeneralType, Type)](dbg"${ctx.lvl}. Ascribing ${lhs.showDbg} : ${rhs.showDbg}", res => s"! ${res._2.showDbg}"):
@@ -550,8 +577,10 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
     case (Term.IfLike(_, IfLikeForm.ReturningIf, split), ty) => // * propagate
       typeAllSplits(split.getExpandedSplit, S(ty))
     case (Term.Asc(term, ty), rhs) =>
-      ascribe(term, typeType(ty))
-      ascribe(term, rhs)
+      val written = typeType(ty)
+      val (_, effect) = ascribe(term, written)
+      subsume(written, rhs)
+      (rhs, effect)
     case _ =>
       val (lhsTy, eff) = typeCheck(lhs)
       rhs match
@@ -708,7 +737,7 @@ class InvalTyper(using codegen.Erasure)(using elState: Elaborator.State, tl: TL)
         goStats(stats)
         val (ty, eff) = typeCheck(res)
         (ty, effBuff.foldLeft(eff)((res, e) => res | e))
-      case UnitVal() => (InvalCtx.unitTy, Bot)
+      case UnitVal() | OmittedResult() => (InvalCtx.unitTy, Bot)
       case Lit(lit) => (InvalCtx.litTy(lit), Bot)
       case Lam(PlainParamList(params), body) =>
         val nestCtx = ctx.nest

@@ -1,0 +1,137 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// An object owns a guarded predicate and a scan that uses it. Their guards
+// and the transformation read a field of the object: in the method of the
+// scan, in a loop outside the object and at a match that requests the loop.
+object Config {
+  val limit = 3
+  pattern Small = Int as n where n < limit
+  pattern Scan =
+    | ((Small as x) :: (Small as y) :: rest where x < y) => (x + y - limit) :: rest
+    | 0 :: Scan
+}
+@refocus pattern Settle = Config.Scan >> Settle | _
+
+:expect [[0, -2, 2, 2], [0, -4], [0, -4]]
+let input = 0 :: 0 :: 1 :: 2 :: 2 :: Nil
+[
+  Stack.toReverseArray(Config.Scan.apply(input))
+  Stack.toReverseArray(Settle.apply(input))
+  if input is @compile Settle(xs) then Stack.toReverseArray(xs)
+]
+//│ = [[0, -2, 2, 2], [0, -4], [0, -4]]
+//│ input = Cons(0, Cons(0, Cons(1, Cons(2, Cons(2, Nil)))))
+
+// A function declares the predicate and the scan. The guard and the
+// transformation read a parameter of the function.
+fun local(limit, xs) = {
+  pattern Small = Int as n where n < limit
+  pattern Scan =
+    | ((Small as x) :: rest) => (x + limit) :: rest
+    | 0 :: Scan
+  if xs is Scan as ys then Stack.toReverseArray(ys) else false
+}
+
+:expect [[5, 0, 3], [0, 0, -6], false]
+[local(5, 0 :: 0 :: 3 :: Nil), local(-1, 0 :: 0 :: -5 :: Nil), local(-1, 0 :: 3 :: Nil)]
+//│ = [[5, 0, 3], [0, 0, -6], false]
+
+// The body of a module matches against the scan of the module, before
+// the module finishes initializing.
+module Early {
+  val threshold = 2
+  pattern Large = Int as n where n > threshold
+  pattern Scan =
+    | ((Large as x) :: (Large as y) :: rest where x < y) => (x + y + threshold) :: rest
+    | 0 :: Scan
+  val result = if (0 :: 3 :: 4 :: Nil) is Scan as ys then Stack.toReverseArray(ys) else false
+  val large = 5 is Large
+}
+
+:expect [[0, 9], true]
+[Early.result, Early.large]
+//│ = [[0, 9], true]
+
+
+// Record guard calls to spot repeated work in these scans by comparing
+// their traces with ordinary matching (`@naiveMatching`). Guards must be
+// observationally pure, so programs cannot rely on the call count or order.
+let probes = 1
+fun positive(n) = {
+  set probes = probes * 10 + n
+  n > 0
+}
+pattern Positive = Int as n where positive(n)
+//│ probes = 1
+
+// A descent chooses between the predicate and a literal that the predicate rejects.
+pattern Mixed =
+  | ((Positive as x) :: (Positive as y) :: rest where x < y) => (y - x) :: rest
+  | (Positive | "x") :: Mixed
+@naiveMatching pattern MixedN =
+  | ((Positive as x) :: (Positive as y) :: rest where x < y) => (y - x) :: rest
+  | (Positive | "x") :: MixedN
+fun mixed(xs) = {
+  set probes = 1
+  let direct = if xs is Mixed as ys then Stack.toReverseArray(ys) else false
+  let first = probes
+  set probes = 1
+  let naive = if xs is MixedN as ys then Stack.toReverseArray(ys) else false
+  [direct, first, naive, probes]
+}
+
+:expect [["x", 5, 1], 152523, ["x", 5, 1], 152523]
+mixed("x" :: 5 :: 2 :: 3 :: Nil)
+//│ = [["x", 5, 1], 152523, ["x", 5, 1], 152523]
+
+:expect [false, 152521211, false, 152521211]
+mixed(5 :: 2 :: 1 :: Nil)
+//│ = [false, 152521211, false, 152521211]
+
+:expect [false, 1, false, 1]
+mixed("x" :: "x" :: Nil)
+//│ = [false, 1, false, 1]
+
+// A rule tests the whole input with the predicate, between rules that test
+// the first cell of a list with it.
+pattern Root =
+  | ((Positive as x) :: (Positive as y) :: rest) => (x + y) :: rest
+  | "a" :: Root
+  | (Positive as x) => x + 100
+  | ((Positive as x) :: rest) => rest
+@naiveMatching pattern RootN =
+  | ((Positive as x) :: (Positive as y) :: rest) => (x + y) :: rest
+  | "a" :: RootN
+  | (Positive as x) => x + 100
+  | ((Positive as x) :: rest) => rest
+fun root(xs) = {
+  set probes = 1
+  let direct = if xs is Root as ys then ys else false
+  let first = probes
+  set probes = 1
+  let naive = if xs is RootN as ys then ys else false
+  [direct, first, naive, probes]
+}
+
+:expect [[105, 15, 105, 15], [false, 1, false, 1]]
+[root(5), root("a" :: Nil)]
+//│ = [[105, 15, 105, 15], [false, 1, false, 1]]
+
+:expect [Cons("a", Nil), 155, Cons("a", Nil), 155]
+root("a" :: 5 :: Nil)
+//│ = [Cons("a", Nil), 155, Cons("a", Nil), 155]
+
+:expect [Cons(0, Nil), 1101, Cons(0, Nil), 1101]
+root(1 :: 0 :: Nil)
+//│ = [Cons(0, Nil), 1101, Cons(0, Nil), 1101]
+
+:expect [Cons("a", Cons(3, Nil)), 112, Cons("a", Cons(3, Nil)), 112]
+root("a" :: 1 :: 2 :: Nil)
+//│ = [Cons("a", Cons(3, Nil)), 112, Cons("a", Cons(3, Nil)), 112]

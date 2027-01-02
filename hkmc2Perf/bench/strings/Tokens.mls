@@ -1,0 +1,19 @@
+#lang(0.3.x)
+
+module Tokens {
+  pattern Letter = "a"..="z" | "A"..="Z" | "_"
+  pattern Digit = "0"..="9"
+  pattern Tail = ((Letter | Digit) ~ Tail) | ""
+  pattern Identifier = Letter ~ Tail
+
+  pattern Digits = Digit ~ (Digits | "")
+  pattern Sign = "+" | "-" | ""
+  pattern Decimal = Sign ~ Digits ~ (("." ~ Digits) | "") ~ ((("e" | "E") ~ Sign ~ Digits) | "")
+
+  // The first alternative wins for a prefix of "===", but a whole match
+  // must reach the second alternative to consume the last character.
+  pattern Operator = ("=" ~ "=") | ("=" ~ "=" ~ "=") | "="
+
+  fun identifier(s) = s is Identifier
+  fun decimal(s) = s is Decimal
+}

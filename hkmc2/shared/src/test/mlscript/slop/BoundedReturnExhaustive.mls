@@ -1,0 +1,319 @@
+:.
+
+open annotations.{ compile, naiveMatching, refocus }
+import "../../mlscript-compile/Stack.mls"
+import "../../mlscript-compile/Runtime.mls"
+open Stack.{ ::, Nil }
+
+
+// Each check below runs ordinary matching and the refocused loop on every
+// input of at most six elements over a few values, and compares the printed
+// results. It returns the number of inputs compared. `@refocus` is an error
+// on a step that the loop cannot refocus.
+
+
+// Recursive alternatives that skip one and two elements with a rule between
+// them, a rule that reads four elements, and rules after the last recursive
+// alternative.
+pattern Mixed =
+  | (1 :: 2 :: 5 :: 3 :: xs) => 9 :: xs
+  | (1 :: 3 :: xs)           => 6 :: xs
+  | (0 :: xs)                => 3 :: xs
+  | 1 :: Mixed
+  | (2 :: 5 :: 3 :: xs)      => 8 :: xs
+  | 2 :: 5 :: Mixed
+  | (2 :: 5 :: xs)           => 6 :: xs
+  | (1 :: 6 :: xs)           => 0 :: xs
+
+@naiveMatching pattern MixedOrdinary = Mixed >> MixedOrdinary | _
+@refocus pattern MixedRun = Mixed >> MixedRun | _
+
+// Changing 0 to 3 lets the first rule match three elements earlier, across
+// both recursive alternatives. Stopping at `2 :: 5 :: 3` would give [1, 8].
+:expect [[9], [9]]
+let far = 1 :: 2 :: 5 :: 0 :: Nil
+[Stack.toReverseArray(MixedOrdinary.apply(far)), Stack.toReverseArray(MixedRun.apply(far))]
+//│ = [[9], [9]]
+//│ far = Cons(1, Cons(2, Cons(5, Cons(0, Nil))))
+
+fun mixed(xs, depth) = {
+  assert Runtime.render(MixedOrdinary.apply(xs)) == Runtime.render(MixedRun.apply(xs))
+  assert Runtime.render(MixedOrdinary.apply(xs)) == Runtime.render(if xs is @compile MixedRun(ys) then ys)
+  if depth == 0 then 1 else
+    1 + mixed(0 :: xs, depth - 1) + mixed(1 :: xs, depth - 1) + mixed(2 :: xs, depth - 1)
+      + mixed(3 :: xs, depth - 1) + mixed(5 :: xs, depth - 1) + mixed(6 :: xs, depth - 1)
+}
+
+:expect 55987
+mixed(Nil, 6)
+//│ = 55987
+
+
+// A recursive alternative that accepts any first element, and rules after it
+// that change the element they start at, lengthen the list or test its end.
+pattern Loose =
+  | (1 :: 1 :: 2 :: 3 :: xs) => 9 :: xs
+  | (0 :: xs)                => 3 :: xs
+  | (9 :: 9 :: xs)           => 1 :: xs
+  | Int :: Loose
+  | (4 :: xs)                => 3 :: xs
+  | (2 :: 3 :: xs)           => 1 :: 3 :: 5 :: xs
+  | (5 :: Nil)               => 9 :: Nil
+
+@naiveMatching pattern LooseOrdinary = Loose >> LooseOrdinary | _
+@refocus pattern LooseRun = Loose >> LooseRun | _
+
+// The first rule must win over the rule for `2 :: 3`, which the search
+// reaches only after it has failed in the rest of the list.
+:expect [[9], [9]]
+let deep = 1 :: 1 :: 2 :: 0 :: Nil
+[Stack.toReverseArray(LooseOrdinary.apply(deep)), Stack.toReverseArray(LooseRun.apply(deep))]
+//│ = [[9], [9]]
+//│ deep = Cons(1, Cons(1, Cons(2, Cons(0, Nil))))
+
+fun loose(xs, depth) = {
+  assert Runtime.render(LooseOrdinary.apply(xs)) == Runtime.render(LooseRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + loose(0 :: xs, depth - 1) + loose(1 :: xs, depth - 1) + loose(2 :: xs, depth - 1)
+      + loose(3 :: xs, depth - 1) + loose(4 :: xs, depth - 1) + loose(9 :: xs, depth - 1)
+}
+
+:expect 55987
+loose(Nil, 6)
+//│ = 55987
+
+
+// The field that the recursive alternatives go into comes first. Ordinary
+// matching then searches inside it before it tests the other field.
+data class Snoc(init, last)
+
+pattern Left =
+  | Snoc(Snoc(Snoc(xs, 3), 1), 1) => Snoc(xs, 9)
+  | Snoc(xs, 0)                   => Snoc(xs, 3)
+  | Snoc(Left, 1)
+  | Snoc(Snoc(xs, 3), 2)          => Snoc(xs, 1)
+  | Snoc(Left, 2)
+  | Snoc(xs, 4)                   => Snoc(xs, 0)
+
+@naiveMatching pattern LeftOrdinary = Left >> LeftOrdinary | _
+@refocus pattern LeftRun = Left >> LeftRun | _
+
+:expect [Snoc(5, 9), Snoc(5, 9)]
+let nested = Snoc(Snoc(Snoc(5, 0), 1), 1)
+[LeftOrdinary.apply(nested), LeftRun.apply(nested)]
+//│ = [Snoc(5, 9), Snoc(5, 9)]
+//│ nested = Snoc(Snoc(Snoc(5, 0), 1), 1)
+
+fun left(xs, depth) = {
+  assert Runtime.render(LeftOrdinary.apply(xs)) == Runtime.render(LeftRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + left(Snoc(xs, 0), depth - 1) + left(Snoc(xs, 1), depth - 1) + left(Snoc(xs, 2), depth - 1)
+      + left(Snoc(xs, 3), depth - 1) + left(Snoc(xs, 4), depth - 1)
+}
+
+:expect 19531
+left(0, 6)
+//│ = 19531
+
+
+// Instances of a subclass. A step rebuilds the objects around the change as
+// instances of the class that the recursive alternative names. The objects
+// that no step goes through keep their class.
+data class Cell(first, others)
+data class Mark(one, more) extends Cell(one, more)
+
+pattern Marked =
+  | Cell(0, xs)          => Cell(3, xs)
+  | Cell(1, Cell(3, xs)) => Cell(6, xs)
+  | Cell(1, Marked)
+  | Cell(6, Cell(6, xs)) => Mark(1, Mark(0, xs))
+
+@naiveMatching pattern MarkedOrdinary = Marked >> MarkedOrdinary | _
+@refocus pattern MarkedRun = Marked >> MarkedRun | _
+
+:expect [Cell(1, Cell(6, 5)), Cell(1, Cell(6, 5))]
+let changed = Mark(1, Mark(1, Mark(0, 5)))
+[MarkedOrdinary.apply(changed), MarkedRun.apply(changed)]
+//│ = [Cell(1, Cell(6, 5)), Cell(1, Cell(6, 5))]
+//│ changed = Mark(1, Mark(1, Mark(0, 5)))
+
+:expect [Mark(1, Mark(1, 5)), Mark(1, Mark(1, 5))]
+let unchanged = Mark(1, Mark(1, 5))
+[MarkedOrdinary.apply(unchanged), MarkedRun.apply(unchanged)]
+//│ = [Mark(1, Mark(1, 5)), Mark(1, Mark(1, 5))]
+//│ unchanged = Mark(1, Mark(1, 5))
+
+fun marked(xs, depth) = {
+  assert Runtime.render(MarkedOrdinary.apply(xs)) == Runtime.render(MarkedRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + marked(Cell(0, xs), depth - 1) + marked(Cell(1, xs), depth - 1) + marked(Cell(3, xs), depth - 1)
+      + marked(Mark(0, xs), depth - 1) + marked(Mark(1, xs), depth - 1) + marked(Mark(3, xs), depth - 1)
+      + marked(Mark(6, xs), depth - 1)
+}
+
+:expect 137257
+marked(0, 6)
+//│ = 137257
+
+// Names for the whole input of a rule, which the result of the rule uses.
+// The name holds the object that the rule matched, with its own class.
+pattern Kept =
+  | (Cell(a, xs) as all where a == 0) => Cell(3, all)
+  | (Cell(1, Cell(3, xs)) as all)     => Cell(6, xs)
+  | Cell(1, Kept)
+  | (Cell(6, Cell(6, xs)) as all)     => Cell(3, all)
+
+@naiveMatching pattern KeptOrdinary = Kept >> KeptOrdinary | _
+@refocus pattern KeptRun = Kept >> KeptRun | _
+
+:expect [Cell(6, Mark(0, 5)), Cell(6, Mark(0, 5))]
+let named = Mark(1, Mark(0, 5))
+[KeptOrdinary.apply(named), KeptRun.apply(named)]
+//│ = [Cell(6, Mark(0, 5)), Cell(6, Mark(0, 5))]
+//│ named = Mark(1, Mark(0, 5))
+
+fun kept(xs, depth) = {
+  assert Runtime.render(KeptOrdinary.apply(xs)) == Runtime.render(KeptRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + kept(Cell(0, xs), depth - 1) + kept(Cell(1, xs), depth - 1) + kept(Cell(3, xs), depth - 1)
+      + kept(Cell(6, xs), depth - 1) + kept(Mark(0, xs), depth - 1) + kept(Mark(1, xs), depth - 1)
+      + kept(Mark(6, xs), depth - 1)
+}
+
+:expect 19608
+kept(0, 5)
+//│ = 19608
+
+
+// Rules that test the end of the list. A step that shortens the list lets
+// such a rule match up to three elements earlier.
+pattern Ends =
+  | (0 :: rest)          => 1 :: rest
+  | (1 :: 2 :: Nil)      => 3 :: Nil
+  | (3 :: Nil)           => Nil
+  | (2 :: 1 :: 1 :: Nil) => 0 :: Nil
+  | Int :: Ends
+  | (2 :: Nil)           => 1 :: Nil
+
+@naiveMatching pattern EndsOrdinary = Ends >> EndsOrdinary | _
+@refocus pattern EndsRun = Ends >> EndsRun | _
+
+// Removing 3 gives `2 :: 1 :: 1 :: Nil`, three elements earlier.
+:expect [[1], [1]]
+let ending = 2 :: 1 :: 1 :: 3 :: Nil
+[Stack.toReverseArray(EndsOrdinary.apply(ending)), Stack.toReverseArray(EndsRun.apply(ending))]
+//│ = [[1], [1]]
+//│ ending = Cons(2, Cons(1, Cons(1, Cons(3, Nil))))
+
+fun ends(xs, depth) = {
+  assert Runtime.render(EndsOrdinary.apply(xs)) == Runtime.render(EndsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + ends(0 :: xs, depth - 1) + ends(1 :: xs, depth - 1) + ends(2 :: xs, depth - 1)
+      + ends(3 :: xs, depth - 1)
+}
+
+:expect 21845
+ends(Nil, 7)
+//│ = 21845
+
+// The same rules with recursive alternatives of one and two elements. A guard
+// reads the name of the value that ends the list.
+pattern Skips =
+  | (0 :: rest)                           => 1 :: rest
+  | (1 :: 2 :: Nil)                       => 3 :: Nil
+  | (3 :: (Nil as end) where end is Nil)  => Nil
+  | 1 :: 1 :: Skips
+  | (2 :: 1 :: 1 :: Nil)                  => 0 :: Nil
+  | 2 :: Skips
+  | 3 :: Skips
+  | (2 :: Nil)                            => 1 :: Nil
+
+@naiveMatching pattern SkipsOrdinary = Skips >> SkipsOrdinary | _
+@refocus pattern SkipsRun = Skips >> SkipsRun | _
+
+fun skips(xs, depth) = {
+  assert Runtime.render(SkipsOrdinary.apply(xs)) == Runtime.render(SkipsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + skips(0 :: xs, depth - 1) + skips(1 :: xs, depth - 1) + skips(2 :: xs, depth - 1)
+      + skips(3 :: xs, depth - 1)
+}
+
+:expect 21845
+skips(Nil, 7)
+//│ = 21845
+
+// Rules after the last recursive alternative that keep a part of their
+// input. The loop does not search this part again. One rule reads three
+// elements, one gives the rest of the list as its result, one adds an
+// element, and one takes a deeper part by a call.
+fun behind(xs) = if xs is _ :: rest then rest else xs
+
+pattern Digs =
+  | (0 :: rest)           => 1 :: rest
+  | 1 :: 1 :: Digs
+  | 2 :: Digs
+  | 3 :: Digs
+  | (1 :: 2 :: 3 :: rest) => 3 :: rest
+  | (3 :: 3 :: rest)      => behind(rest)
+  | (3 :: rest)           => rest
+  | (2 :: rest)           => 1 :: 1 :: rest
+
+@naiveMatching pattern DigsOrdinary = Digs >> DigsOrdinary | _
+@refocus pattern DigsRun = Digs >> DigsRun | _
+
+// The last rule gives `1 :: 1 :: 3 :: Nil`, and removing 3 leaves two 1s.
+:expect [[1, 1], [1, 1]]
+let dug = 2 :: 3 :: Nil
+[Stack.toReverseArray(DigsOrdinary.apply(dug)), Stack.toReverseArray(DigsRun.apply(dug))]
+//│ = [[1, 1], [1, 1]]
+//│ dug = Cons(2, Cons(3, Nil))
+
+fun digs(xs, depth) = {
+  assert Runtime.render(DigsOrdinary.apply(xs)) == Runtime.render(DigsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + digs(0 :: xs, depth - 1) + digs(1 :: xs, depth - 1) + digs(2 :: xs, depth - 1)
+      + digs(3 :: xs, depth - 1)
+}
+
+:expect 87381
+digs(Nil, 8)
+//│ = 87381
+
+// The value at the end of the nested objects is a number. A rule can turn
+// its whole input into such a number.
+pattern LeftEnds =
+  | Snoc(xs, 0)         => Snoc(xs, 3)
+  | Snoc(Snoc(7, 3), 3) => Snoc(8, 1)
+  | Snoc(7, 1)          => 8
+  | Snoc(8, 3)          => 7
+  | Snoc(LeftEnds, Int)
+  | Snoc(8, 1)          => 7
+
+@naiveMatching pattern LeftEndsOrdinary = LeftEnds >> LeftEndsOrdinary | _
+@refocus pattern LeftEndsRun = LeftEnds >> LeftEndsRun | _
+
+fun leftEnds(xs, depth) = {
+  assert Runtime.render(LeftEndsOrdinary.apply(xs)) == Runtime.render(LeftEndsRun.apply(xs))
+  if depth == 0 then 1 else
+    1 + leftEnds(Snoc(xs, 0), depth - 1) + leftEnds(Snoc(xs, 1), depth - 1) + leftEnds(Snoc(xs, 3), depth - 1)
+}
+
+:expect [1093, 1093]
+[leftEnds(7, 6), leftEnds(8, 6)]
+//│ = [1093, 1093]
+
+
+// The rules before the last recursive alternative must be patterns on the
+// class of the recursive alternatives. A rule on a subclass is refused.
+pattern Named =
+  | Cell(0, xs) => Cell(3, xs)
+  | Mark(3, xs) => Cell(1, xs)
+  | Cell(1, Named)
+
+:e
+@refocus pattern NamedRun = Named >> NamedRun | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern NamedRun = Named >> NamedRun | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Cell` pattern.

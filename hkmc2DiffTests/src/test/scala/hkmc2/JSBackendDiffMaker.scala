@@ -78,8 +78,8 @@ abstract class JSBackendDiffMaker extends MLsDiffMaker:
   override def run(): Unit =
     try super.run() finally if hostCreated then host.terminate()
   
-  override def processTerm(blk: semantics.Term.Blk, inImport: Bool)(using Config, Raise): Unit =
-    super.processTerm(blk, inImport)
+  override def processTerm(blk: semantics.Term.Blk, imports: Ls[CompilerCache.SourceImport])(using Config, Raise): Unit =
+    super.processTerm(blk, imports)
     
     val importAliases = blk.stats.collect:
         case Import(sym = sym: VarSymbol) => sym

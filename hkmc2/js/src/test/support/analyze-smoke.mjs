@@ -75,7 +75,10 @@ val Consumer = [L.namespace(), L.named(), L.ordinary()]
 `);
 
 const messages = result => result.diagnostics.flatMap(group =>
-  group.diagnostics.map(diagnostic => [group.path, diagnostic.kind, diagnostic.mainMessage]));
+  group.diagnostics.map(diagnostic => {
+    assert.equal(diagnostic.origin, group.path);
+    return [diagnostic.origin, diagnostic.kind, diagnostic.mainMessage];
+  }));
 // A member selection whose braces follow the path without a dot is a deprecated spelling.
 const deprecatedSelection =
   ["/Library.mls", "warning", "Selective 'import' without a dot is deprecated; add '.' after this path."];
@@ -128,5 +131,50 @@ setFile("/B.mls", "#lang(0.3.x)\nval B = 42\n");
 const repaired = compiler.compile("/C.mls");
 assert.deepEqual(repaired.diagnostics, []);
 assert.match(files.get("/C.mjs"), /from "\.\/A\.mjs";/);
+
+// Only the notes on the signature mismatch have locations. The staging error has
+// none at all, so even the first analysis must obtain its origin from the build.
+setFile("/Origin.mls", "#lang(0.3.x)\nfun Origin: Int\nval Origin = 1\n");
+setFile("/Staged.mls", `#lang(0.3.x)
+class Box(mut val value)
+staged module Staged with
+  let box = Box(1)
+  fun reset() = set box.value = 0
+`);
+setFile("/Importer.mls", `#lang(0.3.x)
+import "./Origin.mls"
+import "./Staged.mls"
+val Importer = 42
+`);
+for (const request of ["analyze", "compile", "analyze"]) {
+  const result = compiler[request]("/Importer.mls");
+  assert.deepEqual(messages(result), [
+    ["/Origin.mls", "error", "The signature and the definition of 'Origin' must be of the same kind"],
+    ["/Staged.mls", "error", "Field assignment is not supported in staged modules: value"],
+  ]);
+  assert.equal(result.diagnostics[0].diagnostics[0].allMessages[0].location, null);
+  assert.deepEqual(result.diagnostics[1].diagnostics[0].allMessages.map(m => m.location), [null]);
+}
+assert.equal(reads.filter(path => path === "/Origin.mls").length, 1);
+assert.equal(reads.filter(path => path === "/Staged.mls").length, 1);
+
+// The assignment belongs to the caller. Its note navigates to the imported definition.
+setFile("/Box.mls", "#lang(0.3.x)\nclass Box(val value)\n");
+setFile("/Writer.mls", `#lang(0.3.x)
+import "./Box.mls"
+let box = Box(1)
+fun Writer() = set box.value = 1
+`);
+const assignment = compiler.compile("/Writer.mls");
+assert.deepEqual(messages(assignment), [["/Writer.mls", "error", "Cannot assign to immutable field 'value'"]]);
+assert.deepEqual(assignment.diagnostics[0].diagnostics[0].allMessages.map(m => m.location.file),
+  ["/Writer.mls", "/Box.mls"]);
+
+// The prelude has its own cache and is never an explicit import of the root.
+setFile("/std/Prelude.mls", files.get("/std/Prelude.mls") + "\nval broken = missingInPrelude\n");
+for (const request of ["analyze", "compile"]) {
+  const result = compiler[request]("/Traced.mls");
+  assert.deepEqual(messages(result), [["/std/Prelude.mls", "error", "Name not found: missingInPrelude"]]);
+}
 
 console.log("analyze and compile smoke passed");

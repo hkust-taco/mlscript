@@ -280,6 +280,16 @@ pattern MaybeInt(x) = Nullable(Int as x)
 //│ ║  l.+1: 	pattern MaybeInt(x) = Nullable(Int as x)
 //│ ╙──      	                               ^^^^^^^^
 
+// The right arm makes the joined output invalid. Report its binding site.
+:e
+pattern MaybeBox(x) = Box(x) | Nullable(Int as x)
+//│ ╔══[COMPILATION ERROR] Extraction parameter 'x' cannot be bound in a pattern argument.
+//│ ║  l.+1: 	pattern MaybeBox(x) = Box(x) | Nullable(Int as x)
+//│ ║        	                                               ^
+//│ ╟── This argument of pattern 'Nullable' binds it; the pattern may match the argument several times, or never.
+//│ ║  l.+1: 	pattern MaybeBox(x) = Box(x) | Nullable(Int as x)
+//│ ╙──      	                                        ^^^^^^^^
+
 fun maybeInt(y) = if y is MaybeInt(v) then v else 0
 
 :expect 0

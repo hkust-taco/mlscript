@@ -6,36 +6,6 @@ open annotations.{ * }
 
 // ——— ——— ———
 
-import "../../mlscript-compile/Char.mls"
-
-pattern Input =
-  ((Char.Whitespace ~ (Input as inp)) => inp) | ((c ~ (Input as inp)) => [c, ..inp]) | ("" => [])
-
-:fixme
-if "a b c" is Input as chars then chars
-//│ ═══[RUNTIME ERROR] RangeError: Maximum call stack size exceeded
-
-// ——— ——— ———
-
-pattern Bin =
-  [(1 => true) | (_ => false)]
-
-fun f(x) = if x is Bin as res then res
-
-:todo
-:expect [false]
-f([0])
-//│ ═══[RUNTIME ERROR] Expected: '[false]', got: '[0]'
-//│ = [0]
-
-:todo
-:expect [true]
-f([1])
-//│ ═══[RUNTIME ERROR] Expected: '[true]', got: '[1]'
-//│ = [1]
-
-// ——— ——— ———
-
 pattern Parse = 0
 
 let tokens

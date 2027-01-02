@@ -1,0 +1,54 @@
+#lang(0.3.x)
+
+open annotations.{ compile }
+
+module Search {
+  // The bitmap index intersects unions of posting lists (CNF). The probe
+  // index unions range scans with conjunctive filters (DNF). An embedded
+  // document starts a fresh filter but must use the same index throughout.
+  data class Eq(field, value)
+  data class Between(field, low, high)
+  data class Exists(field)
+  data class Regex(field, expression)
+  data class Not(test)
+  data class Nested(field, filter)
+  data class Both(left, right)
+  data class Either(left, right)
+
+  module Recursive {
+    // Intersect the sets of usable indexes without building a set at each node.
+    fun common(l, r) = if
+      l == r || r == 'either then l
+      l == 'either then r
+      else 'scan
+
+    fun analyze(q, underAnd, underOr) = if q is
+      Eq | Between | Exists | Not(Eq | Between | Exists) then 'either
+      Nested(_, child) then analyze(child, false, false)
+      Both(a, b) then
+        let choices = common(analyze(a, true, underOr), analyze(b, true, underOr))
+        // An AND under an OR cannot be part of a bitmap clause.
+        if underOr then common(choices, 'probes) else choices
+      Either(a, b) then
+        let choices = common(analyze(a, underAnd, true), analyze(b, underAnd, true))
+        if underAnd then common(choices, 'bitmap) else choices
+      else 'scan
+
+    fun plan(q) = analyze(q, false, false)
+  }
+
+  pattern Comparison = Eq | Between | Exists
+  pattern Literal = Comparison | Not(Comparison)
+  pattern Clause = Either(Clause, Clause) | Literal | Nested(_, Bitmap)
+  pattern Bitmap = Both(Bitmap, Bitmap) | Clause
+  pattern Product = Both(Product, Product) | Literal | Nested(_, Probes)
+  pattern Probes = Either(Probes, Probes) | Product
+
+  pattern Route =
+    | (Bitmap & Probes) => 'either
+    | Bitmap => 'bitmap
+    | Probes => 'probes
+    | _ => 'scan
+
+  fun plan(q) = if q is @compile Route as route then route
+}

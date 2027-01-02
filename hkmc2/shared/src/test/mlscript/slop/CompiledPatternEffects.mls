@@ -1,0 +1,396 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+// Structural tests may share work. An alternative that the matcher never
+// tries must not run a transformation just because the first field matches.
+let calls = 0
+fun bump() =
+  set calls += 1
+  calls
+pattern Later = [1] | [1 => bump()]
+//│ calls = 0
+
+:expect [[1], 0]
+[Later.apply([1]), calls]
+//│ = [[1], 0]
+
+:expect [[1], 0]
+if [1] is @compile Later as result then [result, calls]
+//│ = [[1], 0]
+
+
+// Even a transformation with no mutable state can turn success into an
+// error if a matcher evaluates it before choosing an alternative.
+pattern Zero = 0
+pattern Choice = [1] | [x => Zero.apply(x)]
+
+:expect [1]
+Choice.apply([1])
+//│ = [1]
+
+:expect [1]
+if [1] is @compile Choice as result then result
+//│ = [1]
+
+:expect [0]
+if [0] is @compile Choice as result then result
+//│ = [0]
+
+
+// Once an earlier field rejects the input, later fields are unreachable.
+data class Pair(first, second)
+pattern Rejected = Pair(0, 1 => bump())
+
+:expect 0
+set calls = 0
+if Pair(1, 1) is Rejected as result then result else calls
+//│ = 0
+
+:expect 0
+set calls = 0
+if Pair(1, 1) is @compile Rejected as result then result else calls
+//│ = 0
+
+
+// The first field's transformation only builds output. A later failure
+// makes that output unnecessary, even though the first field matched.
+pattern Attempt = [1 => bump(), 0]
+
+:expect 0
+set calls = 0
+if [1, 1] is Attempt as result then result else calls
+//│ = 0
+
+:expect 0
+set calls = 0
+if [1, 1] is @compile Attempt as result then result else calls
+//│ = 0
+
+
+// Counts here instrument evaluation. A guard needs the transformed value
+// even when it rejects. Success must reuse it for the output.
+fun tracked(value) = {
+  set calls += 1
+  value
+}
+pattern Counted = x => tracked(x)
+pattern Guarded = (Counted as x where x == 1)
+
+:expect [1, 1]
+set calls = 0
+if 1 is Guarded as output then [output, calls] else false
+//│ = [1, 1]
+
+:expect 1
+set calls = 0
+if 2 is Guarded as output then [output] else calls
+//│ = 1
+
+// A single reader in the success branch does not make the first
+// component eager. The second component can discard the whole result.
+:expect 0
+set calls = 0
+if [1, 1] is [@compile Counted, 0] as result then result else calls
+//│ = 0
+
+// Two aliases read the output of a single transformation at one position.
+pattern Aliases = ((Counted as x) as y) => [x, y]
+
+:expect [[1, 1], 1]
+set calls = 0
+if 1 is @compile Aliases as result then [result, calls] else false
+//│ = [[1, 1], 1]
+
+
+// A guard may need a transformation, but only after control reaches
+// the guard. This matters even when the caller asks for a Boolean.
+pattern Risky = (x => Zero.apply(x)) as y where y == 0
+pattern Pick = [1] | [Risky]
+
+:expect [[1], true, [0]]
+fun pick(xs) = if xs is @compile Pick as r then r else false
+[pick([1]), [1] is @compile Pick, pick([0])]
+//│ = [[1], true, [0]]
+
+:expect [false, false]
+[Pair(1, 1) is @compile Pair(0, Risky), { first: 1, second: 1 } is @compile (first: 0, second: Risky)]
+//│ = [false, false]
+
+
+// An output can cross several matcher calls before the enclosing match
+// fails. A successful match has to rebuild both levels.
+pattern Partial = x => Zero.apply(x)
+pattern Wrapper(pattern P) = Pair([P], 0)
+
+:expect [false, true, [0]]
+fun ordinaryPair(p) = if p is Wrapper(Partial) as result then result.first else false
+[ordinaryPair(Pair([1], 1)), Pair([1], 0) is Wrapper(Partial), ordinaryPair(Pair([0], 0))]
+//│ = [false, true, [0]]
+
+:expect [false, true, [0]]
+fun compiledPair(p) = if p is @compile Wrapper(Partial) as result then result.first else false
+[compiledPair(Pair([1], 1)), Pair([1], 0) is @compile Wrapper(Partial), compiledPair(Pair([0], 0))]
+//│ = [false, true, [0]]
+
+
+// The guard consumes only the first field. When it accepts, two aliases
+// and the rebuilt tuple must all reuse the same transformed value.
+pattern Selected = [Counted as x, Partial] where x == 1
+pattern Inspect = (([((Counted as x) as y), 0] where x == 1) as xs) => [x, y, xs]
+
+:expect [false, 1]
+set calls = 0
+if [2, 1] is Selected as output then output else [false, calls]
+//│ = [false, 1]
+
+:expect [false, 1]
+set calls = 0
+if [2, 1] is @compile Selected as output then output else [false, calls]
+//│ = [false, 1]
+
+:expect [[1, 1, [1, 0]], 1]
+set calls = 0
+[Inspect.apply([1, 0]), calls]
+//│ = [[1, 1, [1, 0]], 1]
+
+:expect [[1, 1, [1, 0]], 1]
+set calls = 0
+if [1, 0] is @compile Inspect as output then [output, calls]
+//│ = [[1, 1, [1, 0]], 1]
+
+
+// Both alternatives pass x to the branch. A rejecting guard must leave
+// its transformation unevaluated even though the branch reads it.
+:expect [false, 0]
+fun guardedAlias(xs) =
+  if xs is (([Partial as x, y] | [y, Partial as x, _]) where y == 1) then x else false
+[guardedAlias([1, 0]), guardedAlias([1, 0, 1])]
+//│ = [false, 0]
+
+
+// Each arm hands x to the shared continuation once. The guard reads it
+// before the match succeeds and the outer transformation reads it again.
+pattern Joined = (([Counted as x] | [_, Counted as x]) where x == 1) => x
+
+:expect [1, 1, false, 3]
+fun joined(xs) = if xs is Joined as result then result else false
+set calls = 0
+[joined([1]), joined([0, 1]), joined([2]), calls]
+//│ = [1, 1, false, 3]
+
+
+// The first choice of the second field fails the test after >>. Both
+// attempts need the first field, whose transformation reads x once.
+fun retry(xs) = xs is [[((Counted as x) => x + 1), ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retry([[1, 1]]), calls]
+//│ = [true, 1]
+
+pattern Forwarded = (Counted as x) => x + 1
+
+fun retryNamed(xs) = xs is [[Forwarded, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retryNamed([[1, 1]]), calls]
+//│ = [true, 1]
+
+// The compiled call also crosses the second field's retry.
+fun retryCompiled(xs) = xs is [[@compile Forwarded, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[retryCompiled([[1, 1]]), calls]
+//│ = [true, 1]
+
+pattern RetryArgument(pattern P) = [[P, ((1 => 0) | (1 => 1))] >> [2, 1]]
+
+:expect [true, 1]
+set calls = 0
+[[[1, 1]] is RetryArgument(Forwarded), calls]
+//│ = [true, 1]
+
+
+// An anonymous argument can also supply a partial transformation.
+:expect false
+if Pair([1], 1) is Wrapper(x => Zero.apply(x)) as result then result else false
+//│ = false
+
+// Matching the suffix only needs the amount of input consumed.
+pattern Letter = "a" => tracked("A")
+pattern Word = Letter ~ "b"
+
+:expect [false, 0]
+set calls = 0
+if "ac" is Word as word then word else [false, calls]
+//│ = [false, 0]
+
+:expect ["Ab", 1]
+[Word.apply("ab"), calls]
+//│ = ["Ab", 1]
+
+
+// A pattern argument can supply the prefix while the suffix backtracks.
+pattern RetryWord(pattern P) = [(P ~ (("b" => "x") | "b")) >> "Ab"]
+
+:expect [true, 1]
+set calls = 0
+[["ab"] is RetryWord(Letter), calls]
+//│ = [true, 1]
+
+
+// A prefix matcher can reach the same fallback twice. A number cannot
+// match a string prefix, so after "b" the inner 0 falls through to _.
+// The chain forces the combined prefix, then the outer 0 rejects it.
+// Falling through to _ again must reuse the result of the first field.
+:w
+:noOpt
+fun reuseFallback(xs) =
+  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+2: 	  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ║        	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Chained patterns are not supported by string pattern compilation.
+//│ ║  l.+2: 	  xs is [(((((Letter as x) => x) ~ (("b" ~ 0) | _)) >> _) ~ 0) ~ ""]
+//│ ╙──      	              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+:expect [false, 1]
+set calls = 0
+[reuseFallback(["ab"]), calls]
+//│ = [false, 1]
+
+
+// An outer transformation doesn't need the other field's binding.
+pattern Second = [Partial as unused, y] => y
+
+:expect [2, 2]
+[Second.apply([1, 2]), if [1, 2] is @compile Second as result then result]
+//│ = [2, 2]
+
+
+// The cache must distinguish a computed null from an unevaluated result.
+pattern NothingHere = ((x => tracked(null)) as n where n == null)
+
+:expect [null, 1]
+set calls = 0
+if 1 is @compile NothingHere as result then [result, calls]
+//│ = [null, 1]
+
+// Generated calls to suspended outputs also work with function objects.
+:ftc
+:expect [1, 1, [1, 0]]
+if [1, 0] is @compile Inspect as output then output
+//│ = [1, 1, [1, 0]]
+
+
+// Extraction arguments match the outputs of a named pattern. An argument
+// that rejects the match makes the other outputs unnecessary, and `_`
+// does not need the value it discards. `@compile` does not yet support
+// extraction parameters, so only ordinary matching is shown.
+pattern Extracted(first, second) = [(x => Zero.apply(x)) as first, Int as second]
+
+:fixme
+:expect "no"
+if [1, 2] is Extracted(_, 0) then 'yes else 'no
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: '"no"', got: 'undefined'
+
+:expect 1
+if [0, 1] is Extracted(_, second) then second else 'no
+//│ = 1
+
+pattern Single(result) = (x => Zero.apply(x)) as result
+
+:fixme
+:expect "yes"
+if 1 is Single(_) then 'yes else 'no
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: '"yes"', got: 'undefined'
+
+// Both arguments test a value, but the first one rejects before the
+// second needs the result of Partial.
+pattern CheckedPair(first, second) = [Int as first, Partial as second]
+
+:fixme
+:expect false
+[1, 1] is CheckedPair(0, 0)
+//│ ═══[RUNTIME ERROR] Error: match error
+//│ ═══[RUNTIME ERROR] Expected: 'false', got: 'undefined'
+
+// Forward the suspended output through several recursive projections.
+// A rejected parent must not force it, and two readers must share it.
+pattern Find =
+  | Pair(Find as left, _) => left
+  | Pair(_, Find as right) => right
+  | (Int as n) => tracked(n)
+pattern Found = ((Find as x) as y) => [x, y]
+
+fun find(input) = if input is @compile [Found, 0] as [result, _] then result else false
+let nested = Pair(Pair(false, 2), 3)
+//│ nested = Pair(Pair(false, 2), 3)
+
+:expect [false, 0]
+set calls = 0
+[find([nested, 1]), calls]
+//│ = [false, 0]
+
+:expect [[2, 2], 1]
+[find([nested, 0]), calls]
+//│ = [[2, 2], 1]
+
+// A wildcard in one arm can occupy the same position as a recursive
+// test in another. Failure on the right must reach the next alternative.
+pattern Choose =
+  | Pair(Find as x, _) => x
+  | Pair(_, Find as y) => y
+  | Pair(x, _) => x
+
+:expect [2, 3, false]
+fun choose(t) = if t is @compile Choose as result then result
+[choose(nested), choose(Pair(false, 3)), choose(Pair(false, false))]
+//│ = [2, 3, false]
+
+// The explicit match and Find.apply share the same recursive worker.
+// A failed call must reach the fallback and a second read must reuse the value.
+:ssjs
+fun lookup(t) = if t is @compile Find as value then [value, value] else 'missing
+//│ —————————————| JS (sanitized) |—————————————————————————————————————————————————————————————————————
+//│ let lookup, matchPattern53;
+//│ matchPattern53 = globalThis.Symbol.for("mlscript.matchPattern");
+//│ lookup = function lookup(t1) {
+//│   runtime.checkArgs("lookup", 1, arguments.length);
+//│   let value, unapplyResult35, output19;
+//│   unapplyResult35 = Find1[matchPattern53](t1);
+//│   if (unapplyResult35 instanceof runtime.MatchSuccess.class) {
+//│     output19 = unapplyResult35.output;
+//│     value = output19() /* as! Int */;
+//│     return globalThis.Object.freeze([ value, value ])
+//│   }
+//│   return "missing";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:expect [[2, 2], "missing", 1]
+set calls = 0
+[lookup(nested), lookup(Pair(false, false)), calls]
+//│ = [[2, 2], "missing", 1]
+
+// A one-argument transformation can consume the field's suspended value
+// directly. Rejecting its parent must skip both effects. Two reads of a
+// successful result must share the same allocation, even for a null field.
+pattern Tag = Pair(Counted as x, 0) => tracked([x])
+pattern Tags = [Tag as tag, 1] => [tag, tag]
+
+:expect [false, 0]
+set calls = 0
+[[Pair(null, 0), 0] is @compile Tags as [_, _], calls]
+//│ = [false, 0]
+
+:expect [[null], true, 2]
+if [Pair(null, 0), 1] is @compile Tags as [a, b] then [a, a === b, calls]
+//│ = [[null], true, 2]

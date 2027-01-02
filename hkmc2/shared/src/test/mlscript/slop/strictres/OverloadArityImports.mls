@@ -1,0 +1,29 @@
+:.
+:!js
+
+import "./OverloadArityBase.mls" as Library
+
+// Calls select among the arrows that another compilation unit declares.
+private fun imported() =
+  [Library.byArity().toFixed(1), Library.byArity(1).toUpperCase(), Library.byArity(1, 'a).toFixed(1)]
+
+// An alias of the other unit supplies the arrows of a parameter.
+private fun aliased(f: Library.ByArity) = [f().toFixed(1), f(1).toUpperCase()]
+
+// The error cites the arrows in the unit that declares them.
+:e
+Library.byArity(1, 2, 3)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	Library.byArity(1, 2, 3)
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── No overload accepts 3 arguments.
+//│ ╟── This overload expects 0 arguments.
+//│ ║  in OverloadArityBase.mls
+//│ ║  l.XX: 	  type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+//│ ║        	                  ^^^^^^^^^
+//│ ╟── This overload expects 1 argument.
+//│ ║  l.XX: 	  type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+//│ ║        	                                ^^^^^^^^^^
+//│ ╟── This overload expects 2 arguments.
+//│ ║  l.XX: 	  type ByArity = (() -> Int) & (Int -> Str) & ((Int, Str) -> Int)
+//│ ╙──      	                                               ^^^^^^^^^^^^^^^^^

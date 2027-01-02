@@ -198,8 +198,8 @@ fun f() = case [...x, y, z] then x
 //│       let inlinedVal, tmp;
 //│       set tmp = -⁰(caseScrut.length⁰, 2);
 //│       set inlinedVal = caseScrut.slice⁰(0, tmp);
-//│       do runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
-//│       do runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
+//│       do @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, -2);
+//│       do @internalCall runtime⁰.Tuple⁰.get⁰(caseScrut, -1);
 //│       return inlinedVal
 //│     else
 //│       throw new globalThis⁰.Error⁰("match error")

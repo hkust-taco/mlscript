@@ -1,0 +1,214 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+
+// The parser from https://lptk.github.io/nier26-slides/#/23.
+// Ident uses a prefix match internally and must consume the whole token.
+pattern Ident = ("a" ..= "z") ~ (Ident | "")
+
+data class Expr with
+  constructor
+    Id(name: Str)
+    Op(lhs: Expr, op: Str, rhs: Expr)
+
+pattern Reduce =
+  | [Ident as name, ..rest]               => [Id(name), ..rest]
+  | [Expr as e1, "+", Expr as e2, ..rest] => [Op(e1, "+", e2), ..rest]
+  | [Expr as e1, "+", ..Reduce as rest]   => [e1, "+", ..rest]
+  | ["(", Expr as e, ")", ..rest]         => [e, ..rest]
+  | ["(", ..Reduce as rest]               => ["(", ..rest]
+
+:w
+pattern Parse = Reduce >> Parse | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Parse = Reduce >> Parse | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+let tokens = ["a", "+", "(", "b", "+", "c", ")"]
+if tokens is Parse([e]) then e
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+//│ tokens = ["a", "+", "(", "b", "+", "c", ")"]
+
+@naiveMatching pattern Ordinary = Reduce >> Ordinary | _
+
+:w
+fun compiled(xs) = if xs is @compile Parse([e]) then e else false
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	fun compiled(xs) = if xs is @compile Parse([e]) then e else false
+//│ ║        	                                     ^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
+
+// Once the second operand is an expression, the parent addition wins
+// before the suffix can reduce the next addition.
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+let chain = ["ab", "+", "cd", "+", "ef"]
+if chain is Ordinary([e]) then e
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+//│ chain = ["ab", "+", "cd", "+", "ef"]
+
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+if chain is Parse([e]) then e
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+compiled(chain)
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+
+:expect [false, false]
+[compiled(["a", "+", "(", "b"]), compiled(["a", "+", "b1"])]
+//│ = [false, false]
+
+:e
+@refocus pattern Forced = Reduce >> Forced | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Forced = Reduce >> Forced | _
+//│ ║        	^^^^^^^^
+//│ ╙── A descent must use class patterns or fixed-length tuples.
+
+// Isolate the spread from the interleaved alternatives in Reduce.
+// Here the only rule precedes the descent. The recursive argument
+// covers a variable-length suffix rather than one tuple element.
+pattern Scan = [Ident as name, ..rest] => [Id(name), ..rest] | ["(", ..Scan]
+
+:e
+@refocus pattern Scanned = Scan >> Scanned | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Scanned = Scan >> Scanned | _
+//│ ║        	^^^^^^^^
+//│ ╙── A descent must use class patterns or fixed-length tuples.
+
+
+// BasicStackParse uses a hand-written loop over a single stack of tokens.
+// Keep the same order here and let each constructor rebuild its prefix.
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+pattern StackReduce =
+  | ((Ident as name) :: rest)                     => Id(name) :: rest
+  | ((Expr as e1) :: "+" :: (Expr as e2) :: rest) => Op(e1, "+", e2) :: rest
+  | Expr :: "+" :: StackReduce
+  | ("(" :: (Expr as e) :: ")" :: rest)           => e :: rest
+  | "(" :: StackReduce
+
+@refocus pattern StackParse = StackReduce >> StackParse | _
+
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+if Stack.fromArray(chain) is StackParse(e :: Nil) then e
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+if Stack.fromArray(tokens) is StackParse(e :: Nil) then e
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+
+// Compare the two search strategies on the entire unreduced suffix too.
+:expect [[Id("a"), "+", "(", Id("b")], [Id("a"), "+", "(", Id("b")]]
+let incomplete = ["a", "+", "(", "b"]
+[[...Ordinary.apply(incomplete)], Stack.toReverseArray(StackParse.apply(Stack.fromArray(incomplete)))]
+//│ = [[Id("a"), "+", "(", Id("b")], [Id("a"), "+", "(", Id("b")]]
+//│ incomplete = ["a", "+", "(", "b"]
+
+
+// Exercise the generic one-step matcher directly. Both fixed points
+// specialize the step and bypass this entry point.
+import "../../mlscript-compile/patterns/Nier26.mls"
+import "../../mlscript-compile/patterns/ShiftReduce.mls"
+
+fun step(xs) = Stack.toReverseArray(Nier26.Reduce.apply(Nier26.Ident, Stack.fromArray(xs)))
+
+:expect ["(", Id("a"), "+", Id("bc"), ")", "+", "d"]
+step(["(", ShiftReduce.Id("a"), "+", "bc", ")", "+", "d"])
+//│ = ["(", Id("a"), "+", Id("bc"), ")", "+", "d"]
+
+:expect [Op(Id("a"), "+", Id("b")), "+", "c"]
+step([ShiftReduce.Id("a"), "+", ShiftReduce.Id("b"), "+", "c"])
+//│ = [Op(Id("a"), "+", Id("b")), "+", "c"]
+
+// A pattern argument can also transform the token that the rule binds.
+pattern Replacement = "bc" => "changed"
+
+:expect ["(", Id("changed"), ")"]
+Stack.toReverseArray(Nier26.Reduce.apply(Replacement, Stack.fromArray(["(", "bc", ")"])))
+//│ = ["(", Id("changed"), ")"]
+
+// On failure both descents can reach the same suffix. Calling the worker
+// independently on each path would visit the last token exponentially often.
+let visits = 0
+fun visit() = {
+  set visits += 1
+  false
+}
+pattern Probe = _ where visit()
+pattern Overlap(pattern P) =
+  | ((P as value) :: rest) => value :: rest
+  | "x" :: Overlap(P)
+  | "x" :: "x" :: Overlap(P)
+//│ visits = 0
+
+:expect false
+Stack.fromArray(["x", "x", "x", "x", "x"]) is Overlap(Probe)
+//│ = false
+
+:expect 5
+visits
+//│ = 5
+
+
+// Only descend into an open parenthesis. Record a pending left operand
+// on the opening token, so its addition waits for the closing token.
+data class Open(lhs)
+
+// The explicit Str test lets the compiler rule out Atom on an Expr.
+// In particular, no step can change the suffix Expr :: ")" :: rest.
+pattern Atom = ((Str as name) where name is Ident) => Id(name)
+pattern Inner =
+  | Atom :: _
+  | ("(" :: rest)                                   => Open(Nil) :: rest
+  | ((Expr as l) :: "+" :: (Atom as r) :: rest)     => Op(l, "+", r) :: rest
+  | ((Expr as l) :: "+" :: "(" :: rest)             => Open(l) :: rest
+  | (Open(Nil) :: (Expr as e) :: ")" :: rest)       => e :: rest
+  | (Open(Expr as l) :: (Expr as r) :: ")" :: rest) => Op(l, "+", r) :: rest
+  | Open :: Inner
+
+@refocus pattern Focused = Inner >> Focused | _
+
+fun parseFocused(xs) = if Stack.fromArray(xs) is Focused((Expr as e) :: Nil) then e else false
+
+:expect Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+parseFocused(chain)
+//│ = Op(Op(Id("ab"), "+", Id("cd")), "+", Id("ef"))
+
+:expect Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+parseFocused(tokens)
+//│ = Op(Id("a"), "+", Op(Id("b"), "+", Id("c")))
+
+:expect Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+parseFocused(["(", "a", "+", "b", ")", "+", "c"])
+//│ = Op(Op(Id("a"), "+", Id("b")), "+", Id("c"))
+
+:expect [false, false]
+[parseFocused(["a", "+", "(", "b"]), parseFocused(["a", "+", "b1"])]
+//│ = [false, false]
+
+// Parsing nested parentheses needs one frame per opening token.
+fun nested(n) = {
+  let xs = Nil
+  let i = 0
+  while i < n do
+    set xs = ")" :: xs
+    set i += 1
+  set xs = "a" :: xs
+  while i > 0 do
+    set xs = "(" :: xs
+    set i -= 1
+  [if xs is Focused((Expr as e) :: Nil) then e, if xs is StackParse((Expr as e) :: Nil) then e]
+}
+
+:expect [Id("a"), Id("a")]
+nested(10000)
+//│ = [Id("a"), Id("a")]

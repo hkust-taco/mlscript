@@ -1,0 +1,147 @@
+:.
+
+open annotations.{ refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+
+// Each step below reads elements along a list and breaks one condition for
+// going back a fixed distance after a change. The last note names the condition.
+
+
+// A guard reads the name of the whole input, which includes the rest of the list.
+:e
+pattern Whole =
+  | ((7 :: 0 :: xs) as all where all is _ :: _ :: Nil) => 1 :: xs
+  | (0 :: xs)                                          => 3 :: xs
+  | 7 :: Whole
+@refocus pattern Wholes = Whole >> Wholes | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+5: 	@refocus pattern Wholes = Whole >> Wholes | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `all`, whose value a step at any depth can change.
+//│ ║  l.+2: 	  | ((7 :: 0 :: xs) as all where all is _ :: _ :: Nil) => 1 :: xs
+//│ ╙──      	                                 ^^^^^^^^^^^^^^^^^^^^
+
+// A guard reads the name of a part of the input that includes the rest of the list.
+:e
+pattern Inner =
+  | (7 :: ((0 :: xs) as part) where part is _ :: Nil) => 9 :: xs
+  | (0 :: xs)                                         => 1 :: xs
+  | 7 :: Inner
+@refocus pattern Inners = Inner >> Inners | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+5: 	@refocus pattern Inners = Inner >> Inners | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `part`, whose value a step at any depth can change.
+//│ ║  l.+2: 	  | (7 :: ((0 :: xs) as part) where part is _ :: Nil) => 9 :: xs
+//│ ╙──      	                                    ^^^^^^^^^^^^^^^^
+
+// A rule goes on with a pattern that matches any number of elements.
+pattern Twos = 2 :: Twos | Nil
+
+:e
+pattern Counted =
+  | (0 :: xs)   => 1 :: xs
+  | (1 :: Twos) => Nil
+  | Int :: Counted
+@refocus pattern Counts = Counted >> Counts | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+5: 	@refocus pattern Counts = Counted >> Counts | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because the number of `Cons` objects that a rule reads is not known.
+
+// A recursive alternative and a rule after it both start with 7.
+:e
+pattern Between =
+  | (0 :: xs)      => 1 :: xs
+  | 7 :: Between
+  | (7 :: 0 :: xs) => 9 :: xs
+  | 8 :: Between
+@refocus pattern Betweens = Between >> Betweens | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+6: 	@refocus pattern Betweens = Between >> Betweens | _
+//│ ║        	^^^^^^^^
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule and a recursive alternative before it may accept the same values for every field of their outermost `Cons` other than `tail`.
+
+// Two recursive alternatives both start with 7.
+:e
+pattern Paths =
+  | (0 :: xs) => 1 :: xs
+  | 7 :: Paths
+  | 7 :: 5 :: Paths
+@refocus pattern Pathed = Paths >> Pathed | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+5: 	@refocus pattern Pathed = Paths >> Pathed | _
+//│ ║        	^^^^^^^^
+//│ ╟── Two descents through the same field follow different paths.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because two recursive alternatives may accept the same values for every field of their outermost `Cons` other than `tail`.
+
+// The recursive alternatives come first.
+:e
+pattern Trailing = 7 :: Trailing | (0 :: xs) => 1 :: xs
+@refocus pattern Trailed = Trailing >> Trailed | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+2: 	@refocus pattern Trailed = Trailing >> Trailed | _
+//│ ║        	^^^^^^^^
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because no rule comes before the last recursive alternative.
+
+// A rule matches a value that is not a list element.
+:e
+pattern Mixed =
+  | 0         => 1 :: Nil
+  | (1 :: xs) => xs
+  | Int :: Mixed
+@refocus pattern Mixes = Mixed >> Mixes | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+5: 	@refocus pattern Mixes = Mixed >> Mixes | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Cons` pattern.
+
+// The rules must be written in the step itself, each as one pattern on the class.
+pattern Zero = (0 :: xs) => 1 :: xs
+
+:e // TODO: allow?
+pattern Called =
+  | Zero
+  | (1 :: 1 :: xs) => 2 :: xs
+  | Int :: Called
+@refocus pattern Calls = Called >> Calls | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+5: 	@refocus pattern Calls = Called >> Calls | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Cons` pattern.
+
+:e // TODO: allow?
+pattern Either =
+  | ((1 :: 1 :: xs) | (5 :: 5 :: xs)) => 2 :: xs
+  | Int :: Either
+@refocus pattern Eithers = Either >> Eithers | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+4: 	@refocus pattern Eithers = Either >> Eithers | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Cons` pattern.
+
+// The recursive alternatives go into different fields, so no change to the
+// rules would let the loop go back a fixed distance. There is no second note.
+data class Pair(left, right)
+
+:e
+pattern Sides =
+  | 0          => 1
+  | Pair(1, _) => 2
+  | Pair(Sides, _)
+  | Pair(_, Sides)
+@refocus pattern Sided = Sides >> Sided | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+6: 	@refocus pattern Sided = Sides >> Sided | _
+//│ ║        	^^^^^^^^
+//│ ╙── A parent and its child may both admit a rewrite.

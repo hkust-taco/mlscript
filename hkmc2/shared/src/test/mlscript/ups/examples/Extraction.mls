@@ -71,7 +71,6 @@ print of Some(1) is @compile LoggedBiasedOr
 if Some(Some(1)) is (@compile LoggedBiasedOr) as output then
   print("logged biased: " + output)
 //│ > observe some 1
-//│ > observe plain Some(1)
 //│ > logged biased: 2
 
 // Make it a bit more complicated: biased disjunction with transformations.

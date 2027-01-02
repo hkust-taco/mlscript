@@ -1,0 +1,185 @@
+:.
+
+// A pair has nine possible producers. Spreading two pairs gives 81 paths
+// through one literal. Even after joining, each position has one class.
+:expect 12
+#lang(strictResolution: true)
+class Key(val rank: Int)
+class Value { fun rank = 4 }
+class Marker { fun rank = 1 }
+private fun pair(n: Int) = if n is
+  0 then [Key(0), new Value]
+  1 then [Key(1), new Value]
+  2 then [Key(2), new Value]
+  3 then [Key(3), new Value]
+  4 then [Key(4), new Value]
+  5 then [Key(5), new Value]
+  6 then [Key(6), new Value]
+  7 then [Key(7), new Value]
+  _ then [Key(8), new Value]
+private fun read(i: Int, j: Int) = {
+  let xs = [new Marker, ...pair(i), ...pair(j), new Marker]
+  xs.0.rank + xs.1.rank + xs.2.rank + xs.3.rank + xs.4.rank + xs.5.rank
+}
+read(0, 2)
+//│ = 12
+
+// The last prefix arrives after the ordinary pair combinations. Its
+// different first field must contribute to the same strict selection.
+:!js
+:e
+#lang(strictResolution: true)
+private fun more(i: Int, j: Int) = {
+  let prefix = if i < 9 then pair(i) else [new Marker, new Value]
+  let xs = [...prefix, ...pair(j)]
+  xs.0.rank
+}
+more(9, 0)
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+5: 	  xs.0.rank
+//│ ║        	  ^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'Marker'
+//│ ║  l.XX: 	class Marker { fun rank = 1 }
+//│ ║        	                   ^^^^
+//│ ╟── target: value 'rank' in overloaded function and class 'Key'
+//│ ║  l.XX: 	class Key(val rank: Int)
+//│ ╙──      	              ^^^^
+
+// A literal that exceeds its budget keeps the layouts it has published and
+// adds a summary of all its operands. A selection from `spliced` finds one
+// class at each position, as in `read`.
+:js
+:expect 5
+#lang(strictResolution: true)
+private fun spliced(i: Int, j: Int) = [...pair(i), ...pair(j)]
+spliced(1, 2).0.rank + spliced(1, 2).3.rank
+//│ = 5
+
+// The argument tuple receives 64 exact layouts and a summary from spliced.
+// Its sole spread preserves each of the four positions when it widens.
+:expect 5
+#lang(strictResolution: true)
+private fun ends(first, second, third, fourth) = first.rank + fourth.rank
+ends(...spliced(1, 2))
+//│ = 5
+
+// A sole spread keeps the first position of both lengths regardless of
+// which branch supplies the shorter tuple.
+:expect [7, 1]
+#lang(strictResolution: true)
+private fun firstRank(first, ...tail) = first.rank
+private fun forward(i: Int, j: Int) = {
+  let short = [Key(7), new Value, new Value]
+  let a = if i == 1 then short else spliced(i, j)
+  let b = if i == 1 then spliced(i, j) else short
+  [firstRank(...a), firstRank(...b)]
+}
+forward(1, 2)
+//│ = [7, 1]
+
+// A later layout of the same length can change the first position.
+// Strict resolution must see Marker as well as Key, but never Value.
+:!js
+:e
+#lang(strictResolution: true)
+private fun lateRank(first, ...tail) = first.rank
+private fun late(i: Int, j: Int) = {
+  let xs = if i < 9 then spliced(i, j) else [new Marker, new Value, Key(0), new Value]
+  lateRank(...xs)
+}
+late(9, 0)
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+2: 	private fun lateRank(first, ...tail) = first.rank
+//│ ║        	                                       ^^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'Marker'
+//│ ║  l.XX: 	class Marker { fun rank = 1 }
+//│ ║        	                   ^^^^
+//│ ╟── target: value 'rank' in overloaded function and class 'Key'
+//│ ║  l.XX: 	class Key(val rank: Int)
+//│ ╙──      	              ^^^^
+
+// A fixed prefix can grow the tuple on each recursive step. The tighter
+// length bound for such literals joins Key and Value within this spread.
+:e
+#lang(strictResolution: true)
+private fun tagged(i: Int, j: Int) = {
+  let xs = [0, ...spliced(i, j)]
+  xs.1.rank + xs.4.rank
+}
+tagged(1, 2)
+//│ ╔══[COMPILATION ERROR] This selection of member 'rank' is ambiguous, as it has multiple resolved targets
+//│ ║  l.+4: 	  xs.1.rank + xs.4.rank
+//│ ║        	  ^^^^^^^^^
+//│ ╟── target: function 'rank' in class 'Value'
+//│ ║  l.XX: 	class Value { fun rank = 4 }
+//│ ║        	                  ^^^^
+//│ ╟── target: value 'rank' in overloaded function and class 'Key'
+//│ ║  l.XX: 	class Key(val rank: Int)
+//│ ╙──      	              ^^^^
+
+// A declared result layout preserves the positions even with a prefix.
+:js
+:expect 5
+#lang(strictResolution: true)
+private fun typedSpliced(i: Int, j: Int): [Key, Value, Key, Value] = spliced(i, j)
+private fun typedTagged(i: Int, j: Int) = {
+  let xs = [0, ...typedSpliced(i, j)]
+  xs.1.rank + xs.4.rank
+}
+typedTagged(1, 2)
+//│ = 5
+
+// An operator level can pass its result through every intermediate pattern.
+// Resolving the exported definitions must finish before a call is known.
+:js
+:expect ["op0", "(", "op5"]
+pattern Level0 =
+  | ["op0", ..Level1 as rest] => ["op0", ..rest]
+  | Level1
+pattern Level1 =
+  | ["op1", ..Level2 as rest] => ["op1", ..rest]
+  | Level2
+pattern Level2 =
+  | ["op2", ..Level3 as rest] => ["op2", ..rest]
+  | Level3
+pattern Level3 =
+  | ["op3", ..Level4 as rest] => ["op3", ..rest]
+  | Level4
+pattern Level4 =
+  | ["op4", ..Level5 as rest] => ["op4", ..rest]
+  | Level5
+pattern Level5 =
+  | ["op5", ..Level6 as rest] => ["op5", ..rest]
+  | Level6
+pattern Level6 =
+  | [] => []
+  | ["(", ..Level0 as rest] => ["(", ..rest]
+if ["op0", "(", "op5"] is Level0([x, y, z]) then [x, y, z]
+//│ = ["op0", "(", "op5"]
+
+// A helper can rebuild the prefix without declaring a result type.
+:w
+:expect 3
+module Helper {
+  fun plus(a, rest) = [a, "+", ...rest]
+  pattern Reduce =
+    | ["x", ..rest] => [1, ..rest]
+    | [Int as a, "+", Int as b, ..rest] => [a + b, ..rest]
+    | [Int as a, "+", ..Reduce as rest] => plus(a, rest)
+    | ["(", Int as x, ")", ..rest] => [x, ..rest]
+    | ["(", ..Reduce as rest] => ["(", ..rest]
+  pattern Parse = Reduce >> Parse | _
+}
+if ["x", "+", "(", "x", "+", "x", ")"] is Helper.Parse([n]) then n
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+9: 	  pattern Parse = Reduce >> Parse | _
+//│ ║        	                  ^^^^^^^^^^^^^^^^^^^
+//│ ╟── A descent must use class patterns or fixed-length tuples.
+//│ ╙── Annotate `Parse` with `@unfocused` to accept restarting at the root.
+//│ = 3
+
+// A parser written entirely with functions has no pattern call graph.
+:expect 3
+import "../../mlscript-compile/slop/FunctionParser.mls"
+FunctionParser.parse(["x", "+", "x", "+", "x"])
+//│ = 3

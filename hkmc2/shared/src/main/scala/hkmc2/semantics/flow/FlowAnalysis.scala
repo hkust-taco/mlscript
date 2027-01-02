@@ -8,7 +8,7 @@ import hkmc2.utils.*, shorthands.*
 import utils.TraceLogger
 import Message.MessageContext
 import semantics.*, semantics.Term.*, semantics.AnySelTerm
-import typing.*
+import legacy.Type
 
 import syntax.SpreadKind
 import syntax.Tree
@@ -160,6 +160,7 @@ class FlowAnalysis(using tl: TraceLogger)(using Raise, State, Ctx):
           
       typeProd(res)
     
+    case OmittedResult() => P.Ctor(LitSymbol(Tree.UnitLit(false)), Nil)(t)
     case Lit(lit) =>
       P.Ctor(LitSymbol(lit), Nil)(t)
 

@@ -1,0 +1,91 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+// A match evaluates once the expression that it selects a pattern from. A
+// copy of the definition repeats this expression wherever it reads a member,
+// so the expression must run no code of the program.
+object Counter {
+  mut val step = 1
+  pattern Add(pattern P) = (P as x) => x + step + step
+  pattern Free(pattern P) = [P, P]
+  pattern Word = ("a" ~ "b") => step + step
+}
+object Source {
+  mut val calls = 0
+  mut val current: Counter = Counter
+  fun choose(): Counter =
+    set calls = calls + 1
+    Counter
+  fun next: Counter =
+    set calls = calls + 1
+    Counter
+}
+
+// `Add` reads `step` twice, and `Free` reads no member. Both matchers call
+// `choose` once, whether or not the element matches.
+:expect [[3], [3], 2]
+[
+  if [1] is [Source.choose().Add(Int)] as y then y,
+  if [1] is @compile [Source.choose().Add(Int)] as y then y,
+  Source.calls
+]
+//│ = [[3], [3], 2]
+
+:expect [0, 0, 4]
+[
+  if ["a"] is [Source.choose().Add(Int)] as y then y else 0,
+  if ["a"] is @compile [Source.choose().Add(Int)] as y then y else 0,
+  Source.calls
+]
+//│ = [0, 0, 4]
+
+:expect [[[1, 1]], [[1, 1]], 6]
+[
+  if [[1, 1]] is [Source.choose().Free(Int)] as y then y,
+  if [[1, 1]] is @compile [Source.choose().Free(Int)] as y then y,
+  Source.calls
+]
+//│ = [[[1, 1]], [[1, 1]], 6]
+
+// A member that a `fun` without parameters computes runs code as well.
+:expect [[3], 7]
+[if [1] is @compile [Source.next.Add(Int)] as y then y, Source.calls]
+//│ = [[3], 7]
+
+// A string sequence needs a copy of each named part.
+:e
+if "abc" is (Source.choose().Word ~ "c") as y then y
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+1: 	if "abc" is (Source.choose().Word ~ "c") as y then y
+//│ ║        	             ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A copy would evaluate this expression each time it reads a member of the object, where a call of the pattern evaluates it once.
+//│ ║  l.+1: 	if "abc" is (Source.choose().Word ~ "c") as y then y
+//│ ║        	             ^^^^^^^^^^^^^^^
+//│ ╙── Hold the object in a `let` variable, and select the pattern from this variable.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+:e
+if "abc" is (Source.next.Word ~ "c") as y then y
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Word` to this use.
+//│ ║  l.+1: 	if "abc" is (Source.next.Word ~ "c") as y then y
+//│ ║        	             ^^^^^^^^^^^^^^^^
+//│ ╟── A copy would evaluate this expression each time it reads a member of the object, where a call of the pattern evaluates it once.
+//│ ║  l.+1: 	if "abc" is (Source.next.Word ~ "c") as y then y
+//│ ║        	             ^^^^^^^^^^^
+//│ ╙── Hold the object in a `let` variable, and select the pattern from this variable.
+//│ ═══[RUNTIME ERROR] Error: match error
+
+// Reading a variable or a field runs no code.
+let chosen = Source.choose()
+//│ chosen = Counter { Add: pattern Add, Free: pattern Free, Word: pattern Word }
+
+:expect ["2c", "2c", [3], 8]
+[
+  if "abc" is (chosen.Word ~ "c") as y then y,
+  if "abc" is (Source.current.Word ~ "c") as y then y,
+  if [1] is @compile [Source.current.Add(Int)] as y then y,
+  Source.calls
+]
+//│ = ["2c", "2c", [3], 8]

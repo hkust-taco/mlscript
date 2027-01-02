@@ -1,0 +1,152 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+
+// The ordinary matcher and the compiled one must give a pattern the same outputs.
+
+
+// A record pattern that changes a field returns a record of the fields it lists: the other
+// fields of the input, and its class, are not part of the result.
+pattern Edit = (a: 1 => 3)
+pattern Keep = (a: 1)
+let record = {a: 1, b: 2}
+//│ record = {a: 1, b: 2}
+
+:expect [{a: 3}, {a: 3}]
+[Edit.apply(record), if record is @compile Edit as res then res]
+//│ = [{a: 3}, {a: 3}]
+
+:expect [true, true]
+[Keep.apply(record) === record, if record is @compile Keep as res then res === record]
+//│ = [true, true]
+
+data class Point(x, y)
+pattern EditX = (x: 1 => 3)
+pattern KeepX = (x: 1)
+let point = Point(1, 2)
+//│ point = Point(1, 2)
+
+:expect [{x: 3}, {x: 3}]
+[EditX.apply(point), if point is @compile EditX as res then res]
+//│ = [{x: 3}, {x: 3}]
+
+:expect [true, true]
+[KeepX.apply(point) === point, if point is @compile KeepX as res then res === point]
+//│ = [true, true]
+
+
+// A class pattern that changes an argument calls the constructor it names, also when the
+// input is an instance of a subclass.
+class Parent(val a)
+class Child(val b) extends Parent(b + 1)
+class GrandChild(val c) extends Child(c + 1)
+pattern Rebuild = Parent(2 => 5)
+
+:expect [Parent(5), Parent(5)]
+[Rebuild.apply(Child(1)), if Child(1) is @compile Rebuild as res then res]
+//│ = [Parent(5), Parent(5)]
+
+// Each alternative reads the field of the class it names, in the order of the alternatives.
+pattern Levels = GrandChild(0) => 'g0 | Child(2) => 'c2 | Parent(3) => 'p3 | Parent => 'p
+fun levels(x) = if x is Levels as res then res else 'none
+fun compiledLevels(x) = if x is @compile Levels as res then res else 'none
+
+:expect ["g0", "c2", "c2", "p", "p3", "p", "none"]
+[levels(GrandChild(0)), levels(GrandChild(1)), levels(Child(2)), levels(Child(5)), levels(Parent(3)), levels(Parent(0)), levels(0)]
+//│ = ["g0", "c2", "c2", "p", "p3", "p", "none"]
+
+:expect ["g0", "c2", "c2", "p", "p3", "p", "none"]
+[compiledLevels(GrandChild(0)), compiledLevels(GrandChild(1)), compiledLevels(Child(2)), compiledLevels(Child(5)), compiledLevels(Parent(3)), compiledLevels(Parent(0)), compiledLevels(0)]
+//│ = ["g0", "c2", "c2", "p", "p3", "p", "none"]
+
+
+// A record test and a tuple test of one input form a pair of their results.
+pattern Sized = (length: 2) & [_, b => b + 1]
+
+:expect [[[1, 2], [1, 3]], [[1, 2], [1, 3]]]
+[Sized.apply([1, 2]), if [1, 2] is @compile Sized as res then res]
+//│ = [[[1, 2], [1, 3]], [[1, 2], [1, 3]]]
+
+// Alternatives of different lengths that alias their input.
+pattern Pick = ([a, _] as t) => [a, t] | ([_, _, a] as t) => [a, t]
+
+:expect [[1, [1, 2]], [3, [1, 2, 3]]]
+[Pick.apply([1, 2]), Pick.apply([1, 2, 3])]
+//│ = [[1, [1, 2]], [3, [1, 2, 3]]]
+
+:expect [[1, [1, 2]], [3, [1, 2, 3]]]
+[if [1, 2] is @compile Pick as res then res, if [1, 2, 3] is @compile Pick as res then res]
+//│ = [[1, [1, 2]], [3, [1, 2, 3]]]
+
+
+// No number is in a range whose comparisons with it are all false.
+let nan = 0 / 0
+//│ nan = NaN
+
+:expect [false, false, false, false]
+[nan is (0.0 ..< 1.0), nan is @compile (0.0 ..< 1.0), nan is (0.0 ..= 0.0), nan is @compile (0.0 ..= 0.0)]
+//│ = [false, false, false, false]
+
+
+// An integer literal and a decimal literal of the same value match the same numbers.
+:expect [true, true, true, true]
+[1 is 1.0, 1 is @compile 1.0, 1.0 is 1, 1.0 is @compile 1]
+//│ = [true, true, true, true]
+
+// After the first alternative fails, the same number can also match a decimal literal.
+pattern IntOrDecimal = (1 & 2) | 1.0
+
+:expect [true, true]
+[1 is IntOrDecimal, 1 is @compile IntOrDecimal]
+//│ = [true, true]
+
+// Both literal heads denote the same value even when the source integers differ.
+pattern RoundedHeads = (9007199254740992 & 0) | 9007199254740993
+
+:expect [true, true]
+[9007199254740992 is RoundedHeads, 9007199254740992 is @compile RoundedHeads]
+//│ = [true, true]
+
+pattern DecimalAndInt = 2.0 & Int
+
+:expect [true, true]
+[2 is DecimalAndInt, 2 is @compile DecimalAndInt]
+//│ = [true, true]
+
+
+// A pattern can be a negative literal, but a range has no negative bounds.
+:expect [true, false]
+[-1 is -1, 1 is -1]
+//│ = [true, false]
+
+:e // TODO: allow?
+pattern Negative = -5 ..= -1
+//│ ╔══[COMPILATION ERROR] Name not found: ..=
+//│ ║  l.+1: 	pattern Negative = -5 ..= -1
+//│ ╙──      	                      ^^^
+//│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
+//│ ║  l.+1: 	pattern Negative = -5 ..= -1
+//│ ╙──      	                   ^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
+//│ ║  l.+1: 	pattern Negative = -5 ..= -1
+//│ ╙──      	                   ^^^^^^^^^
+
+:e // TODO: allow?
+pattern AroundZero = -1.5 ..= 1.5
+//│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
+//│ ║  l.+1: 	pattern AroundZero = -1.5 ..= 1.5
+//│ ╙──      	                     ^^^^^^^^^^^^
+//│ ╔══[COMPILATION ERROR] Cannot use this reference as a pattern.
+//│ ║  l.+1: 	pattern AroundZero = -1.5 ..= 1.5
+//│ ╙──      	                     ^^^^^^^^^^^^
+
+// The second call uses the same definition with a transforming argument.
+pattern Id(pattern P) = P
+pattern DifferentArguments = [Id(_), Id(1 => 2)]
+
+:expect [[0, 2], [0, 2]]
+[DifferentArguments.apply([0, 1]), if [0, 1] is @compile DifferentArguments as result then result]
+//│ = [[0, 2], [0, 2]]

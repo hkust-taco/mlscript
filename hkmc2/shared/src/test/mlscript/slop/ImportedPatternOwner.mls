@@ -1,0 +1,99 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+import "../../mlscript-compile/slop/PatternOwnerLibrary.mls"
+
+// Calling either matcher keeps the private field access in the library.
+:expect [18, 11]
+if [7, "ab"] is [PatternOwnerLibrary.Plus(Int), PatternOwnerLibrary.Tag] as r then r
+//│ = [18, 11]
+
+// A direct match calls the matcher in the library even under @compile.
+:expect 18
+if 7 is @compile PatternOwnerLibrary.Plus(Int) as r then r
+//│ = 18
+
+// A copy can call a public function that reads the private field.
+:expect [18]
+if [7] is @compile [PatternOwnerLibrary.ViaCall(Int)] as r then r
+//│ = [18]
+
+// The tuple stays compiled and calls Plus on its element.
+fun use(x) = if x is @compile [PatternOwnerLibrary.Plus(Int)] as r then r else false
+
+:expect [[18], false]
+[use([7]), use(["7"])]
+//│ = [[18], false]
+
+// A later failure must discard the argument's transformation.
+// Two readers of the successful result must share it.
+let calls = 0
+fun tick(x) =
+  set calls += 1
+  x
+fun twice(input) =
+  if input is @compile [PatternOwnerLibrary.Plus((Int as x) => tick(x)) as y, 0]
+    then [y, y]
+    else false
+//│ calls = 0
+
+:expect [false, 0]
+[twice([7, 1]), calls]
+//│ = [false, 0]
+
+:expect [[18, 18], 1]
+[twice([7, 0]), calls]
+//│ = [[18, 18], 1]
+
+// A sequence needs one matcher to choose the split.
+:e
+fun tagged(x) = if x is (PatternOwnerLibrary.Tag ~ "c") as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Tag` to this use.
+//│ ║  l.+1: 	fun tagged(x) = if x is (PatternOwnerLibrary.Tag ~ "c") as r then r
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition uses private member `bias` of another file.
+//│ ║  in ../../mlscript-compile/slop/PatternOwnerLibrary.mls
+//│ ║  l.XX: 	  private val bias = 11
+//│ ║        	              ^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+// The library file declares the variable `shift` next to its module, and no
+// other file has a name for it. The tuple matcher calls the pattern.
+:expect [107]
+if [7] is @compile [PatternOwnerLibrary.Shifted(Int)] as r then r
+//│ = [107]
+
+// A copy can call a function of the library file that reads the variable.
+:expect [107]
+if [7] is @compile [PatternOwnerLibrary.ViaFile(Int)] as r then r
+//│ = [107]
+
+:e
+fun marked(x) = if x is (PatternOwnerLibrary.Mark ~ "c") as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Mark` to this use.
+//│ ║  l.+1: 	fun marked(x) = if x is (PatternOwnerLibrary.Mark ~ "c") as r then r
+//│ ║        	                         ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The definition reads `shift`, a variable of another file.
+//│ ║  in ../../mlscript-compile/slop/PatternOwnerLibrary.mls
+//│ ║  l.XX: 	  pattern Mark = ("a" ~ "b") => shift
+//│ ║        	                                ^^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+// `Wrapped` passes its parameter on to `Plus`, so a copy of `Wrapped` needs a
+// copy of `Plus`. Ordinary matching calls `Wrapped`.
+// TODO? Call `Wrapped` from the compiled matcher too.
+:e
+fun wrapped(x) = if x is @compile [PatternOwnerLibrary.Wrapped(Int)] as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Plus` to this use.
+//│ ║  l.XX: 	  pattern Wrapped(pattern P) = [Plus(P)]
+//│ ║        	                                ^^^^^^^
+//│ ╟── The definition uses private member `bias` of another file.
+//│ ║  l.XX: 	  private val bias = 11
+//│ ║        	              ^^^^
+//│ ╙── Call the pattern directly or define the enclosing match in that file.
+
+:expect [[18]]
+if [[7]] is [PatternOwnerLibrary.Wrapped(Int)] as r then r
+//│ = [[18]]

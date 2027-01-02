@@ -416,8 +416,8 @@ w(new O)
 //│   set b = [y.z⁰, 1];
 //│   match b
 //│     Array(2) =>
-//│       do runtime⁰.Tuple⁰.get⁰(b, 0);
-//│       set element1$ = runtime⁰.Tuple⁰.get⁰(b, 1);
+//│       do @internalCall runtime⁰.Tuple⁰.get⁰(b, 0);
+//│       set element1$ = @internalCall runtime⁰.Tuple⁰.get⁰(b, 1);
 //│       return (element1$ as! Int⁰)
 //│     else
 //│       return 0

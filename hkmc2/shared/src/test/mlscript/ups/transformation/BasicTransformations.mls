@@ -15,3 +15,18 @@ assert 0 is P as r, r
 
 assert 1 is P as r, r
 //│ = true
+
+
+// Each alternative supplies the value of the matched tuple element.
+pattern Bin =
+  [1 => true | _ => false]
+
+fun f(x) = if x is Bin as res then res
+
+:expect [false]
+f([0])
+//│ = [false]
+
+:expect [true]
+f([1])
+//│ = [true]

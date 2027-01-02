@@ -98,6 +98,16 @@ type ValueSymbol = SimpleSymbol | TermSymbol | BlockMemberSymbol | ThisSymbol
 type FreeSymbol = SimpleSymbol | BlockMemberSymbol | LabelSymbol
 
 
+/** Union two immutable sets of symbols, letting the result share structure
+  * with the larger set. Either a nested block or its continuation can be larger.
+  */
+private[codegen] def unionBySize[A](left: Set[A], right: Set[A]): Set[A] =
+  // Scala's small sets implement ++ by inserting every element of the right
+  // operand. Rebuilding the larger set at each step costs quadratic time and
+  // space in analyses that cache the result for every suffix of a block.
+  if left.size <= right.size then right ++ left else left ++ right
+
+
 sealed abstract class Block extends Product:
   
   def ~(that: Block): Block = Begin(this, that)
@@ -224,21 +234,28 @@ sealed abstract class Block extends Product:
   
   lazy val freeVars: Set[FreeSymbol] = this match
     case Match(scrut, arms, dflt, rest) =>
-      scrut.freeVars ++ dflt.iterator.flatMap(_.freeVars) ++ rest.freeVars
-      ++ arms.iterator.flatMap:
-        (pat, arm) => arm.freeVars ++ pat.freeVars
+      // Keep each arm's set intact so a deeply nested arm can supply the
+      // larger set even when the match has no continuation.
+      val initial = rest.freeVars ++ scrut.freeVars
+      val withDefault = dflt match
+        case S(body) => unionBySize(initial, body.freeVars)
+        case N => initial
+      arms.foldLeft(withDefault):
+        case (vars, (pat, arm)) => unionBySize(vars, arm.freeVars) ++ pat.freeVars
     case Return(res) => res.freeVars
     case Throw(exc, _) => exc.freeVars
-    case Label(label, _, body, rest) => (body.freeVars - label) ++ rest.freeVars 
+    case Label(label, _, body, rest) => unionBySize(body.freeVars - label, rest.freeVars)
     case Break(label) => Set.single(label)
     case Continue(label) => Set.single(label)
-    case Begin(sub, rest) => sub.freeVars ++ rest.freeVars
-    case TryBlock(sub, finallyDo, rest) => sub.freeVars ++ finallyDo.freeVars ++ rest.freeVars
-    case Assign(NoSymbol, rhs, rest) => rhs.freeVars ++ rest.freeVars
-    case Assign(lhs: LocalVarSymbol, rhs, rest) => Set.single(lhs) ++ rhs.freeVars ++ rest.freeVars
-    case AssignField(lhs, nme, rhs, rest) => lhs.freeVars ++ rhs.freeVars ++ rest.freeVars
-    case AssignDynField(lhs, fld, kind, rhs, rest) => lhs.freeVars ++ fld.freeVars ++ rhs.freeVars ++ rest.freeVars
-    case Define(defn, rest) => defn.freeVars ++ rest.freeVars
+    case Begin(sub, rest) => unionBySize(sub.freeVars, rest.freeVars)
+    case TryBlock(sub, finallyDo, rest) => unionBySize(unionBySize(sub.freeVars, finallyDo.freeVars), rest.freeVars)
+    // Long runs of assignments and lifted definitions cache a set for every
+    // suffix. Extend the remaining block's set so successive suffixes share it.
+    case Assign(NoSymbol, rhs, rest) => rest.freeVars ++ rhs.freeVars
+    case Assign(lhs: LocalVarSymbol, rhs, rest) => rest.freeVars + lhs ++ rhs.freeVars
+    case AssignField(lhs, nme, rhs, rest) => rest.freeVars ++ lhs.freeVars ++ rhs.freeVars
+    case AssignDynField(lhs, fld, kind, rhs, rest) => rest.freeVars ++ lhs.freeVars ++ fld.freeVars ++ rhs.freeVars
+    case Define(defn, rest) => rest.freeVars ++ defn.freeVars
     case Scoped(syms, body) => body.freeVars -- syms
     case End(msg) => Set.empty
     case Unreachable(msg) => Set.empty
@@ -1186,10 +1203,20 @@ sealed abstract class Result extends Located:
     case sel @ SuperSelect(q, base, key) => q.isPure && base.isPure && key.isPure && sel.symbol.isAccessPure
     case c @ Call(fun, ass) if c.isKnownUnsaturatedCall =>
       fun.isPure && ass.forall(_.forall(a => a.spread.isEmpty && a.value.isPure))
-    case Call(Value.SimpleRef(bs: BuiltinSymbol), ass) if bs.isPure =>
-      ass.forall(_.forall(_.value.isPure))
-    case Record(mut, args) => args.forall(_.value.isPure)
-    case Tuple(mut, elems) => elems.forall(_.value.isPure)
+    case Call(Value.SimpleRef(bs: BuiltinSymbol), args :: Nil) if bs.isPure =>
+      // Arithmetic, relational comparisons and loose equality can invoke valueOf or
+      // Symbol.toPrimitive on an operand. Even a plain variable read can then lead
+      // to a write to a captured local between two tests of that local.
+      bs.nme match
+        case "===" | "!==" | "!" | "typeof" | "&&" | "||" | "," =>
+          args.forall(a => a.spread.isEmpty && a.value.isPure)
+        case _ => args.forall(a => a.spread.isEmpty && a.value.litThroughUncheckedCasts.isDefined)
+    // A spread reads properties or iterates its operand, which can run user code
+    // even when the operand itself is a simple reference.
+    // Computing a record key can also call a getter or coerce an object to a
+    // property key. A literal key needs neither operation.
+    case Record(mut, args) => args.forall(a => a.idx.exists(_.litThroughUncheckedCasts.isDefined) && a.value.isPure)
+    case Tuple(mut, elems) => elems.forall(a => a.spread.isEmpty && a.value.isPure)
     // * A *checked* cast throws on failure, which is observable under either reading below.
     case Cast(value, _, check) => !check && value.isPure
     // case Instantiate(mut, cls, args) => // TODO?
@@ -1483,10 +1510,15 @@ object Call:
     case ("!==", Lit(l1), Lit(l2)) => Literal.sameValue(l1, l2) match
       case S(same) => k(Lit(Tree.BoolLit(!same))(toLoc))
       case N =>
-    case ("<", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
-    case ("<=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
-    case (">", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
-    case (">=", Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2))) => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+    // Inlining can expose both operands of a range test here. Leave comparisons that
+    // depend on rounding to the target, just as the pattern specializer does.
+    case (op, Lit(Tree.IntLit(v1)), Lit(Tree.IntLit(v2)))
+        if Literal.isSafeInteger(v1) && Literal.isSafeInteger(v2) => op match
+      case "<" => k(Lit(Tree.BoolLit(v1 < v2))(toLoc))
+      case "<=" => k(Lit(Tree.BoolLit(v1 <= v2))(toLoc))
+      case ">" => k(Lit(Tree.BoolLit(v1 > v2))(toLoc))
+      case ">=" => k(Lit(Tree.BoolLit(v1 >= v2))(toLoc))
+      case _ =>
     case ("&&", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 && v2))(toLoc))
     case ("||", Lit(Tree.BoolLit(v1)), Lit(Tree.BoolLit(v2))) => k(Lit(Tree.BoolLit(v1 || v2))(toLoc))
     case _ =>
@@ -1644,7 +1676,7 @@ sealed abstract class Path extends TrivialResult:
   lazy val isStable: Bool =
     def stableMember(sym: DefinitionSymbol[?]): Bool = sym match
       case _: ClassLikeSymbol => true
-      case sym: TermSymbol => (sym.k is syntax.ImmutVal) || (sym.k is syntax.Ins)
+      case sym: TermSymbol => sym.k.isImmutable
       case _ => false
     this match
     case _: Value.This | _: Value.Lit => true

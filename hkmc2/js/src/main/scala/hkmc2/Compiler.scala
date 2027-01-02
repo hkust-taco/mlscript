@@ -33,13 +33,13 @@ class Compiler(using cctx: CompilerCtx):
 
 /** The result of [[Compiler.compile]], a plain JavaScript object. */
 trait CompilationResult extends js.Object:
-  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count.
-    * A request that reuses a cached WASM artifact with errors reports no diagnostics, so only this distinguishes it
-    * from a successful compilation. */
+  /** Whether the requested module's code was emitted (see `MLsCompiler.compileModule`); a diagnostic loader does not count. */
   val compiled: Bool
-  /** The diagnostics reported by this request, including those of the imported sources that it built.
-    * Each group has the `path` of the file that its `diagnostics` are about, and the groups are in the order
-    * in which their files first received one. Every location of a message names its own `file`, which
+  /** The diagnostics of the requested file and of the sources it imports. They are complete on every request,
+    * including the ones for unchanged sources.
+    * Each diagnostic's `origin` names the source that produced it, also the `path` of its group.
+    * Groups follow the order in which their files first reported a diagnostic.
+    * Every location of a message names its own `file`, which
     * differs from the group's `path` when a message refers to another file. */
   val diagnostics: js.Array[js.Dynamic]
 

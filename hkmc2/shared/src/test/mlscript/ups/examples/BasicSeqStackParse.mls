@@ -2,11 +2,6 @@
 :js
 
 
-// * There are currently bugs in tuple matching,
-// * preventing most of these definitions from working.
-// * See also: `ups/UpsBugsBacklog.mls`
-
-
 import "../../../mlscript-compile/Iter.mls"
 import "../../../mlscript-compile/Char.mls"
 open Iter.{ * }
@@ -46,9 +41,6 @@ fun parse(input: Str) =
     |.toArray()
   go([], input)
 //│ Space = /(\s+)/
-
-
-// FIXME: the results below seem to indicate miscompilation:
 
 
 parse("")
@@ -142,10 +134,10 @@ parse("x + y")
 //│ > not Ident?? false
 //│ > Str? + true
 //│ > Str?? true
-//│ > not Ident [Op(Id("y"), "+", Id("x"))]
+//│ > not Ident [Op(Id("x"), "+", Id("y"))]
 //│ > not Ident?? false
-//│ > Str? Op(Id("y"), "+", Id("x")) false
+//│ > Str? Op(Id("x"), "+", Id("y")) false
 //│ > Str?? false
-//│ = {Success: Op(Id("y"), "+", Id("x"))}
+//│ = {Success: Op(Id("x"), "+", Id("y"))}
 
 

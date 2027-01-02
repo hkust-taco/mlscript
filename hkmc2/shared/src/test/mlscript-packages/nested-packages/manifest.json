@@ -1,0 +1,12 @@
+{
+  "name": "nested-packages",
+  "main": "Main.mls",
+  "moduleName": "Main",
+  "vendors": [
+    {
+      "prefix": "library/",
+      "path": "../nested-packages-library",
+      "files": ["Library.mls"]
+    }
+  ]
+}

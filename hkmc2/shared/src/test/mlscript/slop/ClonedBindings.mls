@@ -84,6 +84,16 @@ fun localClass(x) =
 [localClass(1), localClass(2)]
 //│ = [3, 4]
 
+// A transformation can declare a pattern that captures its input.
+// Whole-value and prefix matches must use the local pattern in each copy.
+:expect [["A", "A!"], ["B", "B!"]]
+pattern LocalPattern = replacement =>
+  pattern Letter = "a"
+  pattern Replace = Letter => replacement
+  if "a" is Replace as first and "a!" is (Replace ~ "!") as word then [first, word] else []
+[LocalPattern.apply("A"), if "B" is @compile LocalPattern as result then result]
+//│ = [["A", "A!"], ["B", "B!"]]
+
 // Destructuring a cloned class must read the field belonging to that copy of the class.
 pattern LocalField = x =>
   data class Box(word: Int32, value: Int)

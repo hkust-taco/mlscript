@@ -65,6 +65,31 @@ class DiffMakerTests extends AnyFunSuite:
       dm.run()
       (compilerCtx.fs.read(testFile), dm.failures.toList)
   
+  // A static worksheet cannot change a dependency between elaboration and linking.
+  test("a WASM worksheet links the source it elaborated even if the file disappears") {
+    val input = """#lang(0.3.x)
+                  |
+                  |:wasm
+                  |:expect 42
+                  |import "./Answer.mls"
+                  |Answer()
+                  |""".stripMargin
+    withTestFile(input): (compilerCtx, testFile) =>
+      val dependency = testFile.up / "Answer.mls"
+      compilerCtx.fs.write(dependency, "#lang(0.3.x)\n#config(target: Wasm)\nfun Answer() = 42\n")
+      val paths = compilerCtx.paths
+      val dm = new MainDiffMaker(DiffMaker.projectRoot(os.pwd).toString, testFile,
+          paths.preludeFile, paths.runtimeSourceFile.up / "Predef.mls", "Test"):
+        def cctx = compilerCtx
+        override def processTerm(blk: semantics.Term.Blk, imports: List[CompilerCache.SourceImport])(using Config, Raise): Unit =
+          if imports.exists(_.path == dependency) then os.remove(os.Path(dependency.toString))
+          super.processTerm(blk, imports)
+      dm.run()
+      assert(!compilerCtx.fs.exists(dependency))
+      assert(dm.failures.isEmpty, compilerCtx.fs.read(testFile))
+      assert(compilerCtx.fs.exists(testFile.up / "Answer.wat"))
+  }
+
   test("preserves an output separator line between adjacent blocks") {
     val input =
       """fun f() = 1

@@ -112,7 +112,7 @@ final class OverrideChecks(definitions: Ls[TermDefinition])(using Config, Ctx, S
       td.sign.isDefined || (td.resultWrapperAnnotation.isEmpty && baseEdges(td).exists: edge =>
         inheritedSpecifies(td, edge.inherited, visiting)(resultSpecified(edge.inherited, _)))
     definitions.foreach: td =>
-      td.tsym.getState.newResolverState.exposedOpenMember(td.tsym).foreach: path =>
+      td.tsym.getState.newResolverState.workspace.exposedOpenMember(td.tsym).foreach: path =>
         val visiting = Set.single(td.tsym)
         val missing = td.publicParams.iterator.flatMap(_.allParams).filterNot(parameterSpecified(td, _, visiting)).toList
         val missingResult = !resultSpecified(td, visiting)

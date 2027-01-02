@@ -26,16 +26,6 @@ object WasmCompiler:
       msg"Cannot compile this module: the imported file `${file.last}` could not be compiled due to an error" -> loc :: Nil,
       source = Diagnostic.Source.Compilation)
 
-  /** Runs `build` with a `Raise` that forwards the diagnostics to `report`. The result is `None` if `build` reported
-    * an error, since the module it returns is then incomplete. */
-  private def unlessFailed[A](report: Raise)(build: Raise => A): Opt[A] =
-    var failed = false
-    val tracking: Raise = diagnostic =>
-      if !(diagnostic.kind is Diagnostic.Kind.Warning) then failed = true
-      report(diagnostic)
-    val result = build(tracking)
-    Option.unless(failed)(result)
-
 /** Materializes a graph of cached frontend artifacts. Backend memoization and output writing
   * are separate: a valid memoized artifact must still restore missing output files. */
 final class WasmCompiler(using cctx: CompilerCtx, tl: TraceLogger):
@@ -73,20 +63,19 @@ export default undefined;
     // An ES import of a hidden file or directory also needs an explicit relative prefix.
     if encoded.startsWith("../") || encoded.startsWith("./") then encoded else "./" + encoded
 
-  /** The runtime module, which every Wasm module imports, or `None` if its source has errors or building it reports one.
+  /** The runtime module for the runtime artifact that supplied the linking unit's symbols.
+    * Returns `None` if its source has errors or building the module reports one.
+    * The given `Raise` receives backend diagnostics. The frontend request already reported
+    * the diagnostics of the prelude and runtime sources.
     *
     * The runtime exports one unit singleton under the prelude object's symbol. All linked files
     * share that prelude and import the same global. Memoizing the module on the runtime artifact lets
     * concurrent importers reuse its interface and invalidates it when the runtime or its dependencies change.
     */
-  def runtime()(using Raise): Opt[WasmRuntime] =
-    val source = cctx.paths.runtimeSourceFile
-    val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
-    val artifact = cctx.getElaboratedBlock(source, prelude)
+  def runtime(artifact: Artifact)(using Raise): Opt[WasmRuntime] =
     if artifact.hasErrors then return N
-    artifact.compiledWasm:
-      WasmCompiler.unlessFailed(summon[Raise]): raise =>
-        WatBuilder.runtimeModule(using artifact.ctx, tl, artifact.state, raise)
+    artifact.compiledWasm(summon[Raise]): raise =>
+      WatBuilder.runtimeModule(using artifact.ctx, tl, artifact.state, raise)
     .map: compiled =>
       artifact.materialize((runtimeWatPath -> compiled.module.wat.mkString(100)) :: Nil)
       WasmRuntime(runtimeLoaderPath, runtimeWatPath, compiled)
@@ -124,7 +113,7 @@ export default undefined;
     * Each module reports its diagnostics to `report` applied to its source path.
     *
     * The result is `None` if the module of `artifact` could not be compiled. A module is not compiled if its artifact
-    * has errors, which the request that built the artifact reported, if compiling it reports an error, or if the
+    * has errors, which the request that obtained the artifact received, if compiling it reports an error, or if the
     * module of one of its imports could not be compiled, which it reports at that import.
     * Failed modules replace their loaders with diagnostic loaders that throw on import, retaining any existing WAT.
     * If output paths collide, the compiler rejects the graph before writing any files.
@@ -133,7 +122,9 @@ export default undefined;
     // Even a failed frontend or runtime build can write a diagnostic loader without compiling
     // dependencies. Protect their outputs and the runtime files before any such write.
     if !distinctOutputs(file, artifact, report) then return N
-    val runtimeResult = runtime()(using report(cctx.paths.runtimeSourceFile))
+    // A second lookup could link against a different revision if the host edited
+    // the runtime after elaboration, bypassing the diagnostics of that revision.
+    val runtimeResult = runtime(artifact.state.runtimeArtifact)(using report(cctx.paths.runtimeSourceFile))
     if runtimeResult.isEmpty then emitFailureLoader(file, artifact)
     runtimeResult.flatMap: support =>
       val done = mutable.LinkedHashMap.empty[Artifact, (io.Path, CompiledWasmFile)]
@@ -151,14 +142,13 @@ export default undefined;
         val imported = dependencies.values.toVector
         val bindings = FileImport("system", support.compiled.interface) +:
           imported.zipWithIndex.map { case ((_, compiled), i) => FileImport(s"module$i", compiled.interface) }
-        art.compiledWasm:
-          WasmCompiler.unlessFailed(report(path)): raise =>
-            given Raise = raise
-            given State = art.state
-            given Elaborator.Ctx = art.ctx
-            val sourceSymbols = art.sourceImports.iterator.map(_.sym).toSet
-            WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
-              art.ir.copy(imports = art.ir.imports.filterNot(_.local == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
+        art.compiledWasm(report(path)): raise =>
+          given Raise = raise
+          given State = art.state
+          given Elaborator.Ctx = art.ctx
+          val sourceSymbols = art.sourceImports.iterator.map(_.sym).toSet
+          WatBuilder.fresh(FileCompilation(bindings, sourceSymbols)).fileModule(
+            art.ir.copy(imports = art.ir.imports.filterNot(_.local == State.runtimeSymbol)), art.compilationUnit.defaultExport, path.up)
         .map: compiled =>
           // The loader resolves these URLs against its own location, which a module resolver
           // may place in another directory than the source.

@@ -1,0 +1,226 @@
+:.
+:checkIR
+
+open annotations.{ compile, naiveMatching, refocus }
+import "../../mlscript-compile/Stack.mls"
+open Stack.{ ::, Nil }
+
+// Turning 0 into 1 enables three rules. The grandparent wins over both
+// the parent and the child. A machine that returns only once produces 8.
+pattern Step =
+  | (7 :: 7 :: 1 :: xs) => 9 :: xs
+  | (7 :: 1 :: xs)      => 8 :: xs
+  | (0 :: xs)           => 1 :: xs
+  | (1 :: xs)           => 2 :: xs
+  | 7 :: Step
+
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Run = Step >> Run | _
+@refocus pattern Plus = Step >> (Plus | _)
+
+fun compare(xs) = [
+  Stack.toReverseArray(Ordinary.apply(xs)),
+  Stack.toReverseArray(Run.apply(xs)),
+  if xs is @compile Run(ys) then Stack.toReverseArray(ys),
+]
+
+:expect [[9, 3], [9, 3], [9, 3]]
+compare(7 :: 7 :: 0 :: 3 :: Nil)
+//│ = [[9, 3], [9, 3], [9, 3]]
+
+// Reaching the root before the bound runs out must resume matching there.
+:expect [[8], [8], [8]]
+compare(7 :: 0 :: Nil)
+//│ = [[8], [8], [8]]
+
+:expect [[2], [2], [2]]
+compare(0 :: Nil)
+//│ = [[2], [2], [2]]
+
+// An exhausted search rebuilds the surviving outer prefix.
+:expect [[7, 7, 9], [7, 7, 9], [7, 7, 9]]
+compare(7 :: 7 :: 7 :: 7 :: 0 :: Nil)
+//│ = [[7, 7, 9], [7, 7, 9], [7, 7, 9]]
+
+:expect [false, true]
+[7 :: Nil is Plus, 7 :: 7 :: 0 :: Nil is Plus(9 :: Nil)]
+//│ = [false, true]
+
+// A descent can cross several cells. A return must skip the intermediate
+// 5 even though the step would rewrite it at the root.
+pattern Skip =
+  | (4 :: 5 :: 7 :: 1 :: xs) => 9 :: xs
+  | (5 :: xs)                => 6 :: xs
+  | (7 :: 1 :: xs)           => 8 :: xs
+  | (0 :: xs)                => 1 :: xs
+  | 4 :: 5 :: Skip
+  | 7 :: Skip
+@refocus pattern Across = Skip >> Across | _
+
+:expect [9]
+Stack.toReverseArray(Across.apply(4 :: 5 :: 7 :: 0 :: Nil))
+//│ = [9]
+
+// These descents both start at 7. Failing the first one can still leave
+// a step at the end of the longer path.
+pattern Ambiguous = (0 :: xs) => 1 :: xs | 7 :: Ambiguous | 7 :: 5 :: Ambiguous
+
+:e
+@refocus pattern Paths = Ambiguous >> Paths | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Paths = Ambiguous >> Paths | _
+//│ ║        	^^^^^^^^
+//│ ╟── Two descents through the same field follow different paths.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because two recursive alternatives may accept the same values for every field of their outermost `Cons` other than `tail`.
+
+// Moving the last rule above the descent would change its priority.
+pattern Late =
+  | (0 :: xs) => 1 :: xs
+  | 7 :: Late
+  | (7 :: 0 :: xs) => 9 :: xs
+  | (7 :: 2 :: xs) => 0 :: xs
+
+@refocus pattern Ordered = Late >> Ordered | _
+
+:expect [7, 1]
+Stack.toReverseArray(Ordered.apply(7 :: 0 :: Nil))
+//│ = [7, 1]
+
+// A failed descent enables the final rule. Its output must be
+// considered by the leading rules on the next iteration.
+:expect [1]
+Stack.toReverseArray(Ordered.apply(7 :: 2 :: Nil))
+//│ = [1]
+
+// This rule cannot move before the first descent. Moving it after the
+// second descent would also put it on the wrong side of a recursive call.
+pattern Between =
+  | (0 :: xs) => 1 :: xs
+  | 7 :: Between
+  | (Int :: 0 :: xs) => 9 :: xs
+  | 8 :: Between
+
+:e
+@refocus pattern AmbiguousOrder = Between >> AmbiguousOrder | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern AmbiguousOrder = Between >> AmbiguousOrder | _
+//│ ║        	^^^^^^^^
+//│ ╟── Cannot prove that refocusing preserves the priority of a rule after a recursive alternative.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule and a recursive alternative before it may accept the same values for every field of their outermost `Cons` other than `tail`.
+
+// A guard that reads the remaining tail has no structural bound.
+pattern Guarded =
+  | (0 :: xs) => 1 :: xs
+  | (7 :: xs where xs is 1 :: _) => 9 :: xs
+  | 7 :: Guarded
+
+:e
+@refocus pattern Unbounded = Guarded >> Unbounded | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern Unbounded = Guarded >> Unbounded | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because this guard reads `xs`, whose value a step at any depth can change.
+//│ ║  l.XX: 	  | (7 :: xs where xs is 1 :: _) => 9 :: xs
+//│ ╙──      	                   ^^^^^^^^^^^^
+
+
+// The prefix and both arguments share the name op with the predicate's
+// private binding. Only the two numeric arguments should reach the guard.
+let probes = 0
+fun positive(n) = {
+  set probes = probes * 10 + n
+  n > 0
+}
+pattern Positive = Int as op where positive(op)
+pattern Sign = "-" | "!"
+data class Signed(sign, value)
+pattern Combine =
+  | ((Sign as op) :: (Positive as x) :: (Positive as y) :: rest where x < y) =>
+      Signed(op, y - x) :: rest
+  | ("(" | "[") :: Combine
+//│ probes = 0
+
+@refocus pattern Combined = Combine >> Combined | _
+
+fun run(xs) = {
+  set probes = 1
+  if xs is @compile Combined(ys) then [Stack.toReverseArray(ys), probes]
+}
+
+:expect [["(", Signed("-", 3)], 125]
+run("(" :: "-" :: 2 :: 5 :: Nil)
+//│ = [["(", Signed("-", 3)], 125]
+
+:expect [["!", 4, 1], 141]
+run("!" :: 4 :: 1 :: Nil)
+//│ = [["!", 4, 1], 141]
+
+:expect [["-", 0, 3], 10]
+run("-" :: 0 :: 3 :: Nil)
+//│ = [["-", 0, 3], 10]
+
+
+// The public one-step method takes the same disjoint paths as the loop.
+// A failed second predicate stops the rule before the transformation.
+fun single(xs) = {
+  set probes = 1
+  let result = if xs is Combine as ys then Stack.toReverseArray(ys) else false
+  [result, probes]
+}
+
+:expect [["[", "(", Signed("!", 2), 7], 124]
+single("[" :: "(" :: "!" :: 2 :: 4 :: 7 :: Nil)
+//│ = [["[", "(", Signed("!", 2), 7], 124]
+
+:expect [false, 120]
+single("[" :: "-" :: 2 :: 0 :: Nil)
+//│ = [false, 120]
+
+
+// A choice inside a single descent can also overlap. Retrying the same
+// suffix through both arms doubles the number of probes at each level.
+let visits = 0
+fun reject(s) = {
+  set visits += 1
+  false
+}
+pattern Rejected = Str as s where reject(s)
+pattern Visit =
+  | ((Rejected as s) :: tail) => s :: tail
+  | ("x" | Str) :: Visit
+//│ visits = 0
+
+:expect false
+("x" :: "x" :: "x" :: "x" :: Nil) is Visit
+//│ = false
+
+:expect 4
+visits
+//│ = 4
+
+
+// A copy of a module pattern refers to its owner through the module path.
+// The guard and the transformation need that same owner outside the module.
+// Keep the public scan within a budget that rules out specializing every suffix.
+#config(patternMatcherWorkLimit: 500)
+module Limit {
+  val threshold = 2
+  pattern Large = Int as n where n > threshold
+  pattern Scan =
+    | ((Large as x) :: (Large as y) :: rest where x < y) => (x + y + threshold) :: rest
+    | 0 :: Scan
+    | (Large :: rest) => threshold :: rest
+}
+
+@refocus pattern Reduce = Limit.Scan >> Reduce | _
+
+:expect [[0, 9], [0, 2], [0, 2]]
+let input = 0 :: 3 :: 4 :: Nil
+[
+  Stack.toReverseArray(Limit.Scan.apply(input))
+  Stack.toReverseArray(Reduce.apply(input))
+  if input is @compile Reduce(xs) then Stack.toReverseArray(xs)
+]
+//│ = [[0, 9], [0, 2], [0, 2]]
+//│ input = Cons(0, Cons(3, Cons(4, Nil)))

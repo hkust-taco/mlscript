@@ -220,13 +220,13 @@ pattern AtPrec =
   | "+" => 2
   | "*" => 5
 
-fun f(x) = if x is str as AtPrec as prec then [str, prec]
+fun f(x) = if x is str >> AtPrec as prec then [str, prec]
 f("+")
 //│ = ["+", 2]
 f("*")
 //│ = ["*", 5]
 
-pattern Op(str, prec) = str as AtPrec as prec
+pattern Op(str, prec) = str >> AtPrec as prec
 
 if "+" is Op as p then p
 //│ = ["+", 2]

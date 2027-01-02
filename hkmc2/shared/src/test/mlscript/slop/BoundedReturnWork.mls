@@ -1,0 +1,28 @@
+:.
+
+open annotations.{ refocus }
+
+data class Cell(head, tail)
+
+// Four alternatives share each rotation of the nine arguments. Computing
+// how many failed searches to remember should visit each specialization
+// once. Unfolding all paths to the first repeated rotation reaches 4^9
+// leaves even though the matcher fits within the work limit below.
+pattern Chain(pattern A, pattern B, pattern C, pattern D, pattern E, pattern F, pattern G, pattern H, pattern I) =
+  | Cell(0, Chain(B, C, D, E, F, G, H, I, A))
+  | Cell(1, Chain(B, C, D, E, F, G, H, I, A))
+  | Cell(2, Chain(B, C, D, E, F, G, H, I, A))
+  | Cell(3, Chain(B, C, D, E, F, G, H, I, A))
+  | A
+
+pattern Step =
+  | Cell(9, rest) => rest
+  | Cell(Int, Step)
+  | Chain(4, 5, 5, 5, 5, 5, 5, 5, 5) => 6
+
+#config(patternMatcherWorkLimit: 50000)
+@refocus pattern Run = Step >> Run | _
+
+:expect 6
+Run.apply(Cell(0, 5))
+//│ = 6

@@ -1276,8 +1276,8 @@ if asWrapper(fortyTwo) is
 //│ set scrut = asWrapper¹((tmp as!! Wrapper⁰));
 //│ match scrut
 //│   Array(2) =>
-//│     set element0$ = runtime⁰.Tuple⁰.get²(scrut, 0);
-//│     set element1$ = runtime⁰.Tuple⁰.get²(scrut, 1);
+//│     set element0$ = @internalCall runtime⁰.Tuple⁰.get²(scrut, 0);
+//│     set element1$ = @internalCall runtime⁰.Tuple⁰.get²(scrut, 1);
 //│     set b = element1$;
 //│     set a = element0$;
 //│     return "pair"

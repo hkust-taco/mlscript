@@ -1,26 +1,42 @@
 :.
 :js
 
-pattern FirstLetter(first) = (Str as first) ~ "!"
+import "../../mlscript-compile/Char.mls"
+
+pattern FirstLetter(first) = (Char.AnyChar as first) ~ "!"
 
 :expect MatchSuccess(["a", "rest"], null)
 FirstLetter.unapplyStringPrefix("a!rest")
 //│ = MatchSuccess(["a", "rest"], null)
 
 // The declaration orders the extracted values and the prefix matcher preserves the suffix.
-pattern Reversed(last, first) = (Str as first) ~ ":" ~ (Str as last)
+pattern Reversed(last, first) = (Char.AnyChar as first) ~ ":" ~ (Char.AnyChar as last)
 
 :expect MatchSuccess([["b", "a"], "rest"], null)
 Reversed.unapplyStringPrefix("a:brest")
 //│ = MatchSuccess([["b", "a"], "rest"], null)
 
+:w
 fun first(s) = if s is (FirstLetter(v) ~ ".") then v else "no"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun first(s) = if s is (FirstLetter(v) ~ ".") then v else "no"
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Extraction arguments are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun first(s) = if s is (FirstLetter(v) ~ ".") then v else "no"
+//│ ╙──      	                        ^^^^^^^^^^^^^^
 
 :expect ["a", "no"]
 [first("a!."), first("a!?")]
 //│ = ["a", "no"]
 
+:w
 fun reversed(s) = if s is (Reversed("b", v) ~ ".") then v else "no"
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	fun reversed(s) = if s is (Reversed("b", v) ~ ".") then v else "no"
+//│ ║        	                           ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Extraction arguments are not supported by string pattern compilation.
+//│ ║  l.+1: 	fun reversed(s) = if s is (Reversed("b", v) ~ ".") then v else "no"
+//│ ╙──      	                           ^^^^^^^^^^^^^^^^
 
 :expect ["a", "no", "no"]
 [reversed("a:b."), reversed("a:c."), reversed("a:b?")]
@@ -29,6 +45,103 @@ fun reversed(s) = if s is (Reversed("b", v) ~ ".") then v else "no"
 // A prefix can produce a non-string value. Its output shorthand matches that value as a whole.
 pattern One = "a" => 1
 
+:w
 :expect [true, false]
 ["a!" is (One(1) ~ "!"), "a!" is (One(2) ~ "!")]
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["a!" is (One(1) ~ "!"), "a!" is (One(2) ~ "!")]
+//│ ║        	          ^^^^^^^^^^^^
+//│ ╟── Extraction arguments are not supported by string pattern compilation.
+//│ ║  l.+1: 	["a!" is (One(1) ~ "!"), "a!" is (One(2) ~ "!")]
+//│ ╙──      	          ^^^^^^
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	["a!" is (One(1) ~ "!"), "a!" is (One(2) ~ "!")]
+//│ ║        	                                  ^^^^^^^^^^^^
+//│ ╟── Extraction arguments are not supported by string pattern compilation.
+//│ ║  l.+1: 	["a!" is (One(1) ~ "!"), "a!" is (One(2) ~ "!")]
+//│ ╙──      	                                  ^^^^^^
 //│ = [true, false]
+
+// Both conjuncts test the original prefix. The suffix belongs to the next match.
+pattern Same = "a" & "a"
+pattern Different = "a" & "ab"
+pattern Changed = "a" => 1 & "a"
+
+:expect [true, false]
+["ab" is Same ~ "b", "ab" is Different ~ "b"]
+//│ = [true, false]
+
+:expect MatchSuccess([[1, "a"], "bc"], null)
+Changed.unapplyStringPrefix("abc")
+//│ = MatchSuccess([[1, "a"], "bc"], null)
+
+
+// Neither arm matches a string. The prefix method should fail immediately,
+// without generating a second copy of the guard.
+:sir
+pattern Bit = (0 | 1) where true
+//│ ———————————————| Lowered IR |———————————————————————————————————————————————————————————————————————
+//│ define Bit⁰ as pattern Bit¹ extends runtime⁰.Pattern⁰ {
+//│   method unapply⁰ = fun unapply¹(input) {
+//│     let matcher__Bit$, matcher__0ǁ1$, matchSuccess;
+//│     @private @internalCall
+//│     define matcher__Bit$ as fun matcher__Bit$⁰(input1) {
+//│       let p_0$, guarded, condition, tmp;
+//│       set guarded = @internalCall matcher__0ǁ1$⁰(input1);
+//│       match guarded
+//│         true =>
+//│           set condition = true;
+//│           match condition
+//│             true =>
+//│               set tmp = true;
+//│               end
+//│             else
+//│               set tmp = false;
+//│               end
+//│           end
+//│         else
+//│           set tmp = false;
+//│           end
+//│       set p_0$ = tmp;
+//│       return p_0$
+//│     };
+//│     @private @internalCall
+//│     define matcher__0ǁ1$ as fun matcher__0ǁ1$⁰(input1) {
+//│       let p_1$, p_1$1, p_1$2, tmp, tmp1, tmp2;
+//│       match input1
+//│         0 =>
+//│           set tmp = true;
+//│           set p_1$ = tmp;
+//│           return p_1$
+//│         1 =>
+//│           set tmp1 = true;
+//│           set p_1$1 = tmp1;
+//│           return p_1$1
+//│         else
+//│           set tmp2 = false;
+//│           set p_1$2 = tmp2;
+//│           return p_1$2
+//│       end
+//│     };
+//│     set matchSuccess = @internalCall matcher__Bit$⁰(input);
+//│     match matchSuccess
+//│       true =>
+//│         return new runtime⁰.MatchSuccess⁰(input, null)
+//│       else
+//│         return new runtime⁰.MatchFailure⁰(null)
+//│     end
+//│   }
+//│   method unapplyStringPrefix⁰ = fun unapplyStringPrefix¹(input) {
+//│     return new runtime⁰.MatchFailure⁰(null)
+//│   }
+//│ };
+//│ end
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+// When only one arm can match a prefix, it must supply the joined binding.
+pattern TupleOrLetter(x) = [x] | (Char.AnyChar as x)
+pattern LetterOrTuple(x) = (Char.AnyChar as x) | [x]
+
+:expect [MatchSuccess(["a", "bc"], null), MatchSuccess(["a", "bc"], null)]
+[TupleOrLetter.unapplyStringPrefix("abc"), LetterOrTuple.unapplyStringPrefix("abc")]
+//│ = [MatchSuccess(["a", "bc"], null), MatchSuccess(["a", "bc"], null)]

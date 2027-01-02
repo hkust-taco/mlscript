@@ -1,0 +1,16 @@
+#lang(0.3.x, strictResolution: true)
+
+// Pattern definitions with signatures, for the units that import them
+// (see slop/ImportedPatternSignatures.mls in the diff tests).
+module SignedPatterns {
+  class Entry(val name: Str)
+  class Detail(val extra: Int) extends Entry('detail)
+  class File(val name: Str)
+  pattern Name: Entry -> Str = entry => entry.name
+  pattern Make: Int -> Entry = n => Detail(n)
+  pattern Run: (Entry -> Str) -> Str = f => f(Entry('run))
+  pattern Read: Int -> (Entry -> Str) = _ => (item => item.name)
+  pattern Parts(a, b): ([Entry, Int]) -> [Entry, Int] = [a, b]
+  pattern Through(pattern P): Entry -> Str = P >> Name
+  pattern Same[A]: A -> A = value => value
+}

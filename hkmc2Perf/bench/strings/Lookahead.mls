@@ -1,0 +1,11 @@
+#lang(0.3.x)
+
+module Lookahead {
+  pattern Bit = "0" | "1"
+  pattern Bits = (Bit ~ Bits) | ""
+
+  // A right-to-left deterministic scanner can need to remember the last
+  // nine bits seen. Keep this depth fixed to bound automaton construction.
+  pattern Ninth = Bit ~ Bit ~ Bit ~ Bit ~ Bit ~ Bit ~ Bit ~ Bit ~ "1" ~ Bits
+  fun selected(s) = s is Ninth
+}

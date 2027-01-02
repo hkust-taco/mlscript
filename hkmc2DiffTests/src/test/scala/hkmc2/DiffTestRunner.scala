@@ -71,20 +71,18 @@ object DiffTestRunner:
       * timed out on slow CI runners while `LazyArray.mls` was being elaborated, and stopping its thread
       * discarded that elaboration, so that the next test importing it timed out too.
       *
-      * The tests importing a module do not see the diagnostics raised while elaborating it here, so the
-      * warm-up prints them. The compile tests fail on them.
+      * The warm-up discards the diagnostics of the modules: each test that imports a module receives them,
+      * and the compile tests fail on them.
       */
     def warmUpImports(files: Iterable[os.Path]): Unit =
       import java.util.concurrent.{Callable, Executors}
       import scala.jdk.CollectionConverters.*
       val start = System.currentTimeMillis()
       val modules = files.iterator.flatMap(importedModules).distinct.toList.sortBy(_.toString)
-      // * Modules are warmed up in parallel; synchronizing each report keeps its lines together.
-      val report = ReportFormatter(System.out.println, dir, colorize = true, wrap = S(body => this.synchronized(body)))
       def warmUp[A](path: os.Path)(obtain: (TL, Raise) ?=> A): Opt[A] =
         given DebugPrinter = new DebugPrinter(N)
         given TL = TraceLogger.silent
-        given Raise = report.mkRaise(path)
+        given Raise = _ => ()
         try S(obtain) catch case err: Throwable =>
           this.synchronized:
             System.err.println(s"Uncaught exception while warming up ${path.relativeTo(dir)}:")

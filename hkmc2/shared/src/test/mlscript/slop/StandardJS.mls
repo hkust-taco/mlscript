@@ -1,0 +1,66 @@
+:.
+
+// Exercise these declarations in the ordinary session without browser globals.
+:expect [true, "x", "007", true]
+let parsed = JSON.parse("{\"x\":7}")
+[Number.isFinite(parsed.x), Object.keys(parsed).at(0), "7".padStart(3, "0"), Number.isFinite(new Date().getTime())]
+//│ = [true, "x", "007", true]
+//│ parsed = {x: 7}
+
+:expect [1, 2]
+let values = mut []
+let numbers = new Set([1, 2])
+numbers.forEach(n => values.push(n))
+values
+//│ = [1, 2]
+//│ numbers = Set(2) {1, 2}
+//│ values = [1, 2]
+
+
+// A successful match can leave an optional capture undefined.
+:expect true
+let result = "b".id"match"(new RegExp("(a)?b"))
+if result is ~null as captures then captures.[1] is unsafe.undefined else false
+//│ = true
+//│ result = ["b", undefined]
+
+:expect [1, 0, 0]
+fun captureLength(text: Str) =
+  if text.id"match"(new RegExp("(a)?b")) is ~null as captures
+    and captures.[1] is ~unsafe.undefined as group
+  then group.length
+  else 0
+[captureLength("ab"), captureLength("b"), captureLength("c")]
+//│ = [1, 0, 0]
+
+
+// Omitting the pattern matches the empty string at the start of the input.
+:expect [[""], ["b"]]
+["abc".id"match"(), "abc".id"match"("b")]
+//│ = [[""], ["b"]]
+
+:e
+fun tooManyPatterns() = "abc".id"match"("a", "b")
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	fun tooManyPatterns() = "abc".id"match"("a", "b")
+//│ ║        	                        ^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Function 'match' expected 0 to 1 arguments, but got 2
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	  fun id"match"(regexp?: Str | RegExp): Array[Str | unsafe.undefined] | null
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+// An array's length is non-configurable.
+:expect [true, false]
+[Reflect.deleteProperty(mut { value: 1 }, 'value), Reflect.deleteProperty(mut [], 'length)]
+//│ = [true, false]
+
+:e
+fun deletionLength(target) = Reflect.deleteProperty(target, 'value).length
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+1: 	fun deletionLength(target) = Reflect.deleteProperty(target, 'value).length
+//│ ║        	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Value of type 'Bool' does not contain member 'length'
+//│ ║  in ../decls/Prelude.mls
+//│ ║  l.XX: 	    deleteProperty(target, key): Bool
+//│ ╙──      	                                 ^^^^

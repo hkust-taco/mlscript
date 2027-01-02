@@ -91,6 +91,14 @@ lazy val hkmc2 = crossProject(JSPlatform, JVMPlatform).in(file("hkmc2"))
       _.withModuleKind(ModuleKind.ESModule)
         .withOutputPatterns(OutputPatterns.fromJSFile("MLscript.mjs"))
     },
+    // * `Lowering` recurses with the nesting of the term it lowers, and Node's
+    // * default stack (under 1MB) is an order of magnitude smaller than the
+    // * JVM's, so large-but-ordinary `.mls` functions overflow it here while
+    // * compiling fine on the JVM. `Runtime.mls`'s `StrPat.parseDecoded` is the
+    // * first one big enough to hit this. Raising the limit is a stopgap: the
+    // * real fix is to make lowering stack-safe.
+    Test / jsEnv := new org.scalajs.jsenv.nodejs.NodeJSEnv(
+      org.scalajs.jsenv.nodejs.NodeJSEnv.Config().withArgs(List("--stack-size=4000"))),
     libraryDependencies += "org.scala-js" %%% "scalajs-dom" % "2.8.1",
     
     compilerSmokeTest := {
@@ -174,6 +182,16 @@ lazy val hkmc2SlopTests = hkmc2TestSubproject("hkmc2SlopTests", None, "SlopDiffT
     ).value,
   )
 
+lazy val hkmc2PackagesTest = project.in(file("hkmc2PackagesTest"))
+  .dependsOn(hkmc2JVM % "compile->compile;test->test")
+  .settings(
+    scalaVersion := scala3Version,
+
+    libraryDependencies += "org.scalactic" %%% "scalactic" % scalaTestVersion,
+    libraryDependencies += "org.scalatest" %%% "scalatest" % scalaTestVersion % "test",
+    libraryDependencies += "com.lihaoyi" %% "ujson" % "4.4.3",
+  )
+
 lazy val hkmc2MainTests = project.in(file("hkmc2MainTests"))
   .settings(
     Test / test := (
@@ -190,6 +208,7 @@ lazy val hkmc2MostTests = project.in(file("hkmc2MostTests"))
         .dependsOn(hkmc2NofibTests / Test / test)
         .dependsOn(hkmc2HandlerTests / Test / test)
         .dependsOn(hkmc2AppsTests / Test / test)
+        .dependsOn(hkmc2PackagesTest / Test / test)
         .dependsOn(hkmc2WasmTests / Test / test)
         .dependsOn(hkmc2SlopTests / Test / test)
         .dependsOn(hkmc2JVM / Test / test)
@@ -203,6 +222,7 @@ lazy val hkmc2AllTests = project.in(file("hkmc2AllTests"))
         .dependsOn(hkmc2NofibTests / Test / test)
         .dependsOn(hkmc2HandlerTests / Test / test)
         .dependsOn(hkmc2AppsTests / Test / test)
+        .dependsOn(hkmc2PackagesTest / Test / test)
         .dependsOn(hkmc2WasmTests / Test / test)
         .dependsOn(hkmc2SlopTests / Test / test)
         .dependsOn(hkmc2JVM / Test / test)

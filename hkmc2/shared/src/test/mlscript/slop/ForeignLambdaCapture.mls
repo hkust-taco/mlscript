@@ -1,0 +1,55 @@
+:.
+:checkIR
+
+open annotations.{ compile }
+
+// A lambda binds k on each call. The outer binding of top is shared.
+let top = 11
+let make = k =>
+  object Inner {
+    pattern Sum(pattern P) = (P as n) => n + k
+    pattern Fixed(pattern P) = (P as n) => n + top
+    pattern Shared = ("a" ~ "b") => top
+    pattern Captured = ("a" ~ "b") => k
+  }
+  Inner
+let held = make(5)
+//│ held = Inner {
+//│   Sum: pattern Sum,
+//│   Fixed: pattern Fixed,
+//│   Shared: pattern Shared,
+//│   Captured: pattern Captured
+//│ }
+//│ make = fun
+//│ top = 11
+
+:expect [18]
+if [7] is [held.Fixed(Int)] as r then r
+//│ = [18]
+
+fun fixed(x) = if [x] is @compile [held.Fixed(Int)] as r then r
+
+:expect [18]
+fixed(7)
+//│ = [18]
+
+fun add(x) = if [x] is @compile [held.Sum(Int)] as r then r
+
+:expect [12]
+add(7)
+//│ = [12]
+
+// A sequence needs a copy. Only the top-level binding is available here.
+:expect "11c"
+if "abc" is (held.Shared ~ "c") as r then r
+//│ = "11c"
+
+:e
+fun lost(x) = if x is (held.Captured ~ "c") as r then r
+//│ ╔══[COMPILATION ERROR] Pattern compilation cannot copy the definition of `Captured` to this use.
+//│ ║  l.+1: 	fun lost(x) = if x is (held.Captured ~ "c") as r then r
+//│ ║        	                       ^^^^^^^^^^^^^
+//│ ╟── The definition reads `k`, which each call of the enclosing function defines anew.
+//│ ║  l.XX: 	    pattern Captured = ("a" ~ "b") => k
+//│ ║        	                                      ^
+//│ ╙── The use does not tell which of these calls the pattern comes from.

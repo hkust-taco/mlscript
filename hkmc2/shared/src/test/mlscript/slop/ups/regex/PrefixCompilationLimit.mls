@@ -1,0 +1,55 @@
+:.
+:js
+
+// The whole matcher fits. The prefix matcher also needs a boundary and
+// a trailing loop, so the compiler must report a prefix-only limit.
+:e
+#config(stringPatternStateLimit: 5)
+pattern Pair = "a" ~ "b"
+//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `stringPatternStateLimit` (5).
+//│ ║  l.+2: 	pattern Pair = "a" ~ "b"
+//│ ║        	               ^^^^^^^^^
+//│ ╟── Simplify this pattern or increase the limit with `#config(stringPatternStateLimit: ...)`.
+//│ ╙── This resource limit does not mean that the pattern's language is non-regular.
+
+:expect MatchSuccess("ab", null)
+Pair.unapply("ab")
+//│ = MatchSuccess("ab", null)
+
+#config(stringPatternStateLimit: 100)
+pattern RoomyPair = "a" ~ "b"
+
+:expect MatchSuccess(["ab", "!"], null)
+RoomyPair.unapplyStringPrefix("ab!")
+//│ = MatchSuccess(["ab", "!"], null)
+
+
+// A character range can also use an automaton only in its prefix method.
+:e
+#config(stringPatternStateLimit: 1)
+pattern Lower = "a" ..= "z"
+//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `stringPatternStateLimit` (1).
+//│ ║  l.+2: 	pattern Lower = "a" ..= "z"
+//│ ║        	                ^^^^^^^^^^^
+//│ ╟── Simplify this pattern or increase the limit with `#config(stringPatternStateLimit: ...)`.
+//│ ╙── This resource limit does not mean that the pattern's language is non-regular.
+
+// When both methods would exceed the limit, report it once.
+:e
+#config(stringPatternStateLimit: 1)
+pattern TooLarge = "a" ~ "b"
+//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `stringPatternStateLimit` (1).
+//│ ║  l.+2: 	pattern TooLarge = "a" ~ "b"
+//│ ║        	                   ^^^^^^^^^
+//│ ╟── Simplify this pattern or increase the limit with `#config(stringPatternStateLimit: ...)`.
+//│ ╙── This resource limit does not mean that the pattern's language is non-regular.
+
+// A supplementary range uses an automaton for both methods.
+:e
+#config(stringPatternStateLimit: 1)
+pattern Faces = "😀" ..= "🙏"
+//│ ╔══[COMPILATION ERROR] Pattern compilation exceeded `stringPatternStateLimit` (1).
+//│ ║  l.+2: 	pattern Faces = "😀" ..= "🙏"
+//│ ║        	                ^^^^^^^^^^^^^
+//│ ╟── Simplify this pattern or increase the limit with `#config(stringPatternStateLimit: ...)`.
+//│ ╙── This resource limit does not mean that the pattern's language is non-regular.

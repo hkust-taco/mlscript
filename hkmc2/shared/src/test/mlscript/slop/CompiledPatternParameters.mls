@@ -1,0 +1,32 @@
+:.
+:js
+:checkIR
+
+open annotations.{ compile }
+
+// The pattern argument is unknown when the compiler builds unapply.
+// Recursion forwards it to another occurrence in the same matcher.
+pattern Increment = (Int as x) => x + 1
+pattern Map(pattern P) = @compile (null | [P, Map(P)])
+
+:expect [2, [3, null]]
+Map.apply(Increment, [1, [2, null]])
+//│ = [2, [3, null]]
+
+:expect false
+[1, ['bad, null]] is Map(Increment)
+//│ = false
+
+// A guard and a result can both demand the transformed value.
+let calls = 0
+fun tick(x) = {
+  set calls += 1
+  x + 1
+}
+pattern Count = x => tick(x)
+pattern Positive(pattern P) = @compile (P as x where x > 0)
+//│ calls = 0
+
+:expect [2, 1]
+[Positive.apply(Count, 1), calls]
+//│ = [2, 1]

@@ -1,0 +1,65 @@
+:.
+:js
+
+import "../../../../mlscript-compile/Char.mls"
+
+
+// The examples of "String Sequence Patterns" in `doc/reference.md`.
+
+pattern Digits = Char.Digit ~ (Digits | "")
+pattern Version = Digits ~ "." ~ Digits
+
+:expect [true, false, false]
+["1.20" is Version, "1." is Version, 1.2 is Version]
+//│ = [true, false, false]
+
+// A sequence matches when some way of cutting the input matches.
+:expect [true, true, false]
+["ab" is ("a" | "ab") ~ "b", "abb" is ("a" | "ab") ~ "b", "a" is ("a" | "ab") ~ "b"]
+//│ = [true, true, false]
+
+pattern Name = Char.Letter ~ (Name | "")
+pattern Setting = ((Name as key) ~ "=" ~ (Digits as value)) => [key, value]
+
+:expect ["width", "120"]
+if "width=120" is Setting as pair then pair else "no"
+//│ = ["width", "120"]
+
+// The output of a sequence joins the outputs of its parts.
+:expect "width120"
+if "width=120" is (Name ~ ("=" => "") ~ Digits) as joined then joined else "no"
+//│ = "width120"
+
+// Earlier parts take as much of the input as the later parts allow.
+pattern Words = ((Name as first) ~ (Name as second)) => [first, second]
+
+:expect ["ab", "c"]
+if "abc" is Words as words then words else "no"
+//│ = ["ab", "c"]
+
+// `Str` and the wildcard match any string. `Char.AnyChar` matches one character.
+:expect [true, true, true, false, true]
+["ab!" is Str ~ "!", "!" is Str ~ "!", "ab!" is _ ~ "!", "ab!" is Char.AnyChar ~ "!", "a!" is Char.AnyChar ~ "!"]
+//│ = [true, true, true, false, true]
+
+:expect true
+"ab" is Name ~ "b"
+//│ = true
+
+// A guard makes the sequence match one part after the other. `Name` then
+// takes both letters and leaves nothing for the guarded part.
+:w
+:expect false
+"ab" is Name ~ ("b" where true)
+//│ ╔══[WARNING] This sequence matches its prefix greedily. A later failure may miss a shorter match.
+//│ ║  l.+1: 	"ab" is Name ~ ("b" where true)
+//│ ║        	        ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── Guards are not supported by string pattern compilation.
+//│ ║  l.+1: 	"ab" is Name ~ ("b" where true)
+//│ ╙──      	                ^^^^^^^^^^^^^^
+//│ = false
+
+// A range with a bound outside the Basic Multilingual Plane matches one whole character.
+:expect [true, true, false]
+["😀" is ("z" ..= "😀"), "z" is ("z" ..= "😀"), "\ud83d" is ("z" ..= "😀")]
+//│ = [true, true, false]

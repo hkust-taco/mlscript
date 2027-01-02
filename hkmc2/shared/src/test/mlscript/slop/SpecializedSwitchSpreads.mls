@@ -1,0 +1,80 @@
+:.
+:js
+
+let state = 0
+let record = {}
+let tuple = []
+//│ record = {}
+//│ state = 0
+//│ tuple = []
+
+// Copying enumerable properties and iterating an array can both invoke getters.
+fun read() =
+  set state = 2
+  42
+
+:sjs
+:noInline
+fun copyRecord(obj: dyn) =
+  if state is 0 do
+    set state = 1
+    set record = { ...obj }
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let copyRecord;
+//│ copyRecord = function copyRecord(obj) {
+//│   let tmp;
+//│   if (state === 0) {
+//│     state = 1;
+//│     tmp = globalThis.Object.freeze({
+//│       ...obj
+//│     });
+//│     record = tmp;
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+let source = mut {}
+Object.defineProperty(source, 'x, {enumerable: true, get: read})
+set state = 0
+copyRecord(source)
+//│ = "other"
+//│ source = {x: [Getter]}
+
+:sjs
+:noInline
+fun copyTuple(obj: dyn) =
+  if state is 0 do
+    set state = 1
+    set tuple = [...obj]
+  if state is 1 do return 'one
+  'other
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let copyTuple;
+//│ copyTuple = function copyTuple(obj) {
+//│   let tmp1;
+//│   if (state === 0) {
+//│     state = 1;
+//│     tmp1 = globalThis.Object.freeze([
+//│       ...obj
+//│     ]);
+//│     tuple = tmp1;
+//│   }
+//│   if (state === 1) { return "one" }
+//│   return "other";
+//│ };
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+
+:noInline
+:expect "other"
+let xs = mut [0]
+Object.defineProperty(xs, "0", {get: read})
+set state = 0
+copyTuple(xs)
+//│ = "other"
+//│ xs = [42]

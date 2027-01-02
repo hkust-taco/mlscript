@@ -19,7 +19,9 @@ Bin.apply(2)
 :sjs
 pattern Positive = ((Int as x) where x > 0) => x * 10
 //│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
-//│ let Positive1;
+//│ let Positive1, matchPattern, matchPrefix;
+//│ matchPattern = globalThis.Symbol.for("mlscript.matchPattern");
+//│ matchPrefix = globalThis.Symbol.for("mlscript.matchPrefix");
 //│ (class Positive extends runtime.Pattern {
 //│   static {
 //│     globalThis.Object.freeze(new this)
@@ -28,22 +30,53 @@ pattern Positive = ((Int as x) where x > 0) => x * 10
 //│     super();
 //│     Positive1 = this;
 //│   }
-//│   unapply(input) {
-//│     let x, guardResult;
+//│   [matchPattern](input) {
+//│     let x, guardResult, transform;
 //│     if (globalThis.Number.isInteger(input)) {
 //│       x = input /* as! Int */;
 //│       guardResult = x > 0;
 //│       if (guardResult === true) {
-//│         let inlinedVal;
-//│         inlinedVal = input * 10;
-//│         return globalThis.Object.freeze(new runtime.MatchSuccess.class(inlinedVal, null))
+//│         let lambda, lambda1;
+//│         lambda = (undefined, function (x1) {
+//│           return x1 * 10
+//│         });
+//│         transform = lambda;
+//│         lambda1 = (undefined, function () {
+//│           return transform(input)
+//│         });
+//│         return new runtime.MatchSuccess.class(lambda1, null)
 //│       }
-//│       return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
+//│       return false;
+//│     }
+//│     return false;
+//│   }
+//│   unapply(input) {
+//│     let matched, tmp;
+//│     matched = this[matchPattern](input);
+//│     if (matched instanceof runtime.MatchSuccess.class) {
+//│       tmp = matched.output();
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp, null))
 //│     }
 //│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│   }
+//│   [matchPrefix](input) {
+//│     return false
+//│   }
 //│   unapplyStringPrefix(input) {
-//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null))
+//│     let matched, output, tmp, tmp1, tmp2, tmp3;
+//│     matched = this[matchPrefix](input);
+//│     if (matched instanceof runtime.MatchSuccess.class) {
+//│       output = matched.output;
+//│       tmp = runtime.Tuple.get(output, 0);
+//│       tmp1 = tmp();
+//│       tmp2 = runtime.Tuple.get(output, 1);
+//│       tmp3 = globalThis.Object.freeze([
+//│         tmp1,
+//│         tmp2
+//│       ]);
+//│       return globalThis.Object.freeze(new runtime.MatchSuccess.class(tmp3, null))
+//│     }
+//│     return globalThis.Object.freeze(new runtime.MatchFailure.class(null));
 //│   }
 //│   toString() { return runtime.render(this); }
 //│   static [definitionMetadata] = ["pattern", "Positive"];
@@ -186,6 +219,29 @@ Summed.apply(Cons(1, Cons(2, Cons(3, Nil))))
 :re
 Summed.apply(Cons(1, Cons("2", Nil)))
 //│ ═══[RUNTIME ERROR] Error: match error
+
+// Matching the list can finish before computing the sum exhausts the JS stack.
+// Build the input iteratively and compare both operations on the same list.
+// Keep the depth adjustable since the overflow point depends on the JS engine.
+open annotations.{ compile }
+
+fun ones(n) = {
+  let xs = Nil
+  let i = 0
+  while i < n do
+    set xs = Cons(1, xs)
+    set i += 1
+  xs
+}
+
+fun ordinarySum(xs) = if xs is Summed as sum then sum else -1
+fun compiledSum(xs) = if xs is @compile Summed as sum then sum else -1
+
+:expect [true, true, 512, 512]
+fun checkSums(items) =
+  [items is Summed, items is @compile Summed, ordinarySum(items), compiledSum(items)]
+checkSums(ones(512))
+//│ = [true, true, 512, 512]
 
 
 // Arity errors.

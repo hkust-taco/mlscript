@@ -78,11 +78,12 @@ object AnalysisJsCodec:
   private[hkmc2] def fileDiagnostics(file: FileDiagnostics): js.Dynamic =
     js.Dynamic.literal(
       path = file.path,
-      diagnostics = file.diagnostics.map(diagnostic).toJSArray,
+      diagnostics = file.diagnostics.iterator.map(diagnostic(file.path, _)).toJSArray,
     )
 
-  private def diagnostic(diagnostic: Diagnostic): js.Dynamic =
+  private def diagnostic(origin: Str, diagnostic: Diagnostic): js.Dynamic =
     js.Dynamic.literal(
+      origin = origin,
       kind = diagnostic.kind.toString().toLowerCase(),
       source = diagnostic.source.toString().toLowerCase(),
       mainMessage = diagnostic.theMsg,

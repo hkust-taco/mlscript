@@ -1,0 +1,11 @@
+#lang(0.3.x)
+
+module Fields {
+  pattern Word = ("a"..="z") ~ (Word | "")
+  pattern Digits = ("0"..="9") ~ (Digits | "")
+  pattern Route(resource, id) = "/api/" ~ (Word as resource) ~ "/" ~ (Digits as id)
+
+  // A transformed token has to produce its fields in both entry points.
+  pattern Version = ("v" ~ (Digits as major) ~ "." ~ (Digits as minor) ~ "." ~ (Digits as patch)) =>
+    [major, minor, patch]
+}

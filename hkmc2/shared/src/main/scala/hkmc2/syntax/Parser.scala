@@ -140,6 +140,10 @@ object Parser:
     !id.symbolic && rest.match
       case NOISE(IDENT(":", _) -> _ :: _) => true
       case _ => false
+
+  private def startsElseClause(tokens: LTL): Bool = tokens match
+    case (id @ KEYWORD(Keyword.`else`), _) :: rest => !isKey(id, rest)
+    case _ => false
   
   extension (loc: Loc)
     def showStart: String =
@@ -182,6 +186,63 @@ abstract class Parser(
   
   protected var indent = 0
   private var _cur: Ls[TokLoc] = preprocessTokens(tokens)
+
+  // Prepending an indented continuation shares the original list as a suffix.
+  // Remember its first significant token so skipping spaces and comments cannot
+  // jump past the boundary. Further prepends within the continuation share it too.
+  private var afterIndent: Opt[LTL] = N
+
+  /** Returns the unconsumed tokens of an indented expression to the enclosing grammar.
+    * Only that grammar knows where a clause ends. For example, `else if d then y` can
+    * take a following line `else z`, and `else f of y, z` takes both arguments.
+    * A comma can separate enclosing items, but a line break inside `rest` cannot. */
+  private def prependContinuation(rest: LTL): Unit =
+    if rest.nonEmpty then
+      val following = cur
+      if afterIndent.isEmpty then afterIndent = S(NOISE.get(following))
+      cur = rest ::: following
+  
+  // * The location of the innermost keyword whose right operand this parser is in the middle of parsing,
+  // * or `N` when it is not parsing such an operand.
+  // * Only `rightOperandOf` sets it, for the time it takes to parse an operand, and only the case of
+  // * `exprContImpl` for keywords that start a line reads it, to reject lines that continue that operand alone.
+  // * It is part of the parser's state because the methods that parse an operand call each other
+  // * from about 75 places (`expr`, `simpleExpr`, `exprCont`, `exprJux`, `parseRule`, `blockOf`),
+  // * which would all have to pass it along as a parameter.
+  // * A nested parser (see `rec`) starts with `N`: the lines of a bracketed or indented block continue
+  // * the expressions of that block, whichever operand the block itself is part of.
+  // * Two kinds of operands are not tracked. The right operand of a symbolic operator binds tighter than
+  // * every keyword that can start a line, so it does not take such a line, unless the operator stands alone
+  // * on its line, in which case its operands are the lines around it. The expression that follows the
+  // * first keyword of a statement or one of its clause keywords other than `else` (see `keywordRule`),
+  // * as in `return a` or `let x = a`, is the whole expression that the following lines continue:
+  // * a line that starts with an infix keyword continues it without error.
+  private var rightOperandKeywordLoc: Opt[Loc] = N
+  
+  /** Parses with `parse` the right operand of a keyword located at `keywordLoc`, such as the
+    * consequent of a `then`, the alternative of an `else`, the body of a `=>`, or the arguments of an `of`.
+    * A line that starts with an infix keyword at the indentation of the lines before it is expected to
+    * continue the whole expression written on these lines. `parse` reports an error for such a line
+    * when it continues the operand, which makes the line apply to the end of that expression only:
+    * after `and q then x`, the line `and y` would make the consequent `x and y`.
+    * Lines indented further than the operand are part of it and continue it without error. */
+  private inline def rightOperandOf[A](keywordLoc: Opt[Loc])(inline parse: A): A =
+    val enclosing = rightOperandKeywordLoc
+    rightOperandKeywordLoc = keywordLoc
+    val res = parse
+    rightOperandKeywordLoc = enclosing
+    res
+  
+  /** Parses `subRule`, the rule of what follows the keyword `kw` located at `kwLoc`, with precedence `prec`.
+    * `kw` starts an expression or a statement, as `if`, `let` and `return` do, or a clause of one, as the
+    * `else` of a conditional does. Returns `N` after reporting an error when `subRule` cannot parse the input.
+    * What follows an `else` is the right operand of that keyword (see `rightOperandOf`), like the consequent
+    * of the `then` before it: after `else if c`, a line `then 2` at the same indentation would continue
+    * the alternative `if c` alone, which is an error. This holds for an `else` that starts a line as well. */
+  private def keywordRule[A](kw: Keyword, kwLoc: Loc, prec: Int, subRule: ParseRule[A], allowNewlines: Bool)(using Line): Opt[A] =
+    if kw is Keyword.`else`
+    then rightOperandOf(S(kwLoc))(parseRule(prec, subRule, allowNewlines = allowNewlines))
+    else parseRule(prec, subRule, allowNewlines = allowNewlines)
   
   private def preprocessTokens(tokens: Ls[TokLoc]): Ls[TokLoc] =
     // Flat token streams can exceed the JavaScript stack even without nested syntax.
@@ -236,6 +297,22 @@ abstract class Parser(
   
   def resetCur(newCur: Ls[TokLoc]): Unit =
     _cur = newCur
+    // * This reference comparison is the only place that detects the cursor leaving the tokens
+    // * returned by `prependContinuation`, so the cursor must land on the list cell that
+    // * `afterIndent` holds and must never step over it. Every cursor write goes through
+    // * this method and does one of three things: `consume` drops one token; `yeetSpaces`
+    // * drops leading noise with `NOISE.get`, which stops at that cell because
+    // * `prependContinuation` computes the cell with `NOISE.get` too; and the assignments
+    // * to `cur` that push tokens in front of the cursor keep the cell ahead of it.
+    // * A cursor write of another kind breaks the check in one of two ways:
+    // *  - Dropping several significant tokens at once can step over the cell and leave
+    // *    `afterIndent` set. `itemSeparator` then reports a line that follows the boundary
+    // *    and moves the cursor back to the boundary, which parses tokens a second time.
+    // *  - Restoring an earlier cursor after the cursor reached the cell re-enters the
+    // *    returned tokens with `afterIndent` cleared, so misplaced lines go unreported.
+    afterIndent match
+      case S(rest) if rest is newCur => afterIndent = N
+      case _ =>
     // _modifiersCache = ModifierSet.empty
   
   private lazy val lastLoc =
@@ -255,15 +332,39 @@ abstract class Parser(
   
   private def cur_=(using l: Line, n: Name)(newCur: Ls[TokLoc]) =
     if dbg then printDbg(s"! ${n.value}\t\tresets ${Lexer.printTokens(newCur)}    [at syntax/Parser.scala:${l.value}]")
-    _cur = newCur
+    resetCur(newCur)
   
   final def consume(implicit l: Line, n: Name): Unit =
     if dbg then printDbg(s"! ${n.value}\t\tconsumes ${Lexer.printTokens(_cur.take(1))}    [at syntax/Parser.scala:${l.value}]")
     resetCur(_cur.tailOption.getOrElse(Nil)) // FIXME throw error if empty?
   
   private def yeetSpaces(using Line, Name): Ls[TokLoc] =
-    _cur = NOISE.get(_cur)
+    resetCur(NOISE.get(_cur))
     _cur
+
+  /** Checks the separator after a complete statement or split item. A line returned
+    * from a deeper indentation may continue a split with an `else` clause, but cannot
+    * start a sibling item here. Skip misplaced lines up to the original block boundary
+    * so that error recovery cannot move bindings or control flow into an outer scope.
+    * `item` is the statement or split item that the caller parsed last, when there is one:
+    * the error for a misplaced line also shows where that item ends. */
+  private def itemSeparator(item: Opt[Tree])(using Line, Name): LTL =
+    val rest = yeetSpaces
+    afterIndent match
+      case S(outerTokens) => rest match
+        case (NEWLINE, _) :: (line @ ((_, loc) :: _)) if !startsElseClause(line) =>
+          // * The location of an item that ends with an error placeholder includes the token that
+          // * follows the error, which can be the line break before this line. Such an item ends
+          // * where this line starts, so its end would point at the line that the error shows.
+          val ending = item.flatMap(_.toLoc) match
+            case S(itemLoc) if itemLoc.spanEnd < loc.spanStart =>
+              msg"the expression ends here" -> S(itemLoc.right) :: Nil
+            case _ => Nil
+          err(msg"This line is indented inside an expression that has already ended" -> S(loc) :: ending)
+          resetCur(outerTokens)
+          outerTokens
+        case _ => rest
+      case N => rest
   
   
   // final def raise(mkDiag: => Diagnostic)(implicit fe: FoundErr = false): Unit =
@@ -304,11 +405,37 @@ abstract class Parser(
     printDbg(s"Concluded with $res")
     res
   
+  /** Runs `f`, skips the spaces and line breaks that follow what `f` consumed,
+    * and returns the result of `f` along with the remaining tokens.
+    * Callers put these tokens back in front of their own tokens, so that an enclosing rule parses them.
+    * The returned tokens start with a `NEWLINE` when a line break was skipped:
+    * the enclosing rule then sees them on a line of their own, as they were written.
+    * For instance, an `else` that ends the last line of an indented block continues that line,
+    * while an `else` written on the next line starts a line of the enclosing block. */
   final def continueWith[R](f: this.type => R): (R, Ls[TokLoc]) =
     val res = f(this)
-    val rest = cur.dropWhile(tk => (tk._1 === SPACE || tk._1 === NEWLINE) && { consume; true })
+    var brokeLine = false
+    val rest = cur.dropWhile: tk =>
+      (tk._1 === SPACE || tk._1 === NEWLINE) && { if tk._1 === NEWLINE then brokeLine = true; consume; true }
     printDbg(s"Continued with $res, $rest")
-    (res, rest)
+    (res, rest match
+      case (_, loc) :: _ if brokeLine => (NEWLINE, loc.left) :: rest
+      case _ => rest)
+  
+  /** Parses the statements of a block `br` that a rule accepts in place of an expression,
+    * such as the indented consequent of a conditional.
+    * The last statement of an indented block may be followed on its line by the `else` of the enclosing
+    * conditional, as in the line `x else y` below `if c then`: the tokens from that `else` to the end
+    * of the block are left to the enclosing rule.
+    * Any other token that the block cannot parse is reported as an error in the block.
+    * A curly-brace block always ends at its closing brace. */
+  private def expressionBlock(br: BRACKETS): Ls[Tree] =
+    val nested = rec(bracketContents(br), S(br.innerLoc), br.describe)
+    if br.k is Curly then nested.concludeWith(_.block(allowNewlines = true)) else
+      val (body, rest) = nested.continueWith(_.block(allowNewlines = true))
+      if startsElseClause(rest) then prependContinuation(rest)
+      else nested.concludeWith(_ => ())
+      body
   
   
   final def maybeIndented[R](f: (Parser, Bool) => R): R =
@@ -371,8 +498,10 @@ abstract class Parser(
   def blockOf(rule: ParseRule[Tree], annotations: Ls[Tree], allowNewlines: Bool)(using Line): Ls[Tree] =
     wrap(rule.name, s"allowNewlines = $allowNewlines")(blockOfImpl(rule, annotations, allowNewlines))
   def blockOfImpl(rule: ParseRule[Tree], annotations: Ls[Tree], allowNewlines: Bool): Ls[Tree] =
-    def blockContOf(rule: ParseRule[Tree], annotations: Ls[Tree] = Nil): Ls[Tree] =
-      yeetSpaces match
+    // * `last` is the statement that precedes the separator in this block. It is `N` when
+    // * no statement precedes it or when an error placeholder stands for that statement.
+    def blockContOf(rule: ParseRule[Tree], last: Opt[Tree], annotations: Ls[Tree] = Nil): Ls[Tree] =
+      (if allowNewlines then itemSeparator(last) else yeetSpaces) match
         case (COMMA, _) :: _ => consume; blockOf(rule, annotations, allowNewlines)
         case (NEWLINE, _) :: _ if allowNewlines => consume; blockOf(rule, annotations, allowNewlines)
         case _ => Nil
@@ -384,7 +513,7 @@ abstract class Parser(
           consume
           Def(lhs, expr(CommaPrecNext, allowNewlines = allowNewlines))
         case _ => lhs
-      annotations.annotate(entry) :: blockContOf(rule)
+      annotations.annotate(entry) :: blockContOf(rule, S(entry))
     cur match
     case Nil => Nil
     case (NEWLINE, _) :: _ if allowNewlines => consume; blockOf(rule, annotations, allowNewlines)
@@ -394,7 +523,8 @@ abstract class Parser(
       // * Handle indented blocks appearing after comma continuations
       // * (e.g., in multi-line function calls like `tuple(1,\n  2)`)
       consume
-      rec(toks, S(br.innerLoc), br.describe).concludeWith(_.blockOf(rule, annotations, true)) ++ blockContOf(rule)
+      val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.blockOf(rule, annotations, true))
+      stmts ++ blockContOf(rule, stmts.lastOption)
     case (IDENT("@", _), l0) :: (IDENT(id, false), l1) :: _ =>
       consume
       consume
@@ -422,10 +552,10 @@ abstract class Parser(
             if blk.isEmpty then
               err(msg"Expected ${subRule.whatComesAfter} ${subRule.mkAfterStr}; found end of block instead" -> S(loc) :: Nil)
               errExpr
-            blk.map(annotations.annotate) ::: blockContOf(rule)
+            blk.map(annotations.annotate) ::: blockContOf(rule, blk.lastOption)
           case _ =>
             val p = kw.rightPrec.getOrElse(CommaPrecNext)
-            val res = parseRule(p, subRule, allowNewlines = allowNewlines).getOrElse(errExpr)
+            val res = keywordRule(kw, loc, p, subRule, allowNewlines = allowNewlines).getOrElse(errExpr)
             blockEntry(exprCont(res, CommaPrecNext, allowNewlines = allowNewlines))
         case N =>
           
@@ -438,26 +568,27 @@ abstract class Parser(
               consume
               prefixRules.getKwAlt(kw, S(loc)) match
               case S(subRule) if subRule.blkAlt.isEmpty =>
-                rec(toks, S(br.innerLoc), br.describe).concludeWith { p =>
+                val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith { p =>
                   p.blockOf(subRule.map(e => parseRule(CommaPrecNext, exprAlt.rest, allowNewlines = allowNewlines).map(res => exprAlt.k(e, res)).getOrElse(errExpr)), annotations, allowNewlines)
-                } ++ blockContOf(rule)
+                }
+                stmts ++ blockContOf(rule, stmts.lastOption)
               case _ =>
                 // * The keyword cannot start an expression, as in `\{ ... }` (`\` being an infix-only keyword)
                 err(msg"Expected ${rule.whatComesAfter} ${rule.mkAfterStr}; found '${kw.name}' keyword instead" -> S(loc) :: Nil)
-                annotations.annotate(errExpr) :: blockContOf(rule)
+                annotations.annotate(errExpr) :: blockContOf(rule, N)
             case _ =>
               prefixRules.getKwAlt(kw, S(loc)) match
               case S(subRule) =>
-                val e = exprCont(parseRule(CommaPrecNext, subRule, allowNewlines = allowNewlines)
+                val e = exprCont(keywordRule(kw, loc, CommaPrecNext, subRule, allowNewlines = allowNewlines)
                   .getOrElse(errExpr), CommaPrecNext, allowNewlines = allowNewlines)
                 blockEntry(parseRule(CommaPrecNext, exprAlt.rest, allowNewlines = allowNewlines).map(res => exprAlt.k(e, res)).getOrElse(errExpr))
               case N =>
                 // TODO dedup?
                 err(msg"Expected ${rule.whatComesAfter} ${rule.mkAfterStr}; found ${tok.describe} instead" -> S(loc) :: Nil)
-                annotations.annotate(errExpr) :: blockContOf(rule)
+                annotations.annotate(errExpr) :: blockContOf(rule, N)
           case N =>
             err(msg"Expected ${rule.whatComesAfter} ${rule.mkAfterStr}; found ${tok.describe} instead" -> S(loc) :: Nil)
-            annotations.annotate(errExpr) :: blockContOf(rule)
+            annotations.annotate(errExpr) :: blockContOf(rule, N)
       case N =>
         blockEntry(tryParseExp(CommaPrecNext, tok, loc, rule, allowNewlines = allowNewlines).getOrElse(errExpr))
     case (tok, loc) :: _ =>
@@ -488,16 +619,17 @@ abstract class Parser(
       case (KEYWORD(kw), _) :: _ => infixes.contains(kw)
       case _ => false
     yeetSpaces match
-      case (_: NEWLINE_COMMA, _) :: (KEYWORD(kw), _) :: _
-      if infixes.contains(kw) && kw.canStartInfixOnNewLine =>
-        consume
-        blockContinuation(block, prec, infixes, rest)
       case (br @ BRACKETS(Curly, toks), _) :: _ if startsInfix(toks) =>
         consume
         rec(toks, S(br.innerLoc), br.describe)
           .concludeWith(_.blockContinuation(block, prec, infixes, rest))
       case _ =>
         val continued = yeetSpaces match
+          // Leave the separator for exprCont so that a clause following a block condition
+          // gets the same right-operand check as one following an ordinary condition.
+          case (_: NEWLINE_COMMA, _) :: (KEYWORD(kw), _) :: _
+          if infixes.contains(kw) && kw.canStartInfixOnNewLine =>
+            exprCont(block, prec, allowNewlines = true)
           case (br @ BRACKETS(Indent, toks), _) :: _ if startsInfix(toks) =>
             consume
             indentedExprCont(br, block, prec, allowNewlines = true)
@@ -547,7 +679,7 @@ abstract class Parser(
             rec(toks, S(tok.innerLoc), tok.describe)
               .concludeWith(_.parseRule(kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = true))
           case _ =>
-            parseRule(kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = allowNewlines)
+            keywordRule(kw, loc, kw.rightPrec.getOrElse(CommaPrecNext), subRule, allowNewlines = allowNewlines)
         case N =>
           if verbose then printDbg(s"$$ cannot find a rule starting with: ${id.name}")
           rule.exprAlt match
@@ -579,7 +711,7 @@ abstract class Parser(
                   exprCont(tree, prec, allowNewlines = allowNewlines)
                 case _ =>
                   exprCont(
-                    parseRule(kw.rightPrecOrMin, subRule, allowNewlines = allowNewlines)
+                    keywordRule(kw, loc, kw.rightPrecOrMin, subRule, allowNewlines = allowNewlines)
                       .getOrElse(errExpr), prec, allowNewlines = allowNewlines)
               parseRule(prec, exprAlt.rest, allowNewlines = allowNewlines).map(res => exprAlt.k(e, res))
             case N =>
@@ -615,7 +747,7 @@ abstract class Parser(
         case S(exprAlt) =>
           consume
           if verbose then printDbg("$ found blockAlt; proceed with block")
-          val stmts = rec(toks, S(br.innerLoc), br.describe).concludeWith(_.block(allowNewlines = true))
+          val stmts = expressionBlock(br)
           val e = locatedBlock(br, loc, stmts)
           blockContinuation(e, prec, exprAlt.infixes, exprAlt.rest).map(exprAlt.k.tupled)
         case N =>
@@ -754,23 +886,25 @@ abstract class Parser(
         case (QUOTE, l) :: (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _ =>
             consume
             consume
-            val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+            val arrow = new Keywrd(kw).withLoc(S(l0))
+            val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
             val lhs = bk match
               case Round => Tup(ps)
               case Curly => Bra(Curly, Block(ps))
               case Square => TyTup(ps)
             exprCont(
-              Quoted(InfixApp(lhs, new Keywrd(kw).withLoc(S(l0)), Unquoted(rhs)).withLoc(S(loc))).withLoc(S(l ++ loc)),
+              Quoted(InfixApp(lhs, arrow, Unquoted(rhs)).withLoc(S(loc))).withLoc(S(l ++ loc)),
               prec, allowNewlines = allowNewlines)
         case (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _
         if kw.leftPrecOrMin > prec =>
           consume
-          val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+          val arrow = new Keywrd(kw).withLoc(S(l0))
+          val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
           val lhs = bk match
             case Round => Tup(ps)
             case Curly => ???
             case Square => TyTup(ps)
-          val res = InfixApp(lhs.withLoc(S(loc)), new Keywrd(kw).withLoc(S(l0)), rhs)
+          val res = InfixApp(lhs.withLoc(S(loc)), arrow, rhs)
           exprCont(res, prec, allowNewlines = allowNewlines)
         case _ =>
           val sts = ps
@@ -810,7 +944,7 @@ abstract class Parser(
           yeetSpaces match
             case (IDENT("else", _), l1) :: _ =>
               consume
-              val ele = simpleExprImpl(prec, allowNewlines = false)
+              val ele = rightOperandOf(S(l1))(simpleExprImpl(prec, allowNewlines = false))
               term match
                 case InfixApp(lhs, kw @ Keywrd(Keyword.`then`), rhs) =>
                   Quoted(IfLike(new Keywrd(Keyword.`if`).withLoc(S(l0)), Block(
@@ -867,14 +1001,18 @@ abstract class Parser(
     errExpr
   
   
-  def effectfulRhs(prec: Int, allowNewlines: Bool)(using Line): Tree =
-    yeetSpaces match
-      case (br @ Bracketed(Curly, toks), loc) :: _ =>
-        consume
-        val eff = rec(toks, S(loc), "effect type").concludeWith(_.expr(0, allowNewlines = allowNewlines))
-        Effectful(eff, expr(prec, allowNewlines = allowNewlines))
-      case _ => expr(prec, allowNewlines = allowNewlines)
-      // case _ => Block.mk(blockMaybeIndented)
+  // Parentheses around the parameters delimit only the left side of the arrow.
+  // Both forms of the parameter list leave the body in the enclosing layout.
+  private def effectfulRhs(arrow: Keywrd[Keyword.`=>`.type | Keyword.`->`.type], allowNewlines: Bool)(using Line): Tree =
+    rightOperandOf(arrow.toLoc):
+      val prec = arrow.kw.rightPrecOrMin
+      yeetSpaces match
+        case (br @ Bracketed(Curly, toks), loc) :: _ =>
+          consume
+          val eff = rec(toks, S(loc), "effect type").concludeWith(_.expr(0, allowNewlines = allowNewlines))
+          Effectful(eff, expr(prec, allowNewlines = allowNewlines))
+        case _ => expr(prec, allowNewlines = allowNewlines)
+        // case _ => Block.mk(blockMaybeIndented)
   
   
   def split(using Line): Ls[Tree] = wrap("")(splitItem(Nil).reverse)
@@ -886,18 +1024,12 @@ abstract class Parser(
       case (_: NEWLINE_COMMA | SPACE, _) :: _ => consume; true
       // * Items are parsed with `CommaPrecNext` so that commas separate them (see below),
       // * as in `x \ { key: "A", value: 1 }`, instead of being reported as unexpected.
-      case (KEYWORD(kw), loc) :: _ if kw isnt Keyword.__ =>
-        prefixRules.getKwAlt(kw, S(loc)) match
-        case S(subRule) =>
-          consume
-          parseRule(CommaPrecNext, subRule, allowNewlines = false).getOrElse(errExpr)
-        case N => expr(CommaPrecNext, allowNewlines = false)
       case _ => expr(CommaPrecNext, allowNewlines = false)
     item match
       case true => splitItem(acc) // continue
       case false => printDbg(s"! end of split"); acc // break
       case e: Tree => // needs further inspection
-        yeetSpaces match
+        itemSeparator(S(e)) match
         case (_: NEWLINE_COMMA, _) :: _ =>
           consume; splitItem(e :: acc)
         case _ => printDbg(s"! end of split"); e :: acc
@@ -909,17 +1041,30 @@ abstract class Parser(
   def opSplit(lhs: Tree, splittingOpLoc: Loc, prec: Int)(using Line): Tree =
     wrap((lhs, splittingOpLoc, prec))(opSplitImpl(lhs, splittingOpLoc, prec, Nil))
   def opSplitImpl(lhs: Tree, splittingOpLoc: Loc, prec: Int, acc: Ls[Tree]): Tree =
-    val (newAcc, e) = yeetSpaces match
+    def finishBranch(e: Tree): Tree =
+      // * `prec` is the precedence that the left-hand side of the split was parsed with. It also bounds
+      // * the branch `e`, which therefore stops before an infix keyword that binds more loosely:
+      // * in `x is Box(v) and v` followed by the indented line `> 0 and ok then a`, the branch `> 0`
+      // * is parsed as part of the right operand of the first `and` and stops before the second one.
+      // * Continue the branch like an item of an operand split (see `splitItem`), including when
+      // * the keyword starts the next line. Keep the original precedence for symbolic operators
+      // * and for chains of `\`, whose newline precedence differs from their inline precedence.
+      val continues = yeetSpaces match
+        case (KEYWORD(kw), _) :: _ => infixRules.kwAlts.contains(kw.name)
+        case (NEWLINE, _) :: (KEYWORD(kw), _) :: _ =>
+          kw.leftPrecOrMin <= prec && kw.canStartInfixOnNewLine && infixRules.kwAlts.contains(kw.name)
+        case (Bracketed(_: Indent_Curly, (KEYWORD(kw), _) :: _), _) :: _ => infixRules.kwAlts.contains(kw.name)
+        case _ => false
+      if continues then exprCont(e, CommaPrecNext, allowNewlines = false) else e
+    val newAcc = yeetSpaces match
       case (PrefixRule(kw, rule), loc) :: _ =>
         consume
-        val e = parseRule(kw.rightPrecOrMin, rule.map(_.withLoc(S(loc))), allowNewlines = true).getOrElse(errExpr)
-        (e :: acc, S(e))
+        val e = keywordRule(kw, loc, kw.rightPrecOrMin, rule.map(_.withLoc(S(loc))), allowNewlines = true).getOrElse(errExpr)
+        finishBranch(e) :: acc
       case _ => exprCont(SplitPoint(), prec, allowNewlines = false) match
-        case SplitPoint() => // * Note: nothing was parsed!
-          // * Kludge to accommodate the kludge for `then` below
-          (acc, N)
-        case e => (e :: acc, S(e))
-    yeetSpaces match
+        case SplitPoint() => acc // * Note: nothing was parsed!
+        case e => finishBranch(e) :: acc
+    itemSeparator(newAcc.headOption) match
     case Nil => OpSplit(lhs, newAcc.reverse)
     case (_: NEWLINE_COMMA, l0) :: _ =>
       consume
@@ -927,15 +1072,9 @@ abstract class Parser(
     case (SELECT(nme, dyn), l0) :: rest =>
       assert(SelPrec <= prec)
       ??? // TODO?
-    case (IDENT("then", false), l0) :: rest if e.isDefined =>
-      // * Kludge – when we have a proper generally splittable syntax, this will be handled by construction
-      consume
-      val rhs = expr(Keyword.`then`.rightPrecOrMin, allowNewlines = false)
-      e match
-      case N => die
-      case S(e) =>
-        opSplitImpl(lhs, splittingOpLoc, prec, InfixApp(e, new Keywrd(Keyword.`then`).withLoc(S(l0)), rhs) :: acc)
-    case (IDENT(op, true), l0) :: rest =>
+    // Symbolic keywords such as `|` have keyword precedence and go through the
+    // branch continuation above. Only ordinary operators obey opPrec here.
+    case (OP(op), l0) :: rest =>
       assert(opPrec(op)._1 <= prec)
       if rest.collectFirst{ case (_: NEWLINE_COMMA | IDENT("then", false), _) => }.isEmpty // TODO dedup
       then
@@ -1014,9 +1153,7 @@ abstract class Parser(
   private def indentedExprCont(br: BRACKETS, acc: Tree, prec: Int, allowNewlines: Bool): Tree =
     val (res, rest) = rec(br.contents, S(br.innerLoc), br.describe).continueWith:
       _.exprCont(acc, prec, allowNewlines = true)
-    rest match
-      case (_, l) :: _ => cur = (NEWLINE, l.left) :: rest ::: cur
-      case _ =>
+    prependContinuation(rest)
     exprCont(res, prec, allowNewlines = allowNewlines)
   
   
@@ -1040,8 +1177,9 @@ abstract class Parser(
         case _ :: (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _ if kw.leftPrecOrMin > prec =>
           consume
           consume
-          val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
-          continueWith(Quoted(InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(S(l0)), Unquoted(rhs))))
+          val arrow = new Keywrd(kw).withLoc(S(l0))
+          val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
+          continueWith(Quoted(InfixApp(PlainTup(acc), arrow, Unquoted(rhs))))
         case _ :: (br @ Bracketed(Round, _), loc) :: _ =>
           consume
           consume
@@ -1084,9 +1222,10 @@ abstract class Parser(
       case (KEYWORD(kw @ (Keyword.`=>` | Keyword.`->`)), l0) :: _
       if kw.leftPrecOrMin > prec =>
         consume
-        val rhs = effectfulRhs(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+        val arrow = new Keywrd(kw).withLoc(S(l0))
+        val rhs = effectfulRhs(arrow, allowNewlines = allowNewlines)
         val res = acc match
-          case _ => InfixApp(PlainTup(acc), new Keywrd(kw).withLoc(S(l0)), rhs)
+          case _ => InfixApp(PlainTup(acc), arrow, rhs)
         continueWith(res)
         
       case (IDENT("!", _), l0) :: (br @ Bracketed(bk, toks), l1) :: _ =>
@@ -1134,7 +1273,7 @@ abstract class Parser(
         else if !isSplit then
           // * If the indented block doesn't have any newlines or commas,
           // * this is not truly a split, and we can parse it as a normal expression continuation.
-          cur = toks ::: cur
+          prependContinuation(toks)
           continueWith(acc)
         else
           val r = rec(toks, S(loc), "operator block")
@@ -1143,7 +1282,7 @@ abstract class Parser(
           case Nil =>
             continueWith(res)
           case toks =>
-            cur = toks ::: cur
+            prependContinuation(toks)
             continueWith(res)
       
       // TODO
@@ -1261,16 +1400,23 @@ abstract class Parser(
         val as = bracketedBlock(br)
         val res = App(acc, Tup(as).withLoc(S(loc)))
         continueWith(res)
-      case (KEYWORD(Keyword.`of`), _) :: _ if prec <= AppPrec =>
+      case (KEYWORD(Keyword.`of`), l0) :: _ if prec <= AppPrec =>
         consume
-        val as = blockMaybeIndented
+        val as = rightOperandOf(S(l0))(blockMaybeIndented)
         val res = App(acc, Tup(as))
         continueWith(res)
       
-      case (_: NEWLINE_COMMA, _) :: (KEYWORD(kw), _) :: _
+      case (sep: NEWLINE_COMMA, _) :: (KEYWORD(kw), kwLoc) :: _
       if kw.canStartInfixOnNewLine && newlineLeftPrec(kw) > prec
       && infixRules.kwAlts.contains(kw.name)
       =>
+        // * This case applies to the innermost expression that the keyword can continue by precedence.
+        // * While a right operand is parsed, that expression is the operand or a part of it (see `rightOperandOf`).
+        // * Parsing goes on after the error with the grouping that precedence gives.
+        if rightOperandKeywordLoc.isDefined then err(
+          msg"This ${kw.toString} ${if sep is NEWLINE then "starts a line" else "follows a comma"} but does not continue the whole expression before it" -> S(kwLoc) ::
+          msg"as it is parsed as part of the expression after the keyword here" -> rightOperandKeywordLoc ::
+          Nil)
         consume
         continueWith(acc)
         
@@ -1285,7 +1431,8 @@ abstract class Parser(
       
       case (KEYWORD(kw), l0) :: _ if kw.leftPrecOrMin > prec =>
         if verbose then printDbg(s"$$ found keyword: ${kw.name} (${kw.leftPrecOrMin})")
-        infixRules.getKwAlt(kw, S(l0)) match
+        val kwLoc = S(l0)
+        infixRules.getKwAlt(kw, kwLoc) match
           case S(subRule) =>
             consume
             /* // * Disabled for the sake of consistency
@@ -1303,7 +1450,7 @@ abstract class Parser(
             subRule.exprAlt match
               case S(exprAlt) =>
                 if verbose then printDbg("$ parsing the right-hand side")
-                val rhs = expr(kw.rightPrecOrMin, allowNewlines = allowNewlines)
+                val rhs = rightOperandOf(kwLoc)(expr(kw.rightPrecOrMin, allowNewlines = allowNewlines))
                 parseRule(kw.rightPrecOrMin, exprAlt.rest, allowNewlines = allowNewlines).map: rest =>
                   continueWith(exprAlt.k(rhs, rest)(acc)) // FIXME prec??
                 .getOrElse(errExpr)

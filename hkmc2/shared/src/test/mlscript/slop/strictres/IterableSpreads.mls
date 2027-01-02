@@ -82,6 +82,33 @@ private fun forward[A](xs: Iterable[A], n: Int): Array[A] =
 forward([Box(8)], 3).map(x => x.value)
 //│ = [8]
 
+// The arguments for prefix reach the literal in the activation of each call.
+// The shared element flow for items must keep T symbolic until a caller reads it.
+:expect [5, 2]
+private fun append[T](prefix, items: Array[T]) = [...prefix, ...items]
+[append([], [Box(5)]).0.value, append([], ["ab"]).0.length]
+//│ = [5, 2]
+
+// The first call's Box must not authorize a selection on the second call's Str.
+:e
+private fun join[T](prefix, items: Array[T]) = [...prefix, ...items]
+[join([], [Box(5)]).0.value, join([], ["ab"]).0.value]
+//│ ╔══[COMPILATION ERROR] Resolution error in selection
+//│ ║  l.+2: 	[join([], [Box(5)]).0.value, join([], ["ab"]).0.value]
+//│ ║        	                             ^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── String literal does not contain member 'value'
+//│ ║  l.+2: 	[join([], [Box(5)]).0.value, join([], ["ab"]).0.value]
+//│ ╙──      	                                       ^^^^
+//│ ═══[RUNTIME ERROR] This code cannot be run as its compilation yielded an error.
+
+// Each call supplies two arguments. Combining a prefix from one activation
+// with a suffix from the other would report spurious arities of one and three.
+:expect [[1, 2], [3, 4]]
+private fun pair(x, y) = [x, y]
+private fun combine[T](xs, ys, tag: T) = pair(...xs, ...ys)
+[combine([], [1, 2], false), combine([3], [4], true)]
+//│ = [[1, 2], [3, 4]]
+
 // Ordinary argument spreads use the same element flow as array construction.
 :expect [2, 3]
 private fun lengthsOf(...xs) = xs.map(s => s.length)
@@ -185,6 +212,15 @@ class Second(val second: Int)
 private fun copy[A](xs: Iterable[A]): Array[A] = [...xs]
 [copy([First(15)]).0.first, copy(new Set[Second]([Second(16)])).0.second]
 //│ = [15, 16]
+
+// An unannotated operand first reaches the iterator in a particular activation.
+// The shared iterator and next calls must also deliver the second caller's elements.
+:expect [17, 18]
+private fun firsts(): Array[First] = [First(17)]
+private fun seconds(): Array[Second] = [Second(18)]
+private fun spread[T](items, tag: T) = [...items]
+[spread(firsts(), 1).0.first, spread(seconds(), 2).0.second]
+//│ = [17, 18]
 
 // A named iterator method alone does not implement the JavaScript protocol.
 :e

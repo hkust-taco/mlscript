@@ -509,7 +509,10 @@ class TailRecOpt(checkAnnotations: Bool)(using Config, State, TL, Raise, Ctx):
           case Some(pth) => Arg(N, pth)
           case None => Arg(N, Value.Lit(Tree.UnitLit(false))(N))
       val argsWithId = if funsLen > 1 then Value.Lit(Tree.IntLit(dSymIds(callee.dSym)))(N).asArg :: args else args
-      Call(loopDefnPath, argsWithId ne_:: Nil)(CallMetadata.defaultMlsFun, N)
+      // Both recursive edges and the wrapper's entry call go through the loop.
+      // Preserve the original helper's result convention on either path.
+      val markers = callee.annotations.filter(_.isInstanceOf[Annot.InternalCall])
+      Call(loopDefnPath, argsWithId ne_:: Nil)(CallMetadata.defaultMlsFun.copy(annotations = markers), N)
     
     class FunRewriter(f: FunDefn) extends BlockTransformerShallow(SymbolSubst.Id):
       val params = f.allParamSyms

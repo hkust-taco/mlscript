@@ -1,0 +1,117 @@
+:.
+:js
+
+// Check that a live inline capture emits both passes in JS.
+:sjs
+:expect "a"
+if "ab" is (("a" as head) ~ "b") then head
+//│ ————————————| JS (unsanitized) |————————————————————————————————————————————————————————————————————
+//│ let parseResult, head, tmp;
+//│ if (typeof "ab" === 'string') {
+//│   tmp = [];
+//│   parseResult = ((a,s,R,U) => {const n=s.length,t=[];
+//│     let r=0;t.push(r);
+//│     for(let i=n-1;i>=0;--i){const c=s.charCodeAt(i);
+//│     switch(r){
+//│     case 0:r=c<99?c<98?1:2:1;break;
+//│     case 1:r=1;break;
+//│     case 2:r=c<98?c<97?1:3:1;break;
+//│     case 3:r=1;break;
+//│     }t.push(r);}
+//│     if(!(r===3))return null;
+//│     let q=5,p=0,rem=n;const v=[],m=[],f=[];
+//│     const b=globalThis.Array(1).fill(U);
+//│     walk:while(q!==0){const c=s.charCodeAt(p);switch(q){
+//│     case 5:
+//│     if(p<n&&(c===97)&&t[n-p-1]===2){m.push(p);++p;q=3;continue walk;}
+//│     break;
+//│     case 3:
+//│     if(p<n&&(c===98)&&t[n-p-1]===0){v.push(s.slice(m.pop(),p));b[0]=v[v.length-1];m.push(p);++p;q=1;continue walk;}
+//│     break;
+//│     case 1:
+//│     if(p===n){v.push(s.slice(m.pop(),p));{const y=v.pop();v.push(R.Pending(null,[v.pop(),y]));}q=0;continue walk;}
+//│     break;
+//│     }throw globalThis.Error("StrPat: no viable transition (this is a compiler bug)");}
+//│     const result=[R.suspendValue(v.length?v.pop():s)];for(let i=0;i<1;++i)result.push(R.suspendValue(b[i]));return result;
+//│   })(tmp, "ab", runtime.StrPat, runtime.Unit);
+//│   if (runtime.Tuple.isArrayLike(parseResult) && parseResult.length >= 1) {
+//│     runtime.Tuple.get(parseResult, 0) /* as!! Function */;
+//│     head = runtime.Tuple.get(parseResult, 1) /* as!! Function */;
+//│     return head()
+//│   }
+//│   throw globalThis.Object.freeze(new globalThis.Error("match error"));
+//│ }
+//│ throw globalThis.Object.freeze(new globalThis.Error("match error"));
+//│ —————————————————| Output |—————————————————————————————————————————————————————————————————————————
+//│ = "a"
+
+// More than 32 reverse states. After five arbitrary bits, test the
+// sixth and capture the remaining run, including the empty run.
+pattern Bit = "0" | "1"
+pattern Bits = (Bit ~ Bits) | ""
+pattern Sixth = Bit ~ Bit ~ Bit ~ Bit ~ Bit ~ "1" ~ Bits
+pattern Tail = (Bit ~ Bit ~ Bit ~ Bit ~ Bit ~ "1" ~ (Bits as rest)) => rest
+
+:expect [true, false, false, true]
+["000001" is Sixth, "1111101" is Sixth, "0000012" is Sixth, "101011001" is Sixth]
+//│ = [true, false, false, true]
+
+:expect MatchSuccess("", null)
+Tail.unapply("000001")
+//│ = MatchSuccess("", null)
+
+:expect MatchSuccess("001", null)
+Tail.unapply("101011001")
+//│ = MatchSuccess("001", null)
+
+:expect MatchSuccess(["001", "!"], null)
+Tail.unapplyStringPrefix("101011001!")
+//│ = MatchSuccess(["001", "!"], null)
+
+:expect MatchFailure(null)
+Tail.unapplyStringPrefix("1111101!")
+//│ = MatchFailure(null)
+
+// The first alternative enters the recursive component without consuming
+// input. Its transform runs once. Returning to the same state without
+// advancing cannot add another deferred transform.
+pattern Loop = (("" ~ (Loop as rest)) => "start" + rest) | ((("a" | "aa") ~ (Loop as rest)) => "x" + rest) | ("!" => "")
+
+:expect MatchSuccess("startxxx", null)
+Loop.unapply("aaa!")
+//│ = MatchSuccess("startxxx", null)
+
+:expect MatchSuccess(["startxxx", "?"], null)
+Loop.unapplyStringPrefix("aaa!?")
+//│ = MatchSuccess(["startxxx", "?"], null)
+
+// Many overlapping nullable prefixes share a continuation. Expanding
+// every possible first consumption exceeds the JS specialization budget.
+pattern OptionalA = "a" | ""
+pattern Ten = OptionalA ~ OptionalA ~ OptionalA ~ OptionalA ~ OptionalA ~
+  OptionalA ~ OptionalA ~ OptionalA ~ OptionalA ~ OptionalA
+pattern Bounded = (((Ten ~ Ten ~ Ten ~ Ten ~ Ten) as run) ~ "!") => run
+// The same two decoded graphs serve different transformations.
+pattern Tagged = (((Ten ~ Ten ~ Ten ~ Ten ~ Ten) as run) ~ "!") => "tag:" + run
+
+:expect MatchSuccess("aaa", null)
+Bounded.unapply("aaa!")
+//│ = MatchSuccess("aaa", null)
+
+:expect MatchSuccess(["aaa", "b"], null)
+Bounded.unapplyStringPrefix("aaa!b")
+//│ = MatchSuccess(["aaa", "b"], null)
+
+:expect MatchFailure(null)
+Bounded.unapply("a".repeat(51) + "!")
+//│ = MatchFailure(null)
+
+:expect ["aa", "tag:a", "aaa", ["tag:aa", "b"], ["a", "c"]]
+[
+  Bounded.unapply("aa!").output
+  Tagged.unapply("a!").output
+  Bounded.unapply("aaa!").output
+  Tagged.unapplyStringPrefix("aa!b").output
+  Bounded.unapplyStringPrefix("a!c").output
+]
+//│ = ["aa", "tag:a", "aaa", ["tag:aa", "b"], ["a", "c"]]

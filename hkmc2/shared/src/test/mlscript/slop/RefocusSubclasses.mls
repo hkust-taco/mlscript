@@ -1,0 +1,80 @@
+:.
+
+open annotations.{ naiveMatching, refocus }
+
+data class Base(first)
+data class Derived(second) extends Base(second)
+
+
+// A descent through a class also applies to an instance of a subclass, and
+// rebuilds it as an instance of the class that the descent names.
+pattern Context(pattern Hole) = Hole | Base(Context(Hole))
+pattern Step = Context(0 => 1 | 1 => 2)
+@naiveMatching pattern Ordinary = Step >> Ordinary | _
+@refocus pattern Steps = Step >> Steps | _
+
+:expect [Base(Base(2)), Base(Base(2))]
+let nested = Derived(Base(0))
+[Ordinary.lift(nested), Steps.lift(nested)]
+//│ = [Base(Base(2)), Base(Base(2))]
+//│ nested = Derived(Base(0))
+
+
+// A rule through a class competes with a descent through its subclass.
+// Rewriting the child of Derived(0) gives Derived(1), which the rule matches.
+pattern Inside(pattern Hole) = Hole | Derived(Inside(Hole))
+pattern Search = Inside(0 => 1 | 1 => 2 | Base(1) => 'won)
+@naiveMatching pattern OrdinarySearch = Search >> OrdinarySearch | _
+
+:w
+pattern Searches = Search >> Searches | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Searches = Search >> Searches | _
+//│ ║        	                   ^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╟── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Derived` pattern.
+//│ ╙── Annotate `Searches` with `@unfocused` to accept restarting at the root.
+
+:expect ["won", "won"]
+let derived = Derived(0)
+[OrdinarySearch.lift(derived), Searches.lift(derived)]
+//│ = ["won", "won"]
+//│ derived = Derived(0)
+
+:e
+@refocus pattern CheckedSearches = Search >> CheckedSearches | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern CheckedSearches = Search >> CheckedSearches | _
+//│ ║        	^^^^^^^^
+//│ ╟── A parent and its child may both admit a rewrite.
+//│ ╙── The loop cannot go back a fixed distance towards the root instead, because a rule before the last recursive alternative is not written as a single `Derived` pattern.
+
+
+// An instance of a subclass matches descents through both classes. The child
+// that Wrapped(5) holds cannot step, so ordinary matching goes on to the descent
+// through Base. A machine that reads the fields of one class would stop there.
+data class Wrapped(second) extends Base(0)
+
+pattern Walk = 0 => 1 | Wrapped(Walk) | Base(Walk)
+@naiveMatching pattern OrdinaryWalks = Walk >> OrdinaryWalks | _
+
+:w
+pattern Walks = Walk >> Walks | _
+//│ ╔══[WARNING] Cannot refocus this pattern. Matching will restart at the root after each step.
+//│ ║  l.+1: 	pattern Walks = Walk >> Walks | _
+//│ ║        	                ^^^^^^^^^^^^^^^^^
+//│ ╟── A value may match the recursive alternatives through both `Wrapped` and `Base`.
+//│ ╙── Annotate `Walks` with `@unfocused` to accept restarting at the root.
+
+:expect [Base(1), Base(1)]
+let wrapped = Wrapped(5)
+[OrdinaryWalks.lift(wrapped), Walks.lift(wrapped)]
+//│ = [Base(1), Base(1)]
+//│ wrapped = Wrapped(5)
+
+:e
+@refocus pattern CheckedWalks = Walk >> CheckedWalks | _
+//│ ╔══[COMPILATION ERROR] Cannot refocus this pattern.
+//│ ║  l.+1: 	@refocus pattern CheckedWalks = Walk >> CheckedWalks | _
+//│ ║        	^^^^^^^^
+//│ ╙── A value may match the recursive alternatives through both `Wrapped` and `Base`.

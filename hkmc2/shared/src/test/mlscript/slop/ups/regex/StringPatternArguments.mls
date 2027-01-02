@@ -1,0 +1,22 @@
+:.
+:js
+:checkIR
+
+// Capture a local in an anonymous pattern argument. Two invocations must
+// share the program without sharing the transformation's environment.
+pattern Wrapped(pattern P) = [P]
+fun local(tag, input) =
+  if [input] is Wrapped(("a" ~ ("b" as x)) => tag + x) as [result] then result else null
+
+:expect ["1b", "2b", null]
+[local("1", "ab"), local("2", "ab"), local("3", "abc")]
+//│ = ["1b", "2b", null]
+
+
+// A sequence in one alternative must leave other input types reachable.
+pattern Either(pattern P) = (P ~ "!") | [P]
+fun read(value) = if value is Either("a") as result then result else null
+
+:expect ["a!", ["a"], null, null]
+[read("a!"), read(["a"]), read(["b"]), read("a")]
+//│ = ["a!", ["a"], null, null]

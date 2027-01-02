@@ -1,0 +1,14 @@
+:.
+
+
+:e
+1(1)
+//│ ╔══[COMPILATION ERROR] Resolution error in application
+//│ ║  l.+1: 	1(1)
+//│ ║        	^^^^
+//│ ╟── Integer literal cannot be called like a function.
+//│ ║  l.+1: 	1(1)
+//│ ╙──      	^
+//│ Type: ‹error›
+
+

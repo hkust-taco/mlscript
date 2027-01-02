@@ -1,0 +1,86 @@
+#lang(0.3.x)
+
+import "std/Stack.mls".{ Nil, ::, fromArray }
+open annotations.{ compile }
+
+module Precedence {
+  // The lexer has distinguished identifiers, integer literals and punctuation.
+  data class Word(name: Str)
+  data class Expr with
+    constructor
+      Id(name: Str)
+      Num(value: Int)
+      Unary(op: Str, arg: Expr)
+      Binary(lhs: Expr, op: Str, rhs: Expr)
+      Call(name: Str, arg: Expr)
+
+  // Higher precedence binds tighter. Prefix operators bind between
+  // products and powers, so -x ** 2 means -(x ** 2).
+  fun prec(op) = if op is
+    "||" then 1
+    "&&" then 2
+    "==" | "!=" | "<" | ">" | "<=" | ">=" then 3
+    "+" | "-" then 4
+    "*" | "/" | "%" then 5
+    "**" then 7
+    else 0
+
+  val prefix = 6
+
+  // Only exponentiation accepts an operator of equal precedence on its right.
+  fun rightBound(op) = if op == "**" then prec(op) else prec(op) + 1
+
+  fun input(tokens: Array) = fromArray(tokens)
+
+  module Recursive {
+    // Precedence climbing. Return the parsed subtree and the unconsumed
+    // tokens to the caller that owns the lower-precedence operator.
+    fun climb(xs, min) = if operand(xs) is [lhs, rest] then extend(lhs, rest, min) else false
+
+    fun extend(lhs, xs, min) = if xs is
+      op :: tail and prec(op) >= min then
+        if climb(tail, rightBound(op)) is [rhs, rest] then extend(Binary(lhs, op, rhs), rest, min) else false
+      else [lhs, xs]
+
+    fun operand(xs) = if xs is
+      Word(name) :: "(" :: tail then
+        if climb(tail, 1) is [arg, ")" :: rest] then [Call(name, arg), rest] else false
+      Word(name) :: tail then [Id(name), tail]
+      (Int as n) :: tail then [Num(n), tail]
+      "(" :: tail then
+        if climb(tail, 1) is [e, ")" :: rest] then [e, rest] else false
+      (("-" | "!") as op) :: tail then
+        if climb(tail, prefix) is [arg, rest] then [Unary(op, arg), rest] else false
+      else false
+
+    fun parse(xs) = if climb(xs, 1) is [e, Nil] then e else false
+  }
+
+  data class Open(name: Str)
+  pattern Infix = Str as op where prec(op) > 0
+  pattern Prefix = "-" | "!"
+
+  // Reduce before the next operator if the current one binds tighter,
+  // or equally tightly and associates to the left. Otherwise shift the
+  // search into the right operand. At a closing delimiter or end of input
+  // that search fails and the last two rules finish pending reductions.
+  pattern Step =
+    | (Word(name) :: "(" :: rest) => Open(name) :: rest
+    | (Word(name) :: rest) => Id(name) :: rest
+    | ((Int as n) :: rest) => Num(n) :: rest
+    | ("(" :: (Expr as e) :: ")" :: rest) => e :: rest
+    | (Open(name) :: (Expr as e) :: ")" :: rest) => Call(name, e) :: rest
+    | ((Expr as l) :: (Infix as op) :: (Expr as r) :: (Infix as next) :: rest
+        where rightBound(op) > prec(next)) =>
+        Binary(l, op, r) :: next :: rest
+    | ((Prefix as op) :: (Expr as e) :: (Infix as next) :: rest where prefix > prec(next)) =>
+        Unary(op, e) :: next :: rest
+    | Expr :: Infix :: Step
+    | Prefix :: Step
+    | ("(" | Open) :: Step
+    | ((Expr as l) :: (Infix as op) :: (Expr as r) :: rest) => Binary(l, op, r) :: rest
+    | ((Prefix as op) :: (Expr as e) :: rest) => Unary(op, e) :: rest
+
+  @annotations.refocus pattern Parse = Step >> Parse | _
+  fun parse(xs) = if xs is @compile Parse((Expr as e) :: Nil) then e else false
+}
