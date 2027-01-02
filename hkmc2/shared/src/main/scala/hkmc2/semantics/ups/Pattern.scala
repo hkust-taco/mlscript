@@ -801,13 +801,16 @@ object Pattern:
   
   /** A specialization includes what its use tells about the class instance, object or module
     * that the pattern belongs to (see `Instantiator.Enclosing`). Two uses of the same
-    * declaration can then close over different fields.
+    * declaration can then close over different fields. Keep the source call for direct
+    * matching and diagnostics outside the specialization key. An entry for a definition
+    * compiled on its own has no call.
     */
   final case class Instantiation(
       symbol: PatternSymbol,
       arguments: Ls[Pat],
       enclosing: Instantiator.Enclosing
-  )(val toLoc: Opt[Loc]) extends Located:
+  )(val source: Opt[SP.Constructor]) extends Located:
+    def toLoc: Opt[Loc] = source.fold(symbol.toLoc)(_.toLoc)
     def showDbg(using DebugPrinter): Str =
       val argumentsText = if arguments.isEmpty then "" else
         arguments.iterator.map(_.showDbg).mkString("[", ", ", "]")

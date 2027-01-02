@@ -33,3 +33,18 @@ fun replacedGuard(x) = {
 }
 replacedGuard(2)
 //│ = 2
+
+// A predicate can read its whole input directly. An alias for a field or
+// a transformed value must see that value, even for a Boolean match.
+data class Box(value)
+pattern Increment = (Int as n) => n + 1
+
+fun predicates(x) = [
+  x is @compile (Int as n where n == 2)
+  Box(x) is @compile (Box(n) as box where n == 2 and box.value == n)
+  x is @compile (Increment as n where n == 2)
+]
+
+:expect [[true, true, false], [false, false, true], [false, false, false]]
+[predicates(2), predicates(1), predicates("two")]
+//│ = [[true, true, false], [false, false, true], [false, false, false]]

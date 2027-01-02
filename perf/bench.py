@@ -20,9 +20,11 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 import compare
@@ -34,6 +36,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 JS_BUNDLE = "hkmc2Perf/js/target/scala-3.8.4/hkmc2perf-opt/Perf.mjs"
 # Always this checkout's harness, so that both sides of a comparison are measured the same way.
 RUN_JS = os.path.join(ROOT, "perf", "run-js.mjs")
+
+# These drivers belong to the measurement procedure, even though sbt builds them
+# together with the compiler under test.
+PERF_CORE = "hkmc2Perf/shared/src/main/scala/hkmc2/perf/PerfCore.scala"
+PERF_JVM = "hkmc2Perf/jvm/src/main/scala/hkmc2/perf/PerfMain.scala"
+PERF_JS = "hkmc2Perf/js/src/main/scala/hkmc2/perf/PerfJS.scala"
 
 # The sample applications: a driver module whose `run()` the execution benchmark calls.
 APPS = {
@@ -198,6 +206,24 @@ def source_files(files, root):
     return sorted(seen)
 
 
+def copy_inputs(source, root, files):
+    """Stage `files` of the checkout at `source`, including imports, under the benchmark root `root`."""
+    for path in source_files(files, source):
+        dest = Path(root, path)
+        if Path(path).is_absolute() or not dest.resolve().is_relative_to(Path(root).resolve()):
+            raise ValueError(f"Benchmark source outside checkout: {path}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(source, path), dest)
+
+
+def stage_inputs(root, files):
+    """Copy the current inputs into a baseline checkout and verify the resolved source set."""
+    copy_inputs(ROOT, root, files)
+    # A .mjs import can resolve to an additional .mls source in an older checkout.
+    if source_digest(root, files).digest() != source_digest(ROOT, files).digest():
+        sys.exit("Cannot compare revisions with different benchmark inputs")
+
+
 def closure(files, root=ROOT):
     """The MLscript sources that `files` import, transitively, including themselves.
     An import of a `.mjs` file counts when the `.mls` file it is compiled from exists."""
@@ -347,11 +373,23 @@ def jvm_retain(c, r, app, files, n):
     r.mb(f"{app} / compile / JVM retained heap", heap, "heap held by a compilation's context, after GC")
 
 
+def measure_js_compiler(checkout, files, cmd, count):
+    """Measure the Scala.js compiler on a private copy of the application's inputs."""
+    # Both compilers write .mjs next to their inputs, including the shared runtime.
+    # A JS compilation between the JVM build and a run would change which compiler's
+    # output we time depending on the other steps selected for a recheck.
+    with tempfile.TemporaryDirectory() as root:
+        copy_inputs(checkout.root, root, [PRELUDE, RUNTIME, *files])
+        isolated = Checkout(root)
+        for _ in range(count):
+            yield isolated.measure(cmd)
+
+
 def js_compile(c, r, app, files, n):
     """The Scala.js compiler under Node.js, as used by in-browser tools."""
     cold, warm, rss = [], [], []
-    for _ in range(n["js_procs"]):
-        _, peak, res = c.measure(NODE + [RUN_JS, "compile", c.js_bundle, str(n["js_compile"])] + files)
+    cmd = NODE + [RUN_JS, "compile", c.js_bundle, str(n["js_compile"])] + files
+    for _, peak, res in measure_js_compiler(c, files, cmd, n["js_procs"]):
         cold += res["times_ms"][:1]
         warm += res["times_ms"][1:]
         rss.append(peak)
@@ -365,16 +403,16 @@ def js_compile(c, r, app, files, n):
 
 def js_retain(c, r, app, files, n):
     cmd = NODE + ["--expose-gc", RUN_JS, "retain", c.js_bundle] + files
-    heap = [c.measure(cmd)[2]["retained_heap_bytes"] for _ in range(n["js_retain"])]
+    heap = [res["retained_heap_bytes"] for _, _, res in measure_js_compiler(c, files, cmd, n["js_retain"])]
     r.mb(f"{app} / compile / JS retained heap", heap, "heap held by a compilation's context, after GC")
 
 
 def run(c, r, app, files, n):
-    """The emitted JavaScript, which the compilations of the other steps wrote next to the sources."""
+    """Run the JavaScript emitted by the JVM compiler, including its compiled dependencies."""
     module = os.path.splitext(APPS[app])[0] + ".mjs"
     times, rss = [], []
     for _ in range(n["run_procs"]):
-        _, peak, res = c.measure(NODE + [RUN_JS, "run", module, str(n["run_warmup"]), str(n["run"])])
+        _, peak, res = c.measure(NODE + [RUN_JS, "run", module, app, str(n["run_warmup"]), str(n["run"])])
         times += res["times_ms"]
         rss.append(peak)
     r.ms(f"{app} / run / JS", times, f"after {n['run_warmup']} warm-up runs")
@@ -467,7 +505,9 @@ def step_files(root, step, app):
     if app in strings.MODULES:
         return strings.files(app) if step is jvm_warm else []
     if app in patterns.MODES:
-        return patterns.prepare(root, app) if step is jvm_warm else []
+        # Generate the same annotations for both compilers. A baseline that rejects the
+        # current syntax cannot supply a comparable measurement of this variant.
+        return patterns.prepare(root, app, Path(ROOT, PRELUDE)) if step is jvm_warm else []
     return closure([APPS[app]], root) if app else []
 
 
@@ -486,10 +526,27 @@ def workload_files(step, app):
     return step_files(ROOT, step, app)
 
 
-def workload_id(step, app):
+def workload_id(step, app, n):
     """Track sources, drivers and aggregation rules separately for each measurement step.
     Compiler revisions and the number of independent samples do not identify the workload."""
     digest = source_digest(ROOT, workload_files(step, app))
+    # Keep the warm-up and measured window in the identity. PR and push runs
+    # deliberately pool different numbers of independent processes.
+    if step in (run_patterns, run_large_patterns, run_strings):
+        keys = ("pattern_warmup", "pattern_run")
+    else:
+        keys = {jvm_warm: ("warmup", "jvm_warm"), js_compile: ("js_compile",),
+                run: ("run_warmup", "run")}.get(step, ())
+    digest.update(json.dumps([n[k] for k in keys]).encode())
+    digest.update(inspect.getsource(step).encode())
+    if step in (run, run_patterns, run_large_patterns, run_strings):
+        # Older samples can include modules last emitted by the Scala.js compiler.
+        digest.update(b"JVM-emitted JS")
+    else:
+        driver = PERF_JS if step in (js_compile, js_retain, js_worksheet) else PERF_JVM
+        harness = Path(__file__).resolve().parent.parent
+        for path in (PERF_CORE, driver):
+            digest.update((harness / path).read_bytes())
     if step in (run_patterns, run_large_patterns):
         sizes = patterns.SHARED if step is run_patterns else patterns.LARGE
         digest.update(patterns.RUNNER.read_bytes())
@@ -516,7 +573,7 @@ def measure(checkout, n):
         files = run_step(checkout, results, step, app, n)
         # The dashboard preserves the custom benchmark's extra string, including the
         # sample description that follows the workload ID.
-        tag = workload_id(step, app)
+        tag = workload_id(step, app, n)
         for entry in results.time[before[0]:] + results.memory[before[1]:]:
             entry["extra"] = (tag + " " + entry.get("extra", "")).rstrip()
         if step is jvm_warm:
@@ -536,6 +593,7 @@ def write(results, out, n):
     # baseline build or the recheck fails during this run.
     Path(out, "confirm.json").unlink(missing_ok=True)
     Path(out, "pr-base.json").unlink(missing_ok=True)
+    Path(out, "checkout.sha").unlink(missing_ok=True)
     for kind, entries in results.series().items():
         Path(out, f"{kind}.json").write_text(json.dumps(entries, indent=2))
     Path(out, "size.md").write_text(results.size_report())

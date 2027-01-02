@@ -706,9 +706,15 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
   private def completeGuard(
       guarded: Guarded, scrutinee: LocalVarSymbol, aliases: Ls[VarSymbol]
   )(using ResultMode): MakeSplit =
-    val mode = if isMatchOnly && guarded.inputs.isEmpty then ResultMode.MatchOnly else ResultMode.Full
+    // A predicate on a single alias can read the scrutinee directly when
+    // the alias names the whole unchanged input. No binding record or
+    // suspended output needs to cross the inner matcher boundary.
+    def readsInput: Bool = guarded.pattern match
+      case Rename(inner: Structured[?], name) => !inner.rebuild && guarded.inputs.forall(_ is name)
+      case _ => false
+    val mode = if isMatchOnly && (guarded.inputs.isEmpty || readsInput) then ResultMode.MatchOnly else ResultMode.Full
     val subject =
-      if isMatchOnly && guarded.inputs.nonEmpty then forBindings(guarded.pattern, guarded.inputs.toSet)
+      if isMatchOnly && (mode is ResultMode.Full) then forBindings(guarded.pattern, guarded.inputs.toSet)
       else guarded.pattern
     val matcher = buildMultiMatcher(Iterator.single(subject))(using mode)
     (makeConsequent, alternative) =>
@@ -719,18 +725,19 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
         def check(condition: Term, success: Split): Split =
           tempLet("condition", condition): accepted =>
             Branch(accepted.safeRef, success) ~: Split.End
+        // Clone the declarations and the condition together. References
+        // to the pattern's symbols become local to this occurrence, while
+        // captured names keep their original definitions.
+        def condition(value: VarSymbol => Term): Term =
+          val locals = guarded.inputs.flatMap: symbol =>
+            LetDecl(symbol, Nil)(N) :: DefineVar(symbol, value(symbol))(N) :: Nil
+          Blk(locals, guarded.guard).mkClone
         if mode is ResultMode.MatchOnly then
-          Branch(result.safeRef, check(guarded.guard.mkClone, makeConsequent(scrutinee, rcd()))) ~: alternative
+          Branch(result.safeRef, check(condition(_ => scrutinee.safeRef), makeConsequent(scrutinee, rcd()))) ~: alternative
         else
           val output = TempSymbol(N, initErasedType = N, "guardOutput")
           val bindings = TempSymbol(N, initErasedType = N, "guardBindings")
           def read(symbol: VarSymbol): Term = entry(bindings.safeRef, symbol.name)
-          // Clone the declarations and the condition together. References
-          // to the pattern's symbols become local to this occurrence, while
-          // captured names keep their original definitions.
-          val locals = guarded.inputs.flatMap: symbol =>
-            LetDecl(symbol, Nil)(N) :: DefineVar(symbol, force(read(symbol)))(N) :: Nil
-          val condition = Blk(locals, guarded.guard).mkClone
           val success =
             if isMatchOnly then makeConsequent(scrutinee, rcd())
             else
@@ -739,7 +746,7 @@ class Compiler(splitCompiler: SplitCompiler, budget: PatternCompilationWorkBudge
               val outer = aliases.map(s => RcdField(str(s.name), output.safeRef))
               makeConsequent(output, makeBindings(fields ::: outer))
           onMatch(result, output, Option.when(subject.symbols.nonEmpty)(bindings),
-            check(condition, success), alternative)
+            check(condition(symbol => force(read(symbol))), success), alternative)
 
   /** Reuse a plain immutable node when every computed field agrees with
     * the original. A constructor with additional state, initialization code
