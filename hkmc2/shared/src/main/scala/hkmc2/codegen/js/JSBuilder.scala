@@ -499,7 +499,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
         doc"${acc}(${argsDoc})"
       wrapCall(c, calls)
     case lam @ Lambda(ps, bod) => scope.nest givenIn:
-      val (params, bodyDoc) = setupFunction(none, ps, bod, isLambda = true)
+      val (params, bodyDoc) = setupFunction(none, ps, bod, FunctionKind.Lambda)
       if lam.annot.exists(_.isInstanceOf[Annot.Generator])
       then
         // JavaScript has no generator arrows, so bind `this` to preserve the
@@ -692,7 +692,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
             val functionKeyword = if defn.generator && pss.isEmpty then doc"function*" else doc"function"
             
             // * We may need to set up the function in a nested scope in one case below, so this is marked as lazy.
-            lazy val (params, bodyDoc) = setupFunction(displayName, ps, result, isLambda = false)
+            lazy val (params, bodyDoc) = setupFunction(displayName, ps, result, FunctionKind.Normal)
             
             val symName = sym.nme
             
@@ -752,7 +752,12 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
                 case td @ FunDefn(params = ps :: pss, body = bod) =>
                   val result = curriedFunctionBody(pss, bod, td.generator)
                   val (params, bodyDoc) = scope.nest.givenIn:
-                    setupFunction(S(td.sym.nme), ps, result, isLambda = false)
+                    // Only the compiler's Callable subclass takes its receiver as an extra
+                    // argument. A source method named call has an ordinary signature.
+                    val kind = if config.funcToCls && par.exists(_.targetSymbol.contains(State.callableSymbol))
+                      then FunctionKind.Converted
+                      else FunctionKind.Normal
+                    setupFunction(S(td.sym.nme), ps, result, kind)
                   val generatorPrefix = if td.generator && pss.isEmpty then "*" else ""
                   doc" # $mtdPrefix$generatorPrefix${mkMethodName(td, keys)}($params) ${ braced(bodyDoc) }"
                 case td @ FunDefn(params = Nil, body = bod) =>
@@ -949,8 +954,8 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
               
               val fun = allSourceParams match
                 case ps_ :: pss_ if sourceParamsOpt.isDefined => outerScope.nest.givenIn:
-                  val (ps, _) = setupFunction(some(sym.nme), ps_, End(), isLambda = false)
-                  val pss = pss_.map(setupFunction(N, _, End(), isLambda = false)._1)
+                  val (ps, _) = setupFunction(some(sym.nme), ps_, End(), FunctionKind.Normal)
+                  val pss = pss_.map(setupFunction(N, _, End(), FunctionKind.Normal)._1)
                   val argsDoc = allSourceParams.iterator.flatMap(_.paramSyms)
                     .map(p => scope.lookup_!(p, p.toLoc)).mkDocument(", ")
                   val inner = doc"new ${sym.nme}.class($argsDoc)"
@@ -1269,7 +1274,7 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
       doc" # $name ??= null;"
     .mkDocument("")
   
-  def setupFunction(name: Option[Str], params: LoweredParamList, body: Block, isLambda: Bool)
+  def setupFunction(name: Option[Str], params: LoweredParamList, body: Block, kind: FunctionKind)
       (using Raise, Scope): (Document, Document) =
     val paramsList = params.params.map(p => scope.allocateName(p.sym))
       .++(params.restParam.map(p => "..." + scope.allocateName(p.sym)))
@@ -1280,6 +1285,10 @@ class JSBuilder(p: Program)(using Config, TL, State, Ctx, Raise):
 
 object JSBuilder:
   
+  /** The calling convention determines which arguments appear in source arity errors. */
+  enum FunctionKind:
+    case Normal, Lambda, Converted
+
   val builtinOpsBase: Ls[Str] = Ls(
     "+", "-", "*", "/", "%",
     "==", "!=", "<", "<=", ">", ">=",
@@ -1425,6 +1434,8 @@ end JSBuilder
 trait JSBuilderArgNumSanityChecks(using TL, Config, Elaborator.State)
     extends JSBuilder:
   
+  import JSBuilder.FunctionKind
+
   private val doInstrument = config.sanityChecks.isDefined
   private val init = true
   def instrument: Bool =
@@ -1437,7 +1448,7 @@ trait JSBuilderArgNumSanityChecks(using TL, Config, Elaborator.State)
   
   val functionParamVarargSymbol = semantics.TempSymbol(N, initErasedType = N, "args")
   
-  override def setupFunction(name: Option[Str], params: LoweredParamList, body: Block, isLambda: Bool)(using Raise, Scope): (Document, Document) =
+  override def setupFunction(name: Option[Str], params: LoweredParamList, body: Block, kind: FunctionKind)(using Raise, Scope): (Document, Document) =
     // * We used to instrument `fun f(x, y) = x + y` into something like
     // * `function f(...args) { runtime.checkArgs("f", 2, true, args.length); let x = args[0]; let y = args[1]; x + y }`
     // * which was very verbose, in addition to possibly making things quite inefficient.
@@ -1463,11 +1474,14 @@ trait JSBuilderArgNumSanityChecks(using TL, Config, Elaborator.State)
         case S(p) => doc"\nlet $p = $runtimeVar.Tuple.slice($paramsStr, ${params.paramCountLB}, 0);"
       (doc"...$paramsStr", doc"$checkArgsNum$paramsAssign$restAssign${this.body(body, endSemi = false)}")
     */
-    val (paramsList, bodyDoc) = super.setupFunction(name, params, body, isLambda)
-    if instrument && !isLambda then
-      val functionName = JSBuilder.makeStringLiteral(name.fold("")(n => s"${JSBuilder.escapeStringCharacters(n)}"))
-      val checkArgsNum = doc"\n$runtimeVar.checkArgs($functionName, ${params.paramCountLB}, arguments.length);"
-      (paramsList,
-        doc"$checkArgsNum$bodyDoc")
-    else
-      (paramsList, bodyDoc)
+    val (paramsList, bodyDoc) = super.setupFunction(name, params, body, kind)
+    if !instrument then return (paramsList, bodyDoc)
+    val (sourceName, expected, actual) = kind match
+      case FunctionKind.Lambda => return (paramsList, bodyDoc)
+      case FunctionKind.Normal => (name.getOrElse(""), params.paramCountLB, doc"arguments.length")
+      case FunctionKind.Converted =>
+        assert(params.paramCountLB > 0)
+        ("", params.paramCountLB - 1, doc"globalThis.Math.max(0, arguments.length - 1)")
+    val functionName = JSBuilder.makeStringLiteral(sourceName)
+    val checkArgsNum = doc"\n$runtimeVar.checkArgs($functionName, $expected, $actual);"
+    (paramsList, doc"$checkArgsNum$bodyDoc")
