@@ -1,0 +1,9 @@
+#lang(0.3.x)
+
+import "../Example.mls".{ inc }
+
+module ProfileQuote {
+  fun local() = 40
+  fun same() = `local
+  fun other() = `inc
+}

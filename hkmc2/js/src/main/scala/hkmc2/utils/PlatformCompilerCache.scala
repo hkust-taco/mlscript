@@ -7,5 +7,5 @@ import CompilerCache.*
 
 
 class PlatformCompilerCache extends CompilerCache:
-  protected val elabCache = new ArtifactCache[Artifact](MutMap.empty, MutMap.empty)
+  protected val elabCache = new ArtifactCache[Variants](MutMap.empty, MutMap.empty)
   protected val preludeCache = new ArtifactCache[PreludeArtifact](MutMap.empty, MutMap.empty)

@@ -2009,9 +2009,6 @@ Limitations:
 * Definition lifting does not yet support a pattern defined in a function, a class or an
   object: such a definition is a compilation error where lifting is enabled. Patterns
   defined at the top level or in a module are not affected.
-* Function-to-class conversion does not apply to the `Runtime` module, where `lift` creates
-  its function: converted code cannot call that function, while unconverted code, such as
-  `map`, can.
 
 ### String Sequence Patterns
 
@@ -2847,6 +2844,34 @@ fun permutations_foreach(l, f) =
 permutations_foreach([1, 2, 3], print)
 ```
 
+### Synchronous functions
+
+Write `sync fun` when a function must finish without suspending its caller.
+For example, a backtracking assignment can restore a binding when the
+function returns or throws.
+
+```mlscript
+let depth = 1
+sync fun withDepth: Int -> Int
+fun withDepth(n) = set depth = n in depth
+[withDepth(42), depth]  // [42, 1]
+```
+
+You can put `sync` on the function definition or its separate signature.
+A signature on its own also accepts `sync`. The modifier works on methods
+and getters. Nested functions and lambdas keep their own instrumentation.
+A function cannot be both `sync` and `@async`. The keyword `sync` can name a
+field, as in `r.sync`, but cannot name a local variable or parameter.
+
+The compiler skips the code that would save and resume a `sync` frame.
+The optimizer can inline the function. Make sure any effects that its
+callees perform have a handler inside that frame. The compiler does not
+check this obligation.
+
+With `:stackSafe`, stack depth checks cannot suspend through a `sync`
+call. Deep recursion during the call can exhaust the host stack. The
+caller regains stack protection when the function returns or throws.
+
 ### Non-Local Returns
 
 ```mlscript
@@ -3271,9 +3296,9 @@ As in function signatures, a field type that spells out parameter lists declares
 `{ next: () -> Int }` has a method `next` with an empty parameter list, whereas
 `{ next: (() -> Int) }` has a field holding a function value. A mutable field cannot be a method,
 so its function type must be parenthesized, as in `{ mut f: (Int -> Int) }`.
-With `#config(funcToCls: true)`, selecting a structural method such as `next` is a compilation
-error when the receiver could supply either a class method or a field holding a function.
-Function-to-class conversion calls these two implementations differently.
+With `#config(funcToCls: true)`, a generated function object accepts the same receiver and
+arguments as a JavaScript function. A structural method can be implemented by a class method
+or a field holding a function.
 A mutable record field can use the same forms as a type argument. A plain `T` supplies both bounds,
 `in S` has the output bound `Any`, and `out T` has the input bound `Nothing`.
 For `type Cell[A] = mut { f: A }`, `Cell[in S out T]` is equivalent to `mut { f: in S out T }`.

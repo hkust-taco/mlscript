@@ -5,7 +5,7 @@ import * as RuntimeJS from "./RuntimeJS.mjs";
 import * as Rendering from "./Rendering.mjs";
 import * as LazyFingerTree from "./LazyFingerTree.mjs";
 import * as Iter from "./Iter.mjs";
-let forceTo, continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7, lambda8, lambda9, lambda10, lambda11, lambda12, lambda13, lambda14, output, lambda15, lambda16, lambda$, lambda$1, Capture$scope411, lambda$2, Capture$scope431, lambda$3, output$, lambda$4, lambda$5, Capture$scope531, lambda$6, lambda$7, lambda$8, lambda$9, lambda$10, lambda$11, lambda$12, Capture$scope911, lambda$13, Capture$scope931, lambda$14, lambda$15, continuation$;
+let forceTo, continuation, Runtime1, lambda, lambda1, lambda2, lambda3, lambda4, lambda5, lambda6, lambda7, lambda8, lambda9, lambda10, lambda11, lambda12, lambda13, output, lambda14, lambda15, lambda$, lambda$1, Capture$scope421, lambda$2, Capture$scope441, lambda$3, output$, lambda$4, lambda$5, Capture$scope541, lambda$6, lambda$7, lambda$8, lambda$9, lambda$10, lambda$11, Capture$scope901, lambda$12, Capture$scope921, lambda$13, lambda$14, continuation$;
 continuation$ = function continuation$(Runtime2, resume) {
   return (value) => {
     return continuation(Runtime2, resume, value)
@@ -21,7 +21,7 @@ continuation = function continuation(Runtime2, resume, value) {
   }
   return r;
 };
-lambda$15 = (undefined, function (Runtime2, promise) {
+lambda$14 = (undefined, function (Runtime2, promise) {
   return (resume) => {
     let continuation$here;
     continuation$here = continuation$(Runtime2, resume);
@@ -33,54 +33,54 @@ lambda3 = (undefined, function (Runtime2, promise, resume) {
   continuation$here = continuation$(Runtime2, resume);
   return runtime.safeCall(promise.then(continuation$here))
 });
-(class Capture$scope93 {
+(class Capture$scope92 {
   static {
-    Capture$scope931 = this
+    Capture$scope921 = this
   }
   constructor(result$0) {
     this.result$0 = result$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope93"];
+  static [definitionMetadata] = ["class", "Capture$scope92"];
 });
-lambda$14 = (undefined, function (scope93$cap, cont) {
+lambda$13 = (undefined, function (scope92$cap, cont) {
   return (m, marker, ..._) => {
-    return lambda2(scope93$cap, cont, m, marker, ..._)
+    return lambda2(scope92$cap, cont, m, marker, ..._)
   }
 });
-lambda2 = (undefined, function (scope93$cap, cont, m, marker, ..._) {
+lambda2 = (undefined, function (scope92$cap, cont, m, marker, ..._) {
   let scrut, tmp, tmp1;
   scrut = runtime.safeCall(m.has(cont));
   if (scrut === true) {
     tmp = ", " + marker;
-    tmp1 = scope93$cap.result$0 + tmp;
-    scope93$cap.result$0 = tmp1;
+    tmp1 = scope92$cap.result$0 + tmp;
+    scope92$cap.result$0 = tmp1;
     return runtime.Unit
   }
   return runtime.Unit;
 });
-(class Capture$scope91 {
+(class Capture$scope90 {
   static {
-    Capture$scope911 = this
+    Capture$scope901 = this
   }
   constructor(result$0) {
     this.result$0 = result$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope91"];
+  static [definitionMetadata] = ["class", "Capture$scope90"];
 });
-lambda$13 = (undefined, function (scope91$cap, cont) {
+lambda$12 = (undefined, function (scope90$cap, cont) {
   return (m, marker, ..._) => {
-    return lambda1(scope91$cap, cont, m, marker, ..._)
+    return lambda1(scope90$cap, cont, m, marker, ..._)
   }
 });
-lambda1 = (undefined, function (scope91$cap, cont, m, marker, ..._) {
+lambda1 = (undefined, function (scope90$cap, cont, m, marker, ..._) {
   let scrut, tmp, tmp1;
   scrut = runtime.safeCall(m.has(cont));
   if (scrut === true) {
     tmp = ", " + marker;
-    tmp1 = scope91$cap.result$0 + tmp;
-    scope91$cap.result$0 = tmp1;
+    tmp1 = scope90$cap.result$0 + tmp;
+    scope90$cap.result$0 = tmp1;
     return runtime.Unit
   }
   return runtime.Unit;
@@ -91,19 +91,9 @@ lambda = (undefined, function (l, ..._) {
   tmp1 = runtime.safeCall(("default" in Rendering ? Rendering.default : Rendering).render(l.value));
   return tmp + tmp1
 });
-lambda$12 = (undefined, function (Runtime2) {
-  return (k) => {
-    Runtime2.stackResume = k;
-    return runtime.Unit
-  }
-});
-lambda12 = (undefined, function (Runtime2, k) {
-  Runtime2.stackResume = k;
-  return runtime.Unit
-});
-(class Capture$scope53 {
+(class Capture$scope54 {
   static {
-    Capture$scope531 = this
+    Capture$scope541 = this
   }
   constructor(cur$0, pos$1, remStart$2) {
     this.remStart$2 = remStart$2;
@@ -111,16 +101,16 @@ lambda12 = (undefined, function (Runtime2, k) {
     this.cur$0 = cur$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope53"];
+  static [definitionMetadata] = ["class", "Capture$scope54"];
 });
 lambda$11 = (undefined, function (bindings) {
   return (slot, overlay) => {
     return lambda6(bindings, slot, overlay)
   }
 });
-lambda$10 = (undefined, function (scope53$cap, StrPat1, actions, input, valStack, markStack, bindings, readSlot) {
+lambda$10 = (undefined, function (scope54$cap, StrPat1, actions, input, valStack, markStack, bindings, readSlot) {
   return (ops, k, overlay) => {
-    return lambda7(scope53$cap, StrPat1, actions, input, valStack, markStack, bindings, readSlot, ops, k, overlay)
+    return lambda7(scope54$cap, StrPat1, actions, input, valStack, markStack, bindings, readSlot, ops, k, overlay)
   }
 });
 lambda$9 = (undefined, function (execValueOp) {
@@ -133,9 +123,9 @@ lambda$8 = (undefined, function (prog, bindings, execValueOp, runFrameOps, frame
     return lambda9(prog, bindings, execValueOp, runFrameOps, frames, opsId)
   }
 });
-lambda$7 = (undefined, function (scope53$cap, parentState, parentOps, runOps) {
+lambda$7 = (undefined, function (scope54$cap, parentState, parentOps, runOps) {
   return (state) => {
-    return lambda10(scope53$cap, parentState, parentOps, runOps, state)
+    return lambda10(scope54$cap, parentState, parentOps, runOps, state)
   }
 });
 lambda$6 = (undefined, function (prog) {
@@ -154,16 +144,16 @@ lambda6 = (undefined, function (bindings, slot, overlay) {
   }
   return runtime.safeCall(bindings.get(slot));
 });
-lambda7 = (undefined, function (scope53$cap, StrPat1, actions, input, valStack, markStack, bindings, readSlot, ops, k, overlay) {
+lambda7 = (undefined, function (scope54$cap, StrPat1, actions, input, valStack, markStack, bindings, readSlot, ops, k, overlay) {
   let op, b, a, actionId, argCount, args, j, j1, tmp, tmp1, tmp2, tmp3, tmp4, tmp5, tmp6, tmp7, tmp8, tmp9, actionId1, argCount1, args1, j2, j3, tmp10, tmp11, tmp12, tmp13, tmp14;
   op = ops.at(k);
   switch (op) {
     case 0:
-      runtime.safeCall(markStack.push(scope53$cap.pos$1));
+      runtime.safeCall(markStack.push(scope54$cap.pos$1));
       return k + 1;
     case 1:
       tmp = runtime.safeCall(markStack.pop());
-      tmp1 = runtime.safeCall(input.slice(tmp, scope53$cap.pos$1));
+      tmp1 = runtime.safeCall(input.slice(tmp, scope54$cap.pos$1));
       runtime.safeCall(valStack.push(tmp1));
       return k + 1;
     case 2:
@@ -273,7 +263,7 @@ lambda7 = (undefined, function (scope53$cap, StrPat1, actions, input, valStack, 
       }
       return k + 3;
     case 8:
-      scope53$cap.remStart$2 = scope53$cap.pos$1;
+      scope54$cap.remStart$2 = scope54$cap.pos$1;
       return k + 1;
   }
   tmp14 = "StrPat: malformed operation " + op;
@@ -372,13 +362,13 @@ lambda9 = (undefined, function (prog, bindings, execValueOp, runFrameOps, frames
   }
   return runtime.Unit
 });
-lambda10 = (undefined, function (scope53$cap, parentState, parentOps, runOps, state) {
+lambda10 = (undefined, function (scope54$cap, parentState, parentOps, runOps, state) {
   let chain, w, idx;
   chain = [];
   w = state;
   lbl: while (true) {
     let scrut, opsId, scrut1, tmp;
-    scrut = w !== scope53$cap.cur$0;
+    scrut = w !== scope54$cap.cur$0;
     if (scrut === true) {
       opsId = runtime.safeCall(parentOps.get(w));
       scrut1 = opsId !== -1;
@@ -431,7 +421,7 @@ lambda$5 = (undefined, function (value) {
     return value
   }
 });
-lambda16 = (undefined, function (value) {
+lambda15 = (undefined, function (value) {
   return value
 });
 lambda$4 = (undefined, function (StrPat1, node) {
@@ -439,12 +429,12 @@ lambda$4 = (undefined, function (StrPat1, node) {
     return StrPat1.force(node)
   }
 });
-lambda15 = (undefined, function (StrPat1, node) {
+lambda14 = (undefined, function (StrPat1, node) {
   return StrPat1.force(node)
 });
-(class Capture$scope43 {
+(class Capture$scope44 {
   static {
-    Capture$scope431 = this
+    Capture$scope441 = this
   }
   constructor(done$0, value$1, previous$2) {
     this.previous$2 = previous$2;
@@ -452,96 +442,96 @@ lambda15 = (undefined, function (StrPat1, node) {
     this.done$0 = done$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope43"];
+  static [definitionMetadata] = ["class", "Capture$scope44"];
 });
-output$ = function output$(scope43$cap, StrPat1, seed, step, depth) {
+output$ = function output$(scope44$cap, StrPat1, seed, step, depth) {
   return () => {
-    return forceTo(scope43$cap, StrPat1, seed, step, depth)
+    return forceTo(scope44$cap, StrPat1, seed, step, depth)
   }
 };
-lambda$3 = (undefined, function (scope43$cap, StrPat1, seed, step, depth) {
+lambda$3 = (undefined, function (scope44$cap, StrPat1, seed, step, depth) {
   return () => {
-    return lambda5(scope43$cap, StrPat1, seed, step, depth)
+    return lambda5(scope44$cap, StrPat1, seed, step, depth)
   }
 });
-forceTo = function forceTo(scope43$cap, StrPat1, seed, step, limit) {
+forceTo = function forceTo(scope44$cap, StrPat1, seed, step, limit) {
   let scrut, scrut1, tmp, tmp1, tmp2;
-  scrut = scope43$cap.done$0 < 0;
+  scrut = scope44$cap.done$0 < 0;
   if (scrut === true) {
     tmp = [];
     tmp1 = runtime.safeCall(seed.apply(null, tmp));
     tmp2 = StrPat1.checkedResult(tmp1);
-    scope43$cap.value$1 = tmp2;
-    scope43$cap.done$0 = 0;
+    scope44$cap.value$1 = tmp2;
+    scope44$cap.done$0 = 0;
   }
   lbl: while (true) {
     let scrut2, next, tmp3, tmp4, tmp5;
-    scrut2 = scope43$cap.done$0 < limit;
+    scrut2 = scope44$cap.done$0 < limit;
     if (scrut2 === true) {
       tmp3 = [
-        scope43$cap.value$1
+        scope44$cap.value$1
       ];
       tmp4 = runtime.safeCall(step.apply(null, tmp3));
       next = StrPat1.checkedResult(tmp4);
-      scope43$cap.previous$2 = scope43$cap.value$1;
-      scope43$cap.value$1 = next;
-      tmp5 = scope43$cap.done$0 + 1;
-      scope43$cap.done$0 = tmp5;
+      scope44$cap.previous$2 = scope44$cap.value$1;
+      scope44$cap.value$1 = next;
+      tmp5 = scope44$cap.done$0 + 1;
+      scope44$cap.done$0 = tmp5;
       continue lbl
     }
     break;
   }
-  scrut1 = scope43$cap.done$0 == limit;
+  scrut1 = scope44$cap.done$0 == limit;
   if (scrut1 === true) {
-    return scope43$cap.value$1
+    return scope44$cap.value$1
   }
-  return scope43$cap.previous$2;
+  return scope44$cap.previous$2;
 };
-output = function output(scope43$cap, StrPat1, seed, step, depth) {
-  return forceTo(scope43$cap, StrPat1, seed, step, depth)
+output = function output(scope44$cap, StrPat1, seed, step, depth) {
+  return forceTo(scope44$cap, StrPat1, seed, step, depth)
 };
-lambda5 = (undefined, function (scope43$cap, StrPat1, seed, step, depth) {
+lambda5 = (undefined, function (scope44$cap, StrPat1, seed, step, depth) {
   let scrut, tmp;
   scrut = depth == 0;
   if (scrut === true) {
     return runtime.Unit
   }
   tmp = depth - 1;
-  return forceTo(scope43$cap, StrPat1, seed, step, tmp);
+  return forceTo(scope44$cap, StrPat1, seed, step, tmp);
 });
-(class Capture$scope41 {
+(class Capture$scope42 {
   static {
-    Capture$scope411 = this
+    Capture$scope421 = this
   }
   constructor(ready$0, result$1) {
     this.result$1 = result$1;
     this.ready$0 = ready$0;
   }
   toString() { return runtime.render(this); }
-  static [definitionMetadata] = ["class", "Capture$scope41"];
+  static [definitionMetadata] = ["class", "Capture$scope42"];
 });
-lambda$2 = (undefined, function (scope41$cap, StrPat1, action, args) {
+lambda$2 = (undefined, function (scope42$cap, StrPat1, action, args) {
   return () => {
-    return lambda14(scope41$cap, StrPat1, action, args)
+    return lambda13(scope42$cap, StrPat1, action, args)
   }
 });
-lambda14 = (undefined, function (scope41$cap, StrPat1, action, args) {
+lambda13 = (undefined, function (scope42$cap, StrPat1, action, args) {
   let tmp, tmp1;
-  if (scope41$cap.ready$0 === false) {
+  if (scope42$cap.ready$0 === false) {
     tmp = runtime.safeCall(action.apply(null, args));
     tmp1 = StrPat1.checkedResult(tmp);
-    scope41$cap.result$1 = tmp1;
-    scope41$cap.ready$0 = true;
-    return scope41$cap.result$1
+    scope42$cap.result$1 = tmp1;
+    scope42$cap.ready$0 = true;
+    return scope42$cap.result$1
   }
-  return scope41$cap.result$1;
+  return scope42$cap.result$1;
 });
 lambda$1 = (undefined, function (Pattern1) {
   return (_0) => {
     return Pattern1.apply(_0)
   }
 });
-lambda13 = (undefined, function (Pattern1, _0) {
+lambda12 = (undefined, function (Pattern1, _0) {
   return Pattern1.apply(_0)
 });
 lambda$ = (undefined, function (Runtime2, EffectHandle1, value) {
@@ -628,6 +618,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     });
     Runtime.short_and = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).short_and;
     Runtime.short_or = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).short_or;
+    Runtime.Callable = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).Callable;
     Runtime.bitand = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).bitand;
     Runtime.bitnot = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).bitnot;
     Runtime.bitor = ("default" in RuntimeJS ? RuntimeJS.default : RuntimeJS).bitor;
@@ -1162,20 +1153,20 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         return value;
       }
       static suspendCall(action, args) {
-        let scope41$cap;
-        scope41$cap = new Capture$scope411(undefined, undefined);
-        scope41$cap.ready$0 = false;
-        scope41$cap.result$1 = null;
-        return lambda$2(scope41$cap, StrPat, action, args)
+        let scope42$cap;
+        scope42$cap = new Capture$scope421(undefined, undefined);
+        scope42$cap.ready$0 = false;
+        scope42$cap.result$1 = null;
+        return lambda$2(scope42$cap, StrPat, action, args)
       }
       static suspendFold(seed, step, depth, remaining) {
-        let output1, binding, scope43$cap;
-        scope43$cap = new Capture$scope431(undefined, undefined, undefined);
-        scope43$cap.done$0 = -1;
-        scope43$cap.value$1 = null;
-        scope43$cap.previous$2 = runtime.Unit;
-        output1 = output$(scope43$cap, StrPat, seed, step, depth);
-        binding = lambda$3(scope43$cap, StrPat, seed, step, depth);
+        let output1, binding, scope44$cap;
+        scope44$cap = new Capture$scope441(undefined, undefined, undefined);
+        scope44$cap.done$0 = -1;
+        scope44$cap.value$1 = null;
+        scope44$cap.previous$2 = runtime.Unit;
+        output1 = output$(scope44$cap, StrPat, seed, step, depth);
+        binding = lambda$3(scope44$cap, StrPat, seed, step, depth);
         if (remaining === null) {
           return [
             output1,
@@ -1255,8 +1246,8 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         return StrPat.parseDecoded(tmp, actions, input, prefix)
       }
       static parseDecoded(prog, actions, input, prefix) {
-        let revArr, rev, i, scrut, gen, visited, parentState, parentOps, valStack, markStack, bindings, readSlot, execValueOp, runFrameOps, scrut1, result, s, frames, tmp, tmp1, tmp2, tmp3, tmp4, tmp5, scope53$cap;
-        scope53$cap = new Capture$scope531(undefined, undefined, undefined);
+        let revArr, rev, i, scrut, gen, visited, parentState, parentOps, valStack, markStack, bindings, readSlot, execValueOp, runFrameOps, scrut1, result, s, frames, tmp, tmp1, tmp2, tmp3, tmp4, tmp5, scope54$cap;
+        scope54$cap = new Capture$scope541(undefined, undefined, undefined);
         if (prefix === true) {
           tmp = prog.prefixLimit >= 0;
           if (tmp === true) {
@@ -1297,8 +1288,8 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         if (scrut === false) {
           return null
         }
-        scope53$cap.cur$0 = prog.start;
-        scope53$cap.pos$1 = 0;
+        scope54$cap.cur$0 = prog.start;
+        scope54$cap.pos$1 = 0;
         gen = 0;
         visited = globalThis.Object.freeze(new globalThis.Map(undefined));
         parentState = globalThis.Object.freeze(new globalThis.Map(undefined));
@@ -1307,20 +1298,20 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         markStack = [];
         frames = [];
         bindings = globalThis.Object.freeze(new globalThis.Map(undefined));
-        scope53$cap.remStart$2 = tmp2;
+        scope54$cap.remStart$2 = tmp2;
         readSlot = lambda$11(bindings);
-        execValueOp = lambda$10(scope53$cap, StrPat, actions, input, valStack, markStack, bindings, readSlot);
+        execValueOp = lambda$10(scope54$cap, StrPat, actions, input, valStack, markStack, bindings, readSlot);
         runFrameOps = lambda$9(execValueOp);
         lbl1: while (true) {
           let scrut2, committed, stack, tmp6;
-          scrut2 = scope53$cap.cur$0 !== prog.accept;
+          scrut2 = scope54$cap.cur$0 !== prog.accept;
           if (scrut2 === true) {
             let state;
             tmp6 = gen + 1;
             gen = tmp6;
-            runtime.safeCall(visited.set(scope53$cap.cur$0, tmp6));
+            runtime.safeCall(visited.set(scope54$cap.cur$0, tmp6));
             stack = [];
-            state = scope53$cap.cur$0;
+            state = scope54$cap.cur$0;
             lambda11(prog, stack, state);
             committed = false;
             lbl2: while (true) {
@@ -1337,21 +1328,21 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
                 edge = item.at(1);
                 scrut4 = edge.at(0) === 0;
                 if (scrut4 === true) {
-                  tmp8 = scope53$cap.pos$1 < tmp2;
+                  tmp8 = scope54$cap.pos$1 < tmp2;
                   if (tmp8 === true) {
-                    tmp10 = runtime.safeCall(input.charCodeAt(scope53$cap.pos$1));
+                    tmp10 = runtime.safeCall(input.charCodeAt(scope54$cap.pos$1));
                     tmp9 = StrPat.unitInRanges(edge.at(2), tmp10);
                     if (tmp9 === true) {
-                      tmp12 = scope53$cap.pos$1 + 1;
+                      tmp12 = scope54$cap.pos$1 + 1;
                       tmp13 = tmp2 - tmp12;
                       tmp11 = StrPat.viable(prog, revArr.at(tmp13), edge.at(1));
                       if (tmp11 === true) {
                         let runOps;
                         runOps = lambda$8(prog, bindings, execValueOp, runFrameOps, frames);
-                        lambda10(scope53$cap, parentState, parentOps, runOps, source);
-                        scope53$cap.cur$0 = edge.at(1);
-                        tmp14 = scope53$cap.pos$1 + 1;
-                        scope53$cap.pos$1 = tmp14;
+                        lambda10(scope54$cap, parentState, parentOps, runOps, source);
+                        scope54$cap.cur$0 = edge.at(1);
+                        tmp14 = scope54$cap.pos$1 + 1;
+                        scope54$cap.pos$1 = tmp14;
                         committed = true;
                         continue lbl2
                       }
@@ -1365,14 +1356,14 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
                 scrut5 = target === prog.accept;
                 if (scrut5 === true) {
                   if (prefix === false) {
-                    tmp15 = scope53$cap.pos$1 === tmp2;
+                    tmp15 = scope54$cap.pos$1 === tmp2;
                     if (tmp15 === true) {
                       let runOps;
                       runtime.safeCall(parentState.set(target, source));
                       runtime.safeCall(parentOps.set(target, edge.at(2)));
                       runOps = lambda$8(prog, bindings, execValueOp, runFrameOps, frames);
-                      lambda10(scope53$cap, parentState, parentOps, runOps, target);
-                      scope53$cap.cur$0 = target;
+                      lambda10(scope54$cap, parentState, parentOps, runOps, target);
+                      scope54$cap.cur$0 = target;
                       committed = true;
                       continue lbl2
                     }
@@ -1383,8 +1374,8 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
                     runtime.safeCall(parentState.set(target, source));
                     runtime.safeCall(parentOps.set(target, edge.at(2)));
                     runOps = lambda$8(prog, bindings, execValueOp, runFrameOps, frames);
-                    lambda10(scope53$cap, parentState, parentOps, runOps, target);
-                    scope53$cap.cur$0 = target;
+                    lambda10(scope54$cap, parentState, parentOps, runOps, target);
+                    scope54$cap.cur$0 = target;
                     committed = true;
                     continue lbl2;
                   }
@@ -1392,7 +1383,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
                 tmp16 = runtime.safeCall(visited.get(target));
                 tmp17 = tmp16 !== tmp6;
                 if (tmp17 === true) {
-                  tmp19 = tmp2 - scope53$cap.pos$1;
+                  tmp19 = tmp2 - scope54$cap.pos$1;
                   tmp18 = StrPat.viable(prog, revArr.at(tmp19), target);
                   if (tmp18 === true) {
                     runtime.safeCall(visited.set(target, tmp6));
@@ -1421,7 +1412,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         tmp4 = StrPat.suspendValue(tmp3);
         runtime.safeCall(result.push(tmp4));
         if (prefix === true) {
-          tmp5 = runtime.safeCall(input.slice(scope53$cap.remStart$2));
+          tmp5 = runtime.safeCall(input.slice(scope54$cap.remStart$2));
           runtime.safeCall(result.push(tmp5));
         }
         s = 0;
@@ -1763,9 +1754,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         });
       }
       delay() {
-        let lambda$here;
-        lambda$here = lambda$12(Runtime);
-        return Runtime.mkEffect(this, lambda$here)
+        return Runtime.mkEffect(this, Runtime.#rememberStackResume)
       }
       toString() { return runtime.render(this); }
       static [definitionMetadata] = ["object", "StackDelayHandler"];
@@ -2001,14 +1990,14 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     return header;
   }
   static showFunctionContChain(cont, hl, vis, reps) {
-    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, tmp4, scope91$cap, lambda$here;
-    scope91$cap = new Capture$scope911(undefined);
+    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, tmp4, scope90$cap, lambda$here;
+    scope90$cap = new Capture$scope901(undefined);
     reps1 = reps;
     if (cont instanceof Runtime.FunctionContFrame.class) {
       frame = cont;
       tmp = frame["constructor"]["name"] + "(pc=";
-      scope91$cap.result$0 = tmp + frame.saved.at(1);
-      lambda$here = lambda$13(scope91$cap, cont);
+      scope90$cap.result$0 = tmp + frame.saved.at(1);
+      lambda$here = lambda$12(scope90$cap, cont);
       runtime.safeCall(hl.forEach(lambda$here));
       scrut = runtime.safeCall(vis.has(cont));
       if (scrut === true) {
@@ -2018,12 +2007,12 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         if (scrut1 === true) {
           throw runtime.safeCall(globalThis.Error("10 repeated continuation frame (loop?)"))
         }
-        tmp2 = scope91$cap.result$0 + ", REPEAT";
-        scope91$cap.result$0 = tmp2;
+        tmp2 = scope90$cap.result$0 + ", REPEAT";
+        scope90$cap.result$0 = tmp2;
       } else {
         runtime.safeCall(vis.add(cont));
       }
-      tmp3 = scope91$cap.result$0 + ") -> ";
+      tmp3 = scope90$cap.result$0 + ") -> ";
       tmp4 = Runtime.showFunctionContChain(frame.next, hl, vis, reps1);
       return tmp3 + tmp4
     }
@@ -2034,13 +2023,13 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
     return "(NOT CONT)";
   }
   static showHandlerContChain(cont, hl, vis, reps) {
-    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, scope93$cap, lambda$here;
-    scope93$cap = new Capture$scope931(undefined);
+    let reps1, frame, scrut, scrut1, scrut2, tmp, tmp1, tmp2, tmp3, scope92$cap, lambda$here;
+    scope92$cap = new Capture$scope921(undefined);
     reps1 = reps;
     if (cont instanceof Runtime.HandlerContFrame.class) {
       frame = cont;
-      scope93$cap.result$0 = frame.handler["constructor"]["name"];
-      lambda$here = lambda$14(scope93$cap, cont);
+      scope92$cap.result$0 = frame.handler["constructor"]["name"];
+      lambda$here = lambda$13(scope92$cap, cont);
       runtime.safeCall(hl.forEach(lambda$here));
       scrut = runtime.safeCall(vis.has(cont));
       if (scrut === true) {
@@ -2050,12 +2039,12 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
         if (scrut1 === true) {
           throw runtime.safeCall(globalThis.Error("10 repeated continuation frame (loop?)"))
         }
-        tmp1 = scope93$cap.result$0 + ", REPEAT";
-        scope93$cap.result$0 = tmp1;
+        tmp1 = scope92$cap.result$0 + ", REPEAT";
+        scope92$cap.result$0 = tmp1;
       } else {
         runtime.safeCall(vis.add(cont));
       }
-      tmp2 = scope93$cap.result$0 + " -> ";
+      tmp2 = scope92$cap.result$0 + " -> ";
       tmp3 = Runtime.showFunctionContChain(frame.next, hl, vis, reps1);
       return tmp2 + tmp3
     }
@@ -2316,7 +2305,7 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
   }
   static await(promise) {
     let lambda$here;
-    lambda$here = lambda$15(Runtime, promise);
+    lambda$here = lambda$14(Runtime, promise);
     return Runtime.mkEffect(Runtime.AsyncEffectMarker, lambda$here)
   }
   static toJsAsync(thunk) {
@@ -2328,6 +2317,10 @@ lambda4 = (undefined, function (Runtime2, EffectHandle1, value) {
       return runtime.safeCall(globalThis.Promise.resolve(r))
     }
     return runtime.safeCall(globalThis.Promise.resolve(r));
+  }
+  static #rememberStackResume(k) {
+    Runtime.stackResume = k;
+    return runtime.Unit
   }
   static checkDepth() {
     let tmp, tmp1;
@@ -2408,31 +2401,29 @@ export { lambda10 as _$_modulePrivate_$_lambda10 };
 export { lambda11 as _$_modulePrivate_$_lambda11 };
 export { lambda12 as _$_modulePrivate_$_lambda12 };
 export { lambda13 as _$_modulePrivate_$_lambda13 };
-export { lambda14 as _$_modulePrivate_$_lambda14 };
 export { output as _$_modulePrivate_$_output };
+export { lambda14 as _$_modulePrivate_$_lambda14 };
 export { lambda15 as _$_modulePrivate_$_lambda15 };
-export { lambda16 as _$_modulePrivate_$_lambda16 };
 export { lambda$ as _$_modulePrivate_$_lambda$ };
 export { lambda$1 as _$_modulePrivate_$_lambda$1 };
-export { Capture$scope411 as _$_modulePrivate_$_Capture$scope41 };
+export { Capture$scope421 as _$_modulePrivate_$_Capture$scope42 };
 export { lambda$2 as _$_modulePrivate_$_lambda$2 };
-export { Capture$scope431 as _$_modulePrivate_$_Capture$scope43 };
+export { Capture$scope441 as _$_modulePrivate_$_Capture$scope44 };
 export { lambda$3 as _$_modulePrivate_$_lambda$3 };
 export { output$ as _$_modulePrivate_$_output$ };
 export { lambda$4 as _$_modulePrivate_$_lambda$4 };
 export { lambda$5 as _$_modulePrivate_$_lambda$5 };
-export { Capture$scope531 as _$_modulePrivate_$_Capture$scope53 };
+export { Capture$scope541 as _$_modulePrivate_$_Capture$scope54 };
 export { lambda$6 as _$_modulePrivate_$_lambda$6 };
 export { lambda$7 as _$_modulePrivate_$_lambda$7 };
 export { lambda$8 as _$_modulePrivate_$_lambda$8 };
 export { lambda$9 as _$_modulePrivate_$_lambda$9 };
 export { lambda$10 as _$_modulePrivate_$_lambda$10 };
 export { lambda$11 as _$_modulePrivate_$_lambda$11 };
+export { Capture$scope901 as _$_modulePrivate_$_Capture$scope90 };
 export { lambda$12 as _$_modulePrivate_$_lambda$12 };
-export { Capture$scope911 as _$_modulePrivate_$_Capture$scope91 };
+export { Capture$scope921 as _$_modulePrivate_$_Capture$scope92 };
 export { lambda$13 as _$_modulePrivate_$_lambda$13 };
-export { Capture$scope931 as _$_modulePrivate_$_Capture$scope93 };
 export { lambda$14 as _$_modulePrivate_$_lambda$14 };
-export { lambda$15 as _$_modulePrivate_$_lambda$15 };
 export { continuation$ as _$_modulePrivate_$_continuation$ };
 export default Runtime1;

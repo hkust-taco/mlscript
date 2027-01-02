@@ -233,9 +233,6 @@ str
 //│   }
 //│   constructor() {
 //│     super();
-//│     if (runtime.curEffect !== null) {
-//│       runtime.illegalEffect("in a constructor");
-//│     }
 //│   }
 //│   perform(arg) {
 //│     let Handler$h2$perform$here;
@@ -273,9 +270,6 @@ str
 //│   }
 //│   constructor() {
 //│     super();
-//│     if (runtime.curEffect !== null) {
-//│       runtime.illegalEffect("in a constructor");
-//│     }
 //│   }
 //│   perform(arg) {
 //│     let Handler$h1$perform$here;

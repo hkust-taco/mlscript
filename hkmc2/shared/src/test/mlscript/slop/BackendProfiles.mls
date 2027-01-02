@@ -1,0 +1,18 @@
+:.
+:noInline
+import "../../mlscript-compile/slop/PortableCounter.mls" as First
+import "../../mlscript-compile/slop/PortableCounter.mls" as Second
+import "../../mlscript-compile/wasm/modules/CounterClient.mjs"
+
+:expect 1
+First.next()
+//│ = 1
+
+// The Wasm loader must reach its own instance of the same source.
+:expect 1
+CounterClient.next()
+//│ = 1
+
+:expect 2
+Second.next()
+//│ = 2

@@ -98,6 +98,11 @@ object Annot:
   val Private = Modifier(Keyword.`private`)(N)
   val Internal = InternalCall()(N)
   
+  /** The `sync` modifier in `annotations`, if present. Handler lowering does not instrument the body
+    * of a function that has it, so that body must manage any suspension protocol itself. */
+  def syncModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
+    case mod @ Annot.Modifier(Keyword.`sync`) => mod
+  
   /** The `declare` modifier in `annotations`, if present. */
   def declareModifierOf(annotations: Ls[Annot]): Opt[Annot.Modifier] = annotations.collectFirst:
     case mod @ Annot.Modifier(Keyword.`declare`) => mod

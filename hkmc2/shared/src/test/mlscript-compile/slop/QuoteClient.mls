@@ -1,0 +1,13 @@
+#lang(0.3.x)
+#config(noOpt: true)
+
+import "./ProfileQuote.mls"
+import "../Term.mls"
+
+fun QuoteClient() = {
+  let deps = new Set()
+  let ctx = Term.Context(new Map(), new Map(), deps, false)
+  let code = [Term.show(ProfileQuote.same(), ctx), Term.show(ProfileQuote.other(), ctx)]
+  let base = "./hkmc2/shared/src/test/mlscript-compile/slop"
+  [Array.from(deps).map((url, ...rest) => Term.genImport(base, url)), code]
+}

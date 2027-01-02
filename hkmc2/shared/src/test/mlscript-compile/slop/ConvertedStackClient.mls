@@ -1,0 +1,29 @@
+#lang(0.3.x)
+#config(funcToCls: true, effectHandlers: EffectHandlers(stackSafety: 32))
+
+import "./StackClient.mls"
+import "./ProfileCallback.mls"
+
+abstract class Ask {
+  fun ask(): Int
+}
+
+class Offset(val amount: Int) {
+  // Resumption must restore the method receiver as well as the callback.
+  fun run(f: () -> Int): Int = ProfileCallback.apply(f) + amount
+}
+
+fun resumeOffset() = {
+  handle h = Ask() {
+    fun ask()(k) = k(40)
+  }
+  new Offset(1).run(() => h.ask())
+}
+
+fun ConvertedStackClient() = {
+  // This caller has its own active frame during both depth checks.
+  let depth = StackClient().2
+  let result = resumeOffset()
+  let state = StackClient()
+  [result, state.0, state.1, state.2 == depth, state.3]
+}

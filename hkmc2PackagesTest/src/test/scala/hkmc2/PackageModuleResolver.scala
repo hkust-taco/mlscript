@@ -53,6 +53,11 @@ class PackageModuleResolver(
         require(source.startsWith(packageDir), s"$source is outside $packageDir and was not vendored")
         N
   
+  override private[hkmc2] def reservedJsTarget(file: io.Path): Opt[io.Path] =
+    val source = os.Path(file.toString)
+    if source.startsWith(packageDir) then S(jsTarget(file))
+    else closure.targetForSource.get(source).map(path => path: io.Path)
+
   /** Resolve vendor prefixes in the importing file's manifest before local or Node resolution. */
   override def tryResolveModulePath(path: Str, from: io.Path): Opt[ModuleResolver.ResolvedModule] =
     vendorSource(path, scopeForDirectory(os.Path(from.toString))) match

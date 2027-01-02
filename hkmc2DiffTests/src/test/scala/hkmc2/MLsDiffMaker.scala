@@ -179,16 +179,20 @@ abstract class MLsDiffMaker extends DiffMaker:
         .orElse(Config.default.patMatConsequentSharingThreshold),
       stageCode = stageCode.isSet,
       target = if wasm.isSet then CompilationTarget.Wasm else CompilationTarget.JS(emitCastComments = !noCastComments.isSet),
+      targetDirective = N,
+      handlersDirective = N,
       rewriteWhileLoops = rewriteWhile.isSet,
 
       qqEnabled = importQQ.isSet,
       funcToCls = funcToCls.isSet,
+      funcToClsDirective = N,
       commentGeneratedCode = debug.isSet,
       noFreeze = noFreeze.isSet,
       noModuleCheck = noModuleCheck.isSet,
       aggressive = aggressive.isSet && noAggressive.isUnset,
       debug = Config.Debug.default,
       optimizer = Optimizer(
+        preset = Optimizer.Preset.FastOpt,
         deforest = Opt.when(deforest.isSet):
           val flags = parseFlags(deforest.get)
           reportUnknownFlags(":deforest", flags, DeforestKnownFlags)

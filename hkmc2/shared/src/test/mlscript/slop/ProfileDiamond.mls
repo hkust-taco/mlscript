@@ -1,0 +1,32 @@
+:.
+
+import "../../mlscript-compile/slop/ProfileDiamond.mjs" as Main
+import "../../mlscript-compile/slop/Unoptimized.mjs" as Other
+
+// The local preset override must not split the diamond.
+:expect [1, 2]
+Main.next()
+//│ = [1, 2]
+
+:expect true
+Main.shared()
+//│ = true
+
+// The standalone NoOpt program has its own state and class identity.
+:expect 1
+Other.next()
+//│ = 1
+
+:expect false
+Main.accepts(Other.make())
+//│ = false
+
+// An inlined constructor reads the defining module's private binding.
+:expect 42
+Other.make().value
+//│ = 42
+
+// Inlining the allocation into a noFreeze client would make this false.
+:expect true
+Object!isFrozen(Main.cell())
+//│ = true

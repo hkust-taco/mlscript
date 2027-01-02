@@ -1,4 +1,5 @@
 target/
+.mls-build/
 .bloop/
 .metals/
 .bsp/

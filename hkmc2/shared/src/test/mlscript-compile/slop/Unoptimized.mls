@@ -1,0 +1,9 @@
+#lang(0.3.x)
+#config(noOpt: true, inlining: 50)
+
+import "./ProfileState.mls"
+
+module Unoptimized {
+  fun next() = ProfileState.next()
+  fun make() = ProfileState.make()
+}

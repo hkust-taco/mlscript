@@ -1,0 +1,81 @@
+:.
+:ftc
+:effectHandlers
+:lift
+
+// Function-to-class conversion (`:ftc`) runs after effect handler lowering, so converted code calls
+// the functions that the handler runtime resumes, and the runtime calls converted functions.
+
+
+abstract class Ask { fun ask(arg: Int): Int }
+
+class Scaled(val factor: Int) {
+  fun around(e: Ask, f: Int -> Int) =
+    let x = e.ask(1)
+    f(x) * factor + e.ask(2)
+}
+
+
+// A resumed method frame keeps its receiver, and a lambda performs an effect of its own.
+
+:expect 5412
+handle h = Ask with
+  fun ask(arg)(k) =
+    print("asked " + arg)
+    k(arg + 10) + 1000
+new Scaled(100).around(h, x => x + h.ask(3))
+//│ > asked 1
+//│ > asked 3
+//│ > asked 2
+//│ = 5412
+
+// A handler that drops its continuation abandons converted frames.
+
+:expect 5
+handle h = Ask with
+  fun ask(arg)(k) = arg + 4
+new Scaled(100).around(h, x => x + h.ask(3))
+//│ = 5
+
+// A converted function carries an effect of its function argument to the handler.
+
+:expect 36
+private fun total(xs: Array[Int], f: Int -> Int) =
+  let
+    i = 0
+    acc = 0
+  while i < xs.length do
+    set
+      acc += f(xs.[i])
+      i += 1
+  acc
+handle h = Ask with
+  fun ask(arg)(k) = k(arg + 10)
+total([1, 2, 3], x => h.ask(x))
+//│ = 36
+
+
+// Stack safety suspends and resumes converted frames.
+
+:stackSafe 100
+:expect 50005000
+private fun sum(n: Int, f: Int -> Int): Int = if n == 0 then 0 else f(n) + sum(n - 1, f)
+sum(10000, x => x)
+//│ = 50005000
+
+
+// Generator and asynchronous functions call converted arguments.
+
+:expect [2, 4]
+@annotations.generator private fun doubled(f: Int -> Int) =
+  yield f(1)
+  yield f(2)
+[...doubled(x => x * 2)]
+//│ = [2, 4]
+
+:await
+:expect 3
+@annotations.async private fun later(f: Int -> Int) = f(1)
+later(x => x + 1).then(x => x + 1)
+//│ = 3
+

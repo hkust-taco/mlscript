@@ -54,8 +54,9 @@ class CompilationPipeline(using Config, Raise, State, Ctx, SymbolPrinter):
           flowAnalysis.FlowAnalysis.mkTraceLogger(dCfg.config, "deforest > ", outerTl.sink)(using outerTl.debugPrinter).givenIn:
             deforest.Deforest(prog, additionalTopLevelSymbols =
               symbolsToPreserve.collect{case s: semantics.LocalVarSymbol => s})
+    val handlerPaths = new HandlerPaths
     runPass("HandlerLowering"): prog =>
-      HandlerLowering(new HandlerPaths, config.effectHandlers).translateProgram(prog)
+      HandlerLowering(handlerPaths, config.effectHandlers).translateProgram(prog)
     // Create wrapper-local async thunks after handler lowering has recorded the
     // source function's argument lists and receiver for resumption.
     runPass("AsyncLowering")(AsyncLowering().transform)
@@ -64,7 +65,7 @@ class CompilationPipeline(using Config, Raise, State, Ctx, SymbolPrinter):
     runPass("MergeMatchArmTransformer")(MergeMatchArmTransformer.applyProgram)
     runPass("FirstClassFunctionTransformer"): prog =>
       if config.funcToCls then
-        blockPass(FirstClassFunctionTransformer().transform(_))(prog)
+        blockPass(FirstClassFunctionTransformer(handlerPaths).transform(_))(prog)
       else prog
     runPass("Lifter"): prog =>
       if config.funcToCls then

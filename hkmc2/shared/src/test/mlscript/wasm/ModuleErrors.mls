@@ -43,10 +43,14 @@ import "../../mlscript-compile/wasm/Shared.mjs"
 //│ ╙──      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :ge
-import "../../mlscript-compile/Example.mls"
-//│ ╔══[COMPILATION ERROR] Cannot import JavaScript source '../../mlscript-compile/Example.mls' from a Wasm compilation unit
-//│ ║  l.+1: 	import "../../mlscript-compile/Example.mls"
-//│ ╙──      	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+import "../../mlscript-compile/ExplicitJsTarget.mls"
+//│ ╔══[COMPILATION ERROR] Cannot import JavaScript source '../../mlscript-compile/ExplicitJsTarget.mls' from a Wasm compilation unit
+//│ ║  l.+1: 	import "../../mlscript-compile/ExplicitJsTarget.mls"
+//│ ║        	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ╟── The imported file specifies its target here
+//│ ║  in ../../mlscript-compile/ExplicitJsTarget.mls
+//│ ║  l.XX: 	#config(target: CompilationTarget.JS)
+//│ ╙──      	                ^^^^^^^^^^^^^^^^^^^^
 
 :ge
 module M with

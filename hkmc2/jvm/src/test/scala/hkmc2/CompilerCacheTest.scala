@@ -36,6 +36,26 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
   private def newCache(): ArtifactCache[Entry] =
     new ArtifactCache[Entry](TrieMap.empty, TrieMap.empty)
 
+  test("a reader can finish loading a module while another session replaces it"):
+    // An open stream reproduces the overlap deterministically. A worksheet only
+    // sees a module after Node has finished reading it.
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-output-")
+    try
+      val file = dir / "modules" / "Library.mjs"
+      val old = "export const before = 1;"
+      val next = "export const after = 2;"
+      val fs = io.FileSystem.default
+      fs.write(file, old)
+      val reader = java.nio.file.Files.newInputStream(file.toNIO)
+      try
+        fs.write(file, next)
+        assert(new String(reader.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8) == old)
+        assert(fs.read(file) == next)
+        assert(os.list(file / os.up).toList == file :: Nil)
+      finally reader.close()
+    finally os.remove.all(dir)
+
   test("artifact cache evaluates independent paths concurrently"):
     val cache = newCache()
     val bothStarted = new CountDownLatch(2)
@@ -455,6 +475,35 @@ class CompilerCacheTest extends AnyFunSuite with BeforeAndAfterAll:
     finally
       executionContext.shutdownNow()
       os.remove.all(tempDir)
+
+  test("concurrent requests publish one identity per backend for an unpinned file"):
+    // A worksheet cannot race requests for different backends or observe cached symbol identity.
+    import io.PlatformPath.given
+    val dir = os.temp.dir(prefix = "compiler-profiles-")
+    try
+      val file: io.Path = dir/"PortableCounter.mls"
+      os.copy(TestFolders.compileTestDir(os.pwd)/"slop"/"PortableCounter.mls", dir/"PortableCounter.mls")
+      val cctx = TestFolders.compilerCtx(os.pwd)
+      given DebugPrinter = new DebugPrinter(None)
+      given utils.TraceLogger = utils.TraceLogger.silent
+      given Raise = diagnostic => fail(diagnostic.toString)
+      val prelude = cctx.getPrelude(cctx.paths.preludeFile).ctx
+      val start = new CountDownLatch(2)
+      def request(backend: Backend): CompilerCache.Artifact =
+        cctx.requestArtifact(file, prelude, Some(cctx.rootConfig.profile.copy(backend = backend)), cctx.outermostRequest(_ => summon[Raise]))
+      val jobs = List(Backend.Wasm, Backend.JS, Backend.JS, Backend.Wasm).map: backend =>
+        Future:
+          start.countDown()
+          assert(start.await(startupTimeout.toMillis, TimeUnit.MILLISECONDS))
+          request(backend)
+      val artifacts = Await.result(Future.sequence(jobs), completionTimeout)
+      val js = cctx.getElaboratedBlock(file, prelude)
+      val wasm = request(Backend.Wasm)
+      assert(artifacts == List(wasm, js, js, wasm))
+      assert(js.state ne wasm.state)
+      assert(js.compilationUnit.outputPath == (file.up / "PortableCounter.mjs"))
+      assert(wasm.compilationUnit.outputPath == (file.up / ".mls-build" / "abi1_wasm_fastopt" / "PortableCounter.mjs"))
+    finally os.remove.all(dir)
 
   test("JavaScript and WASM compilation preserve the shared runtime IR"):
     // Cross-backend cache isolation is not observable through source-language diff tests.

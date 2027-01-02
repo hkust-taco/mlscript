@@ -1,0 +1,16 @@
+#lang(0.3.x)
+#config(liftDefns: None, inlining: None)
+
+// This frame must resume at the addition, even though it never declares a handler.
+module ProfileCallback {
+  @annotations.noInline
+  fun apply(f: () -> Int): Int = f() + 1
+
+  // The signature opts the implementation out of stack checks. Even after
+  // inlining into a stack-safe caller, a check inside f must leave the addition intact.
+  sync fun applySync: (() -> Int) -> Int
+  @annotations.inline
+  fun applySync(f: () -> Int) = f() + 1
+
+  fun descend(n: Int): Int = if n == 0 then 0 else descend(n - 1) + 1
+}

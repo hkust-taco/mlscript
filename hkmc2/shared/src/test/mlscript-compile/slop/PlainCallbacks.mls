@@ -1,0 +1,13 @@
+#lang(0.3.x)
+
+// An explicit JS import selects the already converted standalone module.
+import "./ConvertedCallbacks.mjs"
+
+module PlainCallbacks {
+  fun send() = ConvertedCallbacks.invoke((x, y) => x)
+
+  fun receive() = {
+    let f = ConvertedCallbacks.make()
+    f(2, 3)
+  }
+}

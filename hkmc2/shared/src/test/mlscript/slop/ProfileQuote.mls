@@ -1,0 +1,10 @@
+:.
+
+// Both same-file and imported references must resolve in the original source tree.
+import "../../mlscript-compile/slop/QuoteClient.mjs"
+
+QuoteClient()
+//│ = [
+//│   ["import \"./ProfileQuote.mls\"", "import \"./../Example.mls\""],
+//│   ["ProfileQuote.local", "Example.inc"]
+//│ ]

@@ -1,0 +1,25 @@
+:.
+
+import "../../mlscript-compile/slop/HandlerClient.mjs"
+import "../../mlscript-compile/slop/StackClient.mjs"
+import "../../mlscript-compile/slop/ConvertedStackClient.mjs"
+import "../../mlscript-compile/slop/ProfileCallback.mjs"
+
+// An ordinary library frame must resume after its callback.
+:expect 42
+HandlerClient()
+//│ = 42
+
+// Stack checks resume after the sync call. The runtime restores the stack state
+// on exit. The final element includes the addition in the imported sync function.
+:expect [12000, 0, 0, 201]
+StackClient()
+//│ = [12000, 0, 0, 201]
+
+:expect [42, 12000, 0, true, 201]
+ConvertedStackClient()
+//│ = [42, 12000, 0, true, 201]
+
+:expect 42
+ProfileCallback.apply(() => 41)
+//│ = 42

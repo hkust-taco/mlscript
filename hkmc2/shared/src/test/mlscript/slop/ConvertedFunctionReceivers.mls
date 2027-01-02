@@ -1,0 +1,238 @@
+:.
+
+// Function-to-class conversion follows the JavaScript receiver convention. These tests run
+// each scenario with and without `:ftc`. Unbound calls pass null as the explicit
+// receiver of `call`. A strict JS function called directly receives undefined.
+
+class Tagged(val tag: Str) {
+  fun show(suffix: Str): Str = tag + suffix
+  fun plain(suffix) = tag + suffix
+}
+class Slot(val tag: Str, val f: Str -> Str)
+class Lens(val tag: Str, val inner: Tagged) {
+  fun get = inner.show
+}
+fun suffixed(prefix: Str) = (suffix: Str) => prefix + suffix
+
+let tagged = new Tagged('tagged)
+//│ tagged = Tagged("tagged")
+
+:ftc
+class ConvertedLens(val tag: Str, val inner: Tagged) {
+  fun get = inner.show
+}
+fun convertedSuffixed(prefix: Str) = (suffix: Str) => prefix + suffix
+fun convertedJoin(x: Str, y: Str) = x + y
+
+
+// A method taken as a value has no receiver when it is called on its own.
+
+:re
+fun detached(t: Tagged): Str =
+  let method = t.show
+  method("!")
+detached(tagged)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of undefined (reading 'tag')
+
+:ftc
+:re
+fun convertedDetached(t: Tagged): Str =
+  let method = t.show
+  method("!")
+convertedDetached(tagged)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'tag')
+
+// FIXME: without `:ftc`, the block simplifier merges a method alias into a call that directly
+// follows it and whose result is returned unchanged, which turns the call into a method call
+// on the alias's qualifier. A result type annotation on the enclosing function prevents it.
+:breakme
+:re
+fun collapsed(t: Tagged) =
+  let method = t.plain
+  method("!")
+collapsed(tagged)
+//│ = "tagged!"
+
+:ftc
+:re
+fun convertedCollapsed(t: Tagged) =
+  let method = t.plain
+  method("!")
+convertedCollapsed(tagged)
+//│ ═══[RUNTIME ERROR] TypeError: Cannot read properties of null (reading 'tag')
+
+
+// A function held in a field is called with the object that holds it.
+
+:expect ["slot!", "ab"]
+[new Slot('slot, tagged.show).f("!"), new Slot('slot, suffixed('a)).f('b)]
+//│ = ["slot!", "ab"]
+
+:ftc
+:expect ["slot!", "ab"]
+[new Slot('slot, tagged.show).f("!"), new Slot('slot, convertedSuffixed('a)).f('b)]
+//│ = ["slot!", "ab"]
+
+// A function returned by a getter is called with the getter's receiver.
+
+:expect "lens!"
+new Lens('lens, tagged).get("!")
+//│ = "lens!"
+
+:ftc
+:expect "lens!"
+new ConvertedLens('lens, tagged).get("!")
+//│ = "lens!"
+
+// The receiver of a call through a field is evaluated once.
+
+:ftc
+:expect "slot!"
+fun makeSlot() =
+  print('made)
+  new Slot('slot, tagged.show)
+makeSlot().f("!")
+//│ > made
+//│ = "slot!"
+
+// A field named `call` holds an ordinary function.
+
+:ftc
+:expect "ab"
+class Caller(val call: Str -> Str)
+new Caller(convertedSuffixed('a)).call('b)
+//│ = "ab"
+
+
+// Unconverted code calls a converted function like any other function.
+
+:ftc
+:expect [["a1", "a2"], true]
+[["1", "2"].map(convertedSuffixed('a)), convertedSuffixed('a) is Function]
+//│ = [["a1", "a2"], true]
+
+// A bound converted function keeps its receiver and leading arguments, including when the
+// bound function is itself called by converted code.
+
+:ftc
+:expect ["ab", "ab", "ab", ["a1", "a2"]]
+fun bindArguments(f: Function[[Str, Str], Str]) =
+  [f.bind(null, 'a)('b), f.bind(null)('a, 'b), f.bind(null, 'a, 'b)(), ["1", "2"].map(f.bind(null, 'a))]
+bindArguments(convertedJoin)
+//│ = ["ab", "ab", "ab", ["a1", "a2"]]
+
+:ftc
+:expect [["a!", "a?"], ["other!", "other?"]]
+fun bindReceiver(f: Function[[Str], Str], t: Tagged) = [f.bind(t)("!"), f.bind(t, "?")()]
+[bindReceiver(convertedSuffixed('a), tagged), bindReceiver(tagged.show, new Tagged('other))]
+//│ = [["a!", "a?"], ["other!", "other?"]]
+
+:expect [["a!", "a?"], ["other!", "other?"]]
+fun unconvertedBindReceiver(f: Function[[Str], Str], t: Tagged) = [f.bind(t)("!"), f.bind(t, "?")()]
+[unconvertedBindReceiver(suffixed('a), tagged), unconvertedBindReceiver(tagged.show, new Tagged('other))]
+//│ = [["a!", "a?"], ["other!", "other?"]]
+
+// Calling `Function.prototype.bind` directly bypasses any custom `bind` member. Both native and
+// converted callers must enter the bound function with its saved arguments and receiver.
+
+:ftc
+:expect ["a1", "a2"]
+fun nativeBind(f: Function[[Str, Str], Str]): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, null, 'a)
+["1", "2"].map(nativeBind(convertedJoin))
+//│ = ["a1", "a2"]
+
+:ftc
+:expect "ab"
+nativeBind(convertedJoin)('b)
+//│ = "ab"
+
+:ftc
+:expect "ab"
+fun nativeBindCapturing(f: Function[[Str], Str]): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, null)
+nativeBindCapturing(convertedSuffixed('a))('b)
+//│ = "ab"
+
+:ftc
+:expect "other!"
+fun nativeBindReceiver(f: Function[[Str], Str], t: Tagged): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, t)
+nativeBindReceiver(tagged.show, new Tagged('other))("!")
+//│ = "other!"
+
+:expect ["ab", "ab", "other!"]
+fun unconvertedNativeBind(f: Function[[Str, Str], Str]): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, null, 'a)
+fun unconvertedNativeBindReceiver(f: Function[[Str], Str], t: Tagged): Function[[Str], Str] =
+  globalThis.Function.prototype.bind.call(f, t)
+[
+  unconvertedNativeBind((x, y) => x + y)('b)
+  unconvertedNativeBind(convertedJoin)('b)
+  unconvertedNativeBindReceiver(tagged.show, new Tagged('other))("!")
+]
+//│ = ["ab", "ab", "other!"]
+
+
+// A static method of a JavaScript class that reads its receiver gets the class.
+// `Promise.resolve` throws a TypeError for any other receiver.
+
+:ftc
+:await
+:expect 2
+globalThis.Promise.resolve(1).then(x => x + 1)
+//│ = 2
+
+
+// Arity errors count source arguments. Only an ordinary method named call should mention that name.
+
+:re
+fun applyToOne(f: Function[[Str], Str]) = f('a)
+applyToOne((x, y) => x + y)
+//│ ═══[RUNTIME ERROR] Error: Function expected at least 2 arguments but got 1
+
+:ftc
+:re
+fun convertedApplyToOne(f: Function[[Str], Str]) = f('a)
+convertedApplyToOne((x, y) => x + y)
+//│ ═══[RUNTIME ERROR] Error: Function expected at least 2 arguments but got 1
+
+
+:ftc
+:re
+class NamedCall {
+  fun call(x: Str, y: Str) = x + y
+}
+let named = new NamedCall
+named!call('a)
+//│ ═══[RUNTIME ERROR] Error: Function 'call' expected at least 2 arguments but got 1
+//│ named = NamedCall
+
+
+// FIXME: the lifter stores a captured variable that is reassigned in a capture object and calls
+// the function it holds as a method of that object, so the capture object becomes the receiver.
+
+:lift
+:breakme
+:re
+fun captured(t: Tagged) =
+  let method = t.show
+  fun call(suffix: Str): Str = method(suffix)
+  fun reset() = set method = t.show
+  reset()
+  call
+captured(tagged)("!")
+//│ = "undefined!"
+
+:ftc
+:lift
+:breakme
+:re
+fun convertedCaptured(t: Tagged) =
+  let method = t.show
+  fun call(suffix: Str): Str = method(suffix)
+  fun reset() = set method = t.show
+  reset()
+  call
+convertedCaptured(tagged)("!")
+//│ = "undefined!"

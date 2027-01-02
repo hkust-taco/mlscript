@@ -16,6 +16,11 @@ assert.equal(result.compiled, true);
 assert.ok(writes.includes("/Main.mjs"));
 assert.match(files.get("/Main.mjs"), /export default Main/);
 
+// Compiling the renderer must fit the host's default JS stack, even on a cold build.
+const renderer = compiler.compile("/std/Rendering.mls");
+assert.deepEqual(renderer.diagnostics, []);
+assert.equal(renderer.compiled, true);
+
 // Synchronous spread callbacks can exhaust the JavaScript stack even
 // when the JVM resolves this parser with its larger stack.
 const parser = new URL("../../../../shared/src/test/mlscript-compile/slop/FunctionParser.mls", import.meta.url);
@@ -33,6 +38,16 @@ assert.deepEqual(compiler.compile("/Clean.mls").diagnostics, []);
 for (const shared of ["/std/Prelude.mls", "/std/Runtime.mls", "/std/Example.mls"]) {
   assert.equal(readCount(shared), 1, shared);
 }
+
+// A wrapper class per suspension point overflows the JS compiler's default stack
+// when the runtime needs both stack checks and function conversion.
+const clients = new URL("../../../../shared/src/test/mlscript-compile/slop/", import.meta.url);
+for (const name of ["ProfileCallback.mls", "StackClient.mls", "ConvertedStackClient.mls"]) {
+  setFile("/std/slop/" + name, readFileSync(new URL(name, clients), "utf8"));
+}
+const converted = compiler.compile("/std/slop/ConvertedStackClient.mls");
+assert.deepEqual(converted.diagnostics, []);
+assert.equal(converted.compiled, true);
 
 // A source whose timestamp has increased is compiled again, and so are its importers.
 setFile("/Dependency.mls", "#lang(0.3.x)\nfun Dependency() = 1\n");

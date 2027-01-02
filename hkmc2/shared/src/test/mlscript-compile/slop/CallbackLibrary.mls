@@ -1,0 +1,10 @@
+#lang(0.3.x)
+
+module CallbackLibrary {
+  class Token
+  fun make() = new Token
+  fun accepts(x) = x is Token
+
+  @annotations.noInline
+  fun apply(f: (Int, Int) -> Int): Int = f(2, 3)
+}

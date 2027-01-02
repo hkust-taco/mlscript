@@ -1,0 +1,22 @@
+:.
+
+:ftc
+:checkIR
+:expect [42, 42, 42]
+// A saturated call retains both argument lists. A converted function value
+// and a partial application also accept the same arguments in two steps.
+fun add(x: Int)(y: Int): Int = x + y
+let firstClass = add
+let partial = add(40)
+[add(40)(2), firstClass(40)(2), partial(2)]
+//│ = [42, 42, 42]
+//│ firstClass = class anonymous
+//│ partial = fun
+
+:ftc
+:checkIR
+:expect 42
+fun sum(n: Int)(acc: Int): Int =
+  if n is 0 then acc else sum(n - 1)(acc + n)
+sum(6)(21)
+//│ = 42
