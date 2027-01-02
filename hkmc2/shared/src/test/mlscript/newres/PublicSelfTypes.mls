@@ -1,7 +1,7 @@
 :.
 
-// Variant names in a public self-type belong to the companion's scope, even
-// when the class precedes it. The class's own type parameters remain available.
+// The class supplies the expected type of both alternatives. Its companion
+// can follow the class, and A names the class's own type parameter.
 class Choice[out A]: Some[A] | None
 module Choice with
   data class Some[out A](value: A) extends Choice[A]
@@ -22,11 +22,87 @@ module Library with
 Library.Chain.Link(4, Library.Chain.End).head
 //│ = 4
 
-// Own companion members take precedence over outer names.
+// Explicit bindings win over implicit namespaces. Only the outer Variant
+// accepts two type arguments.
 class Variant[A, B]
-class Local[A]: Variant[A]
+class Local[A]: Variant[A, A]
 module Local with
   data class Variant[A](value: A) extends Local[A]
+
+// The companion supplies unbound capitalized names only.
+:e
+class Lower: hidden
+module Lower {
+  type hidden = Lower
+}
+//│ ╔══[COMPILATION ERROR] Name not found: hidden
+//│ ║  l.+1: 	class Lower: hidden
+//│ ╙──      	             ^^^^^^
+
+// The class's expected type applies to the head of a selection and a type
+// application. An argument of that application has its own type context.
+class Qualified[A]: Cases.Wrap[A]
+module Qualified {
+  module Cases {
+    class Wrap[A] extends Qualified[A]
+  }
+}
+
+:e
+class Nested: Container[Payload]
+module Nested {
+  class Container[A] extends Nested
+  class Payload
+}
+//│ ╔══[COMPILATION ERROR] Name not found: Payload
+//│ ║  l.+1: 	class Nested: Container[Payload]
+//│ ╙──      	                        ^^^^^^^
+
+// The ordinary namespace search continues through the parent class.
+class Parent
+module Parent {
+  type Leaf = Derived
+}
+class Derived: Leaf extends Parent
+
+// A companion member takes precedence over a wildcard import. The same
+// import supplies a type that the companion does not define.
+module Defaults {
+  class Branch[A]
+  class Tip
+}
+module TreeExample {
+  open Defaults.{ * }
+  class Tree[A]: Branch[A, A] | Tip
+  module Tree {
+    class Branch[A, B] extends Tree[A]
+  }
+}
+
+// A value from the expected namespace cannot stand for a type.
+:e
+class BadValue: Constant
+module BadValue {
+  val Constant = 1
+}
+//│ ╔══[COMPILATION ERROR] Resolution error in reference
+//│ ║  l.+1: 	class BadValue: Constant
+//│ ║        	                ^^^^^^^^
+//│ ╟── Value symbol 'Constant' cannot be used as a type
+//│ ║  l.+3: 	  val Constant = 1
+//│ ╙──      	  ^^^^^^^^^^^^^^^^
+
+// An ordinary annotation has no expected class, even inside the class body.
+:e
+class Outside: Inside {
+  fun id(x: Inside) = x
+}
+module Outside {
+  class Inside extends Outside
+}
+//│ ╔══[COMPILATION ERROR] Name not found: Inside
+//│ ║  l.+2: 	  fun id(x: Inside) = x
+//│ ╙──      	            ^^^^^^
 
 // Without a companion, ordinary lexical names remain available.
 class Plain: Child
@@ -40,18 +116,18 @@ class Missing: DoesNotExist
 //│ ╙──      	               ^^^^^^^^^^^^
 
 :e
-class Bad[A]: Variant[A, A]
+class Bad[A]: Alternative[A, A]
 module Bad with
-  data class Variant[A](value: A) extends Bad[A]
+  data class Alternative[A](value: A) extends Bad[A]
 //│ ╔══[COMPILATION ERROR] Resolution error in type application
-//│ ║  l.+1: 	class Bad[A]: Variant[A, A]
-//│ ║        	              ^^^^^^^^^^^^^
-//│ ╟── Type 'Variant' accepts at most 1 type argument, but got 2.
-//│ ║  l.+1: 	class Bad[A]: Variant[A, A]
-//│ ║        	              ^^^^^^^^^^^^^
+//│ ║  l.+1: 	class Bad[A]: Alternative[A, A]
+//│ ║        	              ^^^^^^^^^^^^^^^^^
+//│ ╟── Type 'Alternative' accepts at most 1 type argument, but got 2.
+//│ ║  l.+1: 	class Bad[A]: Alternative[A, A]
+//│ ║        	              ^^^^^^^^^^^^^^^^^
 //│ ╟── The type parameters are declared here.
-//│ ║  l.+3: 	  data class Variant[A](value: A) extends Bad[A]
-//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+//│ ║  l.+3: 	  data class Alternative[A](value: A) extends Bad[A]
+//│ ╙──      	  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 :e
 class Bad[A]: MissingVariant[A]
@@ -59,7 +135,10 @@ module Bad with
   object Present
 //│ ╔══[COMPILATION ERROR] Name not found: MissingVariant
 //│ ║  l.+1: 	class Bad[A]: MissingVariant[A]
-//│ ╙──      	              ^^^^^^^^^^^^^^
+//│ ║        	              ^^^^^^^^^^^^^^
+//│ ╟── The class supplies the expected type here, but the companion module 'Bad' of class 'Bad' has no accessible member 'MissingVariant'.
+//│ ║  l.+1: 	class Bad[A]: MissingVariant[A]
+//│ ╙──      	      ^^^
 
 // Type checking must eventually enforce the public self-type, not just
 // resolve it. This subclass violates its parent's declared upper bound.

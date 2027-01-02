@@ -1274,10 +1274,13 @@ object Namespace:
 private[semantics] enum NamespaceWitness:
   /** A written type: required of the reference's value, or of its scrutinee. */
   case Written(tpe: Term)
+  /** The class whose instances a public self-type describes. */
+  case SelfType(cls: ClassDef)
   /** An instance of a class, which reaches the scrutinee of the reference's pattern at `site`. */
   case Instance(cls: ClassLikeDef, site: Opt[Loc])
   def toLoc: Opt[Loc] = this match
     case Written(tpe) => tpe.toLoc
+    case SelfType(cls) => cls.sym.toLoc
     case Instance(cls, site) => site.orElse(cls.headerLoc)
 
 /** Reports the named-tuple properties and writable spread copies created while resolving one block.

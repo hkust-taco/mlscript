@@ -1298,8 +1298,9 @@ sealed abstract class ClassDef extends ClassLikeDef:
   val body: ObjBody
   val companion: Opt[ClassCompanionSymbol]
   val annotations: Ls[Annot]
-  /** The public self-type, resolved in the companion's scope when one exists.
-    * This is a type constraint, not a runtime superclass or constructor call. */
+  /** The public self-type describes instances of this class. Its unbound capitalized
+    * type heads can use the class's implicit namespaces. It imposes a type constraint
+    * without introducing a runtime superclass or constructor call. */
   val selfType: Opt[Term]
   /** The modifiers of the class's constructor declarations, as in `private constructor(x)`.
     * The class's parameter lists, whether written in its head or in constructor declarations,

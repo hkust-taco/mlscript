@@ -613,7 +613,7 @@ object Elaborator:
       * depending on `lookup`, in implicit namespaces (see Term.UnresolvedRef).
       * Explicitly importing it fixes the lookup name and policy for subsequent uses of its alias. */
     final case class WildcardElem(nme: Ident, sources: Ls[WildcardSource], lookup: NameLookup) extends Elem:
-      def ref(id: Opt[Ident])(using Elaborator.State, Ctx, Config, NewResolver, ResolutionContext): Term =
+      def ref(id: Opt[Ident])(using Elaborator.State, Ctx, Config, NewResolver, ResolutionContext): Term.UnresolvedRef =
         // Each ref is fresh. Locate its outer capture at the import site too;
         // a chained wildcard reference may already have attached this location.
         val prefixes = sources.map(source => source.elem.ref(S(source.id)).withoutLoc.withLocOf(source.id))
@@ -649,10 +649,14 @@ object Elaborator:
     */
   enum Interpretation:
     case Trm, Ptrn, Tpe
+    /** The class expects its own instances in a public self-type. Its implicit
+      * namespaces apply to capitalized type heads, including the root of a
+      * selection. The receiver of that selection must denote a value. */
+    case SelfType(expected: ClassSymbol, receiver: Bool)
     /** The receiver of a selection. The root of a chain of selections of a value or a
       * pattern is `chained`: like the value or pattern head itself, it can name a member
       * of an implicit namespace (see NewResolver.unresolvedRef). The selections of types
-      * and annotations are paths through explicit bindings and wildcard imports only.
+      * and annotations outside self-types use explicit bindings and wildcard imports only.
       */
     case Rcvr(chained: Bool)
     /** Interprets a class operand, such as `P` in `new P(args)`. With `allowImplicitNamespaces`,
@@ -671,13 +675,21 @@ object Elaborator:
     /** Whether a name without an explicit binding can name a member of an implicit namespace
       * (see NewResolver.unresolvedRef), rather than only consult the visible wildcard imports. */
     def implicitNamespacing: Bool = this match
-      case Trm | Ptrn => true
+      case Trm | Ptrn | _: SelfType => true
       case Rcvr(chained) => chained
       case Clss(allowImplicitNamespaces) => allowImplicitNamespaces
       case Tpe | Annt | Parent => false
 
     /** The interpretation of the receiver of a selection with this interpretation. */
-    def selectionReceiver: Interpretation = Rcvr(implicitNamespacing)
+    def selectionReceiver: Interpretation = this match
+      case SelfType(expected, _) => SelfType(expected, receiver = true)
+      case _ => Rcvr(implicitNamespacing)
+
+    /** Each operand of a union, intersection or negation constrains the same
+      * instance. Type arguments and fields describe other values. */
+    def typeComponent: Interpretation = this match
+      case self: SelfType => self
+      case _ => Tpe
 
     /** The interpretation of the head of an application with this interpretation. */
     def applicationHead: Interpretation = this match
@@ -688,7 +700,7 @@ object Elaborator:
       * Elements are values, even when their aggregate is a receiver or a class operand.
       */
     def elements: Interpretation = this match
-      case Tpe => Tpe
+      case Tpe | _: SelfType => Tpe
       case _ => Trm
 
   enum Mode:
@@ -1014,7 +1026,7 @@ end Elaborator
 
 
 import Elaborator.*
-import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, Annt}
+import Elaborator.Interpretation.{Trm, Rcvr, Clss, Ptrn, Tpe, SelfType, Annt}
 
 
 class Elaborator(val tl: TraceLogger, val wd: io.Path, val prelude: Ctx)
@@ -1776,7 +1788,7 @@ extends Importer:
   /** Elaborate a tuple literal and give a lazy concatenation the result interface of its runtime constructor. */
   private def tupleLiteral[T <: Term.Tup | Term.CtxTup](tuple: T, interp: Interpretation)(using Ctx, UnderCtx): T =
     withTypeBinders(tuple)
-    if interp != Tpe && tuple.hasLazySpread then
+    if interp.elements != Tpe && tuple.hasLazySpread then
       if !newResolution then
         // New-resolution importers can observe values from units that recorded no constructor interface.
         tuple.currentShapes.add(UnknownValueShape.at(tuple))
@@ -1807,8 +1819,8 @@ extends Importer:
   private def interpretRef(ref: Term, interp: Interpretation): Term =
     if newResolution then interp match
       case Trm | Annt => requireTerm(ref)
-      case Rcvr(_) => listenReceiver(ref)(_ => ())
-      case Tpe => typeResolution(ref).requireType()
+      case Rcvr(_) | SelfType(_, true) => listenReceiver(ref)(_ => ())
+      case Tpe | SelfType(_, false) => typeResolution(ref).requireType()
       case _ => ()
     ref
 
@@ -2094,7 +2106,7 @@ extends Importer:
       // Constructor interpretations have their own argument checks.
       if newResolution then interp match
         case Trm => listenTerm(result)(_ => ())
-        case Tpe => registerSignature(result)
+        case Tpe | _: SelfType => registerSignature(result)
         case _ => ()
       result
     case InfixApp(TyTup(tvs), Keywrd(Keyword.`->`), body) =>
@@ -2173,9 +2185,9 @@ extends Importer:
             N
         Term.SelProj(subterm(pre), c, idp)(f, FlowSymbol.selProj(idp.name), N, S(summon))
     case InfixApp(lhs, op @ Keywrd(Keyword.`|`), rhs) =>
-      Term.CompType(subterm(lhs, Tpe), subterm(rhs, Tpe), true)//.withLocOf(tree)
+      Term.CompType(subterm(lhs, interp.typeComponent), subterm(rhs, interp.typeComponent), true)//.withLocOf(tree)
     case InfixApp(lhs, op @ Keywrd(Keyword.`&`), rhs) =>
-      Term.CompType(subterm(lhs, Tpe), subterm(rhs, Tpe), false)//.withLocOf(tree)
+      Term.CompType(subterm(lhs, interp.typeComponent), subterm(rhs, interp.typeComponent), false)//.withLocOf(tree)
     case tree @ InfixApp(lhs, Keywrd(Keyword.backslash), rhs) =>
       subterm(backslashApp(lhs, rhs, delimitArgument = true).withLocOf(tree), interp)
     case InfixApp(lhs, kw, rhs) =>
@@ -2187,7 +2199,7 @@ extends Importer:
     case App(Ident("!"), Tup(rhs :: Nil)) => invalMLReference:
       Term.Deref(subterm(rhs))
     case App(Ident("~"), Tup(rhs :: Nil)) =>
-      Term.Neg(subterm(rhs, Tpe)).withLocOf(tree)
+      Term.Neg(subterm(rhs, interp.typeComponent)).withLocOf(tree)
     case PrefixApp(Keywrd(Keyword.`|` | Keyword.`&`), rhs) =>
       subterm(rhs, interp)
     case tree @ OpSplit(lhs, rhss) =>
@@ -2258,7 +2270,7 @@ extends Importer:
     // that flow requires of its value, or that of its scrutinee's type in a pattern, as a
     // capitalized name can.
     case Sel(Empty(), nme) if newResolution =>
-      if interp.implicitNamespacing then
+      if interp.implicitNamespacing && !interp.isInstanceOf[SelfType] then
         interpretRef(Ctx.unresolvedRef(Nil, nme, NameLookup.LeadingDot, tree), interp)
       else
         raise(ErrorReport(msg"Leading-dot selection can only be used on term or pattern position." ->
@@ -3766,17 +3778,8 @@ extends Importer:
               else N
               val cd =
                 val (bod, c) = mkBody(auxCtorPss)
-                // A public self-type describes the instances from the companion,
-                // where their variant constructors are normally declared. Use
-                // the companion's declared members even when its body follows
-                // the class; type parameters still belong to this class.
                 val selfType = td.annotatedResultType.map: sign =>
-                  val selfCtx = comp match
-                    case S(companion) =>
-                      outerCtx.nestInner(companion).withMembers(sym.modOrObjTree.toList.flatMap(_.definedSymbols))
-                        ++ tps.map(tp => tp.sym.name -> tp.sym)
-                    case N => newCtx
-                  term(sign, Tpe)(using selfCtx)
+                  term(sign, if newResolution then SelfType(clsSym, receiver = false) else Tpe)
                 if newResolution then selfType.foreach(registerSignature)
                 ClassDef(owner, Cls, clsSym, sym, tsym, tps, pss, newOf(td), ObjBody(bod), annotations, comp,
                   auxCtorParams = auxCtorPss, ctorAnnotations = ctorAnnotations, selfType = selfType)(statementLoc, headerLoc, ctorLoc)
@@ -4206,11 +4209,17 @@ extends Importer:
             // reports a missing name once its block is resolved, uniformly. A capitalized
             // value, instantiated class, or pattern head, or the root of a chain of selections
             // of one, can also name a member of an implicit namespace (see
-            // Interpretation.implicitNamespacing). Types and their paths only consult their wildcard imports.
+            // Interpretation.implicitNamespacing). A self-type supplies its class as
+            // the expected type. Ordinary type positions only consult wildcard imports.
             val sources = candidate.collect { case wildcard: Ctx.WildcardElem => wildcard.sources }.getOrElse(Nil)
             val lookup = if id.name.isCapitalized && interp.implicitNamespacing then NameLookup.NamespacesThenWildcards
               else NameLookup.Wildcards
-            S(Ctx.WildcardElem(id, sources, lookup).ref(S(id)))
+            val ref = Ctx.WildcardElem(id, sources, lookup).ref(S(id))
+            interp match
+              case SelfType(expected, _) if lookup is NameLookup.NamespacesThenWildcards =>
+                selfTypeNamespaces(ref, expected)
+              case _ =>
+            S(ref)
           case N => candidate.map(_.ref(S(id)))
       case S(elem) => S(elem.ref(S(id)))
   

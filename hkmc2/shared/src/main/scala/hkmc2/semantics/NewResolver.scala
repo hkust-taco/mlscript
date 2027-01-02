@@ -177,7 +177,9 @@ final class NewResolver(prelude: Ctx, config: Config):
               shape.sym.asTpe.orElse(shape.sym.asModOrObj) match
                 case S(symbol) => selectReference(symbol, shape)
                 case N => reject(shape)
-            case shape: TermShape => reject(shape)
+            // A namespace probe can reach a type head before its companion
+            // supplies the declaration, including through a selection chain.
+            case shape: TermShape => ShapeObserver.dispatch(shape)(reject, _ => ())
 
   /** Wildcard syntax never enters the proper-type graph. Forward references within
     * either bound still use the ordinary type resolver.
@@ -5028,6 +5030,14 @@ final class NewResolver(prelude: Ctx, config: Config):
     val ref = ShapeObserver.reference(probe)
     typeNamespaces(ref, tpe, writtenWitness(tpe), refine = true, provided = false)
 
+  /** Give an unbound capitalized name in a self-type the namespaces of the expected
+    * class. The annotation is part of the class header, so its definition becomes
+    * available only after elaboration has finished the header and body. */
+  private[semantics] def selfTypeNamespaces(ref: UnresolvedRef, expected: ClassSymbol)(using ResolutionContext): Unit =
+    expected.whenDefined: cls =>
+      val namespaces = rctx.state.workspace.implicitNamespaces(ref)
+      classNamespaces(ref, namespaces, cls, NamespaceWitness.SelfType(cls), provided = false)
+
   /** `value` reaches the scrutinee of the constructor pattern whose head is `ref`. Like a value
     * required to have a type, a value of a declared type has the namespaces of that type, while
     * an instance of a class or object has those of its class (see classNamespaces). Namespaces
@@ -5223,12 +5233,13 @@ final class NewResolver(prelude: Ctx, config: Config):
 
   /** How what names a namespace relates to the reference. */
   private def relation(namespaces: ImplicitNamespaces, witness: NamespaceWitness): Message = witness match
+    case NamespaceWitness.SelfType(_) => msg"The class supplies the expected type here"
     case NamespaceWitness.Written(_) =>
       if namespaces.scrutinized then msg"Its scrutinee has this type" else msg"Its value is required to have this type"
     case NamespaceWitness.Instance(cls, _) => msg"Its scrutinee can be this instance of ${cls.describeRef}"
 
   private def witnessKind(witness: NamespaceWitness): Message = witness match
-    case NamespaceWitness.Written(_) => msg"type"
+    case NamespaceWitness.Written(_) | NamespaceWitness.SelfType(_) => msg"type"
     case NamespaceWitness.Instance(_, _) => msg"value"
 
   private def describeNamespace(module: ModuleOrObjectSymbol, namespace: Namespace): Message =
