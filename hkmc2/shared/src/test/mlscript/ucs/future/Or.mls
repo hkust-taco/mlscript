@@ -11,6 +11,12 @@ fun f(a, b) = if a is
     and b is Some(v') then v + v'
     or  b is Some(v)  then v
   else 0
+//│ ╔══[PARSE ERROR] This keyword 'or' starts a line but does not continue the whole expression before it
+//│ ║  l.+4: 	    or  b is Some(v)  then v
+//│ ║        	    ^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+3: 	    and b is Some(v') then v + v'
+//│ ╙──      	                      ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+3: 	    and b is Some(v') then v + v'
 //│ ║        	                           ^^^^^^

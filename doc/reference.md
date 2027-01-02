@@ -672,6 +672,11 @@ and  or  not        // boolean keywords
 
 Note: `==` is a deep structural equality (compares arrays and class fields recursively), while `===` is JavaScript strict equality.
 
+`a and b` is `true` when both operands are `true`, and `a or b` is `true` when at least one of them is.
+Any other value counts as not `true`: `1 or 2` is `false`. Both evaluate their left operand first and
+skip the right one when the left one settles the result: `false and f()` and `true or f()` do not call `f`.
+`and` binds tighter than `or`, so `a or b and c` means `a or (b and c)`.
+
 The builtin operators are not yet declared as overloaded functions: their results are approximated
 from their operands. For example, the sum of two `Int`s is an `Int` (an overflow to `Infinity` is
 not detected), and `+` with a `Str` operand is a `Str`. On the Wasm backend, which implements the
@@ -1267,6 +1272,50 @@ if x is
   None then "absent"
 ```
 
+The branches can also stand in braces: `Some(v) and { v > 0 then "positive", v < 0 then "negative" }`.
+
+An `else` belongs to the split at its indentation level. The shared condition before `and`
+guards the entire nested split, including its `else`. If the condition fails, matching
+continues with the next branch of the outer split. Braces around the nested branches
+give the same scope.
+
+```mlscript
+fun larger(pair) = if
+  pair is [x, y] and
+    x > y then x
+    else y
+  else 'invalid
+```
+
+The inner `else` can use `y` because the pair pattern has already matched. The outer
+`else` handles inputs such as `[1]` that fail the pattern. Without that outer fallback,
+`larger([1])` would raise a match error.
+
+A condition can continue on the following lines. A line that starts with `and` or `or` applies to
+the whole condition written before it:
+
+```mlscript
+if x is
+  Some(v)
+    and v > 0
+    and v < 10 then "digit"
+  else "other"
+```
+
+Such a line cannot follow a `then`: it would continue the result of that `then`, so it does not start
+another branch, and it is reported as an error. Write branches that share a condition after an `and`
+that ends a line, as in the example with `Some(v) and` above.
+
+```mlscript
+if x is
+  Some(v)
+    and v > 0 then "positive"
+    and v < 0 then "negative"   // error: this line would continue "positive"
+  else "other"
+```
+
+See [Keyword Continuations](#keyword-continuations) for the general rule.
+
 ### Cross-Scrutinee Matching
 
 ```mlscript
@@ -1328,6 +1377,16 @@ if (1 + 2)
   * 4 === 12 then 1
 ```
 
+A branch can add conditions after its operand, and a last branch `_ then ...` applies when none of the
+branches before it does. The expression before the split is evaluated once:
+
+```mlscript
+if x
+  > 0 and enabled then "positive"
+  < 0 and enabled then "negative"
+  _ then "other"
+```
+
 ### `while` Loop with UCS
 
 ```mlscript
@@ -1382,6 +1441,27 @@ if x is Some(v) then v else 0
 if x is Cons(h, t) then h else ...
 if x is Pair(fst, snd) then fst + snd
 ```
+
+Several branches can match the argument of a constructor. They stand in its parentheses, or after `\`:
+
+```mlscript
+if x is
+  Some(
+    0 then "zero"
+    n and n > 0 then "positive"
+    _ then "negative"
+  )
+  None then "absent"
+
+if x is
+  Some \
+    0 then "zero"
+    n and n > 0 then "positive"
+    _ then "negative"
+  None then "absent"
+```
+
+In a pattern, `Some \ p` means `Some(p)`, as it does in a call.
 
 ### Literal Patterns
 
@@ -3630,6 +3710,47 @@ See [Newline Operator Rules](#newline-operator-rules) for the spacing distinctio
 ```mlscript
 2
   + 2             // = 4
+```
+
+### Keyword Continuations
+
+A line that starts with an infix keyword, such as `and`, `or`, `then`, `as` or `|`, continues the
+expression written before it at the same indentation, and it has to apply to that whole expression.
+It is an error when it could only apply to the end of that expression, as `and` does after an `or`,
+because `and` binds tighter:
+
+```mlscript
+a
+or b
+and c             // error: this line would only apply to `b`
+```
+
+The same holds after the result of a `then` or an `else`, the body of a `=>`, the arguments of
+an `of`, and the right side of any other infix keyword. Indent a line further to continue the end
+of the line before it, or use parentheses to say what a line applies to:
+
+```mlscript
+a
+or b
+  and c           // a or (b and c)
+
+(a or b)
+and c             // (a or b) and c
+```
+
+For this reason, the `then` of an `else if` goes on the same line, or on a line indented further:
+
+```mlscript
+if a
+then 1
+else if b
+then 2            // error: this line would only apply to `if b`
+else 3
+
+if a
+then 1
+else if b then 2
+else 3
 ```
 
 ### Dot Selections on New Lines

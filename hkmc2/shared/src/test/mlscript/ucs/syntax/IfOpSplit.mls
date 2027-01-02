@@ -66,10 +66,17 @@ if (1 + 2)
 //│ = 1
 
 
+:pe
 :e
 if 1 + 2
   * 3 then 0
   then 0
+//│ ╔══[PARSE ERROR] This keyword 'then' starts a line but does not continue the whole expression before it
+//│ ║  l.+3: 	  then 0
+//│ ║        	  ^^^^
+//│ ╟── as it is parsed as part of the expression after the keyword here
+//│ ║  l.+2: 	  * 3 then 0
+//│ ╙──      	      ^^^^
 //│ ╔══[COMPILATION ERROR] Unexpected infix use of keyword 'then' here
 //│ ║  l.+2: 	  * 3 then 0
 //│ ║        	           ^
